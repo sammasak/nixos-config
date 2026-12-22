@@ -118,6 +118,7 @@ content. The classification is the retro's `navcost.py`, trimmed:
 | `agent_nav_repo_miss_ratio{role}` | 3.6 % | sustained above about 6 %: the paths and names agents expect are wrong or moved |
 | `agent_nav_repeat_read_ratio{role}` | 56 % | creeping toward 70 % and above: files too big to hold, or context lost and fetched again |
 | `agent_nav_repo_nav_calls{role}`, `agent_nav_stretches`, `agent_nav_repo_reads` | | the sample sizes behind them |
+| `agent_nav_turns{role}`, `agent_nav_api_calls{role}`, `agent_nav_cache_read_tokens{role}` | coordinator 21 Dec: 95 turns, 461 calls, 88.4M (#1704) | written however thin the day; the coordinator's per live outcome above 5 turns or 3M tokens, or its cache reads off the OTLP export's `worker="coordinator"` by more than 10 % (dark-factory, Coordinator cost) |
 | `agent_nav_collector_success_timestamp_seconds{section}`, `agent_nav_collector_section_failed{section}` | | as the shipping collector's |
 | `agent_nav_collector_skipped{worker,reason}` (guests only) | | above 0: a guest's transcripts left out, see below |
 

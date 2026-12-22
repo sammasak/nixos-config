@@ -42,10 +42,13 @@ METRICS = {
     "agent_nav_repo_miss_ratio": "Share of repo navigation calls whose result was an error, empty, no match or no such file.",
     "agent_nav_repo_reads": "Reads of repo files (Read, cat, head, tail, sed -n) in the window.",
     "agent_nav_repeat_read_ratio": "Share of repo file reads that read a file the same session already read in the window.",
+    "agent_nav_turns": "Turns in the window: prompts, notifications and scheduled prompts that started model work (not tool results, meta lines or compaction summaries).",
+    "agent_nav_api_calls": "Distinct API responses (message ids) of the main sessions in the window.",
+    "agent_nav_cache_read_tokens": "Cache-read input tokens of those API responses, each message id counted once.",
     "agent_nav_collector_skipped": "A guest's transcripts left out this run: refused (a link, FIFO or other non-regular file on the path), too_large (over FILE_MAX bytes), too_many (past FILES_MAX) or too_much_state (over STATE_MAX or CMD_MAX).",
 }
 ROLES = ("coordinator", "worker")
-SECTIONS = ("scan", "stretches", "misses", "rereads")
+SECTIONS = ("scan", "stretches", "misses", "rereads", "cost")
 MIN_SAMPLE = 50  # repo navigation calls; the retro's minimum before a day's ratios stop swinging
 DEADLINE = time.monotonic() + 240  # the unit's TimeoutStartSec is above this
 # guests only, from the owner's transcripts: 107 written in his busiest day, the largest 119 MB, the longest line 660 KB
@@ -95,7 +98,7 @@ HEREDOC_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 # a busy day against a 48M MemoryMax. Reading drops each file's pages behind it, every DROP_EVERY bytes and at the end,
 # so the cgroup's peak stays at the process's own few MB, flat in the transcripts' size
 DROP_EVERY = 8 * 1024 * 1024
-WANTED = ('"tool_use"', '"tool_result"', '"origin"', '"agentName"')
+WANTED = ('"tool_use"', '"tool_result"', '"origin"', '"agentName"', '"usage"')
 
 
 class TooMuchState(Exception):
@@ -351,6 +354,22 @@ def is_prompt(rec):
     return isinstance(o, dict) and o.get("kind") in ("human", "peer")
 
 
+def is_turn(rec):
+    """A user line that started model work: one with an origin (owner, peer, notification, schedule); tool results
+    have none."""
+    return rec.get("type") == "user" and isinstance(rec.get("origin"), dict) and not (
+        rec.get("isMeta") or rec.get("isCompactSummary"))
+
+
+def api_response(rec):
+    """(message id, cache-read tokens) of an assistant line, else None; one response spans several lines."""
+    m = rec.get("message")
+    if rec.get("type") != "assistant" or not isinstance(m, dict) or not isinstance(m.get("id"), str):
+        return None
+    n = (m.get("usage") or {}).get("cache_read_input_tokens") if isinstance(m.get("usage"), dict) else None
+    return m["id"], n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+
+
 def stamp(rec):
     try:
         return datetime.fromisoformat(str(rec["timestamp"]).replace("Z", "+00:00")).timestamp()
@@ -384,7 +403,8 @@ def tool_call(name, inp, cwd):
 def tally():
     """One role's running counts over the day: per repo stretch the nav calls and top-level directories before its
     first change, and the repo nav calls judged (their result seen) and missed, repo file reads and repeats."""
-    return {"before": [], "dirs": [], "judged": 0, "missed": 0, "reads": 0, "repeats": 0}
+    return {"before": [], "dirs": [], "judged": 0, "missed": 0, "reads": 0, "repeats": 0, "turns": 0, "calls": 0,
+            "cache_read": 0}
 
 
 def scan_file(path, since, t, line_max=-1, byte_max=None):
@@ -405,7 +425,8 @@ def scan_file(path, since, t, line_max=-1, byte_max=None):
             if earlier + len(done) > STATE_MAX:
                 raise TooMuchState("stretches")
 
-    judged = missed = reads = repeats = 0
+    judged = missed = reads = repeats = turns = cache_read = 0
+    responses = set()
     with open(path, "rb") if isinstance(path, (str, os.PathLike)) else path as fh:
         fd, read, dropped, overlong = fh.fileno(), 0, 0, False
         while raw := fh.readline(line_max):
@@ -437,6 +458,13 @@ def scan_file(path, since, t, line_max=-1, byte_max=None):
             ts_ = stamp(rec)
             if ts_ is None or ts_ < since:
                 continue
+            turns += is_turn(rec)
+            resp = api_response(rec)
+            if resp is not None and resp[0] not in responses:
+                responses.add(resp[0])
+                cache_read += resp[1]
+                if len(responses) > STATE_MAX:
+                    raise TooMuchState("API responses")
             if is_prompt(rec):
                 close()
                 stretch = [0, 0, set(), False, False]
@@ -483,6 +511,9 @@ def scan_file(path, since, t, line_max=-1, byte_max=None):
     r["missed"] += missed
     r["reads"] += reads
     r["repeats"] += repeats
+    r["turns"] += turns
+    r["calls"] += len(responses)
+    r["cache_read"] += cache_read
     return role
 
 
@@ -630,6 +661,14 @@ def rereads(out, t, enough):
             out.add("agent_nav_repeat_read_ratio", r["repeats"] / r["reads"], role=role)
 
 
+def cost(out, t):
+    """Always written, thin or not: a count of 0 is a reading."""
+    for role, r in t.items():
+        out.add("agent_nav_turns", r["turns"], role=role)
+        out.add("agent_nav_api_calls", r["calls"], role=role)
+        out.add("agent_nav_cache_read_tokens", r["cache_read"], role=role)
+
+
 def previous_success(path):
     """The success timestamps of the last file, by (section, worker); the owner's have worker ""."""
     try:
@@ -676,6 +715,7 @@ def collect(out, stamps, scan_fn, **labels):
         section("stretches", lambda o: stretches(o, by_role, enough))
         section("misses", lambda o: misses(o, by_role, enough))
         section("rereads", lambda o: rereads(o, by_role, enough))
+        section("cost", lambda o: cost(o, by_role))
     for name in SECTIONS:
         # a section that did not run (scan failed) failed
         out.add("agent_nav_collector_section_failed", failed.get(name, 1), section=name, **labels)
