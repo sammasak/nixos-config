@@ -54,6 +54,23 @@ class Slot:
                            capture_output=True, text=True, timeout=60)
         return p.returncode, p.stdout + p.stderr
 
+    def listed(self, slot: str = "dev1") -> tuple[int, list[object], str]:
+        r, w = os.pipe()
+        try:
+            p = subprocess.run([PROGRAM, slot, "--list", "--config", str(self.config)], stdin=r, capture_output=True,
+                               text=True, timeout=20)
+        finally:
+            os.close(r)
+            os.close(w)
+        try:
+            rows = [json.loads(line) for line in p.stdout.splitlines()]
+        except ValueError:
+            rows = []
+        return p.returncode, rows, p.stdout + p.stderr
+
+    def tree(self) -> list[tuple[str, float]]:
+        return sorted((str(p), p.lstat().st_mtime) for p in self.root.rglob("*"))
+
     def start(self, body: str, wait: float) -> subprocess.Popen[str]:
         p = subprocess.Popen([PROGRAM, "dev1", "--wait", str(wait), "--config", str(self.config)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -98,6 +115,19 @@ def root_cases() -> None:
         (s.work / "t1").symlink_to(vault)
         rc, out = s.run(json.dumps(task("t1")))
         check(rc == 1 and list(vault.iterdir()) == [], f"{name} ({rc}, {out!r})")
+
+    @case("as root --list reads the slot as the home's owner")
+    def _(name, s):
+        if not home_of(s, 4242):
+            return
+        s.plant("t1", json.dumps(task("t1")))
+        rc, rows, out = s.listed()
+        check(rc == 0 and [r["id"] for r in rows] == ["t1"], f"{name} ({rc}, {out!r})")
+
+    @case("as root --list of a slot home owned by root is refused")
+    def _(name, s):
+        rc, rows, out = s.listed()
+        check(rc == 1 and "is root's" in out and rows == [], f"{name} ({rc}, {out!r})")
 
     @case("as root a slot home owned by root is refused")
     def _(name, s):
@@ -355,6 +385,71 @@ for label, broken in [
         rc, out = s.run(json.dumps(task("t1")))
         check(rc == 1 and out.startswith("worker-assign: ") and "Traceback" not in out
               and list(s.work.iterdir()) == [], f"{name} ({rc}, {out!r})")
+
+
+@case("--list prints each task in work/, sorted, with its fields when it is a valid task of the slot")
+def _(name, s):
+    s.plant("t2", json.dumps(task("t2", state="done", pr=1700)))
+    s.plant("t1", json.dumps(task("t1", harness="pi", session=None, state="paused", paused_reason="usage_limit")))
+    rc, rows, out = s.listed()
+    want = [{"id": "t1", "state": "paused", "repo": "sammasak/nixos-config", "issue": 1688, "branch": "pool/t1",
+             "harness": "pi", "session": None},
+            {"id": "t2", "state": "done", "repo": "sammasak/nixos-config", "issue": 1688, "branch": "pool/t2",
+             "harness": "claude", "session": "0b6e0a52-1f0e-4a8e-9a43-3f2a0d0c5c11"}]
+    check(rc == 0 and rows == want, f"{name} ({rc}, {out!r})")
+
+
+@case("--list shows an invalid, unparsable, oversize, FIFO or symlinked task.json and a symlinked task dir as unreadable")
+def _(name, s):
+    s.plant("a-json", "not json")
+    s.plant("b-slot", json.dumps(task("b-slot", slot="dev2")))
+    s.plant("c-state", json.dumps(task("c-state", state="idle")))
+    s.plant("d-big", json.dumps(task("d-big", check="x" * 70000)))
+    s.plant("e-id", json.dumps(task("other")))
+    (s.work / "f-fifo").mkdir()
+    os.mkfifo(s.work / "f-fifo" / "task.json")
+    (s.work / "g-link").mkdir()
+    (s.work / "g-link" / "task.json").symlink_to(s.root / "worker-assign.json")
+    real = s.root / "real"
+    real.mkdir()
+    (real / "task.json").write_text(json.dumps(task("h-dir")))
+    (s.work / "h-dir").symlink_to(real)
+    rc, rows, out = s.listed()
+    want = [{"id": n, "state": "unreadable"} for n in
+            ["a-json", "b-slot", "c-state", "d-big", "e-id", "f-fifo", "g-link", "h-dir"]]
+    check(rc == 0 and rows == want, f"{name} ({rc}, {out!r})")
+
+
+@case("--list skips a task dir with no task.json, a plain file in work/, and a slot with no work/ yet")
+def _(name, s):
+    (s.work / "old").mkdir()
+    (s.work / "note").write_text("x")
+    rc, rows, out = s.listed()
+    s.work.rename(s.work.parent / "elsewhere")
+    rc2, rows2, out2 = s.listed()
+    check(rc == 0 and rows == [] and rc2 == 0 and rows2 == [] and not s.work.exists(),
+          f"{name} ({rc}, {out!r}, {rc2}, {out2!r})")
+
+
+@case("--list writes nothing, reads no stdin and answers while another process holds the slot's lock")
+def _(name, s):
+    s.plant("t1", json.dumps(task("t1")))
+    (s.root / "locks").mkdir(mode=0o700)
+    held = os.open(s.root / "locks" / "dev1.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    before = s.tree()
+    t0 = time.monotonic()
+    rc, rows, out = s.listed()
+    took = time.monotonic() - t0
+    os.close(held)
+    check(rc == 0 and [r["id"] for r in rows] == ["t1"] and s.tree() == before and took < 5,
+          f"{name} ({rc}, {out!r}, {took:.1f}s)")
+
+
+@case("--list of a slot not declared here is a worker-assign error with exit 1")
+def _(name, s):
+    rc, rows, out = s.listed(slot="dev9")
+    check(rc == 1 and out.startswith("worker-assign: ") and rows == [], f"{name} ({rc}, {out!r})")
 
 
 print("SKIP: the root cases (uid drop, root-only symlink, root's home) need root: run this test under "
