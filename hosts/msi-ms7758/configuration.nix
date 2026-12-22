@@ -6,6 +6,7 @@
     ../../modules/hardware/windows-dual-boot.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/monitoring/node-exporter.nix
+    ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/nixpkgs-weekly.nix
     ../../modules/homelab/shunt-metrics.nix
