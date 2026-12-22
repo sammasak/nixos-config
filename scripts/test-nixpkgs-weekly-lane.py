@@ -41,15 +41,30 @@ FAKE = r'''import json, os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 w = json.load(open(os.environ["WORLD"]))
 log = open(os.environ["LOG"]).read()
+st = json.load(open(os.environ["STATE"]))
 with open(os.environ["LOG"], "a") as f:
     f.write(json.dumps([name, args] + ([open(args[2]).read()] if name == "update" and len(args) > 2 else [])) + "\n")
 if name == "update":
+    if w.get("pushed") and len(args) > 3:
+        st["branches"][args[3]] = w["sha"]
+        json.dump(st, open(os.environ["STATE"], "w"))
     sys.exit(0)
 if name == "gh":
     if args[:2] == ["auth", "status"]:
         sys.exit(w.get("auth_rc", 0))
     if args[:2] == ["pr", "view"]:
-        sys.exit(0 if w.get("pr_exists") else 1)
+        sys.exit(0 if w.get("pr_exists") or any(p["headRefName"] == args[2] for p in st["prs"]) else 1)
+    if args[:2] == ["pr", "list"]:
+        if w.get("pr_list_rc"):
+            sys.exit(w["pr_list_rc"])
+        head = args[args.index("--head") + 1]
+        print(json.dumps([p for p in st["prs"] if p["headRefName"] == head]))
+        sys.exit(0)
+    if args[:2] == ["pr", "create"]:
+        if w.get("pr_create_rc"):
+            sys.exit(w["pr_create_rc"])
+        st["prs"].append({"headRefName": args[args.index("--head") + 1], "headRefOid": w["sha"]})
+        json.dump(st, open(os.environ["STATE"], "w"))
     sys.exit(0)
 if name == "git":
     sub = args[2]
@@ -59,10 +74,13 @@ if name == "git":
         if args[-1] in w.get("upstream", {}):
             print(w["upstream"][args[-1]] + "\t" + args[-1])
     elif sub == "ls-remote":
-        if w.get("pushed") and '"update"' in log or args[-1] in w.get("existing", []):
+        if (w.get("pushed") and '"update"' in log or args[-1] in w.get("existing", [])
+                or args[-1].removeprefix("refs/heads/") in st["branches"]):
             print(w["sha"] + "\t" + args[-1])
     elif sub == "rev-parse":
         print(w["base"])
+    elif sub == "show" and args[3] == w["sha"] + ":flake.nix" and "tip_flake_nix" in w:
+        print(w["tip_flake_nix"])
     elif sub == "show" and args[3].endswith(":flake.nix"):
         print(w["flake_nix"])
     elif sub == "show":
@@ -149,13 +167,15 @@ def main():
             (bins / n).chmod(0o755)
         log = t / "log"
 
-        def run(w, *extra):
+        def run(w, *extra, keep=False):
             (t / "world.json").write_text(json.dumps(w))
+            if not keep:
+                (t / "state.json").write_text(json.dumps({"branches": {}, "prs": w.get("prs", [])}))
             log.write_text("")
             r = subprocess.run([lane, "--repo-dir", str(t), "--repo", "o/r", "--update", str(bins / "update"),
                                 "--builder", "msi.lan", "--puller", "acer.lan", "--cache", "http://acer.lan:5000",
                                 "--targets", json.dumps({"acer-swift": "acer.lan", "black-pi": "black-pi"}), *extra],
-                               env={"PATH": f"{bins}:{os.environ['PATH']}", "WORLD": str(t / "world.json"),
+                               env={"PATH": f"{bins}:{os.environ['PATH']}", "WORLD": str(t / "world.json"), "STATE": str(t / "state.json"),
                                     "LOG": str(log)}, capture_output=True, text=True, check=False)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             pr = next((c[1] for c in calls if c[0] == "gh" and c[1][:2] in (["pr", "create"], ["pr", "edit"])), None)
@@ -315,6 +335,35 @@ def main():
         check(rc == 0 and calls == [] and "no call made" in err,
               f"started on a day outside the window: exit 0 and no call at all ({rc}, {calls})")
 
+        bumped = FLAKE.replace(f"herman?rev={OLD}", f"herman?rev={NEW}")
+        for fault, name in (({"no_manifest": True}, "a build unit that wrote no manifest"),
+                            ({"pr_create_rc": 1}, "a failed gh pr create")):
+            w = world(flake_nix=FLAKE, upstream={"HEAD": NEW}, tip_flake_nix=bumped)
+            rc1, _, _, _, _ = run(dict(w, **fault), "--inputs", "herman")
+            rc2, err2, calls2, pr2, _ = run(w, "--inputs", "herman", keep=True)
+            rc3, err3, calls3, pr3, _ = run(w, "--inputs", "herman", keep=True)
+            builds = [c for c in calls2 + calls3 if c[0] == "ssh" and "systemctl" in c[1][-1]]
+            check(rc1 == 1 and rc2 == 0 and pr2 is not None and pr2[:2] == ["pr", "create"]
+                  and not any(c[0] == "update" for c in calls2) and len(builds) == 2
+                  and rc3 == 0 and pr3 is None and not any(c[0] in ("update",) for c in calls3)
+                  and not any(c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls3)
+                  and len([c for c in calls2 + calls3 if c[0] == "gh" and c[1][:2] == ["pr", "create"]]) == 1,
+                  f"{name} left {app} pushed with no PR: the retry resumes it at its sha (no new push) and opens "
+                  f"exactly one PR, and a third run builds nothing and opens nothing "
+                  f"({rc1}, {rc2}, {rc3}, {err2!r}, {err3!r})")
+
+        w = world(flake_nix=FLAKE, upstream={"HEAD": NEW}, tip_flake_nix=FLAKE, existing=[f"refs/heads/{app}"])
+        rc, err, calls, pr, text = run(w, "--inputs", "herman")
+        check(rc == 1 and pr is None and not any(c[0] == "update" or c[0] == "ssh" and "systemctl" in c[1][-1]
+                                                  for c in calls) and "refusing" in err,
+              f"an orphan {app} whose tip does not pin herman at the new rev is refused, exit 1 ({rc}, {err!r})")
+
+        w = world(flake_nix=FLAKE, upstream={"HEAD": NEW}, tip_flake_nix=bumped, existing=[f"refs/heads/{app}"],
+                  pr_list_rc=1)
+        rc, err, calls, pr, text = run(w, "--inputs", "herman")
+        check(rc == 1 and not any(c[0] == "update" or c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls),
+              f"the PR lookup for a pushed bump branch fails: exit 1, nothing built ({rc}, {err!r})")
+
         late = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%H:%M")
         rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={"HEAD": NEW}), "--inputs", "herman",
                                        "--start-window", f"{late}-{late}")
@@ -333,7 +382,8 @@ def main():
               f"two due pins: one bump per run, the first in today's rotation ({first}) "
               f"({[c[1][0] for c in calls if c[0] == 'update']})")
         pushed = f"pool/{first}-{NEW[:12]}"
-        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream=both, existing=[f"refs/heads/{pushed}"]),
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream=both, existing=[f"refs/heads/{pushed}"],
+                                             prs=[{"headRefName": pushed, "headRefOid": SHA}]),
                                        "--inputs", "herman", "paddock")
         other = "paddock" if first == "herman" else "herman"
         check(rc == 0 and [c[1][0] for c in calls if c[0] == "update"] == [other] and f"{pushed} is already pushed" in err,
