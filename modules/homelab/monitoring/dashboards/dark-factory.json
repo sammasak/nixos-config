@@ -939,6 +939,207 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "Workers",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "panels": []
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "Worker slots: task, pane, memory, uptime, freeze and snapshot age",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (node, slot) (worker_up{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (node, slot) (worker_frozen{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (node, slot) (worker_memory_bytes{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "max by (node, slot) (time() - worker_started_timestamp_seconds{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "E",
+          "expr": "max by (node, slot) (time() - worker_snapshot_timestamp_seconds{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "F",
+          "expr": "max by (node, slot, task, repo, pr, harness, state, pane) (worker_task_info{node=~\"(?i:$node)\"} * on (session) group_left (pane) max by (session, pane) (herdr_pane_info{session!=\"\"}) or on (node, slot, task) worker_task_info{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #F": true
+            },
+            "renameByName": {
+              "Value #A": "up",
+              "Value #B": "frozen",
+              "Value #C": "memory",
+              "Value #D": "uptime",
+              "Value #E": "snapshot age"
+            },
+            "indexByName": {
+              "node": 0,
+              "slot": 1,
+              "task": 2,
+              "pane": 3,
+              "state": 4,
+              "Value #B": 5,
+              "Value #A": 6,
+              "Value #C": 7,
+              "Value #D": 8,
+              "Value #E": 9,
+              "repo": 10,
+              "pr": 11,
+              "harness": 12
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "memory"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "uptime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "snapshot age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "frozen"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "running"
+                      },
+                      "1": {
+                        "text": "FROZEN",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

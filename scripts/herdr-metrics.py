@@ -25,6 +25,7 @@ METRICS = {
     "herdr_panes": "Herdr agent panes on this host by harness, Herdr status and, for a blocked pane, its reason.",
     "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq.",
     "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way.",
+    "herdr_pane_info": "1 per agent pane, by its harness, status and agent session id, which a worker's task.json names.",
 }
 HARNESSES = frozenset({"claude", "codex", "pi"})
 TAIL_LINES = 15
@@ -48,6 +49,7 @@ class Pane:
     status: str
     seq: int
     reason: str
+    session: str = ""
 
     @property
     def blocked(self) -> bool:
@@ -76,9 +78,11 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str]) -> lis
             reason = ""
         elif not reason:
             reason = "other"
+        session = agent.get("agent_session")
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
-                          seq=seq if isinstance(seq, int) else -1, reason=reason))
+                          seq=seq if isinstance(seq, int) else -1, reason=reason,
+                          session=str(session.get("value") or "") if isinstance(session, dict) else ""))
     return panes
 
 
@@ -114,6 +118,9 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
             out += [f'herdr_pane_blocked_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
                     f'harness="{label(p.harness)}"}} {now - clocks[p.pane]["blocked"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
+        elif metric == "herdr_pane_info":
+            out += [f'herdr_pane_info{{pane="{label(p.pane)}",name="{label(p.name)}",harness="{label(p.harness)}",'
+                    f'status="{label(p.status)}",session="{label(p.session)}"}} 1' for p in sorted(panes, key=lambda p: p.pane)]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
                     f'harness="{label(p.harness)}",status="{label(p.status)}"}} {now - clocks[p.pane]["idle"]}'

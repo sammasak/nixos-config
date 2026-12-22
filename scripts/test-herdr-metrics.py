@@ -69,7 +69,8 @@ OLD_LIMIT_THEN_WORK = "You've hit your weekly limit · resets Dec 24\n" + "\n".j
     f"line {i}" for i in range(30)) + "\n> \n"
 
 AGENTS = [
-    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7,
+     "agent_session": {"agent": "claude", "kind": "id", "value": "8a543a8b-f394"}},
     {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2", "state_change_seq": 3},
     {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11},
     {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2", "name": "rev", "state_change_seq": 4},
@@ -176,6 +177,10 @@ else:
     subprocess.run(run, check=True)
     check("end to end: the dialog pane is in the textfile",
           'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
+    check("end to end: a pane's info carries its agent session, and a pane without one an empty session",
+          ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",status="idle",session="8a543a8b-f394"} 1' in out.read_text(),
+           'herdr_pane_info{pane="w1:p2",name="",harness="codex",status="idle",session=""} 1' in out.read_text()),
+          (True, True))
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"

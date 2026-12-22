@@ -301,6 +301,7 @@ in
 {
   imports = [
     ./core/firewall.nix
+    ./core/metrics.nix
   ];
 
   options.services.devEnvironments = {
