@@ -135,15 +135,16 @@ deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the week
 ## FactoryPrReadyToMerge
 
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
-newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, and that verdict is over 15 min old. A push
+newest `Grade: N/10 (head <sha>)` verdict on its current head (an issue comment or a submitted, undismissed PR review; the last 100 of each) is 9 or more, and that verdict is over 15 min old. A push
 or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
-page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging. The
+page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging, and
+repeats daily (repeat_interval 24h, so a repeat lands at the same daytime hour, never in the quiet hours). The
 shipping quiet hours (`shipping:notify_quiet`, from `notify` in shipping-policy.json, 19:00 to 07:30 UTC) are in the
 rule, not an Alertmanager mute: one that would start firing then waits until morning, but one already firing keeps
 firing through the night, so a merge at night still sends its [RESOLVED] (priority 1, silent). A merge clears it
-within one exporter run, one scrape and one group_interval (about 11 min). A Prometheus restart at night ends a
-firing one early, with a [RESOLVED] that is not a merge.
+within one exporter run, one scrape and one group_interval (about 11 min). A Prometheus outage of more than 5 min at
+night ends a firing one early, with a [RESOLVED] that is not a merge.
 First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
 
 ## FactoryMergedNotLive

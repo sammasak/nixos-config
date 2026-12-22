@@ -48,7 +48,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
         closingIssuesReferences(first: 1) { nodes { number createdAt } }
         commits(last: 100) { nodes { commit { oid } } }
         comments(last: 100) { nodes { body createdAt } }
-        reviews(last: 100) { nodes { body submittedAt } }
+        reviews(last: 100) { nodes { body submittedAt state } }
       }
     }
   }
@@ -264,7 +264,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if issues:
         out.add("factory_task_opened_timestamp_seconds", epoch(issues[0]["createdAt"]), **lab)
     reviews = [{"body": r.get("body"), "createdAt": r["submittedAt"]}
-               for r in (pr.get("reviews") or {}).get("nodes") or [] if r.get("submittedAt")]
+               for r in (pr.get("reviews") or {}).get("nodes") or []
+               if r.get("submittedAt") and r.get("state") != "DISMISSED"]
     comments = sorted(((pr.get("comments") or {}).get("nodes") or []) + reviews, key=lambda c: c.get("createdAt") or "")
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
     verdicts = grades(comments, commits)
