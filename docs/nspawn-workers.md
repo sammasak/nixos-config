@@ -110,10 +110,24 @@ build in an environment spikes to 4 to 5G.
 | Work | `agent-run` on the host (Run a task) |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
+| Assign a task | from lenovo: `ssh deploy@<host> sudo -n worker-assign <slot> < task.json` |
 
 Removing a declaration only stops the environment: nothing deletes its home.
 The store is the host's, read-only, with builds going through the host's
 daemon, so anything one environment or the host built is there for the next.
+
+`worker-assign <slot>` (`pkgs/worker-assign`, #1688 assignment 3) is the one way a `task.json` (the factory-loop
+skill's task contract) enters a slot: it checks the contract's 14 fields and their rules (`branch` = `pool/<id>`,
+`slot` = the slot, a Claude session is a UUID, `paused_reason` exactly when paused, a `pr` when done), then writes
+`~/work/<id>/task.json` as the slot's own uid, mode 0644. One task per slot: while another task there is not `done`
+(or its `task.json` is unreadable) a competing assignment waits, `--wait` seconds (600 by default), then exits 75
+naming the holder and writes nothing. A task that is itself live in the slot may always be rewritten (a state
+change), and marking a task done always goes through; a done one coming back is a new assignment and waits like any
+other. Root only reads the slot's home and takes a per-slot lock in `/run/worker-assign`; every guest path is opened
+after dropping to the slot's uid, relative to its home and never through a symlink; another task's `task.json` is
+read only when it is a regular file of at most 64 KiB, so a FIFO or a link the guest planted holds the slot rather
+than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
+`checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
 
 ## Alerts
 
