@@ -158,8 +158,12 @@ def labels(body: str | None) -> tuple[str, str]:
     return harness, m.group(1) if m else UNKNOWN
 
 
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+
+
 def git(clone: pathlib.Path, *argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(clone), *argv], capture_output=True, text=True, check=False, timeout=120)
+    return subprocess.run(["git", "-C", str(clone), *argv], capture_output=True, text=True, check=False, timeout=120,
+                          env={**os.environ, **GIT_ENV})
 
 
 def has(clone: pathlib.Path, sha: str) -> bool:
@@ -177,9 +181,12 @@ def contained(clone: pathlib.Path, merge: str, deployed: str) -> bool | None:
 def refresh(clone: pathlib.Path, remote: str) -> bool:
     if not clone.exists():
         r = subprocess.run(["git", "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(clone)],
-                           capture_output=True, text=True, check=False, timeout=300)
-        return r.returncode == 0
-    return git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main").returncode == 0
+                           capture_output=True, text=True, check=False, timeout=300, env={**os.environ, **GIT_ENV})
+    else:
+        r = git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main")
+    if r.returncode != 0:
+        print(f"factory-outcomes: git: {r.stderr.strip()[-300:]}", file=sys.stderr)
+    return r.returncode == 0
 
 
 def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dict[str, Any]], bool]:

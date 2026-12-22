@@ -250,6 +250,28 @@ def check_run(exe, tmp, src, shas):
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
 
 
+def check_host_git_config(exe, tmp, src):
+    home = tmp / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    remote = f"file://{src}"
+    subprocess.run(["git", "config", "--file", str(home / ".config" / "git" / "config"),
+                    "url.file:///nonexistent/.insteadOf", remote], check=True)
+    env = {k: v for k, v in {**os.environ, **GIT_ENV}.items() if k not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+    env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "FIXTURE_DIR": str(tmp / "fx"),
+            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
+    out, clone = tmp / "out" / "hostcfg.prom", tmp / "hostcfg.git"
+    (tmp / "hostcfg-state").mkdir()
+    r = subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(tmp / "hostcfg-state"),
+                        "--deploy-dir", str(tmp / "deploy"), "--clone", str(clone), "--remote", remote,
+                        "--owner", "sammasak", "--repos", "nixos-config", "--deploy-repo", "nixos-config",
+                        "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z"],
+                       capture_output=True, text=True, env=env, timeout=60)
+    rows = series(out.read_text() if out.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="git")) == 0 and clone.exists(),
+          f"the clone ignores the host user's git config, whose insteadOf rewrites the remote to an unreachable URL"
+          f" (lenovo's owner config rewrites https://github.com/sammasak/ to ssh) ({r.stderr[-300:]})")
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
@@ -261,6 +283,7 @@ def main():
         shas = make_repo(src)
         check_containment(fo, src, shas)
         check_run(exe, tmp, src, shas)
+        check_host_git_config(exe, tmp, src)
     finish()
 
 
