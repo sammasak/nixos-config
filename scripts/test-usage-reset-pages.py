@@ -124,6 +124,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check("Codex: two windows that name the same week page once", [p[1]["Title"] for p in run()],
           ["Reset needed: Codex weekly limit at 96%"])
 
+    day = sessions / "2026" / "12" / "22"
+    two = day / "two-limits.jsonl"
+    two.write_text("\n".join(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+        "limit_id": limit, "primary": {"used_percent": used, "window_minutes": 300, "resets_at": now + 7000}}}})
+        for limit, used in (("codex", 96.5), ("codex_other", 99.0))) + "\n")
+    os.utime(two, (now + 40, now + 40))
+    check("Codex: two limit_ids in one rollout, the codex reading pages, not the later other limit's",
+          [p[1]["Title"] for p in run()], ["Reset needed: Codex 5-hour limit at 96%"])
+    other = day / "other-only.jsonl"
+    other.write_text(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+        "limit_id": "codex_other", "secondary": {"used_percent": 99.0, "window_minutes": 10080,
+                                                 "resets_at": now + 5 * 86400}}}}) + "\n")
+    os.utime(other, (now + 50, now + 50))
+    check("Codex: a newest rollout with only another limit_id falls back to the codex reading, no new page", run(), [])
+
     claude.write_text(json.dumps({"five_hour": {"used_percentage": 98, "resets_at": now + 12 * 3600}}))
     answer["status"] = 500
     sent, rc = run_rc()
