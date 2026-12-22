@@ -154,13 +154,13 @@ build in an environment spikes to 4 to 5G.
 | Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
-| Reset for a new task | `systemctl start worker-reset@<slot>` at assignment: empties the guest's `~/work`, or refuses and keeps it all |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
 and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
-It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
+It leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays near its measured size (16M
 median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
 parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
 the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar runs as root but sees only the
@@ -182,30 +182,23 @@ ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
 
 Removing a declaration only stops the environment: nothing deletes its home.
 
-`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when each one is safe to lose by one of
-two paths. Pushed and clean: `task.json` holds `"state": "done"` (otherwise `HANDOFF.md` is the only resume note),
-nothing but `task.json` and `HANDOFF.md` sits beside `repo`, and the repo has no change, stash, linked worktree,
-submodule, nested repo or git dir (a bare one, or one inside `.git`), file hidden from `git status`, ignored file
-outside the build dirs, or commit outside `origin`'s remote-tracking refs, and its `origin` fetches and pushes to a
-forge URL rather than a local path. Snapshotted: the slot's `snapshots/<slot>.tar.zst` holds every path under
-`work/<id>` at its type and size, nothing in the dir changed (ctime) since it was written, and every path it lacks is
-disposable; a damaged snapshot counts as none. Disposable means git ignores it and does not track it, it lies outside
-any git dir and any nested repo's worktree, and a component of its path is a build dir: `target`, `.devenv`,
-`.direnv`, `node_modules` or `result*`, the snapshot's exclusions, which the `worker-reset` check holds equal. One
-blocked dir keeps them all and the unit fails naming it and why. It runs as the slot's mapped guest user in an empty
-root, since git reads a repo the guest wrote: git runs with `core.fsmonitor` off, the guest's stat trust overridden and
-no optional locks. The guest's repo config can still run its own commands in the checker (a hook, an attributes
-filter, a `gpg.program`); the sandbox holds them: the guest's uid, no network or capabilities, and systemd's
-syscall, namespace and kernel sandboxing, each option pinned by the check. The checker re-reads `cgroup.events`
-before each discard and stops, discarding nothing more, once the guest is neither frozen nor stopped. Never run
-`worker-snapshot-<slot>@<id>` and `worker-reset@<slot>` at once: each thaws the guest when it ends, whatever froze it,
-and the reset's thaw also resumes a `usage_limit` pause. A worktree added outside the guest's home is gone after a guest
-restart but still blocks: run `git worktree prune` in the guest repo once its commits are pushed. The guest root is
-already ephemeral; `~/work` is the task scratch that persists. A commit counts as pushed when an `origin`
-remote-tracking ref holds it, so one reachable only from the reflog, or behind a `refs/remotes/origin` ref the agent
-wrote itself, can go: the guest owns its repo. The freeze is by unit name, so a running guest is frozen before the
-checker reads its `cgroup.events`; a missing file is a stopped slot and counts as not running. The path follows the
-container's slice (the agent slots sit in `environments-agents.slice`, nested under `environments.slice`), and the
+`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when the slot's snapshot holds it: take a
+fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
+stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
+target and every dir must be a member, read after the freeze; times and sizes count for nothing. A path the snapshot
+lacks may go only when a component of it under `repo` is a build dir (`target`, `.devenv`, `.direnv`,
+`node_modules`, the snapshot's exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists
+nothing there, and no dir from `repo` down to it is a git dir (a `.git` entry in any case, `HEAD` with `objects` or
+`refs`, or a `gitdir` or `commondir` file); ignore rules do not matter. One blocked dir keeps them all and the unit
+fails naming it and why; a dir that will not go even after making its parent writable is named and the rest still
+go. It runs as the slot's mapped guest user in an empty root with no network, devices or capabilities, since
+`git ls-files` reads a repo the guest wrote. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
+unit's thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work, and a
+container start waits for the reset. The checker re-reads `cgroup.events` before each discard and stops, discarding
+nothing more, once the guest is neither frozen nor stopped. The reset's thaw also resumes a `usage_limit` pause. The
+freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a missing file is
+a stopped slot and counts as not running. The path follows the container's slice (the agent slots sit in
+`environments-agents.slice`, nested under `environments.slice`), and the
 `worker-reset` check pins it for every slot.
 The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
 built is there for the next.
