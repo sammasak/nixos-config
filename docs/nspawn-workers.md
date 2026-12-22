@@ -86,27 +86,36 @@ the first slot whose `container@` is inactive or failed (else exits 1: every slo
 `spec.env` and `check` (empty without `CHECK`) under `/run/agents/<slot>`, which `container@<slot>` hands the guest as nspawn credentials (`--load-credential`; no bind mount), empties the slot's home except `~/.cache`, and empties its
 eval cache, starts `container@<slot>` and prints `<slot>: journalctl -M <slot> -u agent`.
 
-`agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK NEW_FILE < prompt` starts the ticket
-guest `ticket1` and needs no sudo.
+The local ticket guest `ticket1` starts with no sudo:
+
+```
+agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK NEW_FILE < prompt
+```
 
 - **Client.** Run as `lukas`, it writes `{argv, prompt}` as JSON to `/run/agents/spool/tmp/<epoch>-<pid>`, renames it
   into `spool/new` and waits up to 170 s for `/run/agents/results/<epoch>-<pid>`. It prints the service's output and
-  exits with its code: 0 once `ticket1` started, 2 for a refusal, 1 when `ticket1 is busy`. On a timeout or
-  Ctrl-C it removes its request if the service has not taken it; a request already taken may still start `ticket1`.
+  exits with the service's code: 0 once `ticket1` started, 2 for a refusal, 1 when `ticket1 is busy` or did not start.
+  It exits 1 itself on a timeout, 130 on Ctrl-C and 143 on SIGTERM, and on every exit it removes its request if the
+  service has not taken it; a request already taken may still start `ticket1`.
 - **Service.** `agent-run-spool.path` (`DirectoryNotEmpty`) starts the root oneshot `agent-run-spool.service`
-  (`agent-run --spool`). `/run/agents/spool` is root's, so `lukas` owns only `tmp` and `new`; the service refuses a
-  `new` that is a symlink or not a 0700 directory of `lukas`. It moves each entry into the root-only
-  `/run/agents/inbox` and drops a name that is not `<digits>-<digits>`. It refuses anything but a single-link regular
-  file of at most 256 KiB, copies it once and reads only that copy, so a writer still holding an fd cannot change what
-  runs. It refuses a spec whose argv is not exactly the 12 `--local` arguments, then runs `agent-run --local` with
-  them, which refuses a repository outside `sam.agents.repos`, a CHECK outside that repository's
-  `sam.agents.ticketChecks`, a `REV` that is not 40 hex, a bad `ID`, a project or target path with `..` or `.git`,
-  rounds outside 1-3 and a timeout over 900 s. One bad entry never ends the drain. No sudoers rule names `agent-run`.
-  `AGENT_RUN_DIR`, `AGENT_RUN_STATE`, `AGENT_RUN_SYSTEMCTL` and `AGENT_RUN_SPOOL_USER` move its paths, its `systemctl`
-  and the spool user for `checks.x86_64-linux.agent-run-spool`; the unit sets none of them.
-- **Guest uids.** Each guest's root is uid 0 only inside its own user namespace (`privateUsers`, a 64K host range per
-  guest, `--private-users-ownership=auto`): on the host it is an unprivileged uid such as `vu-ticket1-0`, except the
-  identity-idmapped profile and gcroots binds described under [Guest root and the host](#guest-root-and-the-host).
+  (`agent-run --spool`).
+  - `/run/agents/spool` is root's, so `lukas` owns only `tmp` and `new`. The service refuses a `new` that is a
+    symlink or not a 0700 directory of `lukas`.
+  - It moves each entry into the root-only `/run/agents/inbox` and drops a name that is not `<digits>-<digits>`.
+  - It refuses anything but a single-link regular file of at most 256 KiB, copies it once and reads only that copy,
+    so a writer still holding an fd cannot change what runs.
+  - It refuses a spec whose argv is not exactly the 12 `--local` arguments, then runs `agent-run --local` with them.
+    That refuses a repository outside `sam.agents.repos`, a CHECK that is not exactly one of that repository's
+    `sam.agents.ticketChecks`, a `REV` that is not 40 hex, a bad `ID`, a project or target path with `..` or `.git`,
+    rounds outside 1-3 and a timeout over 900 s.
+  - One bad entry never ends the drain. No sudoers rule names `agent-run`.
+  - For `checks.x86_64-linux.agent-run-spool` only, `AGENT_RUN_DIR`, `AGENT_RUN_STATE`, `AGENT_RUN_SYSTEMCTL` and
+    `AGENT_RUN_SPOOL_USER` replace `/run/agents`, the workers' state directory, `systemctl` and `lukas`; the unit
+    sets none of them.
+- **Guest uids.** Each guest's root is uid 0 only inside its own user namespace (`privateUsers`, a range of 65536
+  host uids per guest, `--private-users-ownership=auto`): on the host it is an unprivileged uid such as
+  `vu-ticket1-0`, except the identity-idmapped profile and gcroots binds described under
+  [Guest root and the host](#guest-root-and-the-host).
 
 In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
 `claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers (`auto`) otherwise.

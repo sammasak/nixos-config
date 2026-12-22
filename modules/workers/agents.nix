@@ -70,12 +70,9 @@ let
     }
   );
 
-  approvedChecks = lib.concatStrings (
-    [ "\n" ]
-    ++ lib.concatLists (
-      lib.mapAttrsToList (
-        repo: checks: map (c: "${repo}\t${c}\n") (lib.attrNames checks)
-      ) cfg.ticketChecks
+  approvedChecks = lib.concatMapStrings (k: "[${lib.escapeShellArg k}]=1 ") (
+    lib.concatLists (
+      lib.mapAttrsToList (repo: checks: map (c: "${repo}\t${c}") (lib.attrNames checks)) cfg.ticketChecks
     )
   );
   agentRun = pkgs.writeShellApplication {
@@ -138,9 +135,11 @@ let
       fi
       if [[ ''${1-} == --local && -z ''${AGENT_RUN_DIRECT-} && $(id -u) != 0 ]]; then
         name=$(date +%s)-$$
+        trap 'rm -f -- "$spool/new/$name"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
         jq -n --rawfile prompt /dev/stdin '{argv: $ARGS.positional, prompt: $prompt}' --args -- "$@" > "$spool/tmp/$name"
         mv -T -- "$spool/tmp/$name" "$spool/new/$name"
-        trap 'rm -f -- "$spool/new/$name"; exit 130' INT TERM
         for _ in $(seq 170); do
           if [[ -f $results/$name ]]; then
             jq -j '.out + "\n"' "$results/$name"
@@ -148,7 +147,6 @@ let
           fi
           sleep 1
         done
-        rm -f -- "$spool/new/$name"
         echo "agent-run: no answer from agent-run-spool.service within 170 s; a request already taken may still start ticket1" >&2
         exit 1
       fi
@@ -172,19 +170,20 @@ let
       if [[ $mode == local ]]; then
         [[ -z $target || ( $target =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $target =~ (^|/)\.(\.|git)?(/|$) ) ]] || { echo "agent-run: bad target path" >&2; exit 2; }
         [[ $rounds =~ ^[1-3]$ && $check_timeout =~ ^([1-9]|[1-9][0-9]|[1-8][0-9]{2}|900)$ ]] || { echo "agent-run: bad local budget" >&2; exit 2; }
-        [[ $project =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $project =~ (^|/)\.(\.|git)(/|$) && -n $check ]] || { echo "agent-run: bad project or empty check" >&2; exit 2; }
+        [[ $project =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $project =~ (^|/)\.(\.|git)(/|$) ]] || { echo "agent-run: bad project path" >&2; exit 2; }
       fi
       allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
       [[ $allowed == *" $repo "* ]] || { echo "agent-run: $repo is not in sam.agents.repos:''${allowed% }" >&2; exit 2; }
-      approved=${lib.escapeShellArg approvedChecks}
-      [[ $mode != local || $approved == *$'\n'"$repo"$'\t'"$check"$'\n'* ]] || { echo "agent-run: the check is not in sam.agents.ticketChecks for $repo" >&2; exit 2; }
+      declare -A approved=(${approvedChecks})
+      [[ $mode != local || -n ''${approved["$repo"$'\t'"$check"]-} ]] || { echo "agent-run: the check is not in sam.agents.ticketChecks for $repo" >&2; exit 2; }
       exec 9> "$run/.lock"
       flock 9
       slots=(${lib.escapeShellArgs agentNames})
       slot=
       if [[ $mode == local ]]; then
         slot=${ticketName}
-        [[ $("$systemctl" show -P ActiveState "container@$slot") == @(inactive|failed) ]] || { echo "agent-run: ticket1 is busy" >&2; exit 1; }
+        active=$("$systemctl" show -P ActiveState "container@$slot") || { echo "agent-run: cannot read the state of container@$slot" >&2; exit 1; }
+        [[ $active == @(inactive|failed) ]] || { echo "agent-run: ticket1 is busy" >&2; exit 1; }
       else
         for s in "''${slots[@]}"; do
           [[ $("$systemctl" show -P ActiveState "container@$s") == @(inactive|failed) ]] && { slot=$s; break; }
@@ -211,7 +210,7 @@ let
       home=$state/$slot/home
       find "$home" -mindepth 1 ! -path "$home/.cache" ! -path "$home/.cache/*" -delete
       find "$state/$slot/eval-cache" -mindepth 1 -delete
-      "$systemctl" start "container@$slot"
+      "$systemctl" start "container@$slot" || { rm -f "$dir/spec.env"; echo "agent-run: container@$slot did not start" >&2; exit 1; }
       echo "$slot (lane model $model): journalctl -M $slot -u agent"
     '';
   };
