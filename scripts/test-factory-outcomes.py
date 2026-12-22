@@ -447,6 +447,10 @@ def check_loop(exe, fo, tmp, src, shas):
          "rebooted after its record, is live at its probe's sample time and awaits nothing unscheduled",
          dict.fromkeys(names, 1797850500), up,
          {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    record("acer-swift", "0" * 40, 1797850000)
+    step("a record the clone lacks is unknown containment, never live, though acer's probes passed after it",
+         dict.fromkeys(names, 1797850500), up,
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
     (deploy / "black-pi.boot").unlink()
     record("acer-swift", c4, 1797851000)
     step("acer's probes sampled before its new record, black-pi's sampled exactly at its record (not later): neither is live",
@@ -455,6 +459,10 @@ def check_loop(exe, fo, tmp, src, shas):
     step("black-pi's probe passed after its record but before its boot: not live; one failing acer probe (0) keeps acer out",
          {**dict.fromkeys(names, 1797851100), "gateway-admin": 0}, {**up, "black-pi": 1797851200},
          {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    step("a probe name missing from Prometheus never passed, though its host's boot and other probes are later: not live, "
+         "and Prometheus is marked failed",
+         {"alloy-http": 1797851300, "ntfy": 1797851300}, {**up, "black-pi": 1797851200},
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500}, failed=1)
     step("a node with no boot reading is never live, and the partial answer marks Prometheus failed; acer is live at its "
          "earliest probe sample",
          {**dict.fromkeys(names, 1797851300), "gateway-admin": 1797851350}, {k: v for k, v in up.items() if k != "black-pi"},
