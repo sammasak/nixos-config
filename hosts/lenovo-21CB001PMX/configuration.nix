@@ -18,6 +18,7 @@
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/shipping-metrics.nix
+    ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/deploy-units.nix
@@ -34,6 +35,7 @@
       nativeOtel = true;
     };
     storeCache.enable = true;
+    workers.egressPagesOwner = true;
     cliTools.factum.enable = true;
     cliTools.nixAudit.enable = true;
     claude = {

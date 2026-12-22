@@ -111,19 +111,12 @@ in
             present = (config.sops.secrets or { }) ? native_otlp_auth;
             want = nativeOtel;
           };
-          "Claude's telemetry env (OTEL_*, HARNESS_*, CLAUDE_CODE_ENABLE_TELEMETRY, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)" =
-            {
-              present = lib.any (
-                k:
-                lib.hasPrefix "OTEL_" k
-                || lib.hasPrefix "HARNESS_" k
-                || builtins.elem k [
-                  "CLAUDE_CODE_ENABLE_TELEMETRY"
-                  "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
-                ]
-              ) (builtins.attrNames env);
-              want = devTools && claudeOtel;
-            };
+          "Claude's telemetry env (OTEL_*, HARNESS_*, CLAUDE_CODE_ENABLE_TELEMETRY)" = {
+            present = lib.any (
+              k: lib.hasPrefix "OTEL_" k || lib.hasPrefix "HARNESS_" k || k == "CLAUDE_CODE_ENABLE_TELEMETRY"
+            ) (builtins.attrNames env);
+            want = devTools && claudeOtel;
+          };
           "Claude's DISABLE_TELEMETRY = \"1\"" = {
             present = (env.DISABLE_TELEMETRY or null) == "1";
             want = devTools && !claudeOtel;
