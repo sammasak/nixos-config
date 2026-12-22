@@ -94,7 +94,8 @@ def snapshot_gap(d: Path, snapshot: Path) -> str | None:
     missing = []
     try:
         for root, dirs, files in os.walk(d, onerror=raise_error):
-            for n in [".", *dirs, *files]:
+            dirs.sort()
+            for n in [".", *dirs, *sorted(files)]:
                 path = os.path.normpath(os.path.join(root, n))
                 st = os.lstat(path)
                 m = held.get(f"work/{os.path.relpath(path, d.parent)}")

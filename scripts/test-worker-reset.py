@@ -75,7 +75,7 @@ def run(home: Path, events: str | None = "populated 1\nfrozen 1\n") -> tuple[int
     before = files(work)
     p = subprocess.run([PROGRAM, str(work), str(home / "slot.tar.zst"), str(ev)], capture_output=True, text=True,
                        errors="replace", timeout=120)
-    return p.returncode, p.stdout + p.stderr, before, files(work)
+    return p.returncode, (p.stdout + p.stderr).replace(str(home), "HOME"), before, files(work)
 
 
 def case(name: str):
