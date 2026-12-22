@@ -137,7 +137,10 @@ deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the week
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
 newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, and that verdict is over 15 min old. A push
 or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
-drops the series, so the alert resolves rather than stays.
+drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
+page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging; the
+shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears it within one exporter run, one
+scrape and one group_interval (about 11 min).
 First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
 
 ## FactoryMergedNotLive
@@ -412,12 +415,15 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
-`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. A pane in the
-`pi-agents` or `pi-view` workspace never fires (see HerdrPaneIdle). That workspace holds only pi-offload's viewer panes,
-not its runs: pi-offload reports a viewer pane `blocked` ("needs attention") when its run ended without a pass, shows a
-Herdr notification at the same time and leaves the pane open until closed by hand, so a page on it repeats that
-notification for hours. Such runs stay visible as `herdr_panes{harness="pi",status="blocked"}` and as pi-offload's
-attention events on the pi-agents dashboard; no alert reads those events.
+`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. A pane in the `pi-agents`
+or `pi-view` workspace never fires (see HerdrPaneIdle). That workspace holds only pi-offload's viewer panes, not its
+runs: pi-offload reports a viewer pane `blocked` ("needs attention") when its run ended without a pass, shows a Herdr
+notification at the same time and leaves the pane open until closed by hand, so a page on it repeats that notification
+for hours. Such runs stay visible as `herdr_panes{harness="pi",status="blocked"}` and as pi-offload's attention events
+on the pi-agents dashboard; no alert reads those events. Only `role="worker"` panes page: the coordinator's own pane
+(workspace `coordinator`) and a pi-view pane (a `pi` agent titled `pi: …`, left open after a run that did not pass) are
+exported with `role="coordinator"` and `role="viewer"` and never fire it or HerdrPaneIdle. The page comes about 11 to 12
+minutes after the pane blocked and resolves within 5 minutes of it moving on.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
 
