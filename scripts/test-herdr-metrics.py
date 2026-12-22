@@ -69,16 +69,32 @@ OLD_LIMIT_THEN_WORK = "You've hit your weekly limit · resets Dec 24\n" + "\n".j
     f"line {i}" for i in range(30)) + "\n> \n"
 
 AGENTS = [
-    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7},
-    {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2", "state_change_seq": 3},
-    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11},
-    {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2", "name": "rev", "state_change_seq": 4},
-    {"agent": "claude", "agent_status": "blocked", "pane_id": "w3:p1", "name": "q", "state_change_seq": 2},
-    {"agent": "pi", "agent_status": "blocked", "pane_id": "w3:p2", "state_change_seq": 5},
-    {"agent": "codex", "agent_status": "working", "pane_id": "w4:p1", "state_change_seq": 9},
-    {"agent": "claude", "agent_status": "idle", "pane_id": "w4:p2", "state_change_seq": 1},
-    {"agent": "gemini", "agent_status": "done", "pane_id": "w5:p1", "state_change_seq": 1},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1",
+     "workspace_id": "w1", "name": "dev1", "state_change_seq": 7},
+    {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2",
+     "workspace_id": "w1", "state_change_seq": 3},
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1",
+     "workspace_id": "w2", "name": "dev2", "state_change_seq": 11},
+    {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2",
+     "workspace_id": "w2", "name": "rev", "state_change_seq": 4},
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w3:p1",
+     "workspace_id": "w3", "name": "q", "state_change_seq": 2},
+    {"agent": "pi", "agent_status": "blocked", "pane_id": "w3:p2",
+     "workspace_id": "w3", "state_change_seq": 5},
+    {"agent": "codex", "agent_status": "working", "pane_id": "w4:p1",
+     "workspace_id": "w4", "state_change_seq": 9},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "w4:p2",
+     "workspace_id": "w4", "state_change_seq": 1},
+    {"agent": "gemini", "agent_status": "done", "pane_id": "w5:p1",
+     "workspace_id": "w5", "state_change_seq": 1},
 ]
+WORKSPACES = [
+    {"label": "msi-1", "workspace_id": "w1", "number": 1},
+    {"label": "pi-view", "workspace_id": "w2", "number": 2},
+    {"label": "msi-3", "workspace_id": "w3", "number": 3},
+    {"label": 'odd "4"', "workspace_id": "w4", "number": 4},
+]
+WORKSPACE_LABELS = {"w1": "msi-1", "w2": "pi-view", "w3": "msi-3", "w4": 'odd "4"'}
 TEXTS = {
     "w1:p1": CLAUDE_WEEKLY,
     "w1:p2": CODEX_USAGE,
@@ -99,7 +115,7 @@ def check(name: str, got: object, want: object) -> None:
     print(f"PASS {name}")
 
 
-panes = {p.pane: p for p in hm.panes_of(AGENTS, TEXTS.__getitem__)}
+panes = {p.pane: p for p in hm.panes_of(AGENTS, TEXTS.__getitem__, WORKSPACE_LABELS)}
 check("claude weekly-limit dialog on an idle pane is a blocked usage_limit",
       (panes["w1:p1"].status, panes["w1:p1"].reason, panes["w1:p1"].blocked), ("idle", "usage_limit", True))
 check("codex usage-limit line on an idle pane is a blocked usage_limit",
@@ -111,16 +127,19 @@ check("blocked with an unrecognised tail is other", panes["w3:p2"].reason, "othe
 check("a working pane is never read nor blocked", (panes["w4:p1"].reason, panes["w4:p1"].blocked), ("", False))
 check("a limit scrolled out of the tail does not count", (panes["w4:p2"].reason, panes["w4:p2"].blocked), ("", False))
 check("an unknown harness is other", panes["w5:p1"].harness, "other")
+check("a pane carries its workspace's label",
+      (panes["w2:p1"].workspace, panes["w4:p2"].workspace), ("pi-view", 'odd "4"'))
+check("a pane whose workspace is not listed has an empty workspace", panes["w5:p1"].workspace, "")
 
 listed = list(panes.values())
 unread = [hm.Pane(**{**vars(p), "reason": ""}) if p.pane == "w1:p1" else p for p in listed]
 turned = hm.since(listed, hm.since(unread, {}, 0), 7200)
 check("an idle pane whose tail turns usage-limit under the same seq is blocked from first sight, not from its idle clock",
-      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude"} 0'
+      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude",workspace="msi-1"} 0'
       in hm.render(True, listed, turned, 7200).splitlines(), True)
 flap = hm.since(listed, hm.since(unread, turned, 7500), 7800)
 check("a run whose pane read fails does not restart the blocked clock",
-      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude"} 600'
+      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude",workspace="msi-1"} 600'
       in hm.render(True, listed, flap, 7800).splitlines(), True)
 first = hm.since(listed, {"w4:p2": {"seq": 1, "idle": 0}}, 1000)
 check("a blocked, idle or done pane starts its clock at first sight; a working one leaves the state",
@@ -144,11 +163,11 @@ for line in [
     'herdr_panes{harness="pi",status="blocked",reason="other"} 1',
     'herdr_panes{harness="codex",status="working",reason=""} 1',
     'herdr_panes{harness="claude",status="idle",reason=""} 1',
-    'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude"} 600',
-    'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex"} 0',
-    'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex"} 600',
-    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle"} 1600',
-    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done"} 600',
+    'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude",workspace="pi-view"} 600',
+    'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex",workspace="pi-view"} 0',
+    'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex",workspace="msi-1"} 600',
+    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle",workspace="odd \\"4\\""} 1600',
+    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done",workspace=""} 600',
 ]:
     check(f"textfile has {line}", line in text.splitlines(), True)
 idle = [line for line in text.splitlines() if line.startswith("herdr_pane_idle_seconds{")]
@@ -163,8 +182,11 @@ with tempfile.TemporaryDirectory() as tmp:
     fake.write_text(f"""#!{sys.executable}
 import json, sys
 agents, texts = json.loads({json.dumps(json.dumps(AGENTS))}), json.loads({json.dumps(json.dumps(TEXTS))})
+workspaces = json.loads({json.dumps(json.dumps(WORKSPACES))})
 if sys.argv[1:3] == ["agent", "list"]:
     print(json.dumps({{"id": "cli:agent:list", "result": {{"agents": agents, "type": "agent_list"}}}}))
+elif sys.argv[1:3] == ["workspace", "list"] and "{{WORKSPACES_DOWN}}" != "1":
+    print(json.dumps({{"id": "cli:workspace:list", "result": {{"type": "workspace_list", "workspaces": workspaces}}}}))
 elif sys.argv[1:3] == ["pane", "read"]:
     sys.stdout.write(texts[sys.argv[3]])
 else:
@@ -176,6 +198,11 @@ else:
     subprocess.run(run, check=True)
     check("end to end: the dialog pane is in the textfile",
           'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
+    check("end to end: the idle and blocked series carry the workspace label",
+          ('herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude",workspace="pi-view"} 0'
+           in out.read_text().splitlines(),
+           'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done",workspace=""} 0'
+           in out.read_text().splitlines()), (True, True))
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"
@@ -186,4 +213,12 @@ else:
     check("server down: up 0, no panes, and every clock kept for the next good read",
           ("herdr_server_up 0" in out.read_text(), "herdr_panes{" in out.read_text(), state.read_text()),
           (True, False, kept))
-    check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "state.json"])
+    nows = Path(tmp) / "nows"
+    nows.write_text(fake.read_text().replace("{WORKSPACES_DOWN}", "1"))
+    nows.chmod(0o755)
+    subprocess.run([*run[:-1], nows], check=True)
+    blocked = [line for line in out.read_text().splitlines() if line.startswith("herdr_pane_blocked_seconds{")]
+    check("workspace list down: up 1 from agent list, every pane series still written with workspace empty",
+          ("herdr_server_up 1" in out.read_text(), len(blocked), all(line.split("workspace=")[1].startswith('""')
+                                                                  for line in blocked)), (True, 6, True))
+    check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "nows", "state.json"])
