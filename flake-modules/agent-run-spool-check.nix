@@ -8,7 +8,9 @@ let
   approved = lib.filter (r: lib.elem r acer.sam.agents.repos) (lib.attrNames ticketChecks);
   firstCheck = r: lib.head (lib.attrNames ticketChecks.${r});
   args =
-    assert lib.assertMsg (lib.length approved >= 2) "two ticketChecks repositories must be in sam.agents.repos";
+    assert lib.assertMsg (
+      lib.length approved >= 2
+    ) "two ticketChecks repositories must be in sam.agents.repos";
     map (r: [
       r
       (firstCheck r)
