@@ -1,4 +1,9 @@
-{ config, inputs, lib, ... }:
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
 let
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   caught = marker: lib.any (lib.hasInfix marker);
@@ -52,10 +57,18 @@ let
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
-  beforeOpening =
+  piAt =
+    calendar: extra:
     (lenovo.extendModules {
-      modules = [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 08:35"; } ];
+      modules = [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce calendar; } ] ++ extra;
     }).config;
+  reordered = [
+    {
+      systemd.timers.nix-builder-window.timerConfig.OnCalendar = lib.mkForce (
+        lib.reverseList lenovo.config.systemd.timers.nix-builder-window.timerConfig.OnCalendar
+      );
+    }
+  ];
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
   refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
   healthy =
@@ -130,8 +143,9 @@ in
             let
               reach = h: lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h);
             in
-            lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null (conds "black-pi")
-            == 1
+            lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null (
+              conds "black-pi"
+            ) == 1
             && lib.length (reach "black-pi") == 2
             && lib.length (reach "msi-ms7758") == 1
           );
@@ -270,12 +284,25 @@ in
           );
           pkgs.writeText "deploy-units-seed-pi-before-builder" "ok";
         deploy-units-seed-pi-before-builder-opens =
-          assert expect "lenovo's own black-pi at Mon-Fri 10:30 is inside msi's builder window" (
-            !(caught "homelab.deployUnits: " (failing lenovo.config))
+          assert expect
+            "seeded: black-pi at Mon-Fri 08:35, after msi wakes but before nix-builder-window opens, passes"
+            (
+              caught "black-pi at Mon-Fri 08:35 is not inside the window of msi-ms7758" (
+                failing (piAt "Mon-Fri 08:35" [ ])
+              )
+            );
+          assert expect "seeded: black-pi at Mon-Fri 08:40, the minute nix-builder-window opens, passes" (
+            caught "black-pi at Mon-Fri 08:40 is not inside the window of msi-ms7758" (
+              failing (piAt "Mon-Fri 08:40" [ ])
+            )
           );
-          assert expect "seeded: black-pi at Mon-Fri 08:35, after msi wakes but before nix-builder-window opens, passes" (
-            caught "black-pi at Mon-Fri 08:35 is not inside the window of msi-ms7758" (failing beforeOpening)
-          );
+          assert expect
+            "seeded: black-pi at Mon-Fri 08:40 with nix-builder-window's OnCalendar reordered passes"
+            (
+              caught "black-pi at Mon-Fri 08:40 is not inside the window of msi-ms7758" (
+                failing (piAt "Mon-Fri 08:40" reordered)
+              )
+            );
           pkgs.writeText "deploy-units-seed-pi-before-builder-opens" "ok";
         deploy-units-seed-msi-late =
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (

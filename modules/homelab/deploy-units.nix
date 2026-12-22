@@ -42,15 +42,18 @@ let
       m = builtins.match "(.*) [0-9]{2}:[0-9]{2}" spec;
     in
     if m == null then null else lib.head m;
-  opening =
-    h: n: power:
+  builderWindow = config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or null;
+  builderOpens =
     let
-      builderOpens = lib.toList (config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or [ ]);
+      starts = lib.filter (m: m != null) (map minutes (lib.toList builderWindow));
     in
-    if n != h && fleetName n == fleet.builder && builderOpens != [ ] then
-      minutes (lib.head builderOpens)
+    if starts == [ ] then null else lib.foldl' lib.min (lib.head starts) starts;
+  early =
+    h: n: power: at:
+    if n != h && fleetName n == fleet.builder && builderWindow != null then
+      builderOpens == null || at <= builderOpens
     else
-      minutes power.wake;
+      at < minutes power.wake;
   outside =
     h: hc:
     lib.filter (
@@ -63,7 +66,7 @@ let
       && (
         at == null
         || days hc.calendar != days power.wake
-        || at < opening h n power
+        || early h n power at
         || at + timeout * 60 + 120 > minutes power.off
       )
     ) ([ h ] ++ hc.needs);
@@ -126,10 +129,11 @@ in
         message = "homelab.deployUnits: ${
           lib.concatStringsSep ", " (
             lib.mapAttrsToList (
-              h: hc: "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
+              h: hc:
+              "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
             ) outsideWindow
           )
-        }: a deploy runs inside its host's power window and each needed node's, from the fleet builder's nix-builder-window opening, with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time), with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
       }
     ];
 
@@ -160,7 +164,7 @@ in
             ++ lib.concatMap (
               n:
               lib.optional (
-                fleetName n == fleet.builder && config.systemd.services ? nix-builder-window
+                fleetName n == fleet.builder && builderWindow != null
               ) "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet nix-builder-window.service"
               ++ [ "${due} --reachable ${target n}" ]
             ) hc.needs
