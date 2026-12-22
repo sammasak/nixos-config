@@ -160,12 +160,14 @@ build in an environment spikes to 4 to 5G.
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
 and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
-It leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays near its measured size (16M
+It keeps modes and `user.*` xattrs and leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays near its measured size (16M
 median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
 parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
-the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar runs as root but sees only the
+the `mv`, so the slot's last good snapshot stays and that run's own `.part` (`<slot>.<id>.tar.zst.part`) is removed. tar runs as root but sees only the
 store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
-guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
+guest is frozen for the whole tar: under the slot's lock tar starts only through `worker-reset --frozen`, which
+fails the snapshot unless `cgroup.events` shows the guest frozen or stopped, so a reset's thaw that won the lock
+first never yields an archive of a running guest. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
@@ -177,7 +179,7 @@ root from the host. The guest's transient unit has no `tar` or `zstd` on its PAT
 ```sh
 ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
   | ssh deploy@<dst> sudo -n systemd-run -q --wait --pipe -M <dst-slot> --uid=lukas \
-      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd -x -C /home/lukas
+      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd --xattrs -x -C /home/lukas
 ```
 
 Removing a declaration only stops the environment: nothing deletes its home.
@@ -185,14 +187,20 @@ Removing a declaration only stops the environment: nothing deletes its home.
 `worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when the slot's snapshot holds it: take a
 fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
 stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
-target and every dir must be a member, read after the freeze; times and sizes count for nothing. A path the snapshot
-lacks may go only when a component of it under `repo` is a build dir (`target`, `.devenv`, `.direnv`,
-`node_modules`, the snapshot's exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists
-nothing there, and no dir from `repo` down to it is a git dir (a `.git` entry in any case, `HEAD` with `objects` or
-`refs`, or a `gitdir` or `commondir` file); ignore rules do not matter. One blocked dir keeps them all and the unit
-fails naming it and why; a dir that will not go even after making its parent writable is named and the rest still
-go. It runs as the slot's mapped guest user in an empty root with no network, devices or capabilities, since
-`git ls-files` reads a repo the guest wrote. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
+target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
+times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
+real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
+exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there, and no dir from
+`repo` down to it is a git dir (a `.git` entry in any case, a `refs` entry, a `packed-refs`, `gitdir` or `commondir`
+file, `HEAD` with `objects`, or an `objects` dir holding `pack` or `info`); ignore rules do not matter. Any
+`objects/info/alternates` in the task keeps it, and so does a dir the guest user neither owns nor may write, so no
+discard stops partway for want of permission. One blocked dir keeps them all and the unit fails naming it and why; a
+dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
+copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
+snapshot nor the reset sees it: it is in-container state that a restart drops too. It runs as the slot's mapped guest
+user in an empty root with no network, devices or capabilities, since `git ls-files` reads a repo the guest wrote; it
+binds the slot's home, whose parent is root's, and refuses a symlinked `~/work`, so the guest cannot point it at
+another host dir. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
 unit's thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work, and a
 container start waits for the reset. The checker re-reads `cgroup.events` before each discard and stops, discarding
 nothing more, once the guest is neither frozen nor stopped. The reset's thaw also resumes a `usage_limit` pause. The
