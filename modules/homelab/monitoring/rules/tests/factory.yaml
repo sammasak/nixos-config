@@ -23,6 +23,36 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",pr="1713",harness="claude",model="claude-opus-5-5"}'
+        values: '_x5 0x19 stale'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: none, pr: "1713", harness: claude, model: claude-opus-5-5}
+            exp_annotations:
+              summary: "nixos-config#1713 is ready to merge"
+              description: "nixos-config#1713 has had a 9/10 or better verdict on its head for 16m 0s and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+              query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - eval_time: 24m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: none, pr: "1713", harness: claude, model: claude-opus-5-5}
+            exp_annotations:
+              summary: "nixos-config#1713 is ready to merge"
+              description: "nixos-config#1713 has had a 9/10 or better verdict on its head for 24m 0s and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+              query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - eval_time: 25m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1688",pr="1694",harness="claude",model="claude-opus-5-5"}'
         values: '0x200'
       - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",task="none",pr="261",harness="unknown",model="unknown"}'
