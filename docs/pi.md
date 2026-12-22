@@ -159,9 +159,10 @@ pi-ticket prepare OWNER/REPO#N --red TEST_COMMIT --green KNOWN_GOOD_FIX
 pi-ticket run OWNER/REPO#N --local --on acer-swift
 ```
 
-`--local` needs no sudo: `agent-run --local …` run as `lukas` spools the request and waits for the root
-`agent-run-spool.service` (see [Run a task](nspawn-workers.md#run-a-task)). devenv-platform's `local_runner.py` still
-prefixes `sudo -n` until its follow-up lands; until then a local ticket fails at dispatch.
+A local ticket still fails at dispatch: devenv-platform's `local_runner.py` runs `sudo -n agent-run --local …`, and no
+host grants that rule. Once [devenv-platform#194](https://github.com/sammasak/devenv-platform/pull/194) drops the
+`sudo -n` and the lock is bumped, `agent-run --local …` run as `lukas` spools the request for the root
+`agent-run-spool.service` (see [Run a task](nspawn-workers.md#run-a-task)) and needs no sudo.
 
 The owner adds `agent:pi-ready` after lint. Handoff reports the Herdr pane on Acer. Only the final run result
 in that pane describes the outcome. Omit `--on acer-swift` when already there. An ordinary run without

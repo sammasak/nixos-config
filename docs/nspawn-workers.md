@@ -2,7 +2,7 @@
 
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
 configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
-`agent-run` starts for one headless task, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
+`agent-run` starts for one headless task, `ticket1`, which `agent-run --local` starts for one local Pi ticket, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
 `pi1` and `pi2`; on msi-ms7758 and asus-b460m `dev1` and `dev2`; lenovo declares no instance.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
@@ -88,13 +88,19 @@ eval cache, starts `container@<slot>` and prints `<slot>: journalctl -M <slot> -
 
 `agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK NEW_FILE < prompt` (the ticket guest
 `ticket1`) needs no sudo. Run as `lukas`, it writes `{argv, prompt}` as JSON to `/run/agents/spool/tmp`, renames it into
-`spool/new` and waits up to 170 s for `/run/agents/results/<name>`. `agent-run-spool.path` (`DirectoryNotEmpty`)
-starts the root `agent-run-spool.service` (`agent-run --spool`). It moves each entry into the root-only
-`/run/agents/inbox` before reading it, refuses a symlink, a hard link, another owner, a file over 256 KiB and any argv
-but `--local` with 11 strings, then runs the same argument checks as above (repository allowlist, 40-hex `REV`,
-project and target paths, rounds 1-3, timeout up to 900 s). The privilege is in that unit; no sudoers rule names
-`agent-run`. Each guest's root is uid 0 only inside its own user namespace (`privateUsers`, a 64K host range per
-guest, `--private-users-ownership=auto`): on the host it is an unprivileged uid such as `vu-ticket1-0`.
+`spool/new` and waits up to 170 s for `/run/agents/results/<name>` (mode 0600, owned by `lukas`). On timeout it
+withdraws the request if the service has not taken it; a request already taken may still start `ticket1`.
+`agent-run-spool.path` (`DirectoryNotEmpty`) starts the root `agent-run-spool.service` (`agent-run --spool`).
+`/run/agents/spool` is root's, so `lukas` owns only `tmp` and `new`, and the service refuses a `new` that is a symlink
+or not `lukas`'s directory. It moves each entry into the root-only `/run/agents/inbox`, drops a name that is not
+`<digits>-<digits>`, refuses anything but a single-link regular file, copies at most 256 KiB once and reads only that
+copy, so a writer still holding an fd cannot change it. It refuses any argv but `--local` with 11 strings and runs
+`agent-run --local` with the copy's argv, whose checks refuse a repository outside `sam.agents.repos`, a `REV` that is
+not 40 hex, a bad `ID`, project or target path (`..` or `.git`), rounds outside 1-3 and a timeout over 900 s. One bad
+entry never ends the drain. The privilege is in that unit; no sudoers rule names `agent-run`. Each guest's root is uid
+0 only inside its own user namespace (`privateUsers`, a 64K host range per guest, `--private-users-ownership=auto`): on
+the host it is an unprivileged uid such as `vu-ticket1-0`, except the identity-idmapped profile and gcroots binds
+described under [Guest root and the host](#guest-root-and-the-host).
 
 In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
 `claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers (`auto`) otherwise.

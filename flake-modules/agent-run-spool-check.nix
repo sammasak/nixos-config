@@ -13,7 +13,7 @@ in
         agent-run-spool =
           pkgs.runCommand "agent-run-spool-test" { nativeBuildInputs = [ pkgs.python3 ]; }
             ''
-              python3 ${../scripts/test-agent-run-spool.py} ${lib.getExe agentRun} ${lib.head acer.sam.agents.repos} > $out
+              python3 ${../scripts/test-agent-run-spool.py} ${lib.getExe agentRun} ${lib.head acer.sam.agents.repos} > $out || { cat $out; exit 1; }
               cat $out
             '';
       };

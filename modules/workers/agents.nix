@@ -81,36 +81,51 @@ let
       pkgs.jq
     ];
     text = ''
-      spool=''${AGENT_RUN_DIR:-/run/agents}/spool
-      results=''${AGENT_RUN_DIR:-/run/agents}/results
-      inbox=''${AGENT_RUN_DIR:-/run/agents}/inbox
+      run=''${AGENT_RUN_DIR:-/run/agents}
+      spool=$run/spool
+      results=$run/results
+      inbox=$run/inbox
+      drain_one() {
+        local entry=$1 name f spec rc=2 out= kind
+        name=''${entry##*/}
+        f=$inbox/$name
+        rm -rf -- "$f" "$f.spec"
+        if ! mv -T -- "$entry" "$f"; then
+          rm -rf -- "$entry"
+          return 0
+        fi
+        if [[ ! $name =~ ^[0-9]{1,20}-[0-9]{1,10}$ ]]; then
+          echo "agent-run: refused spool entry with a bad name" >&2
+          rm -rf -- "$f"
+          return 0
+        fi
+        spec=$f.spec
+        kind=$(stat -c "%F %h" -- "$f")
+        if [[ $kind != "regular file 1" && $kind != "regular empty file 1" ]]; then
+          out="agent-run: refused $name: not a single-link regular file under 256 KiB"
+        elif ! head -c 262145 -- "$f" > "$spec" || (($(stat -c %s -- "$spec") > 262144)); then
+          out="agent-run: refused $name: not a single-link regular file under 256 KiB"
+        elif ! jq -e '(.argv | type == "array" and length == 12 and .[0] == "--local" and all(.[]; type == "string" and (contains("\u0000") | not))) and (.prompt | type == "string")' "$spec" > /dev/null 2>&1; then
+          out="agent-run: refused $name: the spec is not {argv: [--local and 11 strings], prompt: string}"
+        else
+          local -a argv
+          mapfile -d "" -t argv < <(jq -j '.argv[1:][] | . + "\u0000"' "$spec")
+          out=$(AGENT_RUN_DIRECT=1 "$0" --local "''${argv[@]}" < <(jq -j .prompt "$spec") 2>&1) && rc=0 || rc=$?
+        fi
+        rm -rf -- "$f" "$spec"
+        (umask 077 && jq -n --arg out "$out" --argjson rc "$rc" '{rc: $rc, out: $out}' > "$results/.$name")
+        chown -- "$owner" "$results/.$name"
+        mv -T -- "$results/.$name" "$results/$name"
+      }
       if [[ ''${1-} == --spool ]]; then
         owner=''${AGENT_RUN_SPOOL_USER:-${config.sam.profile.username}}
-        for entry in "$spool"/new/* "$spool"/new/.[!.]*; do
-          [[ -e $entry || -L $entry ]] || continue
-          name=''${entry##*/}
-          mv -T -- "$entry" "$inbox/$name" || continue
-          f=$inbox/$name
-          rc=2 out=
-          if [[ ! $name =~ ^[0-9]{1,20}-[0-9]{1,10}$ ]]; then
-            echo "agent-run: refused spool entry with a bad name" >&2
-            rm -rf -- "$f"
-            continue
-          elif [[ -L $f || ! -f $f || $(stat -c '%U %h' -- "$f") != "$owner 1" || $(stat -c %s -- "$f") -gt 262144 ]]; then
-            out="agent-run: refused $name: not a single-link regular file of $owner under 256 KiB"
-          elif ! jq -e '(.argv | type == "array" and length == 12 and .[0] == "--local" and all(.[]; type == "string" and (contains("\u0000") | not))) and (.prompt | type == "string")' "$f" > /dev/null 2>&1; then
-            out="agent-run: refused $name: the spec is not {argv: [--local and 11 strings], prompt: string}"
-          else
-            mapfile -d "" -t argv < <(jq -j '.argv[] | . + "\u0000"' "$f")
-            set +e
-            out=$(AGENT_RUN_DIRECT=1 "$0" "''${argv[@]}" < <(jq -j .prompt "$f") 2>&1)
-            rc=$?
-            set -e
-          fi
-          rm -f -- "$f"
-          jq -n --arg out "$out" --argjson rc "$rc" '{rc: $rc, out: $out}' > "$results/.$name"
-          mv -T -- "$results/.$name" "$results/$name"
-        done
+        if [[ -L $spool/new || ! -d $spool/new || $(stat -c %U -- "$spool/new") != "$owner" ]]; then
+          echo "agent-run: refused $spool/new: not a directory of $owner" >&2
+          exit 1
+        fi
+        while IFS= read -r -d "" entry; do
+          drain_one "$entry" || echo "agent-run: could not drain ''${entry##*/}" >&2
+        done < <(find "$spool/new" -mindepth 1 -maxdepth 1 -print0)
         exit 0
       fi
       if [[ ''${1-} == --local && -z ''${AGENT_RUN_DIRECT-} && $(id -u) != 0 ]]; then
@@ -124,7 +139,8 @@ let
           fi
           sleep 1
         done
-        echo "agent-run: no answer from agent-run-spool.service within 170 s" >&2
+        rm -f -- "$spool/new/$name"
+        echo "agent-run: no answer from agent-run-spool.service within 170 s; a request already taken may still start ticket1" >&2
         exit 1
       fi
       target=
@@ -151,7 +167,7 @@ let
       fi
       allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
       [[ $allowed == *" $repo "* ]] || { echo "agent-run: $repo is not in sam.agents.repos:''${allowed% }" >&2; exit 2; }
-      exec 9> /run/agents/.lock
+      exec 9> "$run/.lock"
       flock 9
       slots=(${lib.escapeShellArgs agentNames})
       slot=
@@ -164,7 +180,7 @@ let
         done
       fi
       [[ -n $slot ]] || { echo "agent-run: every slot is busy" >&2; exit 1; }
-      dir=/run/agents/$slot
+      dir=$run/$slot
       rm -f "$dir/prompt.md" "$dir/check"
       (umask 077 && cat > "$dir/prompt.md")
       if [[ $mode == local ]]; then
@@ -482,10 +498,10 @@ in
       };
       tmpfiles.rules = [
         "d /run/agents 0755 root root -"
-        "d /run/agents/spool 0700 ${config.sam.profile.username} root -"
+        "d /run/agents/spool 0755 root root -"
         "d /run/agents/spool/tmp 0700 ${config.sam.profile.username} root -"
         "d /run/agents/spool/new 0700 ${config.sam.profile.username} root -"
-        "d /run/agents/inbox 0700 root root -"
+        "d /run/agents/inbox 0700 root root 1h"
         "d /run/agents/results 0755 root root 1h"
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;

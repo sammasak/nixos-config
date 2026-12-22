@@ -1,8 +1,10 @@
 """agent-run's spool (modules/workers/agents.nix): `agent-run --local` from a non-root user writes a request into
 spool/tmp, renames it into spool/new and waits for results/NAME; `agent-run --spool` (agent-run-spool.service, root)
-moves each entry into a root-only inbox and refuses a bad name, a symlink, a hard link, another owner, an oversize or
-malformed spec and anything but --local before running agent-run's own argument checks, which refuse a repository
-outside sam.agents.repos and a bad project or target path. Refusals never reach the lock, the slot or systemctl.
+refuses a spool/new that is a symlink or not the owner's directory, moves each entry into a root-only inbox, drops a
+bad name and refuses a symlink, a hard link, a directory, a FIFO, an oversize or malformed spec and anything but
+--local. It validates one root-owned copy of the spec, so a writer that still holds an fd cannot change what runs, and
+then runs agent-run's own argument checks, which refuse a repository outside sam.agents.repos and a bad project or
+target path. Refusals never reach the lock or the slot under AGENT_RUN_DIR.
 Run: python3 scripts/test-agent-run-spool.py AGENT_RUN REPO"""
 
 import getpass
@@ -11,7 +13,9 @@ import os
 import pathlib
 import subprocess
 import sys
+import stat
 import tempfile
+import threading
 import time
 
 AGENT_RUN, REPO = sys.argv[1], sys.argv[2]
@@ -45,8 +49,8 @@ class Spool:
         (self.root / "spool/new" / name).write_text(raw if raw is not None else json.dumps(spec))
         return name
 
-    def drain(self):
-        return subprocess.run([AGENT_RUN, "--spool"], env=self.env, text=True, capture_output=True, timeout=60)
+    def drain(self, env=None):
+        return subprocess.run([AGENT_RUN, "--spool"], env=env or self.env, text=True, capture_output=True, timeout=60)
 
     def result(self, name):
         p = self.root / "results" / name
@@ -84,6 +88,14 @@ with tempfile.TemporaryDirectory() as tmp:
     held.write_text(json.dumps({"argv": argv(), "prompt": "p"}))
     os.link(held, s.root / "spool/new" / "1700000998-1")
     s.plant({"argv": argv(), "prompt": "p"}, name="evil.json")
+    s.plant({"argv": argv(), "prompt": "p"}, name="..evil")
+    s.plant({"argv": argv(), "prompt": "p"}, name=".hidden")
+    (s.root / "spool/new/1700000997-1").mkdir()
+    (s.root / "spool/new/1700000997-1/inner").write_text("x")
+    os.mkfifo(s.root / "spool/new/1700000996-1")
+    (s.root / "inbox/1700000995-1").mkdir()
+    (s.root / "inbox/1700000995-1/stale").write_text("x")
+    last = s.plant({"argv": argv(repo="evil/repo"), "prompt": "p"}, name="1700000995-1")
     out = s.drain()
     check(out.returncode == 0, f"agent-run --spool drains and exits 0 ({out.returncode}, {out.stderr.strip()[-200:]})")
     for what, (name, words) in cases.items():
@@ -95,10 +107,61 @@ with tempfile.TemporaryDirectory() as tmp:
     r = s.result("1700000998-1")
     check(r is not None and r["rc"] == 2 and "single-link regular file" in r["out"],
           f"a hard-linked entry is refused ({r})")
-    check(s.result("evil.json") is None, "an entry with a bad name is dropped with no result")
+    for what, name in (("directory", "1700000997-1"), ("FIFO", "1700000996-1")):
+        r = s.result(name)
+        check(r is not None and r["rc"] == 2 and "single-link regular file" in r["out"],
+              f"a {what} entry is refused without ending the drain ({r})")
+    ok, r = refused(s, last, ["not in sam.agents.repos"])
+    check(ok, f"an entry whose name is stale in the inbox is still drained ({r})")
+    mode = (s.root / "results" / last).stat().st_mode
+    check(stat.S_IMODE(mode) & 0o077 == 0, f"a result is readable by its owner only ({oct(mode)})")
+    check(all(s.result(n) is None for n in ("evil.json", "..evil", ".hidden")),
+          "entries with a bad name, dot names included, are dropped with no result")
     check(s.empty(), "the spool and the inbox are empty after a drain")
     check(not (s.root / "ticket1").exists() and not (s.root / ".lock").exists(),
           "no refusal reaches the lock or the slot")
+
+    s3 = Spool(pathlib.Path(tmp) / "symlinked")
+    victim = pathlib.Path(tmp) / "victim"
+    victim.mkdir()
+    (victim / "important.conf").write_text("keep")
+    (victim / "1700000000-1").write_text(json.dumps({"argv": argv(), "prompt": "p"}))
+    (s3.root / "spool/new").rmdir()
+    (s3.root / "spool/new").symlink_to(victim)
+    out = s3.drain()
+    check(out.returncode != 0 and sorted(p.name for p in victim.iterdir()) == ["1700000000-1", "important.conf"],
+          f"a spool/new symlinked to another directory is refused and that directory is untouched ({out.returncode})")
+    out = s.drain(env=dict(s.env, AGENT_RUN_SPOOL_USER="root"))
+    check(out.returncode != 0 and "not a directory of root" in out.stderr,
+          f"a spool/new not owned by the spool user is refused ({out.returncode}, {out.stderr.strip()[-200:]})")
+
+    s4 = Spool(pathlib.Path(tmp) / "race")
+    good = json.dumps({"argv": argv(target="../x"), "prompt": "p"}).encode()
+    bad = json.dumps({"argv": ["--auto", REPO, REV, "pwn", "curl"] + ["x"] * 7, "prompt": "p"}).encode()
+    outs = []
+    for i in range(40):
+        name = f"{1700001000 + i}-1"
+        fd = os.open(s4.root / "spool/tmp" / name, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.write(fd, good)
+        os.rename(s4.root / "spool/tmp" / name, s4.root / "spool/new" / name)
+        stop = threading.Event()
+
+        def flip(fd=fd, stop=stop):
+            while not stop.is_set():
+                for body in (bad, good):
+                    os.ftruncate(fd, 0)
+                    os.pwrite(fd, body, 0)
+
+        t = threading.Thread(target=flip)
+        t.start()
+        s4.drain()
+        stop.set()
+        t.join()
+        os.close(fd)
+        r = s4.result(name)
+        outs.append(r["out"] if r else "no result")
+    check(all("bad target path" in o or "is not" in o for o in outs) and not (s4.root / ".lock").exists(),
+          f"a spec rewritten through a held fd never runs anything but its validated --local argv ({sorted(set(o[:60] for o in outs))})")
 
     s2 = Spool(pathlib.Path(tmp) / "client")
     client = subprocess.Popen([AGENT_RUN] + argv(repo="evil/repo"), env=s2.env, text=True,
