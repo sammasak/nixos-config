@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""usage-reset-pages.py against a stub ntfy: the 95 % threshold, one page per window and reset, a missing or empty
-Claude file, and Codex limits that page nothing; the journal line of each run; with lenovo's facts, its statusline
+"""usage-reset-pages.py against a stub ntfy: only a weekly Claude window at 95 to 99 % pages, once per reset; a 5-hour
+window and Codex limits page nothing; a missing or empty Claude file; the journal line of each run; with lenovo's facts, its statusline
 at the stable path that writes the file."""
 import json
 import os
@@ -49,12 +49,14 @@ with tempfile.TemporaryDirectory() as tmp:
     state = root / "state" / "sent.json"
 
     said = {"out": ""}
+    titles: list[str] = []
 
     def run_rc() -> tuple[list[tuple[str, dict[str, str], str]], int]:
         pages.clear()
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
                                "--url", url], capture_output=True, text=True, check=False)
         said["out"] = done.stdout
+        titles.extend(p[1]["Title"] for p in pages)
         return list(pages), done.returncode
 
     def run() -> list[tuple[str, dict[str, str], str]]:
@@ -109,31 +111,43 @@ with tempfile.TemporaryDirectory() as tmp:
           (True, True, True))
     check("the same window and reset does not page again", run(), [])
 
-    claude.write_text(json.dumps({"five_hour": {"used_percentage": 95, "resets_at": now + 3600},
-                                  "seven_day": {"used_percentage": 99.4, "resets_at": now + 2 * 86400 + 11100}}))
-    check("exactly 95 % pages; a higher reading of a paged window does not",
-          [p[1]["Title"] for p in run()], ["Reset needed: Claude 5-hour limit at 95%"])
-    claude.write_text(json.dumps({"five_hour": {"used_percentage": 96, "resets_at": now + 5 * 3600}}))
-    check("a new reset of the same window pages again", [p[1]["Title"] for p in run()],
-          ["Reset needed: Claude 5-hour limit at 96%"])
-    claude.write_text(json.dumps({"five_hour": {"used_percentage": 97, "resets_at": now + 5 * 3600 + 60}}))
-    check("the same window reported a minute later does not page again", run(), [])
-    claude.write_text(json.dumps({"five_hour": {"used_percentage": 99, "resets_at": now + 9 * 3600 + 0.5}}))
-    check("a float resets_at is a reading", [p[1]["Title"] for p in run()], ["Reset needed: Claude 5-hour limit at 99%"])
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 99.4, "resets_at": now + 2 * 86400 + 11100}}))
+    check("a higher reading of a paged weekly window does not page again", run(), [])
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 95, "resets_at": now + 7 * 86400}}))
+    check("a new weekly reset at exactly 95 % pages again", [p[1]["Title"] for p in run()],
+          ["Reset needed: Claude weekly limit at 95%"])
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 97, "resets_at": now + 7 * 86400 + 60}}))
+    check("the same weekly window reported a minute later does not page again", run(), [])
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 99.9, "resets_at": now + 8 * 86400 + 0.5}}))
+    check("99.9 % and a float resets_at page", [p[1]["Title"] for p in run()], ["Reset needed: Claude weekly limit at 99%"])
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 100, "resets_at": now + 9 * 86400}}))
+    check("a weekly window at 100 % is outside 95 to 99 % and pages nothing", run(), [])
 
-    rollout("full.jsonl", {"primary": {"used_percent": 99.0, "window_minutes": 300, "resets_at": now + 900},
-                           "secondary": {"used_percent": 99.0, "window_minutes": 10080, "resets_at": now + 86400}}, now)
-    claude.write_text(json.dumps({"seven_day": {"used_percentage": 96, "resets_at": now + 6 * 86400}}))
-    check("a Codex rollout at 99 % pages nothing; Claude at 96 % still pages", [p[1]["Title"] for p in run()],
+    for used in (95, 99, 100):
+        claude.write_text(json.dumps({"five_hour": {"used_percentage": used, "resets_at": now + 10 * 86400 + used}}))
+        check(f"a Claude 5-hour window at {used} % pages nothing", run(), [])
+    claude.write_text(json.dumps({"five_hour": {"used_percentage": 95, "resets_at": now + 3600}}))
+    run()
+    check("and is still logged", "Claude 5-hour 95% resets" in said["out"], True)
+
+    rollout("full.jsonl", {"primary": {"used_percent": 95.0, "window_minutes": 300, "resets_at": now + 900},
+                           "secondary": {"used_percent": 95.0, "window_minutes": 10080, "resets_at": now + 86400}}, now)
+    claude.write_text(json.dumps({"primary": {"used_percent": 95.0, "window_minutes": 300, "resets_at": now + 900},
+                                  "secondary": {"used_percent": 95.0, "window_minutes": 10080, "resets_at": now + 86400},
+                                  "limit_id": "codex"}))
+    check("a Codex 95 % weekly and 5-hour snapshot pages nothing, in a rollout or in the Claude file", run(), [])
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 96, "resets_at": now + 11 * 86400}}))
+    check("with that Codex rollout present, a Claude weekly 96 % still pages", [p[1]["Title"] for p in run()],
           ["Reset needed: Claude weekly limit at 96%"])
+    check("every page so far was a Claude weekly one", all("Claude weekly" in t for t in titles), True)
 
-    claude.write_text(json.dumps({"five_hour": {"used_percentage": 98, "resets_at": now + 12 * 3600}}))
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 98, "resets_at": now + 12 * 86400}}))
     answer["status"] = 500
     sent, rc = run_rc()
     check("a refused publish exits 1", (len(sent), rc), (1, 1))
     answer["status"] = 200
     check("and the window pages on the next run", [p[1]["Title"] for p in run()],
-          ["Reset needed: Claude 5-hour limit at 98%"])
+          ["Reset needed: Claude weekly limit at 98%"])
     state.write_text("not json")
     sent, rc = run_rc()
     check("an unreadable state file is a fresh start, not a crash", (len(sent), rc), (1, 0))
@@ -143,6 +157,8 @@ if len(sys.argv) > 1:
     facts = json.loads(Path(sys.argv[1]).read_text())
     check("lenovo's statusline is the stable ~/.claude/statusline link, so a running session reads each new generation",
           facts["statusLine"], {"type": "command", "command": f"{facts['homeDirectory']}/.claude/statusline"})
+    check("lenovo's unit reads only the Claude file: no Codex sessions argument",
+          ("codex" in facts["execStart"].lower(), "--claude" in facts["execStart"]), (False, True))
     check("the linked statusline writes rate-limits.json from the rate_limits input",
           all(t in Path(facts["statusline"]).read_text() for t in (".rate_limits", "rate-limits.json")), True)
 sys.exit(1 if failures else 0)

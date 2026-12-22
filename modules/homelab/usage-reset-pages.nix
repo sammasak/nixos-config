@@ -10,7 +10,7 @@ in
 {
   systemd.user = {
     services.usage-reset-pages = {
-      description = "Page the owner when a Claude usage limit is at 95 % or more";
+      description = "Page the owner when the weekly Claude usage limit is 95 to 99 % used";
       unitConfig.ConditionUser = user;
       serviceConfig = {
         Type = "oneshot";

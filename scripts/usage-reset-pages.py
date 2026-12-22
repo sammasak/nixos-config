@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Pages the owner on homelab-owner once per usage-limit window that is at 95 % or more, so a limit reset is spent in
-time. Claude's windows only, from the file the Claude Code statusline writes (its rate_limits object): Codex has no
-reset left to spend, so its limits page nothing. A window is paged once per reset: the state file keeps the resets_at last paged for each product and window until it passes, and a reading pages again only
-when its resets_at is over DRIFT seconds later, a new window rather than the same one reported a little differently.
+"""Pages the owner on homelab-owner once per weekly Claude limit window that is 95 to 99 % used, with its reset time,
+so a weekly reset is spent in time. The windows come from the file the Claude Code statusline writes (its rate_limits
+object). The owner resets only weekly limits and has no Codex reset left: a 5-hour window is logged, never paged, and
+Codex is not read. A window is paged once per reset: the state file keeps the resets_at last paged for each window
+until it passes, and a reading pages again only when its resets_at is over DRIFT seconds later, a new window rather
+than the same one reported a little differently.
 
 Usage: usage-reset-pages.py --claude FILE --state FILE --url URL"""
 import argparse
@@ -14,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 THRESHOLD = 95.0
+CEILING = 100.0
+PAGED = "weekly"
 DRIFT = 600
 CLAUDE_WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
 
@@ -64,7 +68,8 @@ def reading(path: Path, windows: list[Window], now: int) -> str:
 def due(windows: list[Window], sent: dict[str, int], now: int) -> list[Window]:
     picked: dict[str, Window] = {}
     for w in windows:
-        if w.used >= THRESHOLD and w.resets_at > now and w.resets_at > sent.get(w.slot, 0) + DRIFT:
+        weekly = w.window == PAGED and THRESHOLD <= w.used < CEILING
+        if weekly and w.resets_at > now and w.resets_at > sent.get(w.slot, 0) + DRIFT:
             picked.setdefault(w.slot, w)
     return list(picked.values())
 

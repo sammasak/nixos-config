@@ -158,6 +158,7 @@ in
                 inherit (u.home) homeDirectory;
                 inherit (u.programs.claude-code.settings) statusLine;
                 statusline = "${u.home.file.".claude/statusline".source}";
+                execStart = hosts.lenovo.config.systemd.user.services.usage-reset-pages.serviceConfig.ExecStart;
               }
               ''
                 ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/usage-reset-pages.py ${self}/scripts/test-usage-reset-pages.py
