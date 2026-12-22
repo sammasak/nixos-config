@@ -259,7 +259,9 @@ either side is only reported.
   Prefer native nspawn for new service tests; keep legacy runtime assertions until equivalent native proof.
   For a selected check, record its exact attribute, admitted builder, result and elapsed on the session head;
   without capacity mark it owed/UNTESTED and name the owner/constraint. A drvPath or debug session is not PASS.
-  No extra current-main merge check or change to the scheduled gate.
+  Before `gh pr merge`, the coordinator proves the PR with current main on acer: `refs/pull/N/merge` with parents
+  origin/main and the head, the PR's narrow check on it and the toplevel drvPath eval of each host it touches. A
+  main-only delta needs no re-grade; the scheduled gate is unchanged.
 
 ## Adding a New Host
 
