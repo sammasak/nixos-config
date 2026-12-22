@@ -74,9 +74,11 @@ if name == "git":
         if args[-1] in w.get("upstream", {}):
             print(w["upstream"][args[-1]] + "\t" + args[-1])
     elif sub == "ls-remote":
+        asked = log.count(json.dumps(["git", args]))
         if (w.get("pushed") and '"update"' in log or args[-1] in w.get("existing", [])
                 or args[-1].removeprefix("refs/heads/") in st["branches"]):
-            print(w["sha"] + "\t" + args[-1])
+            moved = w.get("moved")
+            print((moved["sha"] if moved and asked >= moved["after"] else w["sha"]) + "\t" + args[-1])
     elif sub == "rev-parse":
         print(w["base"])
     elif sub == "show" and args[3] == w["sha"] + ":flake.nix" and "tip_flake_nix" in w:
@@ -351,6 +353,23 @@ def main():
                   f"{name} left {app} pushed with no PR: the retry resumes it at its sha (no new push) and opens "
                   f"exactly one PR, and a third run builds nothing and opens nothing "
                   f"({rc1}, {rc2}, {rc3}, {err2!r}, {err3!r})")
+
+        other_sha = "d" * 40
+        w = world(flake_nix=FLAKE, upstream={"HEAD": NEW}, tip_flake_nix=bumped, existing=[f"refs/heads/{app}"],
+                  moved={"after": 1, "sha": other_sha})
+        rc, err, calls, pr, text = run(w, "--inputs", "herman")
+        built = [c[1][-1].split()[-1] for c in calls if c[0] == "ssh" and "systemctl" in c[1][-1]]
+        archived = [c[1][-1] for c in calls if c[0] == "nix" and c[1][:2] == ["flake", "archive"]]
+        check(rc == 0 and built == [f"nixpkgs-weekly@{SHA}.service", f"nixpkgs-weekly-pull@{SHA}.service"]
+              and archived == [f"github:o/r/{SHA}"] * 2 and not any(other_sha in json.dumps(c) for c in calls),
+              f"{app} moves to another commit after its tip was validated: the run builds the validated tip only "
+              f"({rc}, {built}, {archived})")
+        w = world(flake_nix=FLAKE, upstream={"HEAD": NEW}, moved={"after": 1, "sha": other_sha})
+        rc, err, calls, pr, text = run(w, "--inputs", "herman")
+        check(rc == 1 and pr is None and not any(c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls)
+              and not any(c[0] == "nix" and c[1][:2] == ["flake", "archive"] for c in calls) and "refusing" in err,
+              f"after the update, {app}'s head is a commit that does not pin herman at the new rev: refused, "
+              f"nothing archived or built ({rc}, {err!r})")
 
         w = world(flake_nix=FLAKE, upstream={"HEAD": NEW}, tip_flake_nix=FLAKE, existing=[f"refs/heads/{app}"])
         rc, err, calls, pr, text = run(w, "--inputs", "herman")
