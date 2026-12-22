@@ -101,7 +101,7 @@ in
             }
             ''
               cp ${../scripts/gate_probe.py} gate_probe.py
-              PYTHONPATH=$PWD python3 ${../scripts/test-flake-update.py} ${hm.services.nixos-config-flake-update.Service.ExecStart} > update.out || { cat update.out; exit 1; }
+              PYTHONPATH=$PWD python3 ${../scripts/test-flake-update.py} ${toString hm.services.nixos-config-flake-update.Service.ExecStart} > update.out || { cat update.out; exit 1; }
               PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly-lane.py} ${
                 lib.getExe (pkgs.callPackage ../pkgs/nixpkgs-weekly-lane/package.nix { })
               } ${../scripts/fixtures/nixpkgs-weekly-lane/archive-fail.json} > $out
