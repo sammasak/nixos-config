@@ -26,10 +26,21 @@ in
                 lockDir = "/run/worker-assign";
               }
             );
-          pkgs.runCommand "worker-assign" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-            python3 ${../scripts/test-worker-assign.py} ${lib.getExe assigner}
-            echo "worker-assign: scripts/test-worker-assign.py passed on ${lib.getExe assigner}" > $out
-          '';
+          pkgs.runCommand "worker-assign"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.util-linux
+              ];
+            }
+            ''
+              python3 ${../scripts/test-worker-assign.py} ${lib.getExe assigner}
+              unshare --map-root-user python3 ${../scripts/test-worker-assign.py} ${lib.getExe assigner} > root.log || rc=$?
+              cat root.log
+              [ "''${rc:-0}" = 0 ]
+              grep -qx "PASS: as root a slot home owned by root is refused.*" root.log
+              echo "worker-assign: scripts/test-worker-assign.py passed on ${lib.getExe assigner}" > $out
+            '';
       };
     };
 }
