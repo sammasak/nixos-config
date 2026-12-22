@@ -189,8 +189,9 @@ file hidden from `git status` (assume-unchanged, skip-worktree), and no commit o
 inside the task dir is not a push), and it holds nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the
 slot's `snapshots/<slot>.tar.zst` holds every path under `work/<id>` at its size, save the ones git ignores and does not
 track (the snapshot's `target`, `result*` exclusions), and nothing in it changed since; a tracked or untracked
-`result.py` the snapshot left out sends the dir to the checks above. One blocked dir keeps them all and the unit fails
-naming it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest wrote, with
+`result.py` the snapshot left out sends the dir to the checks above, and so does a nested repo under an ignored dir the
+snapshot left out (a `target/dep` clone with a local commit). One blocked dir keeps them all and the unit fails naming
+it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest wrote, with
 `core.fsmonitor` off. The guest's repo config can still run its own commands in the checker (a hook, an attributes
 filter, a `gpg.program`); the sandbox holds them: the guest's uid, no network, no capabilities. A worktree added outside
 the guest's home is gone after a guest restart but still blocks: run `git worktree prune` in the guest repo once its

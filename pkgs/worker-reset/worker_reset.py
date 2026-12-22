@@ -6,9 +6,10 @@ worker-reset WORK SNAPSHOT EVENTS
     its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside
     origin's remote-tracking refs, its origin fetches and pushes to a forge URL, not a local path, and it holds
     nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds
-    every path under work/ID, at its size, save ones git ignores and does not track (its build-dir exclusions), and
-    nothing in the dir changed (ctime) after it was written. EVENTS is the guest's cgroup.events: the
-    guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard nothing.
+    every path under work/ID, at its size, save ones git ignores and does not track (its build-dir exclusions)
+    outside any .git dir, so a nested repo it left out keeps the task, and nothing in the dir changed (ctime)
+    after it was written. EVENTS is the guest's cgroup.events: the guest must be frozen or not running. Otherwise
+    exit 1, naming each blocked dir, and discard nothing.
 """
 
 from __future__ import annotations
@@ -65,7 +66,7 @@ def snapshotted(d: Path, snapshot: Path) -> bool:
         return False
     if not missing:
         return True
-    if any(p.split(os.sep)[0] in ("..", ".", ".git") for p in missing):
+    if any(p.split(os.sep)[0] in ("..", ".") or ".git" in p.split(os.sep) for p in missing):
         return False
     ignored = git(d / "repo", "check-ignore", "-z", "--stdin", stdin="\0".join(missing) + "\0", ok=(0, 1))
     return ignored is not None and set(missing) <= set(ignored.split("\0"))

@@ -440,6 +440,48 @@ def _(name, home, remotes):
     check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
 
 
+def nested_dep(repo: Path, where: str) -> Path:
+    (repo / ".gitignore").write_text(f"{where.split('/')[0]}/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    git(repo, "push", "-q", "origin", f"pool/{repo.parent.name}")
+    dep = repo / where
+    git(repo, "init", "-q", "-b", "main", str(dep))
+    (dep / "d.txt").write_text("local only\n")
+    git(dep, "add", "d.txt")
+    git(dep, "commit", "-q", "-m", "local only")
+    return dep
+
+
+@case("a nested repo with a local-only commit under an ignored target/, left out by the snapshot, keeps both tasks")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "a")
+    dep = nested_dep(task(home / "work", remotes / "b.git", "b"), "target/dep")
+    snapshot(home, home / "slot.tar.zst", "b")
+    rc, out, before, after = run(home)
+    kept = (dep / ".git").is_dir() and git(dep, "log", "--format=%s").strip() == "local only"
+    check(rc == 1 and before == after and kept, f"{name} ({rc}, {out!r})")
+
+
+@case("a commit in an ignored nested repo after the snapshot that held it keeps both tasks")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "a")
+    dep = nested_dep(task(home / "work", remotes / "b.git", "b"), "vendor/dep")
+    time.sleep(1.1)
+    snapshot(home, home / "slot.tar.zst", "b")
+    os.utime(home / "slot.tar.zst")
+    time.sleep(1.1)
+    (dep / "d.txt").write_text("after the snapshot\n")
+    git(dep, "commit", "-q", "-am", "after")
+    rc, out, before, after = run(home)
+    kept = (dep / ".git").is_dir() and git(dep, "log", "-1", "--format=%s").strip() == "after"
+    listed = subprocess.run(["tar", "--zstd", "-tf", str(home / "slot.tar.zst")], capture_output=True, text=True).stdout
+    check("work/b/repo/vendor/dep/.git/HEAD" in listed and rc == 1 and before == after and kept,
+          f"{name} ({rc}, {out!r})")
+
+
 @case("a task changed after its snapshot is refused")
 def _(name, home, remotes):
     remotes.mkdir()
