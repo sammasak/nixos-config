@@ -6,7 +6,8 @@ usage_limit, permission_prompt, question or other, from fixed patterns on that t
 How long a pane has been blocked, or idle or done, comes from a state file keyed on the agent's state_change_seq, since
 Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
 that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
-whose `herdr agent list` fails writes up 0 and leaves the state file as it was.
+whose `herdr agent list` fails writes up 0 and leaves the state file as it was. Each pane's series carry its workspace,
+the label `herdr workspace list` gives its workspace_id, or "" when that list fails or does not name it.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -44,6 +45,7 @@ REASONS = (
 class Pane:
     pane: str
     name: str
+    workspace: str
     harness: str
     status: str
     seq: int
@@ -64,7 +66,7 @@ def reason_of(text: str) -> str:
     return next((name for name, pattern in REASONS if pattern.search(tail)), "")
 
 
-def panes_of(agents: list[dict[str, object]], read: Callable[[str], str]) -> list[Pane]:
+def panes_of(agents: list[dict[str, object]], read: Callable[[str], str], workspaces: dict[str, str]) -> list[Pane]:
     panes = []
     for agent in agents:
         pane = str(agent.get("pane_id") or "")
@@ -77,6 +79,7 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str]) -> lis
         elif not reason:
             reason = "other"
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
+                          workspace=workspaces.get(str(agent.get("workspace_id") or ""), ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
                           seq=seq if isinstance(seq, int) else -1, reason=reason))
     return panes
@@ -112,11 +115,12 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
                     for (h, s, r), n in sorted(counts.items())]
         elif metric == "herdr_pane_blocked_seconds":
             out += [f'herdr_pane_blocked_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}"}} {now - clocks[p.pane]["blocked"]}'
+                    f'harness="{label(p.harness)}",workspace="{label(p.workspace)}"}} {now - clocks[p.pane]["blocked"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}",status="{label(p.status)}"}} {now - clocks[p.pane]["idle"]}'
+                    f'harness="{label(p.harness)}",status="{label(p.status)}",workspace="{label(p.workspace)}"}} '
+                    f'{now - clocks[p.pane]["idle"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.idle and p.pane in clocks]
     return "\n".join(out) + "\n"
 
@@ -142,6 +146,17 @@ class Reader:
         except (ValueError, AttributeError):
             return None
         return [a for a in agents if isinstance(a, dict)] if isinstance(agents, list) else None
+
+    def workspaces(self) -> dict[str, str]:
+        text = self.run("workspace", "list")
+        try:
+            listed = json.loads(text or "").get("result", {}).get("workspaces")
+        except (ValueError, AttributeError):
+            return {}
+        if not isinstance(listed, list):
+            return {}
+        return {str(w["workspace_id"]): str(w.get("label") or "")
+                for w in listed if isinstance(w, dict) and w.get("workspace_id")}
 
 
 def load(path: str) -> dict[str, dict[str, int]]:
@@ -175,7 +190,7 @@ def main() -> int:
     now = int(time.time())
     reader = Reader(args.herdr)
     agents = reader.agents()
-    panes = panes_of(agents or [], reader)
+    panes = panes_of(agents or [], reader, reader.workspaces() if agents else {})
     clocks = since(panes, load(args.state), now)
     if agents is not None:
         write(args.state, json.dumps(clocks))
