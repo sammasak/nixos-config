@@ -33,7 +33,7 @@
   };
 
   # ~2.8G of the RAM is the host's own: a 6G pool reserves 2G each for at most 3, 2 recommended
-  # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
+  # (docs/nspawn-workers.md, Sizing). No ghHostsFile: its slots' GitHub calls go to acer's (sam.fleet github-egress).
   services.devEnvironments = {
     prefix = "msi";
     pool.memory = "6G";
@@ -47,6 +47,7 @@
       nativeOtel = true;
     };
     hardware.windowsDualBoot.enable = true;
+    workers.slots = 2;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"

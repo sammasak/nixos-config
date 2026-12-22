@@ -27,6 +27,7 @@ let
   pi = black-pi.config;
   inherit (pi.homelab.grafana) dashboards;
   hosts = lib.attrNames pi.sam.fleet.hosts;
+  otlpHosts = map lib.toLower hosts;
   discard = builtins.unsafeDiscardStringContext;
   prom = builtins.fromJSON (discard pi.services.prometheus.configText);
   jobs = map (c: c.job_name) prom.scrape_configs;
@@ -356,6 +357,14 @@ let
       dashboard = seed ''up{node=~"$nosuch"}'' "prometheus";
       reason = "undefined variable $nosuch";
     };
+    otlp-host-case = {
+      dashboard = seed ''sum(claude_code_session_count_total{host=~"$node"})'' "prometheus";
+      reason = "host=~'$node' matches no host value of the OTLP pipeline for node option 'lenovo-21CB001PMX'";
+    };
+    deploy-node-name = {
+      dashboard = seed ''sum by (node) (count_over_time({job="platform", kind="deploy"} | logfmt | node=~"$node" [5m]))'' "loki";
+      reason = "node=~'$node' matches no node value of the deploy records for node option 'lenovo-21CB001PMX'";
+    };
     duplicate-uid = {
       dashboard = seed "up" "prometheus" // {
         inherit (lib.head (lib.attrValues dashboards)) uid;
@@ -502,6 +511,9 @@ in
             "grafana-dashboards: a collector beyond the defaults and systemd is on; the fixtures may not run it, so add its names as systemd's are";
           assert lib.assertMsg (lib.hasInfix otlpExport acer.homelab.alloy.fragments.otlp)
             "grafana-dashboards: acer's OTLP fragment no longer exports to ${otlpExport}, so the stack run cannot point it at a refusing peer";
+          assert lib.assertMsg
+            (lib.hasInfix "^(${lib.concatStringsSep "|" otlpHosts})$" acer.homelab.alloy.fragments.otlp)
+            "grafana-dashboards: acer's OTLP pipeline no longer admits exactly the lower-cased fleet hosts as host.name, which the host label values here assume";
           assert lib.assertMsg plainContext
             "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
           pkgs.runCommand "grafana-dashboards"
@@ -517,6 +529,48 @@ in
               amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
+                label_values =
+                  let
+                    otlp = {
+                      values = otlpHosts ++ [ "other" ];
+                      source = "of the OTLP pipeline";
+                    };
+                  in
+                  [
+                    (
+                      otlp
+                      // {
+                        label = "host";
+                        prefixes = [
+                          "claude_code_"
+                          "codex_"
+                        ];
+                      }
+                    )
+                    (
+                      otlp
+                      // {
+                        label = "host_name";
+                        loki.job = "claude-code";
+                      }
+                    )
+                    (
+                      otlp
+                      // {
+                        label = "host_name";
+                        loki.job = "codex";
+                      }
+                    )
+                    {
+                      label = "node";
+                      loki = {
+                        job = "platform";
+                        kind = "deploy";
+                      };
+                      values = lib.attrNames config.flake.deploy.nodes;
+                      source = "of the deploy records";
+                    }
+                  ];
                 sources = lib.imap0 (i: s: {
                   inherit (s) prefix strip job;
                   literals = "literals-${toString i}";

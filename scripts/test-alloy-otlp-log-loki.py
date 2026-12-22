@@ -141,6 +141,9 @@ try:
     accept('tool_decision', [attribute('tool_name', 'mcp__github__' + sentinel),
         attribute('decision', 'accept'), attribute('source', 'config'), attribute('session.id', 'session-1')],
         dict(common, decision='accept', source='config'), {'tool_name': 'mcp'})
+    accept('tool_decision', [attribute('tool_name', 'ExitPlanMode'), attribute('decision', 'reject'),
+        attribute('source', 'user_reject'), attribute('session.id', 'session-1')],
+        dict(common, decision='reject', source='user_reject'), {'tool_name': 'ExitPlanMode'})
     accept('api_request', [attribute('session.id', 'session-1'), attribute('prompt.id', 'prompt-1'),
         attribute('model', 'claude-opus-5-5'), attribute('query_source', 'main'), attribute('effort', 'high'),
         attribute('speed', 'normal'), integer('input_tokens', 10), integer('output_tokens', 20),
