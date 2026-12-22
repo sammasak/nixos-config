@@ -12,7 +12,28 @@ let
   guestHome = "/home/${cfg.user}";
   cwdSlug = "${lib.replaceStrings [ "/" ] [ "-" ] guestHome}-work-%i-repo";
   systemctl = "${config.systemd.package}/bin/systemctl";
-  snapshot =
+  textfiles = "/run/node-exporter-textfile";
+  task = name: "${cfg.stateDir}/${name}/home/work/%i/task.json";
+  snapshot = name: {
+    description = "Snapshot of task %i in worker slot ${name}, the slot frozen while worker-snapshot-tar-${name}@%i reads it";
+    unitConfig.AssertPathExists = task name;
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStartPre = "${systemctl} freeze container@${name}.service";
+      ExecStart = lib.concatStringsSep " " [
+        "${pkgs.python3}/bin/python3 -I ${../../../scripts/worker-snapshot.py}"
+        systemctl
+        name
+        "%i"
+        config.networking.hostName
+        "${snapshots}/${name}.tar.zst"
+        textfiles
+      ];
+      ExecStopPost = "${systemctl} thaw container@${name}.service";
+      TimeoutStartSec = "6min";
+    };
+  };
+  tar =
     name:
     let
       part = "${snapshots}/${name}.tar.zst.part";
@@ -20,11 +41,10 @@ let
       sessions = "/tmp/sessions";
     in
     {
-      description = "Snapshot of task %i in worker slot ${name}, frozen while tar reads it";
-      unitConfig.AssertPathExists = "${home}/work/%i/task.json";
+      description = "The tar of task %i in worker slot ${name}, run by worker-snapshot-${name}@%i while the slot is frozen";
+      unitConfig.AssertPathExists = task name;
       serviceConfig = {
         Type = "oneshot";
-        ExecStartPre = "+${systemctl} freeze container@${name}.service";
         WorkingDirectory = home;
         PrivateTmp = true;
         ExecStart = [
@@ -57,10 +77,7 @@ let
           ])
           "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];
-        ExecStopPost = [
-          "+${systemctl} thaw container@${name}.service"
-          "${pkgs.coreutils}/bin/rm -f ${part}"
-        ];
+        ExecStopPost = "${pkgs.coreutils}/bin/rm -f ${part}";
         TimeoutStartSec = "5min";
         Environment = "PATH=${lib.getBin pkgs.zstd}/bin";
         TemporaryFileSystem = "/";
@@ -79,8 +96,15 @@ in
 {
   config = lib.mkIf (cfg.instances != { }) {
     systemd.tmpfiles.rules = [ "d ${snapshots} 0700 root root -" ];
-    systemd.services = lib.mapAttrs' (
-      name: _: lib.nameValuePair "worker-snapshot-${name}@" (snapshot name)
-    ) cfg.instances;
+    systemd.services = lib.concatMapAttrs (name: _: {
+      "worker-snapshot-${name}@" = snapshot name;
+      "worker-snapshot-tar-${name}@" = tar name;
+    }) cfg.instances;
+    assertions = [
+      {
+        assertion = config.services.prometheus.exporters.node.enable;
+        message = "worker-snapshot-<slot>@ writes its metrics to node-exporter's textfile directory ${textfiles}; enable node-exporter (modules/homelab/monitoring/node-exporter.nix) on a host with worker slots.";
+      }
+    ];
   };
 }
