@@ -7,8 +7,9 @@ How long a pane has been blocked, or idle or done, comes from a state file keyed
 Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
 that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
 whose `herdr agent list` fails writes up 0 and leaves the state file as it was. Each clocked pane has a role: coordinator
-for a pane in the workspace labelled coordinator, viewer for a pi-view pane (pi-offload titles it "pi: ..."), worker
-otherwise, also when `herdr workspace list` fails; the pane alerts page for workers only.
+for a pane in the workspace labelled coordinator, viewer for a pi agent pane titled "pi: ..." (pi-offload's pi-view),
+worker otherwise, also when `herdr workspace list` fails or lists a workspace malformed (that one only); the pane alerts
+page for workers only. The workspace list is read only in a run with a pane not working, the only one it can label.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -72,7 +73,7 @@ def reason_of(text: str) -> str:
 def role_of(agent: dict[str, object], workspaces: dict[str, str]) -> str:
     if workspaces.get(str(agent.get("workspace_id") or "")) == COORDINATOR_WORKSPACE:
         return "coordinator"
-    if str(agent.get("title") or "").startswith(VIEWER_TITLE):
+    if agent.get("agent") == "pi" and str(agent.get("title") or "").startswith(VIEWER_TITLE):
         return "viewer"
     return "worker"
 
@@ -162,9 +163,10 @@ class Reader:
     def workspaces(self) -> dict[str, str]:
         try:
             listed = json.loads(self.run("workspace", "list") or "")["result"]["workspaces"]
-            return {str(w["workspace_id"]): str(w["label"]) for w in listed}
         except (ValueError, KeyError, TypeError):
             return {}
+        return {str(w["workspace_id"]): str(w["label"]) for w in listed if isinstance(w, dict)
+                and "workspace_id" in w and "label" in w} if isinstance(listed, list) else {}
 
 
 def load(path: str) -> dict[str, dict[str, int]]:
@@ -198,7 +200,8 @@ def main() -> int:
     now = int(time.time())
     reader = Reader(args.herdr)
     agents = reader.agents()
-    panes = panes_of(agents or [], reader, reader.workspaces() if agents else {})
+    waiting = any(a.get("agent_status") != "working" for a in agents or [])
+    panes = panes_of(agents or [], reader, reader.workspaces() if waiting else {})
     clocks = since(panes, load(args.state), now)
     if agents is not None:
         write(args.state, json.dumps(clocks))

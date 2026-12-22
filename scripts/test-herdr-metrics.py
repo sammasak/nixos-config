@@ -169,6 +169,25 @@ check("a pane in the coordinator workspace is the coordinator, a pi-view pane a 
       [p.role for p in roles], ["coordinator", "viewer", "coordinator", "worker"])
 check("with no workspace list every pane but a pi-view one is a worker, so a failed lookup still pages",
       [p.role for p in hm.panes_of(ROLE_AGENTS, lambda _: "", {})], ["worker", "viewer", "worker", "worker"])
+check("a non-pi agent whose title starts like a pi-view one is still a worker",
+      hm.panes_of([{"agent": "claude", "agent_status": "blocked", "pane_id": "w7:p1", "state_change_seq": 1,
+                    "title": "pi: looks like a viewer"}], lambda _: "", {})[0].role, "worker")
+
+
+class Listing(hm.Reader):
+    def __init__(self, text: str | None) -> None:
+        super().__init__("herdr")
+        self.text = text
+
+    def run(self, *args: str) -> str | None:
+        return self.text
+
+
+check("a malformed workspace entry is skipped and the others are kept",
+      Listing(json.dumps({"result": {"workspaces": [{"workspace_id": "w0", "label": "coordinator"}, {"label": "x"}, 3]}}))
+      .workspaces(), {"w0": "coordinator"})
+check("an unreadable workspace list is empty, so every pane but a pi-view one is a worker",
+      [Listing(t).workspaces() for t in (None, "not json", '{"result": {"workspaces": 3}}')], [{}, {}, {}])
 role_text = hm.render(True, roles, hm.since(roles, {}, 0), 700).splitlines()
 for line in [
     'herdr_pane_blocked_seconds{pane="w0:p1",name="",harness="claude",role="coordinator"} 700',
@@ -189,6 +208,7 @@ agents, texts = json.loads({json.dumps(json.dumps(AGENTS))}), json.loads({json.d
 if sys.argv[1:3] == ["agent", "list"]:
     print(json.dumps({{"id": "cli:agent:list", "result": {{"agents": agents, "type": "agent_list"}}}}))
 elif sys.argv[1:3] == ["workspace", "list"]:
+    open(sys.argv[0] + ".workspace-calls", "a").write("1")
     print(json.dumps({{"result": {{"workspaces": [{{"workspace_id": "w2", "label": "coordinator"}}]}}}}))
 elif sys.argv[1:3] == ["pane", "read"]:
     sys.stdout.write(texts[sys.argv[3]])
@@ -214,4 +234,18 @@ else:
     check("server down: up 0, no panes, and every clock kept for the next good read",
           ("herdr_server_up 0" in out.read_text(), "herdr_panes{" in out.read_text(), state.read_text()),
           (True, False, kept))
+    busy = Path(tmp) / "busy"
+    busy.write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1:3] == ["agent", "list"]:
+    print(json.dumps({{"result": {{"agents": [{{"agent": "claude", "agent_status": "working", "pane_id": "w1:p1"}}]}}}}))
+elif sys.argv[1:3] == ["workspace", "list"]:
+    open(sys.argv[0] + ".workspace-calls", "a").write("1")
+""")
+    busy.chmod(0o755)
+    subprocess.run([*run[:-1], busy], check=True)
+    check("a run with every pane working never lists workspaces, and the one with waiting panes lists them once",
+          ((Path(tmp) / "busy.workspace-calls").exists(), (Path(tmp) / "herdr.workspace-calls").read_text()), (False, "1"))
+    for extra in ("busy", "herdr.workspace-calls"):
+        os.remove(Path(tmp) / extra)
     check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "state.json"])
