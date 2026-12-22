@@ -416,7 +416,6 @@ in
       default = map (r: "sammasak/${r}") [
         "nixos-config"
         "skills"
-        "alert-bridge"
         "factum"
         "nix-audit"
         "llm-gateway"
