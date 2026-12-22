@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
-`modules/homelab/monitoring/rules/nixpkgs-lock.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -131,6 +131,37 @@ generation itself), is over 21 days old for an hour. The newest wins, so a host 
 fire it; no host serving the series does not fire it either.
 First: `nix flake metadata --json | jq .locks.nodes.nixpkgs.locked` on main for the lock's date; if main is fresh, a
 deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the weekly nixpkgs update is stuck.
+
+## FactoryPrReadyToMerge
+
+Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
+newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, and that verdict is over 15 min old. A push
+or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+drops the series, so the alert resolves rather than stays.
+First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
+
+## FactoryMergedNotLive
+
+Fires: `factory_pr_awaiting_live_timestamp_seconds` says a PR merged since the exporter's `--live-since` carries no
+`Live: PASS|FAIL (<sha>) <host> <command>` comment 2 h after its merge, deployed or not. Any Live: marker, a FAIL too,
+clears it: a FAIL is a recorded outcome, not a missing one.
+First: whether the merge is deployed (`factory_pr_deployed_timestamp_seconds{pr=...}`, or `just deploy HOST`), then its
+live acceptance (verify-service) and the marker on the PR. A text-only PR gets `Live: PASS (<sha>) none text-only`.
+
+## FactoryOutcomesStale
+
+Fires: `factory_outcomes_last_run_timestamp_seconds` on lenovo is over 20 min old; the timer writes it every 5 min.
+While it fires, FactoryPrReadyToMerge and FactoryMergedNotLive read the last textfile and neither fire nor clear on news.
+First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
+login gone, the unit's MemoryMax, a hung `gh api`).
+
+## FactoryOutcomesIncomplete
+
+Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed) or
+`factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start) is 1 for one `source`. That
+repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
+First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
+modules/homelab/factory-outcomes.nix or shorten `--days`.
 
 ## NodeSystemdCollectorFailed
 
@@ -376,6 +407,31 @@ Fires: black-pi's Prometheus cannot scrape llm-gateway's admin port on acer (909
 target. Pi and factum have no LLM path.
 First: on acer, `systemctl status llm-gateway` and `journalctl -u llm-gateway --since -15m`. A unit skipped, not
 failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`).
+
+## HerdrPaneBlocked
+
+Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
+question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
+`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason.
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
+key. A usage limit clears at its reset time: send nothing.
+
+## HerdrPaneIdle
+
+Fires: a Herdr agent pane has been idle or done for over 15 minutes while at least one actionable issue carries the
+`approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
+lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30).
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
+`herdr agent prompt <pane>`, or close it if its PR has merged.
+
+## HerdrMetricsStale
+
+Fires: `herdr.prom` on a host has not been rewritten for over 5 minutes, for 10 minutes. node-exporter keeps serving
+the last file, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there: one under its threshold never fires,
+one over it never clears. A failed `herdr agent list` still rewrites the file (`herdr_server_up 0`), so this is the
+user timer or service itself.
+First: as the owner on that host, `systemctl --user list-timers herdr-metrics` and
+`journalctl --user -u herdr-metrics --since -30m`.
 
 ## LLMGatewayFreeFloorLow
 

@@ -1,0 +1,39 @@
+groups:
+  - name: herdr.alerts
+    rules:
+      - alert: HerdrPaneBlocked
+        expr: |
+          max by (node, pane, name, harness) (herdr_pane_blocked_seconds) > 600
+        for: 1m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "A Herdr agent pane has waited over 10 minutes"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneblocked"
+          query: 'herdr_pane_blocked_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}",reason!=""}'
+          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been blocked for {{ $value | humanizeDuration }} (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 40 shows the pane before any key is sent."
+      - alert: HerdrPaneIdle
+        expr: |
+          max by (node, pane, name, harness, status) (herdr_pane_idle_seconds) > 900
+          and on () count(shipping_queue_issue_age_days{label="approved"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
+          query: 'herdr_pane_idle_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}"}'
+          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been {{ $labels.status }} for {{ $value | humanizeDuration }} while approved issues wait in the queue. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+      - alert: HerdrMetricsStale
+        expr: time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/herdr[.]prom"} > 300
+        for: 10m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Herdr pane states on {{ $labels.node }} are stale"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrmetricsstale"
+          query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/herdr[.]prom"}'
+          description: "herdr-metrics has not rewritten its file on {{ $labels.node }} for {{ $value | humanizeDuration }}, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there. Check systemctl --user list-timers herdr-metrics as the owner on that host."

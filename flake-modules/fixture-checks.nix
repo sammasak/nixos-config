@@ -144,6 +144,16 @@ in
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/shunt-metrics.py
             ${test "shunt-metrics"}
           '';
+          herdr-metrics = run "herdr-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/herdr-metrics.py ${self}/scripts/test-herdr-metrics.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
+            ${test "herdr-metrics"}
+          '';
+          usage-reset-pages = run "usage-reset-pages" [ pkgs.ruff pkgs.mypy ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/usage-reset-pages.py ${self}/scripts/test-usage-reset-pages.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
+            ${test "usage-reset-pages"}
+          '';
           rgb-off-asus-b460m = run "rgb-off-asus-b460m" [
             pkgs.bash
             pkgs.coreutils

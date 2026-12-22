@@ -583,6 +583,14 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
+      github-egress = {
+        host = "acer-swift";
+        port = 4190;
+        from = [
+          "asus-b460m"
+          "msi-ms7758"
+        ];
+      };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {
         host = "asus-b460m";
