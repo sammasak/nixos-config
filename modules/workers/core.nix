@@ -301,6 +301,7 @@ in
 {
   imports = [
     ./core/firewall.nix
+    ./core/task-pane.nix
   ];
 
   options.services.devEnvironments = {

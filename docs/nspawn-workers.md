@@ -45,6 +45,15 @@ enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
 from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
+`worker-task-pane.timer` (`modules/workers/core/task-pane.nix`, every host with instances and Herdr) shows each slot's
+task on its pane once a minute. As root, with only `CAP_DAC_READ_SEARCH` and never following a link the guest planted,
+it reads every `work/<id>/task.json` not `done` and the `Head:` of its `HANDOFF.md` into `/run/worker-task-pane/<slot>.json`;
+then, as `lukas`, it puts them on the agent pane of the workspace labelled `<slot>` with
+`herdr pane report-metadata --source worker-task` (title `<id> #<issue>`, tokens `issue`, `branch`, `session`, `handoff`,
+three minutes' TTL), which the sidebar's third and fourth agent rows render. A session that differs from the pane's own
+shows as `<pane's>≠task`, two live tasks as `conflict`, an unreadable one as `unknown`; a slot with no task, no such
+workspace or no agent pane is skipped and logged. The `worker-task-pane` check runs it against a fake herdr.
+
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
 the local compaction override, the spill and subagent extensions); its homelab provider calls
