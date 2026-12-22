@@ -36,6 +36,11 @@ SOPS_RECIPIENTS = {
     "asus-b460m": "age1ye0ma9wl5nt33u73744jv7qsqtelw70tsxlm8wkgaelm7crpsf7sxh2ksl",
     "black-pi": "age16l5rqqh0xv9r6rcuyyz2s9ca5ex25azg9dp4z460zh2r3eqwd3ps9yx7tn",
 }
+PERSONAL_RECIPIENT = "age19qew4x4ly4lk8ud7ttpcwtxlr7wfvtu5xlv632jqxc4x6vpvmdjsm6alqh"
+KEPT_RECIPIENTS = {
+    "age1kdjqlt6s6fklcdjm2y9dggyvc9nmpcglsu3gduzudcl85ur8jdwqz26wer": "naked-pi (retired; its SD card is kept, so wifi.yaml stays readable to it)",
+}
+DROPPED_RECIPIENT = "age1986mr8r3ve6n2ez26djdn8ql039y6kmgqc55qnak2zquy5y963jqj6z83s"
 # files encrypted ahead of the module that will declare them: the host that will, and what lands it
 AWAITING: dict[str, tuple[str, str]] = {}
 LOOPBACK = ["localhost", "127.0.0.1", "::1"]
@@ -113,6 +118,31 @@ def host_key_identity(h):
 def needless(f, hosts, recipients_of):
     """The fleet hosts whose key is a recipient of `f` but which declare none of its secrets."""
     return sorted(n for n, r in SOPS_RECIPIENTS.items() if r in recipients_of(f) and n not in hosts)
+
+
+def strays(recipients):
+    """The recipients that are neither the personal key, a fleet host key nor a kept one."""
+    return sorted(recipients - {PERSONAL_RECIPIENT} - set(SOPS_RECIPIENTS.values()) - set(KEPT_RECIPIENTS))
+
+
+def rule_recipients():
+    """Every age recipient secrets/.sops.yaml names, from its plain text."""
+    return set(re.findall(r"\bage1[0-9a-z]{58}\b", (ROOT / "secrets/.sops.yaml").read_text()))
+
+
+def recipient_checks():
+    """No file and no creation rule names a recipient outside the personal key (PERSONAL_RECIPIENT), the fleet host keys
+    and KEPT_RECIPIENTS, each kept with its reason. DROPPED_RECIPIENT is acer's lukas user key, dropped by #1514 O1:
+    lukas on acer could decrypt every file it was on from any checkout, so it must not come back."""
+    files = encrypted_files()
+    bad = {f: strays(sops_recipients(ROOT / f)) for f in files}
+    check(not any(bad.values()), f"every encrypted file's recipients are the personal key, fleet host keys or a kept one "
+          f"(not: {({f: r for f, r in bad.items() if r})})")
+    check(not strays(rule_recipients()), f"secrets/.sops.yaml names no other recipient (not: {strays(rule_recipients())})")
+    check(DROPPED_RECIPIENT not in rule_recipients() and not any(DROPPED_RECIPIENT in sops_recipients(ROOT / f) for f in files),
+          "acer's lukas user key is on no rule and no file (#1514 O1)")
+    check(strays({DROPPED_RECIPIENT, PERSONAL_RECIPIENT, SOPS_RECIPIENTS["acer-swift"]}) == [DROPPED_RECIPIENT],
+          "seeded: acer's lukas user key added back to a file is a stray recipient")
 
 
 def sops_checks(S, nodes):
@@ -574,6 +604,7 @@ def main():
     check(set(alloy_hosts(alloy.replace("@hosts@", "acer-swift", 1))) != {"@hosts@"},
           "seeded: a hand-listed host.name allowlist fails")
     sops_checks(P["sops"], P["deployNodes"])
+    recipient_checks()
     services = (ROOT / "modules/core/services.nix").read_text()
     check("knownHosts" not in services, "the old github pin in services.nix is gone: one module owns host keys")
     module = (ROOT / "modules/core/ssh-known-hosts.nix").read_text()
