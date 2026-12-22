@@ -54,6 +54,8 @@ if name == "gh":
 if name == "git":
     sub = args[2]
     if sub == "ls-remote" and args[3] != "origin":
+        for line in w.get("upstream_lines", []):
+            print(line)
         if args[-1] in w.get("upstream", {}):
             print(w["upstream"][args[-1]] + "\t" + args[-1])
     elif sub == "ls-remote":
@@ -296,6 +298,22 @@ def main():
               and not any(c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls)
               and f"the update pushed no {app}" in err,
               f"an update that pushes no branch: exit 1, nothing built ({rc}, {err!r})")
+
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={}), "--inputs", "paddock")
+        check(rc == 1 and pr is None and not any(c[0] in ("update", "ssh") for c in calls)
+              and f"has no {ref}" in err,
+              f"the pin's ref is gone upstream: exit 1, no update, no ssh ({rc}, {err!r})")
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={},
+                                             upstream_lines=[f"{NEW}\trefs/heads/x/{ref[len('refs/heads/'):]}"]),
+                                       "--inputs", "paddock")
+        check(rc == 1 and not any(c[0] in ("update", "ssh") for c in calls),
+              f"ls-remote answers only another ref ending the same way: not taken for the pin's, exit 1 ({rc}, {err!r})")
+
+        day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(datetime.date.today().weekday() + 1) % 7]
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={"HEAD": NEW}), "--inputs", "herman",
+                                       "--start-window", f"{day}-{day} 00:00-23:59")
+        check(rc == 0 and calls == [] and "no call made" in err,
+              f"started on a day outside the window: exit 0 and no call at all ({rc}, {calls})")
 
         late = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%H:%M")
         rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={"HEAD": NEW}), "--inputs", "herman",

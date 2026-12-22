@@ -58,7 +58,7 @@ in
                 ]
             );
           assert expect
-            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix, the run starts by 12:00 so its 9 h bound ends by msi's 21:00 off, it gets the nixpkgs lane's limits, and makes no ssh condition call of its own before the window check"
+            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix, the run starts Mon-Fri by 12:00 so its 9 h bound ends by msi's 21:00 off, it gets the nixpkgs lane's limits, and makes no ssh condition call of its own before the window check"
             (
               inputs != [ ]
               && lib.all (
@@ -69,7 +69,7 @@ in
               ) inputs
               &&
                 app.serviceConfig.ExecStart
-                == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs} --start-window 08:30-12:00"
+                == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs} --start-window 'Mon-Fri 08:30-12:00'"
               && app.serviceConfig.ExecCondition == [ ]
               && app.serviceConfig.TimeoutStartSec == unit.TimeoutStartSec
               && app.serviceConfig.MemoryMax == unit.MemoryMax

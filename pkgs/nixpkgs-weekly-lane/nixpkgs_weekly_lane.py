@@ -2,7 +2,7 @@
 """The weekly nixpkgs lane on the deployer (#1195 slice 3): one run from lock to PR, no hand step.
 
 nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARGET --puller TARGET --cache URL
-                    --targets JSON [--inputs NAME... --start-window HH:MM-HH:MM]
+                    --targets JSON [--inputs NAME... --start-window "[Ddd-Ddd ]HH:MM-HH:MM"]
 1. `gh auth status`, before anything is pushed: no login, no run.
 2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
    branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
@@ -206,9 +206,15 @@ def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int] | No
     return None
 
 
+DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
 def in_window(window: str) -> bool:
-    lo, hi = (datetime.time.fromisoformat(t) for t in window.split("-"))
-    return lo <= datetime.datetime.now().time() <= hi
+    days, _, hours = window.rpartition(" ")
+    first, _, last = (days or "Mon-Sun").partition("-")
+    lo, hi = (datetime.time.fromisoformat(t) for t in hours.split("-"))
+    now = datetime.datetime.now()
+    return DAYS.index(first) <= now.weekday() <= DAYS.index(last or first) and lo <= now.time() <= hi
 
 
 def lock_date(repo_dir: str, rev: str) -> str:

@@ -134,7 +134,9 @@ in
             ++ cfg.inputs
             ++ lib.optionals (power != null) [
               "--start-window"
-              "${hhmm (minutes power.wake)}-${hhmm (minutes power.off - timeout * 60)}"
+              "${lib.head (lib.splitString " " power.wake)} ${hhmm (minutes power.wake)}-${
+                hhmm (minutes power.off - timeout * 60)
+              }"
             ]
           )
         // {
