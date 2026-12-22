@@ -230,6 +230,8 @@ let
     }
   '';
   headless = a: i: lib.elem a i.headlessAgents;
+  codexKey = ../../secrets/codex/api-key.yaml;
+  codexKeyed = builtins.pathExists codexKey;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
       lib.filterAttrs (
@@ -545,6 +547,29 @@ in
             CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT = "1";
           };
         };
+        openai = {
+          for = i: codexKeyed && headless "claude" i;
+          site = _: ''
+            ${refuseOddPath}
+            @other not path_regexp ^/v1/
+            respond @other 403
+            reverse_proxy https://api.openai.com {
+              header_up Host {upstream_hostport}
+              header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/codex_api_key}"
+              header_up -Cookie
+              flush_interval -1
+            }
+          '';
+          port = 4116;
+          secrets.codex_api_key = config.sops.secrets.codex_api_key.path or null;
+          missing = "sam.workers: a guest's Codex calls are signed with the host's sops secret codex_api_key (secrets/codex/api-key.yaml), which this host does not declare.";
+          guest.config =
+            { devEnvironment, ... }:
+            {
+              environment.variables.OPENAI_BASE_URL = "http://${devEnvironment.hostAddress}:${toString dev.egress.openai.port}/v1";
+            };
+          guest.env.CODEX_API_KEY = "held-by-the-host";
+        };
         gateway = {
           for = headless "pi";
           site = _: ''
@@ -735,6 +760,12 @@ in
         claude_oauth_token = {
           sopsFile = ../../secrets/claude/oauth.yaml;
           owner = lib.mkForce "root";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
+      (lib.mkIf (codexKeyed && lib.any dev.egress.openai.for (lib.attrValues dev.instances)) {
+        codex_api_key = {
+          sopsFile = codexKey;
           restartUnits = [ "dev-env-egress.service" ];
         };
       })

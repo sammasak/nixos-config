@@ -98,11 +98,18 @@ let
           "${h}: ${n}'s environment names no secret or credential path" = lib.all (
             src: lib.all (v: !lib.any (r: lib.hasInfix r (toString v)) guestRoots) (lib.attrValues src)
           ) sources;
-          "${h}: ${n}'s CLAUDE_CODE_OAUTH_TOKEN and GH_TOKEN are the placeholder" =
-            held "CLAUDE_CODE_OAUTH_TOKEN" && held "GH_TOKEN";
+          "${h}: ${n}'s CLAUDE_CODE_OAUTH_TOKEN, GH_TOKEN and CODEX_API_KEY are the placeholder" =
+            held "CLAUDE_CODE_OAUTH_TOKEN" && held "GH_TOKEN" && held "CODEX_API_KEY";
           "${h}: ${n} gets the anthropic placeholder with its egress" =
             !gets "anthropic" || set "CLAUDE_CODE_OAUTH_TOKEN";
           "${h}: ${n} gets the GitHub placeholder with its egress" = !gets "github" || set "GH_TOKEN";
+          "${h}: ${n} gets the Codex placeholder and its host's openai site with its egress" =
+            !gets "openai"
+            ||
+              set "CODEX_API_KEY"
+              &&
+                g.environment.variables.OPENAI_BASE_URL or null
+                == "http://${ct.hostAddress}:${toString dev.egress.openai.port}/v1";
           "${h}: ${n}'s pi key is the placeholder" =
             !gets "gateway" || g.home-manager.users.${dev.user}.sam.pi.apiKey or null == placeholder;
         };
@@ -129,7 +136,33 @@ let
         "--set-credential=check:x"
       ];
   }
-  // lib.concatMapAttrs hostFacts hosts;
+  // lib.concatMapAttrs hostFacts hosts
+  // lib.mapAttrs' (
+    h: c:
+    lib.nameValuePair
+      "${h}: the openai site serves no guest and loads no key until secrets/codex/api-key.yaml exists"
+      (
+        builtins.pathExists ../secrets/codex/api-key.yaml
+        ||
+          !lib.any (c.services.devEnvironments.egress.openai.for or (_: false)) (
+            lib.attrValues c.services.devEnvironments.instances
+          )
+          && !lib.any (lib.hasPrefix "codex_api_key:") (
+            c.systemd.services.dev-env-egress.serviceConfig.LoadCredential or [ ]
+          )
+      )
+  ) hosts
+  // hostFacts "acer-swift with a Codex key" keyed.config;
+  keyed = config.flake.nixosConfigurations.acer-swift.extendModules {
+    modules = [
+      {
+        services.devEnvironments.egress.openai = {
+          for = lib.mkForce (i: lib.elem "claude" i.headlessAgents);
+          secrets.codex_api_key = lib.mkForce "/run/secrets/codex_api_key";
+        };
+      }
+    ];
+  };
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);
 in
 {
