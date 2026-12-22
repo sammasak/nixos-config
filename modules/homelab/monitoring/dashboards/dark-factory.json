@@ -954,17 +954,52 @@
       "panels": []
     },
     {
-      "id": 29,
-      "type": "table",
-      "title": "Worker slots: task, pane, memory, uptime, freeze and snapshot age",
+      "id": 30,
+      "type": "stat",
+      "title": "Slot utilisation",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 10,
-        "w": 24,
+        "w": 4,
         "x": 0,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count(worker_task_info{node=~\"(?i:$node)\"}) or vector(0)) / count(worker_up{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "legendFormat": "utilisation",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "description": "Tasks checked out over worker slots: count(worker_task_info) / count(worker_up), slots down included. A slot with two pool checkouts counts twice, and a checkout counts until its directory is removed. No data when no slot reports."
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "Worker slots: task, memory, uptime, freeze and snapshot age",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 20,
+        "x": 4,
         "y": 61
       },
       "targets": [
@@ -1025,7 +1060,7 @@
         },
         {
           "refId": "F",
-          "expr": "max by (node, slot, task, repo, pr, harness, state, pane) (worker_task_info{node=~\"(?i:$node)\"} * on (session) group_left (pane) topk by (session) (1, max by (session, pane) (herdr_pane_info{session!=\"\"})) or on (node, slot, task) worker_task_info{node=~\"(?i:$node)\"})",
+          "expr": "max by (node, slot, repo, issue) (worker_task_info{node=~\"(?i:$node)\"})",
           "instant": true,
           "range": false,
           "format": "table",
@@ -1057,17 +1092,13 @@
             "indexByName": {
               "node": 0,
               "slot": 1,
-              "task": 2,
-              "pane": 3,
-              "state": 4,
-              "Value #B": 5,
-              "Value #A": 6,
-              "Value #C": 7,
-              "Value #D": 8,
-              "Value #E": 9,
-              "repo": 10,
-              "pr": 11,
-              "harness": 12
+              "repo": 2,
+              "issue": 3,
+              "Value #B": 4,
+              "Value #A": 5,
+              "Value #C": 6,
+              "Value #D": 7,
+              "Value #E": 8
             }
           }
         }
@@ -1178,7 +1209,7 @@
           }
         ]
       },
-      "description": "One row per slot from worker-metrics (worker_*) and one per task.json in it. A task's pane comes from herdr_pane_info joined on the agent session id; when a session shows in several panes, one of them is shown, and which one can change between refreshes. An unreadable slot has no row: unknown, not down. Snapshot age stays empty until a slot has a snapshot (#1713)."
+      "description": "One row per slot from worker-metrics (worker_*), and one per task checked out in it: a ~/work/<dir>/repo on branch pool/<repo>-<issue>, its repo and issue. An unreadable slot has no row: unknown, not down. Snapshot age stays empty until a slot has a snapshot (#1713)."
     }
   ]
 }

@@ -1,10 +1,12 @@
-"""Each nspawn worker slot on this host and the tasks in it, as one node-exporter textfile (nixos-config#1688).
+"""Each nspawn worker slot on this host and the task checked out in it, as one node-exporter textfile (nixos-config#1688).
 
 Per slot, from one `systemctl show container@<slot>...`, the series METRICS names. A slot systemctl cannot read or
-has not loaded gets no series: unknown, never a 0. The guest owns its home: task files are opened without following
-a symlink, only as regular files of at most 64 KiB, and only the first 32 task directories with a plain name, among at
-most 1024 entries, count. A run that fails logs why, exits 1 and leaves no worker.prom; `--drop-stale` as the unit's
-ExecStopPost removes it too after a kill (SERVICE_RESULT other than success).
+has not loaded gets no series: unknown, never a 0. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
+branch pool/<repo>-<issue>; a detached HEAD, a linked worktree, another branch or a malformed name is none. The guest
+owns its home: each path component is opened without following a symlink, HEAD only as a regular file of at most
+MAX_HEAD bytes, among at most 1024 entries of home/work with a plain name, and a slot reports at most 32 distinct
+tasks. A run that fails logs why, exits 1 and leaves no worker.prom; `--drop-stale` as the unit's ExecStopPost removes
+it too after a kill (SERVICE_RESULT other than success).
 
 Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH SLOT... | --drop-stale FILE | --list
 """
@@ -13,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import itertools
-import json
 import os
 import pathlib
 import re
@@ -27,13 +28,13 @@ METRICS = {
     "worker_memory_bytes": "MemoryCurrent of the slot's container@ unit, while it runs.",
     "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
     "worker_snapshot_timestamp_seconds": "The mtime of the slot's snapshot, <state-dir>/snapshots/<slot>.tar.zst.",
-    "worker_task_info": "1 per task.json in the slot's home/work/<task>/, by its task directory, repo, issue, pr, harness, session and state.",
+    "worker_task_info": "1 per task checked out in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue>, by repo and issue.",
 }
-TASK_LABELS = ("repo", "issue", "pr", "harness", "session", "state")
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp")
 OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
-TASK_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
-MAX_TASK = 64 * 1024
+CHECKOUT_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
+POOL_HEAD = re.compile(rb"ref: refs/heads/pool/([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})\n?")
+MAX_HEAD = 256
 MAX_TASKS = 32
 MAX_SCAN = 1024
 MAX_LABEL = 200
@@ -66,21 +67,25 @@ def units(systemctl: str, slots: list[str]) -> dict[str, dict[str, str]]:
     return found
 
 
-def read_task(work: int, name: str) -> object:
-    d = os.open(name, OPEN | os.O_DIRECTORY, dir_fd=work)
+def read_head(work: int, name: str) -> bytes:
+    fd = os.open(name, OPEN | os.O_DIRECTORY, dir_fd=work)
     try:
-        f = os.open("task.json", OPEN | os.O_NONBLOCK, dir_fd=d)
+        for part in ("repo", ".git"):
+            inner = os.open(part, OPEN | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        f = os.open("HEAD", OPEN | os.O_NONBLOCK, dir_fd=fd)
     finally:
-        os.close(d)
+        os.close(fd)
     try:
         if not stat.S_ISREG(os.fstat(f).st_mode):
             raise ValueError("not a regular file")
-        data = os.read(f, MAX_TASK + 1)
+        data = os.read(f, MAX_HEAD + 1)
     finally:
         os.close(f)
-    if len(data) > MAX_TASK:
-        raise ValueError(f"over {MAX_TASK} bytes")
-    return json.loads(data)
+    if len(data) > MAX_HEAD:
+        raise ValueError(f"over {MAX_HEAD} bytes")
+    return data
 
 
 def tasks(home: pathlib.Path) -> list[dict[str, str]]:
@@ -94,20 +99,22 @@ def tasks(home: pathlib.Path) -> list[dict[str, str]]:
         return []
     finally:
         os.close(h)
-    found = []
+    found: dict[tuple[str, str], None] = {}
     try:
         with os.scandir(work) as entries:
-            names = sorted(e.name for e in itertools.islice(entries, MAX_SCAN) if TASK_NAME.fullmatch(e.name))
-        for name in names[:MAX_TASKS]:
+            names = sorted(e.name for e in itertools.islice(entries, MAX_SCAN) if CHECKOUT_NAME.fullmatch(e.name))
+        for name in names:
+            if len(found) == MAX_TASKS:
+                break
             try:
-                data = read_task(work, name)
-            except (OSError, ValueError, RecursionError):
+                branch = POOL_HEAD.fullmatch(read_head(work, name))
+            except (OSError, ValueError):
                 continue
-            if isinstance(data, dict):
-                found.append({"task": name, **{k: "" if data.get(k) is None else str(data[k]) for k in TASK_LABELS}})
+            if branch:
+                found[(branch[1].decode("ascii"), branch[2].decode("ascii"))] = None
     finally:
         os.close(work)
-    return found
+    return [{"repo": repo, "issue": issue} for repo, issue in found]
 
 
 def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str]) -> list[Row]:

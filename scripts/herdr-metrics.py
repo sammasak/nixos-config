@@ -9,8 +9,7 @@ that sees the pane so (an idle pane whose tail turns to a usage limit keeps its 
 whose `herdr agent list` fails writes up 0 and leaves the state file as it was. Each clocked pane has a role: coordinator
 for a pane in the workspace labelled coordinator, viewer for a pi agent pane titled "pi: ..." (pi-offload's pi-view),
 worker otherwise, also when `herdr workspace list` fails or lists a workspace malformed (that one only); the pane alerts
-page for workers only. The workspace list is read only in a run with a pane not working, the only one it can label. herdr_pane_info names each
-pane's agent session id (its `agent_session` of kind id), which joins it to a worker's task.json.
+page for workers only. The workspace list is read only in a run with a pane not working, the only one it can label.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -29,7 +28,6 @@ METRICS = {
     "herdr_panes": "Herdr agent panes on this host by harness, Herdr status and, for a blocked pane, its reason.",
     "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq, by role (worker, coordinator or viewer).",
     "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way, by role.",
-    "herdr_pane_info": "1 per agent pane, by its harness and agent session id, which a worker's task.json names.",
 }
 HARNESSES = frozenset({"claude", "codex", "pi"})
 COORDINATOR_WORKSPACE = "coordinator"
@@ -55,7 +53,6 @@ class Pane:
     status: str
     seq: int
     reason: str
-    session: str
     role: str = "worker"
 
     @property
@@ -94,12 +91,9 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
             reason = ""
         elif not reason:
             reason = "other"
-        session = agent.get("agent_session")
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
                           seq=seq if isinstance(seq, int) else -1, reason=reason,
-                          session=str(session.get("value") or "")
-                          if isinstance(session, dict) and session.get("kind") == "id" else "",
                           role=role_of(agent, workspaces or {})))
     return panes
 
@@ -116,7 +110,7 @@ def since(panes: list[Pane], state: dict[str, dict[str, int]], now: int) -> dict
 
 
 def label(value: str) -> str:
-    return value.encode("utf-8", "replace").decode("utf-8").replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: int) -> str:
@@ -136,9 +130,6 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
             out += [f'herdr_pane_blocked_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
                     f'harness="{label(p.harness)}",role="{p.role}"}} {now - clocks[p.pane]["blocked"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
-        elif metric == "herdr_pane_info":
-            out += [f'herdr_pane_info{{pane="{label(p.pane)}",name="{label(p.name)}",harness="{label(p.harness)}",'
-                    f'session="{label(p.session)}"}} 1' for p in sorted(panes, key=lambda p: p.pane)]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
                     f'harness="{label(p.harness)}",status="{label(p.status)}",role="{p.role}"}} '

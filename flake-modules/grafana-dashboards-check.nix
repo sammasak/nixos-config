@@ -419,83 +419,84 @@ in
     }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
-        grafana-workers-join =
+        grafana-workers =
           let
             board = builtins.fromJSON (
               builtins.readFile ../modules/homelab/monitoring/dashboards/dark-factory.json
             );
-            panel = lib.findFirst (
-              candidate: lib.hasPrefix "Worker slots" (candidate.title or "")
-            ) (throw "grafana-workers-join: no Worker slots panel") board.panels;
-            queryF =
+            query =
+              title: refId:
+              let
+                panel = lib.findFirst (
+                  candidate: lib.hasPrefix title (candidate.title or "")
+                ) (throw "grafana-workers: no ${title} panel") board.panels;
+              in
               lib.replaceStrings [ "$node" ] [ ".*" ]
                 (lib.findFirst (
-                  target: target.refId == "F"
-                ) (throw "grafana-workers-join: no query F") panel.targets).expr;
-            task =
-              taskId: session:
-              ''worker_task_info{node="acer-swift",slot="dev1",task="${taskId}",repo="r",pr="5",harness="claude",state="running",session="${session}",job="node-exporter"}'';
-            pane =
-              paneId: session:
-              ''herdr_pane_info{node="acer-swift",pane="${paneId}",name="",harness="claude",session="${session}",job="node-exporter"}'';
-            row =
-              taskId: extra:
-              ''{node="acer-swift",slot="dev1",task="${taskId}",repo="r",pr="5",harness="claude",state="running"${extra}}'';
-            spec = pkgs.writeText "workers-join.yaml" (
+                  target: target.refId == refId
+                ) (throw "grafana-workers: no query ${refId} in ${title}") panel.targets).expr;
+            tasks = query "Worker slots" "F";
+            utilisation = query "Slot utilisation" "A";
+            up = slot: value: {
+              series = ''worker_up{node="acer-swift",slot="${slot}",job="node-exporter"}'';
+              values = "${value}x5";
+            };
+            task = slot: repo: issue: {
+              series = ''worker_task_info{node="acer-swift",slot="${slot}",repo="${repo}",issue="${issue}",job="node-exporter"}'';
+              values = "1x5";
+            };
+            row = slot: repo: issue: {
+              labels = ''{node="acer-swift",slot="${slot}",repo="${repo}",issue="${issue}"}'';
+              value = 1;
+            };
+            spec = pkgs.writeText "workers.yaml" (
               builtins.toJSON {
                 tests = [
                   {
                     interval = "1m";
-                    input_series =
-                      map
-                        (series: {
-                          inherit series;
-                          values = "1x5";
-                        })
-                        [
-                          (task "t1" "s1")
-                          (task "t2" "s2")
-                          (task "t3" "s9")
-                          (task "t4" "")
-                          (pane "w1:p1" "s1")
-                          (pane "w2:p1" "s1")
-                          (pane "w3:p1" "s2")
-                          (pane "w4:p1" "")
-                        ];
+                    input_series = [
+                      (up "dev1" "1")
+                      (up "dev2" "1")
+                      (up "pi1" "0")
+                      (up "pi2" "1")
+                      (task "dev1" "nixos-config" "1761")
+                      (task "dev2" "herman" "12")
+                    ];
                     promql_expr_test = [
                       {
-                        expr = ''count by (task, paned) (label_replace((${queryF}), "paned", "yes", "pane", ".+"))'';
+                        expr = utilisation;
                         eval_time = "2m";
                         exp_samples = [
                           {
-                            labels = ''{task="t1",paned="yes"}'';
-                            value = 1;
-                          }
-                          {
-                            labels = ''{task="t2",paned="yes"}'';
-                            value = 1;
-                          }
-                          {
-                            labels = ''{task="t3"}'';
-                            value = 1;
-                          }
-                          {
-                            labels = ''{task="t4"}'';
-                            value = 1;
+                            labels = "{}";
+                            value = 0.5;
                           }
                         ];
                       }
                       {
-                        expr = ''(${queryF}) unless on (task) worker_task_info{task=~"t1|t4"}'';
+                        expr = tasks;
+                        eval_time = "2m";
+                        exp_samples = [
+                          (row "dev1" "nixos-config" "1761")
+                          (row "dev2" "herman" "12")
+                        ];
+                      }
+                    ];
+                  }
+                  {
+                    interval = "1m";
+                    input_series = [
+                      (up "dev1" "1")
+                      (up "dev2" "0")
+                    ];
+                    promql_expr_test = [
+                      {
+                        expr = utilisation;
                         eval_time = "2m";
                         exp_samples = [
                           {
-                            labels = row "t2" '',pane="w3:p1"'';
-                            value = 1;
-                          }
-                          {
-                            labels = row "t3" "";
-                            value = 1;
+                            labels = "{}";
+                            value = 0;
                           }
                         ];
                       }
@@ -505,7 +506,7 @@ in
               }
             );
           in
-          pkgs.runCommand "grafana-workers-join" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
+          pkgs.runCommand "grafana-workers" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
             promtool test rules ${spec}
             touch $out
           '';

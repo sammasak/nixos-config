@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import importlib.util
-import json
 import os
 import subprocess
 import sys
@@ -19,9 +18,6 @@ UNITS = {
     "dev4": "ActiveState=deactivating\nFreezerState=running\nActiveEnterTimestamp=@1797450000\nMemoryCurrent=8192\n",
     "dev3": "ActiveState=active\nFreezerState=freezing\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
 }
-TASK = {"schema": 1, "id": "1688-row", "repo": "sammasak/nixos-config", "issue": 1688, "branch": "pool/1688-row",
-        "base": "4326c7c0", "pr": None, "check": "worker-metrics", "harness": "claude", "session": "8a543a8b-f394",
-        "host": "acer-swift", "slot": "dev1", "state": "running", "paused_reason": None}
 FAKE_SYSTEMCTL = r"""import sys
 names = [a.removeprefix("container@") for a in sys.argv[2:] if a.startswith("container@")]
 if sys.argv[1] != "show" or "--timestamp=unix" not in sys.argv or "-pLoadState" not in sys.argv or "fail" in names:
@@ -36,6 +32,7 @@ for name in names:
         blocks.append(f"Id=container@{name}.service\nLoadState=loaded\n" + units.get(name, "ActiveState=inactive\nActiveEnterTimestamp=\nMemoryCurrent=[not set]\n"))
 sys.stdout.write("\n".join(blocks))
 """
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def check(name: str, got: object, want: object) -> None:
@@ -62,62 +59,121 @@ def attempt(fn: Callable[[], object]) -> object:
         return f"raised {type(e).__name__}"
 
 
+def git(*args: str | Path) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, env=GIT_ENV,
+                   capture_output=True)
+
+
+def checkout(work: Path, name: str, branch: str | None, commit: bool = False) -> Path:
+    """A real git checkout at work/name/repo, on branch (None: main)."""
+    repo = work / name / "repo"
+    git("init", "-q", "-b", "main", repo)
+    if commit:
+        git("-C", repo, "commit", "-q", "--allow-empty", "-m", "init")
+    if branch:
+        git("-C", repo, "checkout", "-q", "-b", branch)
+    return repo
+
+
+def head(work: Path | bytes, name: str | bytes, body: bytes) -> Path:
+    """A hand-written work/name/repo/.git/HEAD holding body."""
+    git_dir = Path(os.fsdecode(os.path.join(os.fsencode(work), os.fsencode(name), b"repo", b".git")))
+    git_dir.mkdir(parents=True)
+    (git_dir / "HEAD").write_bytes(body)
+    return git_dir / "HEAD"
+
+
+def task_rows(rows: dict[str, str], slot: str) -> list[str]:
+    return sorted(k for k in rows if k.startswith(f'worker_task_info{{slot="{slot}"'))
+
+
+def info(slot: str, repo: str, issue: str) -> str:
+    return f'worker_task_info{{slot="{slot}",repo="{repo}",issue="{issue}"}}'
+
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     fake = root / "systemctl"
     fake.write_text("#!" + sys.executable + "\nunits = " + repr(UNITS) + "\n" + FAKE_SYSTEMCTL)
     fake.chmod(0o755)
     state = root / "workers"
-    (state / "dev1" / "home" / "work" / "1688-row").mkdir(parents=True)
-    (state / "dev1" / "home" / "work" / "1688-row" / "task.json").write_text(json.dumps(TASK))
-    (state / "dev1" / "home" / "work" / "torn").mkdir()
-    (state / "dev1" / "home" / "work" / "torn" / "task.json").write_text('{"id": ')
-    (state / "dev2" / "home" / "work").mkdir(parents=True)
-    secret = root / "host-secret.json"
-    secret.write_text(json.dumps({"id": "leak", "repo": "host-only"}))
+    work1 = state / "dev1" / "home" / "work"
+    work1.mkdir(parents=True)
+    checkout(work1, "nixos-config-1761", "pool/nixos-config-1761")
+    checkout(work1, "herman-12", "pool/herman-12")
+    checkout(work1, "copy", "pool/herman-12")
+    checkout(work1, "on-main", None)
+    checkout(work1, "a3-pi-pickup", "pool/a3-pi-pickup")
+    checkout(work1, "feature", "feature/pool/x-3")
+    detached = checkout(work1, "detached", None, commit=True)
+    git("-C", detached, "checkout", "-q", "--detach")
+    git("-C", detached, "worktree", "add", "-q", "-b", "pool/worktree-5", work1 / "worktree" / "repo")
+    (work1 / "plain").mkdir()
+    (work1 / "notes.log").write_text("ref: refs/heads/pool/notes-1\n")
     hostile = state / "dev2" / "home" / "work"
-    (hostile / "link").symlink_to(state / "dev1" / "home" / "work" / "1688-row")
-    (hostile / "nested").mkdir()
-    (hostile / "nested" / "task.json").write_text("[" * 60000)
-    for bad in (b"a\xff", b"a\xfe", b"x" * 201):
-        os.mkdir(bytes(hostile) + b"/" + bad)
-        (Path(os.fsdecode(bytes(hostile) + b"/" + bad)) / "task.json").write_text(json.dumps(TASK))
+    hostile.mkdir(parents=True)
+    host = root / "host"
+    for kind in ("dir", "repo", "git", "head"):
+        head(host, kind, f"ref: refs/heads/pool/via-{kind}-1\n".encode())
+    (hostile / "dir-link").symlink_to(host / "dir")
+    (hostile / "repo-link").mkdir()
+    (hostile / "repo-link" / "repo").symlink_to(host / "repo" / "repo")
+    (hostile / "git-link" / "repo").mkdir(parents=True)
+    (hostile / "git-link" / "repo" / ".git").symlink_to(host / "git" / "repo" / ".git")
+    (hostile / "head-link" / "repo" / ".git").mkdir(parents=True)
+    (hostile / "head-link" / "repo" / ".git" / "HEAD").symlink_to(host / "head" / "repo" / ".git" / "HEAD")
+    (hostile / "fifo" / "repo" / ".git").mkdir(parents=True)
+    os.mkfifo(hostile / "fifo" / "repo" / ".git" / "HEAD")
+    fifo = os.open(hostile / "fifo" / "repo" / ".git" / "HEAD", os.O_RDWR | os.O_NONBLOCK)
+    os.write(fifo, b"ref: refs/heads/pool/fifo-1\n")
+    head(hostile, "gitfile", b"ref: refs/heads/pool/gitfile-1\n").parent.rename(hostile / "gitfile" / "repo" / "dotgit")
+    (hostile / "gitfile" / "repo" / ".git").write_text("ref: refs/heads/pool/gitfile-1\n")
+    head(hostile, "dir-head", b"").unlink()
+    (hostile / "dir-head" / "repo" / ".git" / "HEAD").mkdir()
+    head(hostile, "no-head", b"").unlink()
+    head(hostile, "ok", b"ref: refs/heads/pool/ok-7")
+    for bad in (b"a\xff", b"x" * 201):
+        head(hostile, bad, b"ref: refs/heads/pool/badname-1\n")
+    malformed = {
+        "trailing": b"ref: refs/heads/pool/x-1\nextra\n",
+        "crlf": b"ref: refs/heads/pool/x-2\r\n",
+        "space": b"ref: refs/heads/pool/x-3 \n",
+        "zero": b"ref: refs/heads/pool/x-0\n",
+        "leading-zero": b"ref: refs/heads/pool/x-01\n",
+        "no-repo": b"ref: refs/heads/pool/-4\n",
+        "no-issue": b"ref: refs/heads/pool/x-\n",
+        "no-dash": b"ref: refs/heads/pool/x4\n",
+        "letters": b"ref: refs/heads/pool/x-4a\n",
+        "slash": b"ref: refs/heads/pool/a/b-5\n",
+        "dot-repo": b"ref: refs/heads/pool/.x-6\n",
+        "quote": b'ref: refs/heads/pool/x"y-6\n',
+        "non-ascii": b"ref: refs/heads/pool/\xc3\xa5-6\n",
+        "long-repo": b"ref: refs/heads/pool/" + b"r" * 101 + b"-7\n",
+        "long-issue": b"ref: refs/heads/pool/x-" + b"9" * 11 + b"\n",
+        "remote": b"ref: refs/remotes/pool/x-8\n",
+        "no-prefix": b"refs/heads/pool/x-8\n",
+        "sha": b"4326c7c04326c7c04326c7c04326c7c04326c7c0\n",
+    }
+    for name, body in malformed.items():
+        head(hostile, name, body)
+    work3 = state / "dev3" / "home" / "work"
+    head(work3, "longest", b"ref: refs/heads/pool/" + b"r" * 100 + b"-" + b"9" * 10 + b"\n")
+    head(work3, "dashes", b"ref: refs/heads/pool/a-b--c-42\n")
+    head(work3, "dots", b"ref: refs/heads/pool/a.b_c-9\n")
+    crowd = state / "crowd" / "home" / "work"
+    for i in range(10):
+        head(crowd, f"a{i:02}", b"ref: refs/heads/pool/same-1\n")
     for i in range(40):
-        (state / "crowd" / "home" / "work" / f"t{i:02}").mkdir(parents=True)
-        (state / "crowd" / "home" / "work" / f"t{i:02}" / "task.json").write_text("{}")
-    (hostile / "linked-file").mkdir()
-    (hostile / "linked-file" / "task.json").symlink_to(secret)
-    (hostile / "fifo").mkdir()
-    os.mkfifo(hostile / "fifo" / "task.json")
-    fifo = os.open(hostile / "fifo" / "task.json", os.O_RDWR | os.O_NONBLOCK)
-    os.write(fifo, json.dumps(TASK).encode())
-    (hostile / "huge").mkdir()
-    (hostile / "huge" / "task.json").write_text(json.dumps(TASK) + " " * 70000)
-    (hostile / "surrogate").mkdir()
-    (hostile / "surrogate" / "task.json").write_text('{"id": "\\ud800", "repo": "\\ud800"}')
-    (hostile / "copy").mkdir()
-    (hostile / "copy" / "task.json").write_text(json.dumps({**TASK, "id": "surrogate"}))
-    (state / "dev3" / "home" / "work" / "long").mkdir(parents=True)
-    (state / "dev3" / "home" / "work" / "long" / "task.json").write_text(json.dumps({**TASK, "repo": "r" * 300}))
-    (state / "dev3" / "home" / "work" / "quote").mkdir()
-    (state / "dev3" / "home" / "work" / "quote" / "task.json").write_text(json.dumps({**TASK, "repo": "r" * 199 + '"'}))
-    (state / "dev3" / "home" / "work" / "escape").mkdir()
-    (state / "dev3" / "home" / "work" / "escape" / "task.json").write_text(
-        json.dumps({**TASK, "repo": 'x"\\y\nworker_frozen{slot="dev9"} 1\n#'}))
-    (state / "stall" / "home" / "work" / "fifo").mkdir(parents=True)
-    os.mkfifo(state / "stall" / "home" / "work" / "fifo" / "task.json")
-    for name, body in (("list", "[]"), ("number", "1")):
-        (state / "shapes" / "home" / "work" / name).mkdir(parents=True)
-        (state / "shapes" / "home" / "work" / name / "task.json").write_text(body)
-    for name, size in (("exact", 64 * 1024), ("over", 64 * 1024 + 1)):
-        (state / "edge" / "home" / "work" / name).mkdir(parents=True)
-        (state / "edge" / "home" / "work" / name / "task.json").write_text(json.dumps(TASK).ljust(size))
+        head(crowd, f"t{i:02}", f"ref: refs/heads/pool/r-{i + 100}\n".encode())
+    stall = state / "stall" / "home" / "work" / "fifo" / "repo" / ".git"
+    stall.mkdir(parents=True)
+    os.mkfifo(stall / "HEAD")
     (state / "pi1" / "home").mkdir(parents=True)
-    (state / "pi1" / "home" / "work").symlink_to(state / "dev1" / "home" / "work")
+    (state / "pi1" / "home" / "work").symlink_to(work1)
     (state / "alias").mkdir()
     (state / "alias" / "home").symlink_to(state / "dev1" / "home")
-    (state / "broken" / "home" / "work" / "t").mkdir(parents=True)
-    (state / "broken" / "home" / "work" / "t" / "task.json").write_text(json.dumps(TASK))
+    head(state / "broken" / "home" / "work", "t", b"ref: refs/heads/pool/broken-1\n")
+    head(state / "gone" / "home" / "work", "t", b"ref: refs/heads/pool/gone-1\n")
     (state / "snapshots").mkdir()
     for slot in ("dev2", "broken", "gone"):
         snap = state / "snapshots" / f"{slot}.tar.zst"
@@ -157,33 +213,35 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the snapshot's age comes from its mtime; a slot without one has none",
           {s: rows.get(f'worker_snapshot_timestamp_seconds{{slot="{s}"}}') for s in ("dev2", "dev1")},
           {"dev2": "1797900000", "dev1": None})
-    check("one info series per readable task.json, nulls as empty labels; a torn file is skipped",
-          [k for k in rows if k.startswith('worker_task_info{slot="dev1"')],
-          [('worker_task_info{slot="dev1",task="1688-row",repo="sammasak/nixos-config",issue="1688",pr="",'
-            'harness="claude",session="8a543a8b-f394",state="running"}')])
+    check("one info series per git checkout on a pool/<repo>-<N> branch, by slot, repo and issue, each value 1",
+          {k: rows[k] for k in task_rows(rows, "dev1")},
+          {info("dev1", "herman", "12"): "1", info("dev1", "nixos-config", "1761"): "1"})
+    check("two checkouts on the same pool branch are one series, one line in the textfile",
+          out.read_text().splitlines().count(info("dev1", "herman", "12") + " 1"), 1)
+    check("a checkout on main, on a non-pool branch, on pool/<name> without a number, detached, or a linked worktree"
+          " (.git a file), and a directory without a repo, give no series",
+          [k for k in rows if any(f'repo="{r}"' in k for r in ("a3-pi-pickup", "a3-pi", "worktree", "x", "notes", "main"))], [])
     check("a slot whose home or home/work is a symlink (to dev1's) reports no tasks: the collector follows no guest symlink",
           [k for k in rows if k.startswith(('worker_task_info{slot="pi1"', 'worker_task_info{slot="alias"'))], [])
-    check("a slot counts at most 32 task directories, the first by name",
-          max(k for k in rows if k.startswith('worker_task_info{slot="crowd"')).split('task="')[1][:3], "t31")
-    check("a guest's symlinks, FIFO, oversized or deeply nested file and non-plain names are skipped; labels are valid"
-          " UTF-8, keyed by directory",
-          sorted(k for k in rows if k.startswith('worker_task_info{slot="dev2"')),
-          [('worker_task_info{slot="dev2",task="copy",repo="sammasak/nixos-config",issue="1688",pr="",'
-            'harness="claude",session="8a543a8b-f394",state="running"}'),
-           'worker_task_info{slot="dev2",task="surrogate",repo="?",issue="",pr="",harness="",session="",state=""}'])
-    check("a FIFO task.json is skipped even when it holds valid JSON: only a regular file is read",
-          [k for k in rows if 'task="fifo"' in k], [])
-    check("a task.json over 64 KiB is skipped even when its first 64 KiB decode", [k for k in rows if 'task="huge"' in k], [])
-    check("a label is cut to 200 characters",
-          [k.split('repo="')[1].split('"')[0] for k in rows if k.startswith('worker_task_info{slot="dev3",task="long"')],
-          ["r" * 200])
-    tail = ',issue="1688",pr="",harness="claude",session="8a543a8b-f394",state="running"}'
-    check("a label is cut before it is escaped, so a cut leaves no dangling backslash",
-          [k for k in rows if 'task="quote"' in k],
-          ['worker_task_info{slot="dev3",task="quote",repo="' + "r" * 199 + '\\""' + tail])
-    check("a task label's backslash, quote and newline are escaped, so a guest cannot write its own series",
-          [k for k in rows if 'task="escape"' in k],
-          [r'worker_task_info{slot="dev3",task="escape",repo="x\"\\y\nworker_frozen{slot=\"dev9\"} 1\n#"' + tail])
+    for kind, part in (("dir", "home/work/<dir>"), ("repo", "<dir>/repo"), ("git", "repo/.git"), ("head", ".git/HEAD")):
+        check(f"a guest's {part} that is a symlink to a host checkout gives no series: no-follow on {part.rpartition('/')[2]}",
+              [k for k in rows if f'repo="via-{kind}"' in k], [])
+    check("a FIFO HEAD is skipped even when it holds a pool ref: only a regular file is read",
+          [k for k in rows if 'repo="fifo"' in k], [])
+    check("a .git that is a file (a worktree gitfile), a HEAD that is a directory and a missing HEAD give no series",
+          [k for k in rows if 'repo="gitfile"' in k], [])
+    check("a checkout directory with a non-plain name is skipped", [k for k in rows if 'repo="badname"' in k], [])
+    check("a hostile slot's only series is its one well-formed HEAD, written without a newline: every malformed ref is"
+          " dropped, none of them a partial match", task_rows(rows, "dev2"), [info("dev2", "ok", "7")])
+    check("repo is the part before the last '-', may hold dots, underscores and dashes, and is capped at 100 characters,"
+          " the issue at 10 digits",
+          task_rows(rows, "dev3"),
+          sorted([info("dev3", "a-b--c", "42"), info("dev3", "a.b_c", "9"), info("dev3", "r" * 100, "9" * 10)]))
+    crowded = task_rows(rows, "crowd")
+    check("a slot reports at most 32 distinct tasks, the first by directory name, duplicates not counted",
+          (len(crowded), info("crowd", "same", "1") in crowded, info("crowd", "r", "130") in crowded,
+           info("crowd", "r", "131") in crowded),
+          (32, True, True, False))
     text = out.read_text(encoding="utf-8")
     drop = [sys.executable, HERE / "worker-metrics.py", "--drop-stale", out]
     after = {}
@@ -198,7 +256,7 @@ with tempfile.TemporaryDirectory() as tmp:
           (failed.returncode, failed.stderr.split(": ")[1:3], "kept" if out.exists() else "removed"),
           (1, ["systemctl show", "rc 1"], "removed"))
     stalled = collect([*run, "stall"], timeout=10)
-    check("a FIFO task.json with no writer is skipped without blocking the run, inside the unit's 10 s start timeout",
+    check("a FIFO HEAD with no writer is skipped without blocking the run, inside the unit's 10 s start timeout",
           (stalled.returncode, stalled.stderr, "written" if out.exists() else "missing"), (0, "", "written"))
     out.unlink(missing_ok=True)
     listed = collect([sys.executable, HERE / "worker-metrics.py", "--list"])
@@ -208,10 +266,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert spec and spec.loader
     wm = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(wm)
-    check("a task.json that decodes to JSON but not an object (a list, a number) is skipped",
-          attempt(lambda: wm.tasks(state / "shapes" / "home")), [])
-    check("a task.json of exactly 64 KiB is read and one byte more is skipped",
-          attempt(lambda: [t["task"] for t in wm.tasks(state / "edge" / "home")]), ["exact"])
+    edge = state / "edge" / "home" / "work"
+    head(edge, "exact", b"x" * wm.MAX_HEAD)
+    head(edge, "over", b"x" * (wm.MAX_HEAD + 1))
+    edge_fd = os.open(edge, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        check("a HEAD of exactly MAX_HEAD bytes is read and one byte more raises, so no guest file is read whole",
+              [attempt(lambda n=n: len(wm.read_head(edge_fd, n))) for n in ("exact", "over")],
+              [wm.MAX_HEAD, "raised ValueError"])
+    finally:
+        os.close(edge_fd)
+    check("MAX_HEAD holds the longest pool ref the pattern accepts", wm.MAX_HEAD >= len("ref: refs/heads/pool/") + 100 + 1 + 10 + 1,
+          True)
+    check("a label value is escaped, so a slot name cannot write its own series",
+          wm.series("worker_up", 1, slot='x"\\y\nworker_frozen{slot="dev9"} 1\n#'),
+          r'worker_up{slot="x\"\\y\nworker_frozen{slot=\"dev9\"} 1\n#"} 1')
+    check("a label is cut to 200 characters before it is escaped, so a cut leaves no dangling backslash",
+          (wm.escape("r" * 300), wm.escape("r" * 199 + '"' + "tail")), ("r" * 200, "r" * 199 + '\\"'))
+    check("a label with a lone surrogate renders as valid UTF-8, the surrogate as ?", attempt(lambda: wm.escape("w\ud800x")), "w?x")
     blocked = state / "blocked.prom"
     blocked.mkdir()
     check("a write that fails raises and leaves no temp file",
@@ -248,6 +320,6 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         os.scandir = real_scandir
     check("a slot's home/work is read for at most 1024 entries, plain names or not", scanned[0], 1024)
-    check("no temp file left behind", sorted(p.name for p in root.iterdir()), ["host-secret.json", "systemctl", "workers"])
+    check("no temp file left behind", sorted(p.name for p in root.iterdir()), ["host", "systemctl", "workers"])
 
 sys.exit(1 if FAILED else 0)
