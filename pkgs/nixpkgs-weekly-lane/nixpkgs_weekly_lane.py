@@ -8,8 +8,10 @@ nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARG
    branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
    With --inputs (app repos pinned by `rev=` in origin/main's flake.nix, #1688) the run bumps at most one pin. Started
    outside --start-window it exits 0 before any call. Otherwise it walks the inputs from today's ordinal modulo their
-   count and takes the first due pin: its ref (HEAD without one) has moved by `git ls-remote`, and origin has no
-   pool/NAME-<rev12> yet. Then it checks with `ssh true` that the builder and the puller answer (no answer: exit 0).
+   count and takes the first due pin: its ref (HEAD without one) has moved by `git ls-remote`, and pool/NAME-<rev12>
+   has no PR at its head. A branch with no PR (a run failed after its push) is resumed at its tip, with no new push,
+   once that tip pins NAME at the new rev; any other tip is refused, exit 1. Then it checks with `ssh true` that the
+   builder and the puller answer (no answer: exit 0).
    It writes flake.nix with only that input's line moved and runs `CMD NAME BASE FILE BRANCH`, which locks, commits
    and pushes that branch at origin/main's BASE. No branch after that: exit 1. Steps 3 to 5 then run unchanged.
 3. `nix flake archive --to ssh-ng://deploy@TARGET github:OWNER/NAME/SHA` here, to the builder then the puller, so
@@ -183,7 +185,7 @@ def moved(text: str, line: int, old: str, new: str) -> str:
     return "\n".join(lines)
 
 
-def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int] | None:
+def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, str | None] | None:
     k = datetime.date.today().toordinal() % len(a.inputs)
     for input_name in a.inputs[k:] + a.inputs[:k]:
         pinned = pin(text, input_name)
@@ -199,10 +201,21 @@ def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int] | No
             say(f"{input_name} is current at {old[:12]} ({upstream_ref})")
             continue
         branch = f"pool/{input_name}-{new[:12]}"
-        if sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.strip():
-            say(f"{input_name}: {branch} is already pushed")
+        tip = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()[:1]
+        if not tip:
+            return input_name, upstream_ref, old, new, line, None
+        prs = json.loads(sh("gh", "pr", "list", "--repo", a.repo, "--head", branch, "--state", "all",
+                            "--json", "headRefOid").stdout)
+        if any(p.get("headRefOid") == tip[0] for p in prs):
+            say(f"{input_name}: {branch} is already pushed, with its PR at {tip[0][:12]}")
             continue
-        return input_name, upstream_ref, old, new, line
+        sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", f"refs/heads/{branch}")
+        at = pin(sh("git", "-C", a.repo_dir, "show", f"{tip[0]}:flake.nix").stdout, input_name)
+        if at is None or at[2] != new:
+            raise RuntimeError(f"{branch} at {tip[0][:12]} has no PR and does not pin {input_name} at {new[:12]}: "
+                               "refusing to build or open a PR from it")
+        say(f"{input_name}: {branch} at {tip[0][:12]} has no PR (an earlier run failed after the push): resuming it")
+        return input_name, upstream_ref, old, new, line, tip[0]
     return None
 
 
@@ -254,16 +267,17 @@ def main(argv: list[str]) -> int:
         if picked is None:
             say("every pin is current or already pushed, nothing to build")
             return 0
-        input_name, upstream_ref, old, new, line = picked
+        input_name, upstream_ref, old, new, line, resume = picked
         for target in (a.builder, a.puller):
             if remote(target, "true", check=False).returncode != 0:
                 say(f"{target} down or asleep: skipped before the {input_name} bump")
                 return 0
         branch = f"pool/{input_name}-{new[:12]}"
-        with tempfile.NamedTemporaryFile("w", suffix="-flake.nix") as f:
-            f.write(moved(text, line, old, new))
-            f.flush()
-            sh(a.update, input_name, base, f.name, branch)
+        if resume is None:
+            with tempfile.NamedTemporaryFile("w", suffix="-flake.nix") as f:
+                f.write(moved(text, line, old, new))
+                f.flush()
+                sh(a.update, input_name, base, f.name, branch)
     head = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
     if not head and a.inputs:
         say(f"the update pushed no {branch}")
