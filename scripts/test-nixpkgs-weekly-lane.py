@@ -19,6 +19,7 @@ import datetime
 import json
 import os
 import pathlib
+import socket
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,7 @@ SHA = "e" * 40
 OLD, NEW = "02c6afce621f9d1b6615b45fc03c69ee4a176a3e", "9" * 40
 PADDOCK = "9c6f555035caf0e2992d82d737bc448b3714a233"
 BASE = "b" * 40
+LEAK = "error: herman/src/secret.rs:12: private source line"
 FLAKE = f'''  inputs = {{
     skills.url = "git+ssh://git@github.com/sammasak/skills";
     herman.url = "git+ssh://git@github.com/sammasak/herman?rev={OLD}";
@@ -99,7 +101,7 @@ if name == "ssh":
     if cmd.startswith("sudo systemctl start --wait "):
         sys.exit(w.get("units", {}).get(cmd.split()[-1], 0))
     if cmd.startswith("sudo journalctl"):
-        print("error: builder for '/nix/store/x-linux-7.3.9.drv' failed")
+        print("error: builder for '/nix/store/x-linux-7.3.9.drv' failed\n" + w.get("leak", ""))
         sys.exit(0)
     if cmd.startswith("cat "):
         if w.get("no_manifest"):
@@ -185,7 +187,10 @@ def main():
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             pr = next((c[1] for c in calls if c[0] == "gh" and c[1][:2] in (["pr", "create"], ["pr", "edit"])), None)
             text = pr[pr.index("--body") + 1] if pr else ""
+            bodies.extend(c[1][c[1].index("--body") + 1] for c in calls if c[0] == "gh" and "--body" in c[1])
             return r.returncode, r.stderr, calls, pr, text
+
+        bodies = []
 
         rc, err, calls, pr, _ = run(world(auth_rc=1))
         check(rc == 1 and [c[0] for c in calls] == ["gh"] and "not signed in" in err,
@@ -242,24 +247,44 @@ def main():
               and "| ? -> 7.3.9 |" in text and text.count("| unknown |") == 1,
               f"a host that does not answer: its old side and mode unknown, Review ({text[:300]!r})")
 
-        rc, err, calls, pr, text = run(world(units={f"nixpkgs-weekly@{SHA}.service": 1}))
-        check(rc == 1 and pr is not None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)
-              and "**Class: Review**" in text and f"nixpkgs-weekly@{SHA}.service on msi.lan failed (exit 1" in text
-              and "builder for '/nix/store/x-linux-7.3.9.drv' failed" in text and "| host |" not in text,
-              f"a failed build: no pull, the PR opens with its journal tail, exit 1 ({rc}, {text!r})")
+        here = socket.gethostname()
+        for extra, lane_unit in (((), "nixpkgs-weekly-lane"), (("--inputs", "herman"), "input-bump-lane")):
+            w = world(units={f"nixpkgs-weekly@{SHA}.service": 1}, leak=LEAK)
+            if extra:
+                w.update(flake_nix=FLAKE, upstream={"HEAD": NEW}, tip_flake_nix=FLAKE.replace(OLD, NEW))
+            rc, err, calls, pr, text = run(w, *extra)
+            check(rc == 1 and pr is not None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)
+                  and "**Class: Review**" in text and f"nixpkgs-weekly@{SHA}.service on msi.lan failed (exit 1" in text
+                  and f"`journalctl -u nixpkgs-weekly@{SHA}.service` on msi.lan" in text
+                  and "x-linux-7.3.9.drv" not in text and LEAK not in text and LEAK in err and "| host |" not in text,
+                  f"{lane_unit}, a failed build: no pull, exit 1, the PR names the unit, its exit code and the journal "
+                  f"command, and its journal goes to the lane's own stderr, never the public body ({rc}, {text!r})")
+            cap = json.loads(pathlib.Path(sys.argv[2]).read_text())
+            cap["stderr"] += LEAK + "\n"
+            w.update(units={}, archive_fail=["ssh-ng://deploy@acer.lan"], archive_capture=cap)
+            rc, err, calls, pr, text = run(w, *extra)
+            check(rc == 1 and pr is not None and f"nix flake archive of {SHA[:12]} to acer.lan failed" in text
+                  and "(exit 1" in text and f"`journalctl -u {lane_unit}` on {here}" in text
+                  and LEAK not in text and "Connection timed out" not in text and LEAK in err,
+                  f"{lane_unit}, a failed archive: the PR names the step, the target, the exit code and the lane's "
+                  f"journal, and nix's stderr goes to the lane's own stderr only ({rc}, {text!r})")
+        check(bodies and not any(LEAK in b for b in bodies),
+              f"no PR body or edit the fake gh received carries a stderr or journal line ({len(bodies)} bodies)")
 
         rc, err, calls, pr, text = run(world(units={f"nixpkgs-weekly-pull@{SHA}.service": 3}))
         check(rc == 1 and pr is not None and "**Class: Review**" in text
               and f"nixpkgs-weekly@{SHA}.service on msi.lan: ok" in text
-              and f"nixpkgs-weekly-pull@{SHA}.service on acer.lan failed (exit 3" in text and "| host |" not in text,
-              f"a failed pull: the PR opens as Review with the build ok and the pull's journal tail, exit 1 ({rc}, {text!r})")
+              and f"nixpkgs-weekly-pull@{SHA}.service on acer.lan failed (exit 3" in text and "| host |" not in text
+              and f"`journalctl -u nixpkgs-weekly-pull@{SHA}.service` on acer.lan" in text,
+              f"a failed pull: the PR opens as Review with the build ok and the pull's journal command, exit 1 ({rc}, {text!r})")
 
         cap = json.loads(pathlib.Path(sys.argv[2]).read_text())
         rc, err, calls, pr, text = run(world(archive_fail=["ssh-ng://deploy@acer.lan"], archive_capture=cap))
         check(rc == 1 and pr is not None and not any(c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls)
-              and "**Class: Review**" in text and f"nix flake archive of {SHA[:12]} to acer.lan failed (exit 1)" in text
-              and cap["stderr"].strip() in text and "| host |" not in text,
-              f"a failed archive: no unit starts, the PR opens as Review with the error, exit 1 ({rc}, {text!r})")
+              and "**Class: Review**" in text and f"nix flake archive of {SHA[:12]} to acer.lan failed" in text
+              and cap["stderr"].strip() not in text and cap["stderr"].strip() in err and "| host |" not in text,
+              f"a failed archive: no unit starts, the PR opens as Review, nix's error in the lane's stderr only, exit 1 "
+              f"({rc}, {text!r})")
 
         w = world()
         w["manifests"] = {"acer.lan": {"hosts": [dict(w["manifest"]["hosts"][0], drvPath=f"{S}zz-other.drv"),
