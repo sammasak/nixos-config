@@ -57,18 +57,18 @@ agent_nav_repo_reads{role="worker"} 54
 # HELP agent_nav_repeat_read_ratio Share of repo file reads that read a file the same session already read in the window.
 # TYPE agent_nav_repeat_read_ratio gauge
 agent_nav_repeat_read_ratio{role="worker"} 0.851851851851852
-# HELP agent_nav_turns Turns in the window: prompts, notifications and scheduled prompts answered by an API response, lines queued together once (not tool results, meta lines or compaction summaries).
+# HELP agent_nav_turns Turns in the window as #1704 counts them: user lines that are not tool results (prompts, each notification, scheduled prompts, meta and compaction lines).
 # TYPE agent_nav_turns gauge
-agent_nav_turns{role="coordinator"} 1
-agent_nav_turns{role="worker"} 5
+agent_nav_turns{role="coordinator"} 2
+agent_nav_turns{role="worker"} 9
 # HELP agent_nav_api_calls Distinct API responses (message ids) of the main sessions in the window.
 # TYPE agent_nav_api_calls gauge
-agent_nav_api_calls{role="coordinator"} 5
-agent_nav_api_calls{role="worker"} 67
+agent_nav_api_calls{role="coordinator"} 6
+agent_nav_api_calls{role="worker"} 68
 # HELP agent_nav_cache_read_tokens Cache-read input tokens of those API responses, each message id counted once.
 # TYPE agent_nav_cache_read_tokens gauge
-agent_nav_cache_read_tokens{role="coordinator"} 200000
-agent_nav_cache_read_tokens{role="worker"} 1500
+agent_nav_cache_read_tokens{role="coordinator"} 201000
+agent_nav_cache_read_tokens{role="worker"} 1570
 # HELP agent_nav_collector_section_failed 1 when the section failed this run (an error or the run deadline), else 0.
 # TYPE agent_nav_collector_section_failed gauge
 agent_nav_collector_section_failed{section="scan"} 0
@@ -185,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     w.api("msg_now", 4242, hours_ago=0)
     w.api("msg_" + "x" * 200, 31337)
     for flag in ("isMeta", "isCompactSummary"):
-        w.raw(json.dumps({"type": "user", flag: True, "origin": {"kind": "human"}, "timestamp": iso(1),
+        w.raw(json.dumps({"type": "user", flag: True, "timestamp": iso(1),
                           "message": {"role": "user", "content": "PROMPT-SECRET-meta"}}))
     # a subagent's record inside the main transcript is not the session's own navigation
     w.call("Read", {"file_path": f"{repo}/sidechain.nix"}, sidechain=True)
@@ -212,6 +212,16 @@ with tempfile.TemporaryDirectory() as tmp:
     c.call("Write", {"file_path": f"{home}/.local/state/brief.md", "content": "CMD-SECRET-content"})
     c.api("msg_coord", 200000)
     c.write(projects / "-home/coordinator.jsonl")
+    renamed = Session(str(home))
+    renamed.raw(json.dumps({"type": "custom-title", "customTitle": "lenovo coordinator", "sessionId": "r"}))
+    renamed.prompt("PROMPT-SECRET-renamed")
+    renamed.api("msg_renamed", 1000)
+    renamed.write(projects / "-home/renamed.jsonl")
+    titled = Session(str(home))
+    titled.raw(json.dumps({"type": "custom-title", "sessionId": "t",
+                           "customTitle": "PROMPT-SECRET-title: review the PR; merges stay with the coordinator."}))
+    titled.api("msg_titled", 70)
+    titled.write(projects / "-home/titled.jsonl")
     # a subagent transcript, one level deeper, is not read
     sub = Session(str(repo))
     sub.prompt("PROMPT-SECRET-sub")
@@ -244,16 +254,18 @@ with tempfile.TemporaryDirectory() as tmp:
           "top-level dirs before the first edit: modules, docs and the root in stretch 1, scripts in stretch 2")
     check(m.get(f"agent_nav_repo_nav_calls{{{C}}}") == 2,
           "the session named coordinator counts as coordinator: two repo calls (a path, a git -C cwd), /etc not")
-    check(m.get(f"agent_nav_turns{{{W}}}") == 5 and m.get(f"agent_nav_turns{{{C}}}") == 1,
-          "turns: an owner prompt, a peer prompt, a task notification, a scheduled prompt and two queued notifications "
-          "answered by one response (one turn); not an unanswered prompt, one before the window or in the current "
-          "hour, tool results, meta or compaction lines")
-    check(m.get(f"agent_nav_api_calls{{{W}}}") == 67 and m.get(f"agent_nav_cache_read_tokens{{{W}}}") == 1500,
-          "API calls and cache reads: 62 tool calls and 5 responses, a split one once, one without usage or with a "
+    check(m.get(f"agent_nav_turns{{{W}}}") == 9 and m.get(f"agent_nav_turns{{{C}}}") == 2,
+          "turns as #1704 counted them, each user line that is not a tool result: an owner, a peer and an unanswered "
+          "prompt, a task notification, a scheduled prompt, two queued notifications, a meta and a compaction line; not "
+          "one before the window or in the current hour")
+    check(m.get(f"agent_nav_api_calls{{{W}}}") == 68 and m.get(f"agent_nav_cache_read_tokens{{{W}}}") == 1570,
+          "API calls and cache reads: 62 tool calls and 5 responses, one in a session whose long title only mentions the "
+          "coordinator, a split one once, one without usage or with a "
           "negative count as 0; not before the window, in the current hour, a subagent's or one whose id is over "
           "ID_MAX")
-    check(m.get(f"agent_nav_api_calls{{{C}}}") == 5 and m.get(f"agent_nav_cache_read_tokens{{{C}}}") == 200000,
-          "the coordinator's cost is its own, written however thin its navigation sample")
+    check(m.get(f"agent_nav_api_calls{{{C}}}") == 6 and m.get(f"agent_nav_cache_read_tokens{{{C}}}") == 201000,
+          "the coordinator's cost is its own, written however thin its navigation sample, and a session renamed "
+          "(/rename's custom-title) to a coordinator name is the coordinator's")
     check(m.get("agent_nav_window_end_timestamp_seconds") in {NOW // 3600 * 3600, time.time() // 3600 * 3600},
           "the window ends at the last full hour")
     check([k for k in m if C in k and k.split("{")[0] not in COST] == [f"agent_nav_repo_nav_calls{{{C}}}"],
@@ -330,6 +342,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     w.write(instance("herman") / "-home-nixos-config/worker.jsonl")
     c.write(instance("herman") / "-home/coordinator.jsonl")
+    renamed.write(instance("herman") / "-home/renamed.jsonl")
+    titled.write(instance("herman") / "-home/titled.jsonl")
     sub.write(instance("herman") / "-home-nixos-config/worker/subagents/agent-a.jsonl")
     LINKS = {  # an instance whose path holds a link: where it is, and the outside target
         "l-inst": (state / "l-inst", outside.parent / "outside-inst"),
@@ -351,7 +365,7 @@ with tempfile.TemporaryDirectory() as tmp:
     os.symlink(outside / ".claude/projects/-x/s.jsonl", instance("half") / "-x/t.jsonl")
 
     # label-like text everywhere a transcript has text: the session's name, its cwd, a prompt, a path
-    evil = 'coordinator",worker="lenovo"} 1\nagent_nav_repo_nav_calls{role="x'
+    evil = 'coordinator",worker="lenovo"}\n#'
     inj = Session('/home/u/nixos-config"} 9\n#', name=evil)
     inj.prompt('worker="lenovo",role="admin"} 1')
     for i in range(60):

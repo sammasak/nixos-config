@@ -44,7 +44,7 @@ METRICS = {
     "agent_nav_repo_miss_ratio": "Share of repo navigation calls whose result was an error, empty, no match or no such file.",
     "agent_nav_repo_reads": "Reads of repo files (Read, cat, head, tail, sed -n) in the window.",
     "agent_nav_repeat_read_ratio": "Share of repo file reads that read a file the same session already read in the window.",
-    "agent_nav_turns": "Turns in the window: prompts, notifications and scheduled prompts answered by an API response, lines queued together once (not tool results, meta lines or compaction summaries).",
+    "agent_nav_turns": "Turns in the window as #1704 counts them: user lines that are not tool results (prompts, each notification, scheduled prompts, meta and compaction lines).",
     "agent_nav_api_calls": "Distinct API responses (message ids) of the main sessions in the window.",
     "agent_nav_cache_read_tokens": "Cache-read input tokens of those API responses, each message id counted once.",
     "agent_nav_collector_skipped": "A guest's transcripts left out this run: refused (a link, FIFO or other non-regular file on the path), too_large (over FILE_MAX bytes), too_many (past FILES_MAX) or too_much_state (over STATE_MAX or CMD_MAX).",
@@ -62,6 +62,7 @@ LINE_MAX = 2 * 1024 * 1024  # a line is decoded and parsed whole: this keeps the
 # the longest Bash command was 23 KB. At these caps a run stays far below the guest unit's MemoryMax.
 STATE_MAX = 10000
 ID_MAX = 128
+COORDINATOR_NAME = re.compile(r"(?=.{0,32}$).*\bcoordinator\b.*", re.S)
 RESPONSES_MAX = 50000
 CMD_MAX = 64 * 1024
 SKIPS = ("refused", "too_large", "too_many", "too_much_state")
@@ -102,7 +103,7 @@ HEREDOC_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 # a busy day against a 48M MemoryMax. Reading drops each file's pages behind it, every DROP_EVERY bytes and at the end,
 # so the cgroup's peak stays at the process's own few MB, flat in the transcripts' size
 DROP_EVERY = 8 * 1024 * 1024
-WANTED = ('"tool_use"', '"tool_result"', '"origin"', '"agentName"', '"usage"')
+WANTED = ('"tool_use"', '"tool_result"', '"origin"', '"agentName"', '"customTitle"', '"usage"', '"user"')
 
 
 class TooMuchState(Exception):
@@ -358,11 +359,13 @@ def is_prompt(rec):
     return isinstance(o, dict) and o.get("kind") in ("human", "peer")
 
 
-def has_origin(rec):
-    """A user line from the owner, a peer, a notification or a schedule (tool results have no origin); the turn it
-    asks for starts only when an API response follows it, so lines queued together are one turn."""
-    return rec.get("type") == "user" and isinstance(rec.get("origin"), dict) and not (
-        rec.get("isMeta") or rec.get("isCompactSummary"))
+def is_turn(rec):
+    """A user line that is not a tool result, as #1704's baseline counted turns: prompts, notifications (queued ones
+    each), scheduled prompts, meta and compaction lines."""
+    if rec.get("type") != "user":
+        return False
+    c = rec["message"].get("content") if isinstance(rec.get("message"), dict) else None
+    return not (isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c))
 
 
 def api_response(rec):
@@ -438,7 +441,7 @@ def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
                 raise TooMuchState("stretches")
 
     judged = missed = reads = repeats = turns = cache_read = 0
-    responses, asked = set(), False
+    responses = set()
     with open(path, "rb") if isinstance(path, (str, os.PathLike)) else path as fh:
         fd, read, dropped, overlong = fh.fileno(), 0, 0, False
         while raw := fh.readline(line_max):
@@ -462,21 +465,20 @@ def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
                 continue
             if not isinstance(rec, dict):
                 continue
-            # the session's name as `claude --name` or /rename set it; the retro's coordinator was the one so named
-            if isinstance(rec.get("agentName"), str):
-                role = "coordinator" if "coordinator" in rec["agentName"] else "worker"
+            # the session's name as `claude --name` (agentName) or /rename (customTitle) set it
+            name = next((rec[k] for k in ("agentName", "customTitle") if isinstance(rec.get(k), str)), None)
+            if name is not None:
+                role = "coordinator" if COORDINATOR_NAME.fullmatch(name) else "worker"
             if rec.get("isSidechain"):
                 continue
             ts_ = stamp(rec)
             if ts_ is None or not since <= ts_ < until:
                 continue
-            asked = asked or has_origin(rec)
+            turns += is_turn(rec)
             resp = api_response(rec)
             if resp is not None and resp[0] not in responses:
                 responses.add(resp[0])
                 cache_read += resp[1]
-                if asked:
-                    turns, asked = turns + 1, False
                 if len(responses) > RESPONSES_MAX:
                     raise TooMuchState("API responses")
             if is_prompt(rec):

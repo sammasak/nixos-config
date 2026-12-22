@@ -1123,7 +1123,7 @@
       "id": 32,
       "type": "stat",
       "title": "Coordinator turns per live outcome (24 h)",
-      "description": "Coordinator turns from its transcript (a prompt, notification or scheduled prompt answered by an API response; lines queued together count once) over the distinct PRs with a Live: PASS marker in the last 24 h. Target 5 or fewer (#1688 assignment 8; #1704 sets 6, then 3; baseline 21 Dec: 11.9).",
+      "description": "Coordinator turns from its transcript, as #1704's baseline counts them (each user line that is not a tool result) over the distinct PRs with a Live: PASS marker in the last 24 h. Target 5 or fewer (#1688 assignment 8; #1704 sets 6, then 3; baseline 21 Dec: 11.9).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

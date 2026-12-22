@@ -101,7 +101,7 @@ How much looking around an agent does in this repo before it changes something: 
 `nav-metrics.service` on every devTools host with node-exporter (lenovo, acer-swift, msi-ms7758, asus-b460m;
 `modules/homelab/nav-metrics.nix`, hourly, no network) runs `scripts/nav-metrics.py` as the owner over the main-session
 transcripts `~/.claude/projects/*/*.jsonl` and writes `/var/lib/nav-metrics/nav.prom`: counts only, labelled `role`
-(`coordinator` when the session's name contains "coordinator", else `worker`), never a prompt, command, path or file
+(`coordinator` when the session's name, from `claude --name` or `/rename`, has at most 32 characters and the word "coordinator", else `worker`), never a prompt, command, path or file
 content. The classification is the retro's `navcost.py`, trimmed:
 
 - **Navigation call**: Read, Grep, Glob, or a Bash command running grep/rg/find/fd/ls/tree/cat/head/tail/`sed -n`/
@@ -118,7 +118,7 @@ content. The classification is the retro's `navcost.py`, trimmed:
 | `agent_nav_repo_miss_ratio{role}` | 3.6 % | sustained above about 6 %: the paths and names agents expect are wrong or moved |
 | `agent_nav_repeat_read_ratio{role}` | 56 % | creeping toward 70 % and above: files too big to hold, or context lost and fetched again |
 | `agent_nav_repo_nav_calls{role}`, `agent_nav_stretches`, `agent_nav_repo_reads` | | the sample sizes behind them |
-| `agent_nav_turns{role}`, `agent_nav_api_calls{role}`, `agent_nav_cache_read_tokens{role}` | coordinator 21 Dec, per day: 95 turns, 461 calls, 88.4M (#1704) | written however thin the day. A turn is a prompt, notification or scheduled prompt answered by an API response (lines queued together count once); a call is one message id. Bad: the coordinator's cache reads off the OTLP export's by more than 10 %, or per live outcome (a PR with a `Live: PASS` marker in 24 h) above 3M tokens or 5 turns (dark-factory, Coordinator cost) |
+| `agent_nav_turns{role}`, `agent_nav_api_calls{role}`, `agent_nav_cache_read_tokens{role}` | coordinator 21 Dec, per day: 95 turns, 461 calls, 88.4M (#1704) | written however thin the day. A turn is a user line that is not a tool result, as #1704's baseline counts it (prompts, each notification, scheduled prompts, meta and compaction lines); a call is one message id. Bad: the coordinator's cache reads off the OTLP export's by more than 10 %, or per live outcome (a PR with a `Live: PASS` marker in 24 h) above 3M tokens or 5 turns (dark-factory, Coordinator cost) |
 | `agent_nav_collector_success_timestamp_seconds{section}`, `agent_nav_collector_section_failed{section}` | | as the shipping collector's |
 | `agent_nav_collector_skipped{worker,reason}` (guests only) | | above 0: a guest's transcripts left out, see below |
 
