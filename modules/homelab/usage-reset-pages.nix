@@ -24,7 +24,7 @@ in
           "--codex"
           "%h/.codex/sessions"
           "--state"
-          "%S/usage-reset-pages/sent.json"
+          "%S/usage-reset-pages/sent"
           "--url"
           "http://127.0.0.1:4112/homelab-owner"
         ];
