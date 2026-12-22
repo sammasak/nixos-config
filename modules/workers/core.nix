@@ -76,7 +76,8 @@ let
         ExecStartPre = "+-${systemctl} freeze ${container}";
         ExecStart = "${resetter} ${work} ${snapshot} /sys/fs/cgroup/${sliceDir}/${container}/cgroup.events";
         ExecStopPost = "+-${systemctl} thaw ${container}";
-        TimeoutStartSec = "5min";
+        TimeoutStartSec = "10min";
+        MemoryMax = "1G";
         TemporaryFileSystem = "/";
         BindReadOnlyPaths = [
           "/nix/store"
@@ -88,6 +89,21 @@ let
         PrivateNetwork = true;
         NoNewPrivileges = true;
         CapabilityBoundingSet = "";
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        SystemCallFilter = [ "@system-service" ];
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        PrivateIPC = true;
+        ProcSubset = "pid";
+        ProtectProc = "invisible";
       };
     };
   indexOf =

@@ -24,6 +24,19 @@ let
       )
     )
   );
+  hardened = [
+    "ProtectKernelTunables"
+    "ProtectKernelModules"
+    "ProtectKernelLogs"
+    "ProtectControlGroups"
+    "ProtectClock"
+    "ProtectHostname"
+    "RestrictNamespaces"
+    "RestrictRealtime"
+    "RestrictSUIDSGID"
+    "LockPersonality"
+    "PrivateIPC"
+  ];
   slice = s: acer.systemd.services."container@${s}".serviceConfig.Slice;
   events =
     s:
@@ -100,6 +113,23 @@ in
                 && (sc s).CapabilityBoundingSet == ""
               )
             );
+          assert expect
+            "hardened like the egress proxy, since the guest's repo config runs commands in it: no new namespaces, host IPC, sockets beyond AF_UNIX or kernel knobs"
+            (
+              every (
+                s:
+                lib.all (o: (sc s).${o} or false == true) hardened
+                && (sc s).SystemCallFilter == [ "@system-service" ]
+                && (sc s).RestrictAddressFamilies == [ "AF_UNIX" ]
+                && (sc s).ProcSubset == "pid"
+                && (sc s).ProtectProc == "invisible"
+                && (sc s).MemoryMax == "1G"
+                && (sc s).TimeoutStartSec == "10min"
+              )
+            );
+          assert expect
+            "the guest's cgroup.events lies under the bound environments cgroup, so a missing file means a stopped guest, never an unbound path"
+            (every (s: lib.hasPrefix "${workers.paths.cgroup}/" (events s)));
           assert expect
             "the snapshot leaves out exactly the build dirs worker-reset lets go (${toString buildDirs})"
             (buildDirs != [ ] && excludes == lib.sort lib.lessThan (map (d: "--exclude=${d}") buildDirs));
