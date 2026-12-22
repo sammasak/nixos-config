@@ -231,7 +231,6 @@ let
   '';
   headless = a: i: lib.elem a i.headlessAgents;
   codexKey = ../../secrets/codex/api-key.yaml;
-  codexKeyed = builtins.pathExists codexKey;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
       lib.filterAttrs (
@@ -434,6 +433,12 @@ in
       default = null;
       description = "ntfy topic URL that hears of a failed environment or egress proxy, a kernel kill in the instances' slice and a low disk; null, no alerts.";
     };
+    codexKeyFile = mkOption {
+      type = types.nullOr types.path;
+      default = if builtins.pathExists codexKey then codexKey else null;
+      defaultText = lib.literalExpression "secrets/codex/api-key.yaml once it exists, else null";
+      description = "The sops file whose codex_api_key, an OpenAI API key, the host's openai egress site signs its claude instances' Codex calls with; null, no instance gets the site.";
+    };
     egressPagesOwner = lib.mkEnableOption "publishing to the homelab-owner topic through this host's ntfy egress, which only the coordinator's host (lenovo) may do";
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
@@ -548,25 +553,30 @@ in
           };
         };
         openai = {
-          for = i: codexKeyed && headless "claude" i;
+          for = i: cfg.codexKeyFile != null && headless "claude" i;
           site = _: ''
             ${refuseOddPath}
-            @other not path_regexp ^/v1/
+            @other not path_regexp ^/v1/(responses|models)(/|$)
             respond @other 403
             reverse_proxy https://api.openai.com {
               header_up Host {upstream_hostport}
               header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/codex_api_key}"
               header_up -Cookie
+              header_up -OpenAI-Organization
+              header_up -OpenAI-Project
               flush_interval -1
             }
           '';
           port = 4116;
           secrets.codex_api_key = config.sops.secrets.codex_api_key.path or null;
-          missing = "sam.workers: a guest's Codex calls are signed with the host's sops secret codex_api_key (secrets/codex/api-key.yaml), which this host does not declare.";
+          missing = "sam.workers: a guest's Codex calls are signed with the host's sops secret codex_api_key (sam.workers.codexKeyFile), which this host does not declare.";
           guest.config =
             { devEnvironment, ... }:
             {
-              environment.variables.OPENAI_BASE_URL = "http://${devEnvironment.hostAddress}:${toString dev.egress.openai.port}/v1";
+              home-manager.users.${user}.home.file.".codex/config.toml".text = lib.mkBefore ''
+                model_provider = "host"
+                model_providers.host = { name = "the host's openai egress", base_url = "http://${devEnvironment.hostAddress}:${toString dev.egress.openai.port}/v1", env_key = "CODEX_API_KEY" }
+              '';
             };
           guest.env.CODEX_API_KEY = "held-by-the-host";
         };
@@ -763,9 +773,9 @@ in
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
-      (lib.mkIf (codexKeyed && lib.any dev.egress.openai.for (lib.attrValues dev.instances)) {
+      (lib.mkIf (lib.any dev.egress.openai.for (lib.attrValues dev.instances)) {
         codex_api_key = {
-          sopsFile = codexKey;
+          sopsFile = cfg.codexKeyFile;
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
