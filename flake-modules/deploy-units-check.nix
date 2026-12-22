@@ -1,4 +1,9 @@
-{ inputs, lib, ... }:
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
 let
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   caught = marker: lib.any (lib.hasInfix marker);
@@ -50,6 +55,24 @@ let
   c = bare [ ];
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
+  piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
+  lenovo = config.flake.nixosConfigurations.lenovo;
+  offDuty = [ { sam.fleet.hosts.msi-ms7758.alwaysOnUntilOwnerSays = lib.mkForce null; } ];
+  onDutyAt =
+    calendar: extra:
+    (lenovo.extendModules {
+      modules = [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce calendar; } ] ++ extra;
+    }).config;
+  piAt = calendar: extra: onDutyAt calendar (offDuty ++ extra);
+  opensAt = calendar: [
+    { systemd.timers.nix-builder-window.timerConfig.OnCalendar = lib.mkForce calendar; }
+  ];
+  reordered = opensAt (
+    lib.reverseList
+      (lenovo.extendModules { modules = offDuty; })
+      .config.systemd.timers.nix-builder-window.timerConfig.OnCalendar
+  );
+  noTime = "nix-builder-window's OnCalendar";
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
   refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
   healthy =
@@ -117,14 +140,17 @@ in
               )
             )
           );
+          assert expect "no builder-window gate where nix-builder-window does not exist" (
+            lib.all (h: !(lib.any (lib.hasInfix "nix-builder-window") (conds h))) (hosts ++ [ "lenovo" ])
+          );
           assert expect "black-pi needs its builder msi reachable, msi only itself" (
             let
-              conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
               reach = h: lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h);
+              msiIndex = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null (
+                conds "black-pi"
+              );
             in
-            lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758" (lib.elemAt (conds "black-pi") 1)
-            && lib.length (reach "black-pi") == 2
-            && lib.length (reach "msi-ms7758") == 1
+            msiIndex == 1 && lib.length (reach "black-pi") == 2 && lib.length (reach "msi-ms7758") == 1
           );
           assert expect "msi, asus and black-pi wait for the canary" (
             lib.all
@@ -255,9 +281,59 @@ in
             && c.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 10:30"
           );
           pkgs.writeText "deploy-units" "ok";
+        deploy-units-seed-pi-before-builder =
+          assert expect "seeded: black-pi at Mon-Fri 07:00, before its builder msi wakes, passes" (
+            caught "black-pi at Mon-Fri 07:00 is not inside the window of msi-ms7758" (failing piEarly)
+          );
+          pkgs.writeText "deploy-units-seed-pi-before-builder" "ok";
+        deploy-units-seed-pi-before-builder-opens =
+          assert expect "seeded: black-pi at Mon-Fri 08:40, the minute nix-builder-window opens, passes" (
+            caught "black-pi at Mon-Fri 08:40 is not inside the window of msi-ms7758" (
+              failing (piAt "Mon-Fri 08:40" [ ])
+            )
+          );
+          assert expect
+            "seeded: black-pi at Mon-Fri 08:40 with nix-builder-window's OnCalendar reordered passes, or fails as having no time"
+            (
+              let
+                failed = failing (piAt "Mon-Fri 08:40" reordered);
+              in
+              caught "black-pi at Mon-Fri 08:40 is not inside the window of msi-ms7758" failed
+              && !(caught noTime failed)
+            );
+          assert expect
+            "seeded: nix-builder-window with no HH:MM in its OnCalendar passes, or lets black-pi at Mon-Fri 10:30 through"
+            (
+              let
+                failed = failing (piAt "Mon-Fri 10:30" (opensAt [ "hourly" ]));
+              in
+              caught noTime failed
+              && caught "black-pi at Mon-Fri 10:30 is not inside the window of msi-ms7758" failed
+            );
+          assert expect
+            "seeded: nix-builder-window opening at Mon-Fri 07:00 lets black-pi at Mon-Fri 07:30 through, before msi wakes"
+            (
+              caught "black-pi at Mon-Fri 07:30 is not inside the window of msi-ms7758" (
+                failing (piAt "Mon-Fri 07:30" (opensAt "Mon-Fri 07:00"))
+              )
+            );
+          assert expect
+            "on duty: msi's hourly nix-builder-window bounds no deploy, so black-pi at Mon-Fri 08:40 is placed, still gated on it, and still not before msi wakes"
+            (
+              let
+                at = onDutyAt "Mon-Fri 08:40" [ ];
+              in
+              lenovo.config.systemd.timers.nix-builder-window.timerConfig.OnCalendar == [ "*-*-* *:00:00" ]
+              && failing at == [ ]
+              && lib.any (lib.hasSuffix "is-active --quiet nix-builder-window.service") at.systemd.services.deploy-black-pi.serviceConfig.ExecCondition
+              && caught "black-pi at Mon-Fri 07:00 is not inside the window of msi-ms7758" (
+                failing (onDutyAt "Mon-Fri 07:00" [ ])
+              )
+            );
+          pkgs.writeText "deploy-units-seed-pi-before-builder-opens" "ok";
         deploy-units-seed-msi-late =
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (
-            caught "msi-ms7758 at Mon-Fri 20:30 is not inside its power window" (failing late)
+            caught "msi-ms7758 at Mon-Fri 20:30 is not inside the window of msi-ms7758" (failing late)
           );
           pkgs.writeText "deploy-units-seed-msi-late" "ok";
         deploy-units-seed-deployer-listed =
