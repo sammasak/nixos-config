@@ -186,6 +186,14 @@ def moved(text: str, line: int, old: str, new: str) -> str:
     return "\n".join(lines)
 
 
+def tip(repo_dir: str, remote_url: str, ref: str) -> str | None:
+    rows = [r.split("\t") for r in sh("git", "-C", repo_dir, "ls-remote", "--", remote_url, ref).stdout.splitlines()]
+    sha = next((r[0] for r in rows if len(r) == 2 and r[1] == ref), None)
+    if sha is not None and not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError(f"{remote_url} answered {sha!r} for {ref}, not a sha")
+    return sha
+
+
 def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, str | None] | None:
     k = datetime.date.today().toordinal() % len(a.inputs)
     for input_name in a.inputs[k:] + a.inputs[:k]:
@@ -193,29 +201,27 @@ def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, str 
         if pinned is None:
             raise RuntimeError(f"{input_name} is not pinned by rev in origin/main's flake.nix: nothing to bump")
         url, upstream_ref, old, line = pinned
-        seen = [r.split("\t") for r in sh("git", "-C", a.repo_dir, "ls-remote", "--", url, upstream_ref)
-                .stdout.splitlines()]
-        new = next((r[0] for r in seen if len(r) == 2 and r[1] == upstream_ref), "")
-        if not re.fullmatch(r"[0-9a-f]{40}", new):
+        new = tip(a.repo_dir, url, upstream_ref) or ""
+        if not new:
             raise RuntimeError(f"{url} has no {upstream_ref}: nothing to bump")
         if new == old:
             say(f"{input_name} is current at {old[:12]} ({upstream_ref})")
             continue
         branch = f"pool/{input_name}-{new[:12]}"
-        tip = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()[:1]
-        if not tip:
+        at = tip(a.repo_dir, "origin", f"refs/heads/{branch}")
+        if not at:
             return input_name, upstream_ref, old, new, line, None
         prs = json.loads(sh("gh", "pr", "list", "--repo", a.repo, "--head", branch, "--state", "all",
                             "--json", "headRefOid").stdout)
-        if any(p.get("headRefOid") == tip[0] for p in prs):
-            say(f"{input_name}: {branch} is already pushed, with its PR at {tip[0][:12]}")
+        if any(p.get("headRefOid") == at for p in prs):
+            say(f"{input_name}: {branch} is already pushed, with its PR at {at[:12]}")
             continue
         sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", f"refs/heads/{branch}")
-        if not pins(a.repo_dir, tip[0], input_name, new):
-            raise RuntimeError(f"{branch} at {tip[0][:12]} has no PR and does not pin {input_name} at {new[:12]}: "
+        if not pins(a.repo_dir, at, input_name, new):
+            raise RuntimeError(f"{branch} at {at[:12]} has no PR and does not pin {input_name} at {new[:12]}: "
                                "refusing to build or open a PR from it")
-        say(f"{input_name}: {branch} at {tip[0][:12]} has no PR (an earlier run failed after the push): resuming it")
-        return input_name, upstream_ref, old, new, line, tip[0]
+        say(f"{input_name}: {branch} at {at[:12]} has no PR (an earlier run failed after the push): resuming it")
+        return input_name, upstream_ref, old, new, line, at
     return None
 
 
@@ -283,8 +289,7 @@ def main(argv: list[str]) -> int:
                 f.write(moved(text, line, old, new))
                 f.flush()
                 sh(a.update, input_name, base, f.name, branch)
-    head = [resume] if a.inputs and resume else \
-        sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
+    head = [resume] if a.inputs and resume else [s for s in [tip(a.repo_dir, "origin", f"refs/heads/{branch}")] if s]
     if not head and a.inputs:
         say(f"the update pushed no {branch}")
         return 1
@@ -352,13 +357,27 @@ def main(argv: list[str]) -> int:
         steps.append("checks: not run on the builder; this PR's push checks and the scheduled gate on main run them")
         rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
     text = body(sha, what, steps, rows, failure)
-    exists = sh("gh", "pr", "view", branch, "--repo", a.repo, "--json", "number", check=False).returncode == 0
-    if exists:
-        sh("gh", "pr", "edit", branch, "--repo", a.repo, "--body", text)
+    now = tip(a.repo_dir, "origin", f"refs/heads/{branch}")
+    if now != sha:
+        say(f"{branch} moved from {sha[:12]} to {now} while it was built: no PR opened or edited")
+        return 1
+    view = sh("gh", "pr", "view", branch, "--repo", a.repo, "--json", "number", check=False)
+    if view.returncode == 0:
+        number = str(json.loads(view.stdout)["number"])
+        sh("gh", "pr", "edit", number, "--repo", a.repo, "--body", text)
     else:
-        sh("gh", "pr", "create", "--repo", a.repo, "--base", "main", "--head", branch,
-           "--title", title, "--body", text)
-    say(f"{'updated' if exists else 'opened'} the PR for {branch} at {sha[:12]}" + (f": {failure}" if failure else ""))
+        made = sh("gh", "pr", "create", "--repo", a.repo, "--base", "main", "--head", branch,
+                  "--title", title, "--body", text).stdout
+        number = re.findall(r"/pull/(\d+)", made)[-1]
+    head_oid = json.loads(sh("gh", "pr", "view", number, "--repo", a.repo, "--json", "headRefOid").stdout)["headRefOid"]
+    if head_oid != sha:
+        moved_off = (f"the branch moved to `{head_oid}` after `{sha}` was validated: the build reported here is of "
+                     f"{sha} only")
+        sh("gh", "pr", "edit", number, "--repo", a.repo, "--body", body(sha, what, steps, rows, moved_off))
+        say(f"PR #{number}: {moved_off}")
+        return 1
+    say(f"{'updated' if view.returncode == 0 else 'opened'} PR #{number} for {branch} at {sha[:12]}"
+        + (f": {failure}" if failure else ""))
     return 1 if failure else 0
 
 
