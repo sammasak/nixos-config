@@ -158,6 +158,81 @@ def _(name, home, remotes):
     check(rc == 1 and before == after and "a submodule" in out, f"{name} ({rc}, {out!r})")
 
 
+@case("a nested repo in an ignored path, with a local-only commit, is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    (repo / ".gitignore").write_text("vendor/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    git(repo, "push", "-q", "origin", "pool/t1")
+    dep = repo / "vendor" / "dep"
+    git(repo, "init", "-q", "-b", "main", str(dep))
+    (dep / "d.txt").write_text("d\n")
+    git(dep, "add", "d.txt")
+    git(dep, "commit", "-q", "-m", "local only")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "a nested git repo" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a removed submodule's repo left in .git/modules is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    sub = remotes / "sub"
+    git(remotes, "init", "-q", "-b", "main", str(sub))
+    (sub / "s.txt").write_text("s\n")
+    git(sub, "add", "s.txt")
+    git(sub, "commit", "-q", "-m", "s")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+    git(repo, "commit", "-q", "-m", "sub")
+    git(repo, "submodule", "deinit", "-q", "-f", "sub")
+    git(repo, "rm", "-q", "-f", "sub")
+    git(repo, "commit", "-q", "-m", "drop sub")
+    git(repo, "push", "-q", "origin", "pool/t1")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and ".git/modules" in out, f"{name} ({rc}, {out!r})")
+
+
+for flag in ("--assume-unchanged", "--skip-worktree"):
+    @case(f"an edit hidden from git status by {flag} is refused")
+    def _(name, home, remotes, flag=flag):
+        remotes.mkdir()
+        repo = task(home / "work", remotes / "a.git", "t1")
+        git(repo, "update-index", flag, "a.txt")
+        (repo / "a.txt").write_text("hidden edit\n")
+        rc, out, before, after = run(home)
+        check(rc == 1 and before == after and "hidden from git status" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("the guest repo's core.fsmonitor command never runs in the checker")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    ran = home / "fsmonitor-ran"
+    hook = home / "fsmonitor"
+    hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+    hook.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", str(hook))
+    rc, out, before, after = run(home)
+    check(rc == 0 and not ran.exists(), f"{name} ({rc}, {out!r}, ran={ran.exists()})")
+
+
+@case("an unreadable dir inside repo is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    (repo / ".gitignore").write_text("cache/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    git(repo, "push", "-q", "origin", "pool/t1")
+    (repo / "cache" / "x").mkdir(parents=True)
+    (repo / "cache").chmod(0)
+    rc, out, before, after = run(home)
+    (repo / "cache").chmod(0o755)
+    check(rc == 1 and "unreadable dir" in out and (repo / "cache" / "x").is_dir(), f"{name} ({rc}, {out!r})")
+
+
 @case("an unpushed commit on a branch that is not checked out is refused")
 def _(name, home, remotes):
     remotes.mkdir()

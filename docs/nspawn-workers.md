@@ -115,10 +115,13 @@ build in an environment spikes to 4 to 5G.
 Removing a declaration only stops the environment: nothing deletes its home.
 
 `worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when each one's repo is clean, has no
-stash, linked worktree or submodule, no commit on any ref or worktree HEAD outside its remote-tracking refs, and holds
-nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the slot's `snapshots/<slot>.tar.zst` holds
-`work/<id>` and nothing in it changed since. One blocked dir keeps them all and the unit fails naming it. It runs as
-the slot's mapped guest user in an empty root, since git reads a repo the guest wrote.
+stash, linked worktree, submodule (nor a removed one's repo in `.git/modules`), nested repo (an ignored path
+included), file hidden from `git status` (assume-unchanged, skip-worktree), and no commit on any ref or worktree HEAD
+outside its remote-tracking refs, and holds nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the slot's
+`snapshots/<slot>.tar.zst` holds `work/<id>` and nothing in it changed since. One blocked dir keeps them all and the
+unit fails naming it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest
+wrote, with `core.fsmonitor` off so the guest's config runs no command. A worktree added outside the guest's home is
+gone after a guest restart but still blocks: run `git worktree prune` in the guest repo once its commits are pushed.
 The guest root is already ephemeral; `~/work` is the task scratch that persists.
 A commit counts as pushed when a remote-tracking ref holds it, so one reachable only from the reflog, or behind a
 `refs/remotes` ref the agent wrote itself, can go: the guest owns its repo. The freeze is by unit name, so a running

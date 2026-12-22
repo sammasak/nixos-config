@@ -3,11 +3,11 @@
 
 worker-reset WORK SNAPSHOT EVENTS
     discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
-    its repo is clean, has no stash, linked worktree, submodule or commit outside the remote-tracking refs,
-    and holds nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive)
-    holds work/ID and nothing in the dir changed (ctime) after it was written. EVENTS is the guest's
-    cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and
-    discard nothing.
+    its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside the
+    remote-tracking refs, and holds nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's
+    worker-snapshot archive) holds work/ID and nothing in the dir changed (ctime) after it was written. EVENTS is
+    the guest's cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir,
+    and discard nothing.
 """
 
 from __future__ import annotations
@@ -23,7 +23,8 @@ BESIDE_REPO = {"repo", "task.json", "HANDOFF.md"}
 
 
 def git(repo: Path, *args: str) -> str | None:
-    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    safe = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
+    p = subprocess.run(["git", "-C", str(repo), *safe, *args], capture_output=True, text=True, check=False)
     return p.stdout if p.returncode == 0 else None
 
 
@@ -48,6 +49,22 @@ def snapshotted(d: Path, snapshot: Path) -> bool:
         return False
 
 
+def raise_error(e: OSError) -> None:
+    raise e
+
+
+def nested_repo(repo: Path) -> bool | None:
+    try:
+        for root, dirs, files in os.walk(repo, onerror=raise_error):
+            if Path(root) == repo:
+                dirs[:] = [n for n in dirs if n != ".git"]
+            elif ".git" in dirs or ".git" in files:
+                return True
+    except OSError:
+        return None
+    return False
+
+
 def blocker(d: Path, snapshot: Path) -> str | None:
     if d.is_symlink() or not d.is_dir():
         return "not a task dir"
@@ -59,9 +76,12 @@ def blocker(d: Path, snapshot: Path) -> str | None:
     ahead = git(d / "repo", "rev-list", "--all", "--not", "--remotes")
     trees = git(d / "repo", "worktree", "list", "--porcelain")
     subs = git(d / "repo", "submodule", "status", "--recursive")
+    common = git(d / "repo", "rev-parse", "--path-format=absolute", "--git-common-dir")
+    flags = git(d / "repo", "ls-files", "-v")
     if extra:
         return f"{', '.join(extra)} beside repo"
-    if status is None or stash is None or ahead is None or trees is None or subs is None:
+    if (status is None or stash is None or ahead is None or trees is None or subs is None or common is None
+            or flags is None):
         return "no readable git repo"
     if status:
         return "uncommitted changes"
@@ -71,6 +91,15 @@ def blocker(d: Path, snapshot: Path) -> str | None:
         return "a linked worktree"
     if subs:
         return "a submodule"
+    if any(line[:1].islower() or line[:1] == "S" for line in flags.splitlines()):
+        return "files hidden from git status (assume-unchanged or skip-worktree)"
+    nested = nested_repo(d / "repo")
+    if nested is None:
+        return "an unreadable dir in repo"
+    if nested:
+        return "a nested git repo"
+    if (Path(common.strip()) / "modules").exists():
+        return "a submodule repo in .git/modules"
     return f"{len(ahead.split())} unpushed commit(s)" if ahead else None
 
 
