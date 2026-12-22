@@ -188,6 +188,12 @@ else:
                "state_change_seq": 1},
               {"agent": "codex", "agent_status": "idle", "pane_id": "w9:p2", "workspace_id": "w9",
                "state_change_seq": 2}]
+    loose = json.dumps([{"agent": "claude", "agent_status": "blocked", "pane_id": "w0:p1", "state_change_seq": 1}])
+    for mode in ("ok", "fail"):
+        lines = collect(WORKSPACES=mode, EXTRA_AGENTS=loose)
+        check(f"workspace list {mode}: a pane with no workspace_id writes its series with an empty label",
+              [line.rsplit(" ", 1)[0] for line in lines if 'pane="w0:p1"' in line and line.startswith("herdr_pane_")],
+              ['herdr_pane_blocked_seconds{pane="w0:p1",name="",harness="claude",workspace=""}'])
     lines = collect(WORKSPACES="fail", EXTRA_AGENTS=json.dumps(unseen))
     check("workspace list down: a pane of a workspace the cache never saw writes no series",
           [line for line in lines if 'pane="w9:' in line], [])
