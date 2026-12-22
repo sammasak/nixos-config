@@ -151,26 +151,25 @@ First: the merge's live acceptance (verify-service) and the marker on the PR.
 ## FactoryNotLiveOnHost
 
 Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
-inside-names probes: acer-swift, black-pi), either deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h
-ago, or merged over 3 days ago and still not in that host's deploy record. factory-outcomes calls a merge live on a host
-only when `/var/lib/deploy/<host>.sha` contains it, no `<host>.boot` reboot is pending and every inside-names probe of
-the host passed in a sample later than both the record and the host's boot; it stamps
-`factory_pr_verified_live_timestamp_seconds` then, and the alert resolves. A skipped deploy writes no record, so the
-merge stays outstanding. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` marker settles it by hand; a PASS
-marker naming a host does not.
+inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
+merged over 4 days ago. The rule that clears it is in pkgs/factory-outcomes' docstring: the host's record contains the
+merge, no reboot is pending, and each probe's own latest sample (`timestamp()`) passed after the record and the boot.
+A skipped deploy writes no record, so the merge stays outstanding.
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
 `probe_success{job="inside-names"}` series in Prometheus.
 
 ## FactoryOutcomesStale
 
 Fires: `factory_outcomes_last_run_timestamp_seconds` on lenovo is over 20 min old; the timer writes it every 5 min.
-While it fires, FactoryPrReadyToMerge and FactoryMergedNotLive read the last textfile and neither fire nor clear on news.
+While it fires, FactoryPrReadyToMerge, FactoryMergedNotLive and FactoryNotLiveOnHost read the last textfile and neither
+fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
 ## FactoryOutcomesIncomplete
 
-Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed) or
+Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
+boot query failed or lacked a probe or node of `--probes`, so nothing new is verified live) or
 `factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start) is 1 for one `source`. That
 repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in

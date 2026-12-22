@@ -8,10 +8,13 @@ counts as opened and closed; a nixos-config merge counts as deployed on a host w
 /var/lib/deploy/<host>.sha in the cached clone, at that record's time, kept from the first run that saw it, and unknown
 when it was already in the record the first time the host was seen; a sha the clone does not have is unknown, never a
 no; a repository whose query fails leaves its series out and is marked failed; a PR not updated in the window is not read.
-The deploy loop, on a stub Prometheus: a recent merge is live on a host only once its record contains it, no reboot is
-pending and every probe of the host passed after both the record and the boot, stamped at the first such sample and kept;
-until then it awaits live on each scheduled host, and a Prometheus that does not answer is a failed source, not a pass.
-Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES"""
+git ignores the host user's git config on both the first clone and each later fetch; an unreachable remote marks the git
+source failed and names the op and rc; git timing out or missing is a failed source, not a crashed run or a half clone;
+the clone goes to <clone>.part and is renamed into place only when it succeeds, a relative --clone included, and a
+failed rename is a failed source; only a lower-case hex sha reaches git, never a ref (HEAD) or an option (--help).
+The deploy loop: the exporter's probe query on promtool over real samples, then a stub Prometheus answering it
+with one evaluation time, and emit() with Live: markers.
+Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
 
 import importlib.machinery
 import importlib.util
@@ -51,25 +54,21 @@ TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gatewa
 
 
 class Prometheus(BaseHTTPRequestHandler):
-    """/api/v1/query answers from `answers`: probe_success samples by name and node boot times; status 500 when down."""
-    answers = {"down": False, "probes": {}, "boot": {}}
+    """/api/v1/query as Prometheus answers an instant query: value[0] is the one evaluation time, value[1] what the
+    exporter's PROBES or BOOT query evaluates to (`answers`), the sample times there; status 500 when down."""
+    answers = {"down": False, "probes": {}, "boot": {}, "queries": {}}
 
     def do_GET(self):
-        q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
         a = type(self).answers
+        q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+        label, values = a["queries"].get(q, ("", {}))
         if a["down"]:
             self.send_response(500)
             self.end_headers()
             return
-        if q.startswith("probe_success"):
-            result = [{"metric": {"name": n, "job": "inside-names"}, "value": [ts, str(v)]} for n, (ts, v) in a["probes"].items()]
-        elif q.startswith("node_boot_time_seconds"):
-            result = [{"metric": {"node": n}, "value": [1797900000, str(b)]} for n, b in a["boot"].items()]
-        else:
-            result = []
+        result = [{"metric": {label: k}, "value": [1797999999.5, str(v)]} for k, v in a[values].items()] if label else []
         body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(body)
 
@@ -240,7 +239,6 @@ def check_run(exe, tmp, src, shas):
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"): 1797843600,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"): 1797843600,
         key("factory_outcomes_source_failed", source="prometheus"): 1,
-        key("factory_outcomes_source_failed", source="probes"): 0,
         key("factory_pr_awaiting_live_timestamp_seconds", **sk7): 1797836400,
         key("factory_outcomes_source_failed", source="nixos-config"): 0,
         key("factory_outcomes_source_failed", source="skills"): 0,
@@ -371,68 +369,104 @@ def check_clone_paths(fo, tmp, src):
           f"a clone whose rename into place fails is a failed source, not a crashed run ({got!r})")
 
 
-def check_loop(exe, tmp, src, shas):
-    """PR 102 (merge c4, 2026-12-21T09:00Z) through skipped, pending-reboot, stale-probe, failing-probe and live runs."""
+def check_promql(fo, tmp, promtool):
+    """PROBES and BOOT on promtool: a name's value is its latest sample's own time (not the evaluation time), and 0
+    when any of its series fails; BOOT is each node's boot time."""
+    s = 'probe_success{job="inside-names",instance="%s",name="%s"}'
+    spec = {"evaluation_interval": "1m", "tests": [{"interval": "1m", "input_series": [
+        {"series": s % ("x", "fresh"), "values": "1 1 1 1"},
+        {"series": s % ("x", "stale"), "values": "1 1 _ _"},
+        {"series": s % ("x", "split"), "values": "1 1 1 1"},
+        {"series": s % ("y", "split"), "values": "1 1 1 0"},
+        {"series": s % ("x", "down"), "values": "1 1 1 0"},
+        {"series": 'node_boot_time_seconds{job="node-exporter",instance="a",node="n1"}', "values": "500 500 500 500"}],
+        "promql_expr_test": [
+            {"expr": fo.PROBES, "eval_time": "3m", "exp_samples": [
+                {"labels": '{name="fresh"}', "value": 180}, {"labels": '{name="stale"}', "value": 60},
+                {"labels": '{name="split"}', "value": 0}, {"labels": '{name="down"}', "value": 0}]},
+            {"expr": fo.BOOT, "eval_time": "3m", "exp_samples": [{"labels": '{node="n1"}', "value": 500}]}]}]}
+    f = tmp / "promql-test.json"
+    f.write_text(json.dumps(spec))
+    r = subprocess.run([promtool, "test", "rules", str(f)], capture_output=True, text=True, check=False)
+    check(r.returncode == 0, f"PROBES gives a name its latest sample's own time (stale: 60 at 3m) and 0 when one of its "
+          f"series fails; BOOT each node's boot time, on promtool ({r.stdout[-600:]} {r.stderr[-300:]})")
+
+
+def check_markers(fo, tmp):
+    """emit(): a Live: FAIL or a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host does not."""
+    loop = fo.Loop({"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+                    "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}, {}, {}, tmp)
+    got = {}
+    for name, body in [("none", ""), ("fail", "Live: FAIL (abcdef1) acer-swift curl"),
+                       ("text-only", "Live: PASS (abcdef1) none text-only"), ("host", "Live: PASS (abcdef1) acer-swift curl")]:
+        pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+              "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
+              "comments": {"nodes": [{"body": body, "createdAt": "2026-12-21T10:00:00Z"}] if body else []}}
+        out = fo.Out()
+        fo.emit(out, "nixos-config", pr, {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"), loop)
+        got[name] = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
+    check(got == {"none": ["acer-swift"], "fail": [], "text-only": [], "host": ["acer-swift"]},
+          f"a recent merge awaits live on its scheduled hosts only; a FAIL or a `none` PASS settles it, a PASS naming a host does not ({got})")
+
+
+def check_loop(exe, fo, tmp, src, shas):
+    """PR 102 (merge c4, 2026-12-21T09:00Z) through skipped, pending-reboot, stale, equal-time, pre-boot, no-boot and
+    live runs, then a Prometheus that refuses."""
     c1, c2, c3, c4 = shas
     clone, deploy, state, out = tmp / "loop.git", tmp / "loop-deploy", tmp / "loop-state", tmp / "loop" / "factory.prom"
     subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
     for d in (deploy, state, out.parent):
         d.mkdir()
+    a = Prometheus.answers
+    a["queries"] = {fo.PROBES: ("name", "probes"), fo.BOOT: ("node", "boot")}
     server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
-    pr102 = {"repo": "nixos-config", "task": "none", "pr": "102", "harness": "unknown", "model": "unknown"}
-    answers = Prometheus.answers
 
     def record(host, sha, at):
         (deploy / f"{host}.sha").write_text(sha + "\n")
         os.utime(deploy / f"{host}.sha", (at, at))
 
-    def loop_rows():
+    def step(what, probes, boot, want, failed=0):
+        a.update(probes=probes, boot=boot)
         r = run(exe, tmp, deploy, clone, state, out, "nixos-config", prometheus=url)
         rows = series(out.read_text() if out.exists() else "")
-        return r, {k.split("{")[0].removeprefix("factory_pr_").removesuffix("_timestamp_seconds") + "@" +
-                   k.split('host="')[1].split('"')[0]: v for k, v in rows.items()
-                   if 'pr="102"' in k and ("awaiting" in k or "verified" in k)}, rows
+        got = {k.split("{")[0].removeprefix("factory_pr_").removesuffix("_live_timestamp_seconds") + "@"
+               + k.split('host="')[1].split('"')[0]: v for k, v in rows.items()
+               if 'pr="102"' in k and ("awaiting" in k or "verified" in k)}
+        src_failed = rows.get(key("factory_outcomes_source_failed", source="prometheus"))
+        check(r.returncode == 0 and got == want and src_failed == failed, f"{what} ({got}, prometheus failed {src_failed}, {r.stderr[-300:]})")
 
+    up = {"acer-swift": 1797000000, "black-pi": 1797000000, "lenovo-21CB001PMX": 1797850300}
+    names = ("alloy-http", "gateway-admin", "prometheus", "ntfy")
     record("acer-swift", c3, 1797850000)
     record("black-pi", c4, 1797850100)
     record("lenovo", c4, 1797850200)
     (deploy / "black-pi.boot").write_text("staged\n")
-    answers.update(down=False, boot={"acer-swift": 1797000000, "black-pi": 1797000000, "lenovo-21CB001PMX": 1797850300},
-                   probes={n: (1797850500, 1) for n in ("alloy-http", "gateway-admin", "prometheus", "ntfy")})
-    r, got, _ = loop_rows()
-    check(r.returncode == 0 and got == {"awaiting_live@acer-swift": 1797843600, "awaiting_live@black-pi": 1797843600,
-                                        "verified_live@lenovo": 1797850500},
-          f"a skipped deploy (acer's record lacks c4) and a pending reboot (black-pi.boot) leave 102 outstanding; lenovo, "
-          f"rebooted after its record, is live at the probe sample after its boot, and awaits nothing unscheduled ({got}, {r.stderr[-300:]})")
-
+    step("a skipped deploy (acer's record lacks c4) and a pending reboot (black-pi.boot) leave 102 outstanding; lenovo, "
+         "rebooted after its record, is live at its probe's sample time and awaits nothing unscheduled",
+         dict.fromkeys(names, 1797850500), up,
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
     (deploy / "black-pi.boot").unlink()
     record("acer-swift", c4, 1797851000)
-    answers["probes"]["prometheus"] = (1797850500, 0)
-    r, got, _ = loop_rows()
-    check(r.returncode == 0 and got == {"awaiting_live@acer-swift": 1797843600, "awaiting_live@black-pi": 1797843600,
-                                        "verified_live@lenovo": 1797850500},
-          f"acer's probes predate its new record and black-pi's probe fails: neither is live yet ({got}, {r.stderr[-300:]})")
-
-    answers["probes"] = {"alloy-http": (1797851500, 1), "prometheus": (1797851500, 1), "ntfy": (1797851500, 1)}
-    r, got, _ = loop_rows()
-    check(r.returncode == 0 and got == {"awaiting_live@acer-swift": 1797843600, "verified_live@black-pi": 1797851500,
-                                        "verified_live@lenovo": 1797850500},
-          f"black-pi's probe passes after its record: live; acer's gateway-admin has no sample, so acer is not ({got})")
-
-    answers["probes"] = {n: (1797852000, 1) for n in ("alloy-http", "gateway-admin", "prometheus", "ntfy")}
-    r, got, _ = loop_rows()
-    check(r.returncode == 0 and got == {"verified_live@acer-swift": 1797852000, "verified_live@black-pi": 1797851500,
-                                        "verified_live@lenovo": 1797850500},
-          f"acer goes live once every probe passed after its record; each host keeps its first live time; nothing awaits ({got})")
-
-    answers["down"] = True
-    r, got, rows = loop_rows()
-    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="prometheus")) == 1
-          and got == {"verified_live@acer-swift": 1797852000, "verified_live@black-pi": 1797851500,
-                      "verified_live@lenovo": 1797850500},
-          f"a Prometheus that refuses is a failed source; live times already found stay ({got}, {r.stderr[-300:]})")
+    step("acer's probes sampled before its new record, black-pi's sampled exactly at its record (not later): neither is live",
+         {**dict.fromkeys(names, 1797850500), "prometheus": 1797850100}, up,
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    step("black-pi's probe passed after its record but before its boot: not live; one failing acer probe (0) keeps acer out",
+         {**dict.fromkeys(names, 1797851100), "gateway-admin": 0}, {**up, "black-pi": 1797851200},
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    step("a node with no boot reading is never live, and the partial answer marks Prometheus failed; acer is live at its "
+         "earliest probe sample",
+         {**dict.fromkeys(names, 1797851300), "gateway-admin": 1797851350}, {k: v for k, v in up.items() if k != "black-pi"},
+         {"verified@acer-swift": 1797851300, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500}, failed=1)
+    step("black-pi goes live once its probe passed after its boot; a host's stamp is its earliest probe sample",
+         {"alloy-http": 1797851700, "gateway-admin": 1797851600, "prometheus": 1797851400, "ntfy": 1797851700},
+         {**up, "black-pi": 1797851200},
+         {"verified@acer-swift": 1797851300, "verified@black-pi": 1797851400, "verified@lenovo": 1797850500})
+    a["down"] = True
+    step("a Prometheus that refuses is a failed source; live stamps already found stay", {}, {},
+         {"verified@acer-swift": 1797851300, "verified@black-pi": 1797851400, "verified@lenovo": 1797850500}, failed=1)
+    a["down"] = False
     server.shutdown()
 
 
@@ -451,7 +485,9 @@ def main():
         shas = make_repo(src)
         check_containment(fo, src, shas)
         check_run(exe, tmp, src, shas)
-        check_loop(exe, tmp, src, shas)
+        check_promql(fo, tmp, sys.argv[2])
+        check_markers(fo, tmp)
+        check_loop(exe, fo, tmp, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)

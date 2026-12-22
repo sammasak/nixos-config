@@ -14,7 +14,7 @@ let
   probed = (import ../../lib/firewall.nix lib).insideNames config.sam.fleet listeners.prometheus.host;
   deployed = lib.attrNames config.homelab.deployUnits.hosts;
   targets = lib.filterAttrs (_: t: t.probes != [ ]) (
-    lib.genAttrs (lib.filter (h: table ? ${h}) (lib.attrNames table)) (h: {
+    lib.genAttrs (lib.attrNames table) (h: {
       node = fleetName h;
       probes = lib.attrNames (lib.filterAttrs (_: e: e.host == fleetName h) probed);
       scheduled = lib.elem h deployed;

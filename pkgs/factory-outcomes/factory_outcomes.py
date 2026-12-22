@@ -12,13 +12,11 @@ stamped. Labels: repo, task (closing issue or none), pr, harness and model (whol
 PR body, else unknown), and host where one applies. A repository whose query fails leaves its series out and is marked
 failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
 
-The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host only
-when that host's record contains it, no reboot into it is pending (<host>.boot), and every inside probe of the host
-(--probes, read from Prometheus at --prometheus) passed in a sample later than both the record and the host's boot;
-the first run that sees it so stamps that sample's time, kept from then on. Until then the merge awaits live on each
-scheduled host of --probes, so a skipped deploy, a pending reboot or a failing probe leaves it outstanding; a Live:
-FAIL marker or a `Live: PASS (<sha>) none` (text-only) marker settles it by hand. A Prometheus read that fails is
-marked failed and verifies nothing.
+The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
+--probes when its record contains it, no <host>.boot is pending and each of the host's inside probes has its latest
+sample (PROBES, read from --prometheus) passing and later than both the record and the host's boot; the earliest of
+those samples is the stamp, kept from then on. Until then it awaits live on each scheduled host; a Live: FAIL or a
+text-only `Live: PASS (<sha>) none` marker settles it by hand.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
@@ -28,6 +26,7 @@ Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --ow
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import pathlib
@@ -75,8 +74,7 @@ METRICS = {
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since and not yet live: by "
     "scheduled host for the deploy repository, else while it has no Live: marker.",
-    "factory_pr_verified_live_timestamp_seconds": "Time of the first probe sample that found the host live with the "
-    "merge in its deploy record.",
+    "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
@@ -254,22 +252,10 @@ class State:
 
 
 @dataclass(frozen=True)
-class Target:
-    node: str
-    probes: tuple[str, ...]
-    scheduled: bool
-
-
-@dataclass(frozen=True)
-class Probes:
-    success: dict[str, tuple[float, float]]
-    boot: dict[str, float]
-
-
-@dataclass(frozen=True)
 class Loop:
-    targets: dict[str, Target]
-    probes: Probes | None
+    targets: dict[str, Any]
+    passed: dict[str, float]
+    boot: dict[str, float]
     deploy_dir: pathlib.Path
 
 
@@ -288,39 +274,21 @@ def load_state(path: pathlib.Path) -> State:
     return State(deployed, {str(h) for h in data.get("hosts", [])}, live)
 
 
-def targets(path: pathlib.Path) -> dict[str, Target]:
-    """The deploy-record hosts with inside probes: {host: {"node", "probes", "scheduled"}}, as Nix writes it."""
-    data = json.loads(path.read_text())
-    return {str(h): Target(str(v["node"]), tuple(str(n) for n in v["probes"]), bool(v["scheduled"]))
-            for h, v in data.items()}
+PROBES = 'min by (name) (timestamp(probe_success{job="inside-names"}) * (probe_success{job="inside-names"} == bool 1))'
+BOOT = 'max by (node) (node_boot_time_seconds{job="node-exporter"})'
 
 
-def query(url: str, promql: str) -> list[dict[str, Any]]:
+def query(url: str, promql: str) -> dict[str, float]:
+    """An instant vector aggregated to one label, as {that label's value: sample value}."""
     with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}", timeout=20) as r:
-        data = json.loads(r.read())
-    if data.get("status") != "success" or data["data"]["resultType"] != "vector":
-        raise ValueError(f"prometheus: {promql}: {str(data)[:200]}")
-    return list(data["data"]["result"])
+        return {next(iter(s["metric"].values())): float(s["value"][1]) for s in json.loads(r.read())["data"]["result"]}
 
 
-def readings(url: str) -> Probes:
-    """Every inside probe's newest sample (time, value; the worst of a name's series) and each node's boot time."""
-    success: dict[str, tuple[float, float]] = {}
-    for r in query(url, 'probe_success{job="inside-names"}'):
-        name, sample = r["metric"].get("name"), (float(r["value"][0]), float(r["value"][1]))
-        if name and (name not in success or sample[1] < success[name][1]):
-            success[name] = sample
-    boot = {r["metric"]["node"]: float(r["value"][1]) for r in query(url, 'node_boot_time_seconds{job="node-exporter"}')
-            if r["metric"].get("node")}
-    return Probes(success, boot)
-
-
-def passed_after(t: Target, p: Probes, after: float) -> float | None:
-    """The earliest of the host's probe samples when every one passed later than `after` and the host's boot."""
-    since = max(after, p.boot.get(t.node, 0.0))
-    got = [p.success.get(n) for n in t.probes]
-    ok = [g for g in got if g is not None and g[1] == 1 and g[0] > since]
-    return min(g[0] for g in ok) if t.probes and len(ok) == len(got) else None
+def live_at(t: dict[str, Any], loop: Loop, record: float) -> float | None:
+    """The earliest of the host's probe samples when each passed later than the record and the boot, else None."""
+    times = [loop.passed.get(n, 0.0) for n in t["probes"]]
+    boot = loop.boot.get(t["node"])
+    return min(times) if boot is not None and all(s > max(record, boot) for s in times) else None
 
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
@@ -341,7 +309,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade]) -> float | None:
 
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
-         clone: pathlib.Path, state: State, live_since: float, loop: Loop | None = None) -> None:
+         clone: pathlib.Path, state: State, live_since: float, loop: Loop) -> None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -373,18 +341,18 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if deploys is None:
         if marker is None and recent:
             out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
-    elif loop is not None and recent:
+    elif recent:
         settled = marker is not None and (marker.result == "fail" or marker.host == "none")
         for host, t in loop.targets.items():
             key, rec = f"{repo}#{pr['number']}@{host}", deploys.get(host)
-            if (key not in state.live and rec and loop.probes is not None
-                    and not (loop.deploy_dir / f"{host}.boot").exists() and contained(clone, merge.lower(), rec[0])):
-                at = passed_after(t, loop.probes, rec[1])
+            if (key not in state.live and rec and not (loop.deploy_dir / f"{host}.boot").exists()
+                    and contained(clone, merge.lower(), rec[0])):
+                at = live_at(t, loop, rec[1])
                 if at is not None:
                     state.live[key] = at
             if key in state.live:
                 out.add("factory_pr_verified_live_timestamp_seconds", state.live[key], **lab, host=host)
-            elif t.scheduled and not settled:
+            elif t["scheduled"] and not settled:
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
@@ -416,22 +384,15 @@ def main(argv: list[str] | None = None) -> int:
     git_ok = refresh(clone, a.remote or f"https://github.com/{a.owner}/{a.deploy_repo}.git")
     out.add("factory_outcomes_source_failed", 0 if git_ok else 1, source="git")
     deploys = records(pathlib.Path(a.deploy_dir))
-    loop: Loop | None = None
+    hosts = json.loads(pathlib.Path(a.probes).read_text())
     try:
-        hosts = targets(pathlib.Path(a.probes))
-        out.add("factory_outcomes_source_failed", 0, source="probes")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        print(f"factory-outcomes: --probes {a.probes}: {e}", file=sys.stderr)
-        out.add("factory_outcomes_source_failed", 1, source="probes")
-    else:
-        try:
-            probes: Probes | None = readings(a.prometheus)
-            out.add("factory_outcomes_source_failed", 0, source="prometheus")
-        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
-            print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
-            out.add("factory_outcomes_source_failed", 1, source="prometheus")
-            probes = None
-        loop = Loop(hosts, probes, pathlib.Path(a.deploy_dir))
+        passed, boot = query(a.prometheus, PROBES), query(a.prometheus, BOOT)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException) as e:
+        print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
+        passed, boot = {}, {}
+    whole = all(t["node"] in boot and all(n in passed for n in t["probes"]) for t in hosts.values())
+    out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
+    loop = Loop(hosts, passed, boot, pathlib.Path(a.deploy_dir))
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     for repo in a.repos.split(","):
