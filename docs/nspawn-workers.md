@@ -1,9 +1,9 @@
 # Developer environments (nspawn)
 
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
-configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). Today there are three, all on
-acer-swift: `agent1`, which `agent-run` starts for one headless task, and `dev1` and `dev2`, long-lived ones entered
-from a Herdr pane (below); msi-ms7758, asus-b460m and lenovo declare no instance.
+configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
+`agent-run` starts for one headless task, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
+`pi1` and `pi2`; on msi-ms7758 and asus-b460m `dev1` and `dev2`; lenovo declares no instance.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules and egress), and `modules/workers/agents.nix`
@@ -19,6 +19,7 @@ the host (`just deploy acer-swift`).
 |--------|---------|--------|
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Pushes create or move only `refs/heads/pool/*` branches, never delete, through `exec-pool-push-filter`. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
 | `headlessAgents` | `[ ]` | `claude`: gets its egress route |
+| `shell` | `false` | the host user may `machinectl shell` into it as that user (polkit) |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
 | `bindMounts` | `{ }` | further host paths bound into the guest |
 
@@ -27,12 +28,16 @@ the host (`just deploy acer-swift`).
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
-`dev1` and `dev2` (`dev<n>` below) are declared in acer's configuration directly: the same `headlessAgents` and
-`repos` as `agent1`, a 2G reserve and no `agent` unit. Start it with `systemctl start container@dev<n>` on acer. The
-pane lives in acer's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
+`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2): the same
+`headlessAgents` as `agent1`, `egress.github.repos` from the fleet list `sam.workers.repos`, a 2G reserve, `shell = true`
+and no `agent` unit. msi and asus hold no GitHub token (no `ghHostsFile`): their proxy's GitHub site forwards every
+call to acer's fleet listener `github-egress` (port 4190, admitting msi and asus alone, by firewall and `remote_ip`),
+which signs it with acer's token and sends pushes, pull requests and issue writes through acer's push filter as
+slot `msi-ms7758` or `asus-b460m`, named by the caller's address. Start one with `systemctl start container@dev<n>` on its host. The
+pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
 then in that pane
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`
-(no ssh, no sudo: acer's polkit rule lets `lukas` open a shell as `lukas` in `dev1` and `dev2` only; the fish
+(no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
 `ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`.
 Herdr identifies the agent from the argv[0] of the pane's local foreground process, hence `exec -a claude`; no socket
@@ -48,8 +53,15 @@ with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `hel
 `systemctl start container@pi<n>`, then from acer's Herdr:
 `herdr --machine acer-swift workspace create --label pi<n> --cwd /home/lukas --no-focus`, and in that pane
 `bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "pi --model homelab/local"'`
-(`pi` is Herdr's canonical executable for its `pi` agent kind; the polkit rule lists `pi1` and `pi2` too).
+(`pi` is Herdr's canonical executable for its `pi` agent kind; `pi1` and `pi2` set `shell = true`, so the rule lists them too).
 `homelab/local` is Paddock on asus, so it answers only in asus's window; `homelab/auto` does not need it.
+
+For [prepared tickets](pi.md#prepared-github-issues-on-local-qwen4), the dedicated `ticket1` guest uses only the
+local Qwen4 project. The queue prepares regression tests through the same local-only project on loopback port 4115.
+With `sam.agents.freeHosted.enable` (off by default, unset on acer), acer signs requests for the separate
+`pi-ticket-free` project on loopback port 4114.
+Only POST requests to `/v1/chat/completions` are forwarded. The hosted model receives reviewed text snapshots
+with file aliases and a sanitized task. It has no tools, checkout or access to the guest.
 
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
@@ -231,8 +243,11 @@ Work leaves an environment only by `git push` from inside it.
   percent, `..` or `//`. Git reaches it through `10.233.<i>.1:4102` (`insteadOf` for `https://github.com/`,
   `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` at the guest's
   `/run/github-egress.sock`, whose `github-egress` socket-proxyd forwards to that address, with a placeholder
-  `GH_TOKEN`. `lane` (`10.233.<i>.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/livez` to acer's
-  llm-gateway as its batch `pi-lane` project (tier 3, `local`: Paddock on asus), signed with the `pi-lane` key that
-  the root oneshot `agents-lane-key` copies alone out of the gateway's project keys (the guest's key is a dummy). Requests are in `journalctl -u dev-env-egress`, logger
+  `GH_TOKEN`. The `ticket1` instance sets `egress.github.gitOnly` to deny REST access.
+  `lane` (`10.233.<i>.1:4108`) passes `/v1/` and `/livez` to acer's llm-gateway.
+  The `agent<n>` slots use the batch `pi-lane` project for `local` and `auto`. The dedicated
+  `ticket1` slot uses the batch `pi-ticket` project for `local` alone (tier 3, Paddock on asus).
+  The root oneshot `agents-lane-key` extracts both keys for host signing. Each guest has a dummy key.
+  Requests are in `journalctl -u dev-env-egress`, logger
   `<service>-<name>`. A rotated token restarts the proxy: sops restarts it for
   the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.

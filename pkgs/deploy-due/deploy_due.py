@@ -9,7 +9,9 @@ deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
 deploy-due --healthy HOST
     exit 0 when HOST is `running` and has no unit switch-to-configuration would count as failed (failed, or in
-    auto-restart after a non-zero exit, which leaves is-system-running at `running`); else exit 1, a skip, with one
+    auto-restart after a non-zero exit, which leaves is-system-running at `running`), or is `degraded` only by failed
+    nixpkgs-weekly@, nixpkgs-weekly-pull@ or nixpkgs-weekly-lane units, which switch-to-configuration resets before it
+    switches and whose failure the lane already pages (#1686); else exit 1, a skip, with one
     deploy record result=skipped (reason: HOST's state, or auto-restart), since a switch there exits 4 and deploy-rs
     rolls it back (17 Dec 13:09). An unreadable state is a skip too.
 deploy-due --reachable TARGET
@@ -301,7 +303,8 @@ def healthy(a: argparse.Namespace) -> int:
                             capture_output=True, text=True, check=False)
     running = state.stdout.strip() or "unreadable"
     rows = [r.split() for r in listed.stdout.splitlines() if r.split()]
-    bad = [r[0] for r in rows if len(r) > 2 and r[2] == "failed"]
+    bad = [r[0] for r in rows if len(r) > 2 and r[2] == "failed"
+           and not re.fullmatch(r"nixpkgs-weekly(-lane|(-pull)?@[^.]+)\.service", r[0])]
     waiting = [r[0] for r in rows if len(r) > 3 and r[2] != "failed" and r[3] == "auto-restart"]
     if waiting:
         shown = subprocess.run([*SSH, f"deploy@{host}", "systemctl show -p Id -p ExecMainStatus "
@@ -313,7 +316,8 @@ def healthy(a: argparse.Namespace) -> int:
         bad += [u for u in waiting if shown.returncode != 0 or status.get(u, "unknown") != "0"]
     if state.returncode == 255 or listed.returncode != 0:
         running = "unreadable"
-    if running == "running" and not bad:
+    if not bad and (running == "running"
+                    or running == "degraded" and any(len(r) > 2 and r[2] == "failed" for r in rows)):
         return 0
     reason = running if running != "running" else "auto-restart"
     say(f"{host} is {running} with {', '.join(bad) or 'no failed unit'}: skipped, since switch-to-configuration "
