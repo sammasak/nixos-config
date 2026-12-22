@@ -39,7 +39,7 @@ let
         subject="flake: weekly nixpkgs update"
       else
         cp "$flake" "$tree/flake.nix"
-        nix flake lock --flake "$tree"
+        nix flake lock "$tree"
         subject="flake: $input -> ''${branch##*-}"
       fi
 

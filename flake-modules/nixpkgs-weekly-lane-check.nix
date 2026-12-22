@@ -82,7 +82,7 @@ in
             (
               lib.hasInfix ''worktree add -q --detach "$tree" "$base"'' script
               && lib.hasInfix ''cp "$flake" "$tree/flake.nix"'' script
-              && lib.hasInfix ''nix flake lock --flake "$tree"'' script
+              && lib.hasInfix "\n        nix flake lock \"$tree\"\n" script
               && !(lib.hasInfix "sed " script)
             );
           pkgs.runCommand "nixpkgs-weekly-lane"
