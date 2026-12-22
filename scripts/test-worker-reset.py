@@ -44,8 +44,9 @@ def task(work: Path, remote: Path, tid: str, *, push: bool = True) -> Path:
     return repo
 
 
-def snapshot(home: Path, snap: Path, tid: str) -> None:
-    subprocess.run(["tar", "--zstd", "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
+def snapshot(home: Path, snap: Path, tid: str, *exclude: str) -> None:
+    flags = [f"--exclude={e}" for e in exclude]
+    subprocess.run(["tar", "--zstd", *flags, "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
     later = time.time() + 5
     os.utime(snap, (later, later))
 
@@ -302,6 +303,54 @@ def _(name, home, remotes):
     snapshot(home, home / "slot.tar.zst", "t1")
     rc, out, before, after = run(home)
     check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+
+
+@case("a snapshot that left out an untracked source file matching result* is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    (repo / "result_parser.py").write_text("print('only copy')\n")
+    snapshot(home, home / "slot.tar.zst", "t1", "result*", "target")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "work/t1" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a snapshot that left out a local branch named result-* is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "switch", "-q", "-c", "result-x")
+    (repo / "a.txt").write_text("on result-x\n")
+    git(repo, "commit", "-q", "-am", "result-x")
+    snapshot(home, home / "slot.tar.zst", "t1", "result*")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
+
+
+@case("a snapshot that left out only git-ignored build output is enough")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    (repo / ".gitignore").write_text("target/\nresult\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    (repo / "target" / "debug").mkdir(parents=True)
+    (repo / "target" / "debug" / "bin").write_text("build\n")
+    (repo / "result").symlink_to("/nix/store")
+    snapshot(home, home / "slot.tar.zst", "t1", "result*", "target")
+    rc, out, before, after = run(home)
+    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+
+
+@case("a snapshot that left out an untracked target dir git does not ignore is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    (repo / "target").mkdir()
+    (repo / "target" / "notes.md").write_text("only copy\n")
+    snapshot(home, home / "slot.tar.zst", "t1", "target")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
 
 
 @case("a task changed after its snapshot is refused")

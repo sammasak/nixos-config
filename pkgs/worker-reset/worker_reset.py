@@ -5,7 +5,8 @@ worker-reset WORK SNAPSHOT EVENTS
     discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
     its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside the
     remote-tracking refs, and holds nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's
-    worker-snapshot archive) holds work/ID and nothing in the dir changed (ctime) after it was written. EVENTS is
+    worker-snapshot archive) holds every path of work/ID that git does not ignore, and none changed (ctime) after
+    it was written. EVENTS is
     the guest's cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir,
     and discard nothing.
 """
@@ -38,13 +39,27 @@ def guest_busy(events: Path) -> str | None:
     return None if fields.get("populated") == "0" or fields.get("frozen") == "1" else "the guest runs unfrozen"
 
 
+def ignored(repo: Path) -> list[str] | None:
+    out = git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+    return None if out is None else [f"{repo}/{p}".rstrip("/") for p in out.split("\0") if p]
+
+
 def snapshotted(d: Path, snapshot: Path) -> bool:
     try:
         taken = snapshot.stat().st_mtime
         with tarfile.open(snapshot, "r:zst") as t:
-            held = f"work/{d.name}" in t.getnames()
-        return held and all(os.lstat(os.path.join(root, n)).st_ctime <= taken
-                            for root, dirs, files in os.walk(d) for n in [".", *dirs, *files])
+            held = {n.removeprefix("./").rstrip("/") for n in t.getnames()}
+        skip = ignored(d / "repo")
+        if f"work/{d.name}" not in held or skip is None:
+            return False
+        for root, dirs, files in os.walk(d, onerror=raise_error):
+            for n in [*dirs, *files]:
+                path = os.path.join(root, n)
+                if any(path == i or path.startswith(i + "/") for i in skip):
+                    continue
+                if os.lstat(path).st_ctime > taken or f"work/{os.path.relpath(path, d.parent)}" not in held:
+                    return False
+        return os.lstat(d).st_ctime <= taken
     except (OSError, tarfile.TarError):
         return False
 

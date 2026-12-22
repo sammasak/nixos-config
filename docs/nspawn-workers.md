@@ -114,6 +114,7 @@ build in an environment spikes to 4 to 5G.
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Reset for a new task | `systemctl start worker-reset@<slot>` at assignment: empties the guest's `~/work`, or refuses and keeps it all |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, then `worker-reset@<slot>`, then `worker-assign` (#1720) |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
@@ -145,8 +146,9 @@ Removing a declaration only stops the environment: nothing deletes its home.
 stash, linked worktree, submodule (nor a removed one's repo in `.git/modules`), nested repo (an ignored path
 included), file hidden from `git status` (assume-unchanged, skip-worktree), and no commit on any ref or worktree HEAD
 outside its remote-tracking refs, and holds nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the slot's
-`snapshots/<slot>.tar.zst` holds `work/<id>` and nothing in it changed since. One blocked dir keeps them all and the
-unit fails naming it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest
+`snapshots/<slot>.tar.zst` holds every path of `work/<id>` that git does not ignore and none changed since. The
+snapshot's exclusions match anywhere, so an untracked `result_parser.py` or a `result-x` branch under `.git/refs` is
+not in it, and such a task is refused. One blocked dir keeps them all and the unit fails naming it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest
 wrote, with `core.fsmonitor` off. The guest's repo config can still run its own commands in the checker (a hook, an
 attributes filter, a `gpg.program`); the sandbox holds them: the guest's uid, no network, no capabilities. A worktree
 added outside the guest's home is gone after a guest restart but still blocks: run `git worktree prune` in the guest
