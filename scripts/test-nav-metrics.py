@@ -31,6 +31,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "scripts/nav-metrics.py"
 failed = 0
+COST = {"agent_nav_turns", "agent_nav_api_calls", "agent_nav_cache_read_tokens"}
 GOLDEN = """\
 # HELP agent_nav_repo_nav_calls Navigation calls on a nixos-config checkout that got a result in the window: the sample size, always written.
 # TYPE agent_nav_repo_nav_calls gauge
@@ -56,18 +57,35 @@ agent_nav_repo_reads{role="worker"} 54
 # HELP agent_nav_repeat_read_ratio Share of repo file reads that read a file the same session already read in the window.
 # TYPE agent_nav_repeat_read_ratio gauge
 agent_nav_repeat_read_ratio{role="worker"} 0.851851851851852
+# HELP agent_nav_turns Turns in the window: prompts, notifications and scheduled prompts answered by an API response, lines queued together once (not tool results, meta lines or compaction summaries).
+# TYPE agent_nav_turns gauge
+agent_nav_turns{role="coordinator"} 1
+agent_nav_turns{role="worker"} 5
+# HELP agent_nav_api_calls Distinct API responses (message ids) of the main sessions in the window.
+# TYPE agent_nav_api_calls gauge
+agent_nav_api_calls{role="coordinator"} 5
+agent_nav_api_calls{role="worker"} 67
+# HELP agent_nav_cache_read_tokens Cache-read input tokens of those API responses, each message id counted once.
+# TYPE agent_nav_cache_read_tokens gauge
+agent_nav_cache_read_tokens{role="coordinator"} 200000
+agent_nav_cache_read_tokens{role="worker"} 1500
 # HELP agent_nav_collector_section_failed 1 when the section failed this run (an error or the run deadline), else 0.
 # TYPE agent_nav_collector_section_failed gauge
 agent_nav_collector_section_failed{section="scan"} 0
 agent_nav_collector_section_failed{section="stretches"} 0
 agent_nav_collector_section_failed{section="misses"} 0
 agent_nav_collector_section_failed{section="rereads"} 0
+agent_nav_collector_section_failed{section="cost"} 0
 # HELP agent_nav_collector_success_timestamp_seconds Unix time a section last collected without error.
 # TYPE agent_nav_collector_success_timestamp_seconds gauge
 agent_nav_collector_success_timestamp_seconds{section="scan"} <ts>
 agent_nav_collector_success_timestamp_seconds{section="stretches"} <ts>
 agent_nav_collector_success_timestamp_seconds{section="misses"} <ts>
 agent_nav_collector_success_timestamp_seconds{section="rereads"} <ts>
+agent_nav_collector_success_timestamp_seconds{section="cost"} <ts>
+# HELP agent_nav_window_end_timestamp_seconds Unix time the window ends: the last full hour, so a reading compares with Prometheus at that hour.
+# TYPE agent_nav_window_end_timestamp_seconds gauge
+agent_nav_window_end_timestamp_seconds <ts>
 """
 
 
@@ -101,9 +119,15 @@ class Session:
         tid = f"toolu_{self.n}"
         base = {"timestamp": iso(hours_ago), "cwd": self.cwd, "isSidechain": sidechain}
         self.lines.append(json.dumps(dict(base, type="assistant", message={
-            "role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]})))
+            "id": f"msg_{tid}", "role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]})))
         self.lines.append(json.dumps(dict(base, type="user", message={
             "role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": result, "is_error": is_error}]})))
+
+    def api(self, mid, cache_read=None, hours_ago=1.0, sidechain=False):
+        usage = {} if cache_read is None else {"input_tokens": 3, "cache_read_input_tokens": cache_read}
+        self.lines.append(json.dumps({"type": "assistant", "timestamp": iso(hours_ago), "cwd": self.cwd,
+                                      "isSidechain": sidechain, "message": {"id": mid, "role": "assistant",
+                                      "content": [{"type": "text", "text": "PROMPT-SECRET-reply"}], "usage": usage}}))
 
     def raw(self, line):
         self.lines.append(line)
@@ -151,6 +175,18 @@ with tempfile.TemporaryDirectory() as tmp:
     w.raw("{not json at all")
     w.raw("[1, 2, 3]")
     w.call("Read", "an input that is not an object")
+    w.api("msg_a", 1000)
+    w.api("msg_a", 1000)
+    w.api("msg_b", 500)
+    w.api("msg_c")
+    w.api("msg_old", 9999, hours_ago=30)
+    w.api("msg_side", 7777, sidechain=True)
+    w.api("msg_negative", -5)
+    w.api("msg_now", 4242, hours_ago=0)
+    w.api("msg_" + "x" * 200, 31337)
+    for flag in ("isMeta", "isCompactSummary"):
+        w.raw(json.dumps({"type": "user", flag: True, "origin": {"kind": "human"}, "timestamp": iso(1),
+                          "message": {"role": "user", "content": "PROMPT-SECRET-meta"}}))
     # a subagent's record inside the main transcript is not the session's own navigation
     w.call("Read", {"file_path": f"{repo}/sidechain.nix"}, sidechain=True)
     # stretch 2: fifty reads of five files (45 repeats); a task notification does not split it
@@ -158,7 +194,14 @@ with tempfile.TemporaryDirectory() as tmp:
     for i in range(50):
         if i == 25:
             w.prompt("task notification", kind="task-notification")
+        if i == 30:
+            w.prompt("scheduled check-in", kind="scheduled")
         bash(w, f"sed -n 1,10p scripts/x{i % 5}.py", result="line")
+    w.prompt("PROMPT-SECRET-queued-1", kind="task-notification")
+    w.prompt("PROMPT-SECRET-queued-2", kind="task-notification")
+    w.api("msg_after_queue", 0)
+    w.prompt("PROMPT-SECRET-unanswered")
+    w.prompt("PROMPT-SECRET-now", hours_ago=0)
     w.write(projects / "-home-nixos-config/worker.jsonl")
 
     c = Session(str(home), name="coordinator-test")
@@ -167,6 +210,7 @@ with tempfile.TemporaryDirectory() as tmp:
     bash(c, "git -C ~/nixos-config log --oneline -3", result="abc fix")
     bash(c, "cat /etc/hostname", result="lenovo")
     c.call("Write", {"file_path": f"{home}/.local/state/brief.md", "content": "CMD-SECRET-content"})
+    c.api("msg_coord", 200000)
     c.write(projects / "-home/coordinator.jsonl")
     # a subagent transcript, one level deeper, is not read
     sub = Session(str(repo))
@@ -191,7 +235,7 @@ with tempfile.TemporaryDirectory() as tmp:
           f"a Grep with no match and a Read error are the repo misses; the miss outside the repo is not ({m.get(f'agent_nav_repo_miss_ratio{{{W}}}')})")
     check(m.get(f"agent_nav_repo_reads{{{W}}}") == 54 and abs(m.get(f"agent_nav_repeat_read_ratio{{{W}}}", -1) - 46 / 54) < 1e-9,
           f"repeat reads: the second Read of fleet.nix and 45 of the 50 sed -n reads ({m.get(f'agent_nav_repo_reads{{{W}}}')}, {m.get(f'agent_nav_repeat_read_ratio{{{W}}}')})")
-    check(m.get(f"agent_nav_stretches{{{W}}}") == 2, "two repo stretches: a task notification starts none")
+    check(m.get(f"agent_nav_stretches{{{W}}}") == 2, "two repo stretches: a task notification or a scheduled prompt starts none")
     check(m.get(f'agent_nav_calls_before_first_edit{{quantile="0.5",{W}}}') == 28.5
           and abs(m.get(f'agent_nav_calls_before_first_edit{{quantile="0.9",{W}}}', -1) - 45.7) < 1e-9,
           "navigation calls before the first edit: 7 (the Edit ends the count) and 50 (no edit)")
@@ -200,11 +244,27 @@ with tempfile.TemporaryDirectory() as tmp:
           "top-level dirs before the first edit: modules, docs and the root in stretch 1, scripts in stretch 2")
     check(m.get(f"agent_nav_repo_nav_calls{{{C}}}") == 2,
           "the session named coordinator counts as coordinator: two repo calls (a path, a git -C cwd), /etc not")
-    check([k for k in m if C in k] == [f"agent_nav_repo_nav_calls{{{C}}}"],
+    check(m.get(f"agent_nav_turns{{{W}}}") == 5 and m.get(f"agent_nav_turns{{{C}}}") == 1,
+          "turns: an owner prompt, a peer prompt, a task notification, a scheduled prompt and two queued notifications "
+          "answered by one response (one turn); not an unanswered prompt, one before the window or in the current "
+          "hour, tool results, meta or compaction lines")
+    check(m.get(f"agent_nav_api_calls{{{W}}}") == 67 and m.get(f"agent_nav_cache_read_tokens{{{W}}}") == 1500,
+          "API calls and cache reads: 62 tool calls and 5 responses, a split one once, one without usage or with a "
+          "negative count as 0; not before the window, in the current hour, a subagent's or one whose id is over "
+          "ID_MAX")
+    check(m.get(f"agent_nav_api_calls{{{C}}}") == 5 and m.get(f"agent_nav_cache_read_tokens{{{C}}}") == 200000,
+          "the coordinator's cost is its own, written however thin its navigation sample")
+    check(m.get("agent_nav_window_end_timestamp_seconds") in {NOW // 3600 * 3600, time.time() // 3600 * 3600},
+          "the window ends at the last full hour")
+    check([k for k in m if C in k and k.split("{")[0] not in COST] == [f"agent_nav_repo_nav_calls{{{C}}}"],
           "a thin role (under 50 repo calls) writes its sample size and no ratio or quantile")
     check(all(m.get(f'agent_nav_collector_section_failed{{section="{s}"}}') == 0 for s in nm.SECTIONS)
           and all(f'agent_nav_collector_success_timestamp_seconds{{section="{s}"}}' in m for s in nm.SECTIONS),
           "a full run writes section_failed 0 and a success timestamp for every section")
+    _, _, past = run(f"{tmp}/past.prom", "--until", str(NOW - 2 * 3600), "--hours", "4")
+    check(past.get(f"agent_nav_turns{{{W}}}") == 0
+          and abs(past.get("agent_nav_window_end_timestamp_seconds", 0) - (NOW - 2 * 3600)) < 1e-3,
+          "--until ends the window there: the hour-old prompts are past it")
     labels = set(re.findall(r'[{,]([a-z_]+)="', text))
     check(labels <= {"role", "quantile", "section"}, f"labels are role, quantile and section only ({sorted(labels)})")
     fragments = PROMPTS + ["PROMPT-SECRET", "CMD-SECRET", tmp, str(home), "fleet.nix", "fixture.md", "missing.nix",
@@ -218,7 +278,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, _, t = run(f"{tmp}/thin.prom", "--projects", str(thin))
     names = {k.split("{")[0] for k in t}
     check(rc == 0 and names == {"agent_nav_repo_nav_calls", "agent_nav_collector_section_failed",
-                                "agent_nav_collector_success_timestamp_seconds"}
+                                "agent_nav_collector_success_timestamp_seconds", "agent_nav_window_end_timestamp_seconds"} | COST
           and t.get(f"agent_nav_repo_nav_calls{{{W}}}") == 0,
           f"a thin window writes the sample sizes (0 included) and the collector series only ({sorted(names)})")
 
@@ -256,7 +316,7 @@ with tempfile.TemporaryDirectory() as tmp:
     except AssertionError:
         check(True, "seeded: a name outside METRICS is refused")
 
-    masked = re.sub(r"(_timestamp_seconds\{[^}]*\}) \S+", r"\1 <ts>", text)
+    masked = re.sub(r"^([a-z_]+_timestamp_seconds(?:\{[^}]*\})?) \S+$", r"\1 <ts>", text, flags=re.M)
     check(masked == GOLDEN, "the owner's file is byte-identical to before guests were read (timestamps aside)"
           + ("" if masked == GOLDEN else f"\n{masked}"))
     owner = {k: v for k, v in run(f"{tmp}/owner.prom")[2].items() if "_timestamp_" not in k}
@@ -411,7 +471,7 @@ with tempfile.TemporaryDirectory() as tmp:
                            "--home", str(home), "--worker", "half"], capture_output=True, preexec_fn=oom, timeout=60)
     rc, _, alive = guest(str(ok_prom), "--state-dir", str(state), "--home", str(home), "--worker", "herman")
     fresh = [v for k, v in alive.items() if k.startswith("agent_nav_collector_success_timestamp_seconds")]
-    check(dead.returncode != 0 and rc == 0 and ok_prom.stat().st_mtime >= t0 and len(fresh) == 4
+    check(dead.returncode != 0 and rc == 0 and ok_prom.stat().st_mtime >= t0 and len(fresh) == len(nm.SECTIONS)
           and min(fresh) >= t0 and crash_prom.read_bytes() == crash_before,
           f"a guest's run that dies costs the other guest nothing: its file is rewritten with fresh timestamps, and the "
           f"dead one's last file is left whole (died rc {dead.returncode}, other rc {rc})")
@@ -494,9 +554,10 @@ with tempfile.TemporaryDirectory() as tmp:
         "a stretch's directories": lambda s, n: [s.prompt("p"), s.call("Bash", {"command": "ls " + " ".join(f"d{i}/" for i in range(n))})],
         "stretches": stretches,
         "a Bash command's length": lambda s, n: s.call("Bash", {"command": "ls " + "x" * (n * 8 - 3)}),
+        "API responses": lambda s, n: [s.api(f"r{i}") for i in range(n * 4 - 1)],
     }
-    caps = nm.STATE_MAX, nm.CMD_MAX
-    nm.STATE_MAX, nm.CMD_MAX = 50, 400
+    caps = nm.STATE_MAX, nm.CMD_MAX, nm.RESPONSES_MAX
+    nm.STATE_MAX, nm.CMD_MAX, nm.RESPONSES_MAX = 50, 400, 200
     try:
         for name, build in CASES.items():
             got = []
@@ -531,7 +592,7 @@ with tempfile.TemporaryDirectory() as tmp:
               and err.getvalue() == "nav-metrics: a transcript was over a state cap (stretches), skipped\n",
               f"the run's stretches are capped across transcripts: the second 30 abandoned, the first kept ({n})")
     finally:
-        nm.STATE_MAX, nm.CMD_MAX = caps
+        nm.STATE_MAX, nm.CMD_MAX, nm.RESPONSES_MAX = caps
 
 
 def guest_peak(tmp, write):
@@ -549,7 +610,7 @@ def guest_peak(tmp, write):
 
 def distinct_reads(f, n=400000):
     """n Reads of n distinct repo files, none answered (streamed: about 60 MB)."""
-    at = iso(0.5)
+    at = iso(1.5)
     f.write(json.dumps({"type": "user", "origin": {"kind": "human"}, "timestamp": at, "message": {"content": "go"}}) + "\n")
     for i in range(n):
         f.write(f'{{"type": "assistant", "timestamp": "{at}", "message": {{"content": [{{"type": "tool_use", '
@@ -559,8 +620,24 @@ def distinct_reads(f, n=400000):
 def long_command(f):
     """One Bash command just under LINE_MAX: some 300,000 repo paths to cat."""
     cmd = "cat " + " ".join(f"a{i}" for i in range(300000))
-    f.write(json.dumps({"type": "assistant", "timestamp": iso(0.5), "cwd": "/home/u/nixos-config", "message": {
+    f.write(json.dumps({"type": "assistant", "timestamp": iso(1.5), "cwd": "/home/u/nixos-config", "message": {
         "content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": cmd[:2 * 1024 * 1024 - 400]}}]}}) + "\n")
+
+
+def long_ids(f, n=40):
+    """n API responses, each with a distinct message id just under LINE_MAX (streamed: about 76 MB)."""
+    at = iso(1.5)
+    for i in range(n):
+        f.write(json.dumps({"type": "assistant", "timestamp": at, "message": {
+            "id": f"msg_{i:02d}" + "x" * (1900 * 1024), "usage": {"cache_read_input_tokens": 1}}}) + "\n")
+
+
+def many_ids(f):
+    """RESPONSES_MAX + 1 API responses, each with a distinct id of ID_MAX characters."""
+    at = iso(1.5)
+    for i in range(nm.RESPONSES_MAX + 1):
+        f.write(json.dumps({"type": "assistant", "timestamp": at, "message": {
+            "id": f"{i:0{nm.ID_MAX}d}", "usage": {"cache_read_input_tokens": 1}}}) + "\n")
 
 
 # at the real caps a transcript that would grow the state without bound stays well within the guest unit's MemoryMax
@@ -572,6 +649,13 @@ with tempfile.TemporaryDirectory() as tmp:
         check(kb is not None and kb < memory_max * 3 // 4 and skipped.get("too_much_state") == "1",
               f"{what}: abandoned as too_much_state at a peak of {kb} kB, under 3/4 of the unit's MemoryMax "
               f"({memory_max} kB; skipped {skipped})")
+    kb, skipped = guest_peak(tmp, many_ids)
+    check(kb is not None and kb < memory_max * 3 // 4 and skipped.get("too_much_state") == "1",
+          f"RESPONSES_MAX + 1 responses with ID_MAX ids: abandoned as too_much_state at a peak of {kb} kB, under 3/4 of "
+          f"the unit's MemoryMax ({memory_max} kB; skipped {skipped})")
+    kb, _ = guest_peak(tmp, long_ids)
+    check(kb is not None and kb < memory_max * 3 // 4,
+          f"40 API responses with 1.9 MB message ids: a peak of {kb} kB, under 3/4 of the unit's MemoryMax ({memory_max} kB)")
 
 print(f"{failed} failed")
 raise SystemExit(1 if failed else 0)

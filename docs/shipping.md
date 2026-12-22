@@ -118,10 +118,11 @@ content. The classification is the retro's `navcost.py`, trimmed:
 | `agent_nav_repo_miss_ratio{role}` | 3.6 % | sustained above about 6 %: the paths and names agents expect are wrong or moved |
 | `agent_nav_repeat_read_ratio{role}` | 56 % | creeping toward 70 % and above: files too big to hold, or context lost and fetched again |
 | `agent_nav_repo_nav_calls{role}`, `agent_nav_stretches`, `agent_nav_repo_reads` | | the sample sizes behind them |
+| `agent_nav_turns{role}`, `agent_nav_api_calls{role}`, `agent_nav_cache_read_tokens{role}` | coordinator 21 Dec, per day: 95 turns, 461 calls, 88.4M (#1704) | written however thin the day. A turn is a prompt, notification or scheduled prompt answered by an API response (lines queued together count once); a call is one message id. Bad: the coordinator's cache reads off the OTLP export's by more than 10 %, or per live outcome (a PR with a `Live: PASS` marker in 24 h) above 3M tokens or 5 turns (dark-factory, Coordinator cost) |
 | `agent_nav_collector_success_timestamp_seconds{section}`, `agent_nav_collector_section_failed{section}` | | as the shipping collector's |
 | `agent_nav_collector_skipped{worker,reason}` (guests only) | | above 0: a guest's transcripts left out, see below |
 
-The window is the last 24 h. A role with fewer than 50 repo navigation calls in it writes `agent_nav_repo_nav_calls`
+The window is the 24 h up to the last full hour (`agent_nav_window_end_timestamp_seconds`), so a reading compares with Prometheus at that hour. A role with fewer than 50 repo navigation calls in it writes `agent_nav_repo_nav_calls`
 alone: a thin day is absent, not a swing (24 calls once read as a 21 % miss ratio).
 
 It cannot see:

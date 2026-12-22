@@ -939,6 +939,287 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "Coordinator cost (#1704)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "panels": []
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Claude cache-read tokens, last 24 h: coordinator and workers",
+      "description": "Claude Code's OTLP export: the coordinator is the session started with ~/.claude/coordinator-settings.json (worker=\"coordinator\", #1696); every other session is a worker. Main thread and subagents apart.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (query_source) (increase(claude_code_token_usage_tokens_total{type=\"cacheRead\",worker=\"coordinator\"}[24h]))",
+          "legendFormat": "coordinator {{query_source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (query_source) (increase(claude_code_token_usage_tokens_total{type=\"cacheRead\",worker!=\"coordinator\"}[24h]))",
+          "legendFormat": "workers {{query_source}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "Coordinator cache reads, OTLP over transcript (24 h)",
+      "description": "The coordinator's main-thread cache reads in the OTLP export over the same tokens counted from its transcript by the navigation collector (one per message id), both over the 24 h up to the hour the collector's window ends. Green within 10 %; outside it one of the two readings is wrong. No reading while the collector's window is over an hour old. The transcript side leaves out compaction calls.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 8,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(last_over_time((sum(increase(claude_code_token_usage_tokens_total{type=\"cacheRead\",worker=\"coordinator\",query_source=\"main\"}[24h])))[1h:1h]) / sum(agent_nav_cache_read_tokens{job=\"node-exporter\",role=\"coordinator\",worker=\"\"}) and on () (min(agent_nav_window_end_timestamp_seconds{job=\"node-exporter\",worker=\"\"}) == (time() - time() % 3600))) or (last_over_time((sum(increase(claude_code_token_usage_tokens_total{type=\"cacheRead\",worker=\"coordinator\",query_source=\"main\"}[24h])))[1h:1h] offset 1h) / sum(agent_nav_cache_read_tokens{job=\"node-exporter\",role=\"coordinator\",worker=\"\"}) and on () (min(agent_nav_window_end_timestamp_seconds{job=\"node-exporter\",worker=\"\"}) == (time() - time() % 3600) - 3600))",
+          "legendFormat": "Coordinator cache reads, OTLP over transcript (24 h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.9
+              },
+              {
+                "color": "red",
+                "value": 1.1
+              }
+            ]
+          },
+          "decimals": 2,
+          "noValue": "no reading (collector window over an hour old)"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "Coordinator cache-read tokens per live outcome (24 h)",
+      "description": "Main-thread coordinator cache reads (OTLP) over the distinct PRs with a Live: PASS marker in the last 24 h. #1704 target: 3M or fewer (baseline 21 Dec: 11.1M). No outcome in the window, no reading.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(claude_code_token_usage_tokens_total{type=\"cacheRead\",worker=\"coordinator\",query_source=\"main\"}[24h])) / count(count by (repo, pr) (factory_pr_live_timestamp_seconds{result=\"pass\"} > time() - 86400))",
+          "legendFormat": "Coordinator cache-read tokens per live outcome (24 h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 3000000.0
+              }
+            ]
+          },
+          "decimals": 1,
+          "noValue": "no live outcome in 24 h"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Coordinator turns per live outcome (24 h)",
+      "description": "Coordinator turns from its transcript (a prompt, notification or scheduled prompt answered by an API response; lines queued together count once) over the distinct PRs with a Live: PASS marker in the last 24 h. Target 5 or fewer (#1688 assignment 8; #1704 sets 6, then 3; baseline 21 Dec: 11.9).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(agent_nav_turns{job=\"node-exporter\",role=\"coordinator\",worker=\"\"}) / count(count by (repo, pr) (factory_pr_live_timestamp_seconds{result=\"pass\"} > time() - 86400))",
+          "legendFormat": "Coordinator turns per live outcome (24 h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 5.0001
+              }
+            ]
+          },
+          "decimals": 1,
+          "noValue": "no live outcome in 24 h"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Turns and API calls in the last 24 h by role and guest (transcripts)",
+      "description": "The navigation collector's counts from the main-session transcripts on each host and in each guest (worker label; empty for the owner's own sessions, where role comes from the session name).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 69
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (role, worker) (agent_nav_turns{job=\"node-exporter\"})",
+          "legendFormat": "turns {{role}} {{worker}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (role, worker) (agent_nav_api_calls{job=\"node-exporter\"})",
+          "legendFormat": "API calls {{role}} {{worker}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
     }
   ]
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Navigation metrics (docs/shipping.md, Navigation): how agents find their way around nixos-config, from the owner's
-Claude Code main-session transcripts (~/.claude/projects/*/*.jsonl) of the last 24 h, as one Prometheus textfile.
+Claude Code main-session transcripts (~/.claude/projects/*/*.jsonl) of the 24 h up to the last full hour, as one
+Prometheus textfile.
 Counts only: no prompt, command, file content or path leaves the process; the only labels are role, quantile and
 section, and for guests worker and reason. The classification is the retro's (nixos-config#535, navcost.py), trimmed
 to what the metrics need.
@@ -19,7 +20,7 @@ A transcript that needs more per-session state than STATE_MAX entries, or holds 
 abandoned and none of its counts kept: for a guest, agent_nav_collector_skipped{reason="too_much_state"}; for the
 owner, a line on stderr (the caps sit far above his transcripts).
 
-Usage: nav-metrics.py --out FILE [--projects DIR] [--hours 24]
+Usage: nav-metrics.py --out FILE [--projects DIR] [--hours 24] [--until UNIX_TIME]
        nav-metrics.py --out FILE --state-dir DIR --home GUEST_HOME --worker NAME [--hours 24]
        nav-metrics.py --list   (the metric names it can emit, one per line: the build-time check reads them)"""
 import argparse
@@ -34,6 +35,7 @@ from datetime import datetime
 
 METRICS = {
     "agent_nav_collector_success_timestamp_seconds": "Unix time a section last collected without error.",
+    "agent_nav_window_end_timestamp_seconds": "Unix time the window ends: the last full hour, so a reading compares with Prometheus at that hour.",
     "agent_nav_collector_section_failed": "1 when the section failed this run (an error or the run deadline), else 0.",
     "agent_nav_repo_nav_calls": "Navigation calls on a nixos-config checkout that got a result in the window: the sample size, always written.",
     "agent_nav_stretches": "Repo stretches in the window: prompts whose tool calls navigated the repo or changed a file in it.",
@@ -42,10 +44,13 @@ METRICS = {
     "agent_nav_repo_miss_ratio": "Share of repo navigation calls whose result was an error, empty, no match or no such file.",
     "agent_nav_repo_reads": "Reads of repo files (Read, cat, head, tail, sed -n) in the window.",
     "agent_nav_repeat_read_ratio": "Share of repo file reads that read a file the same session already read in the window.",
+    "agent_nav_turns": "Turns in the window: prompts, notifications and scheduled prompts answered by an API response, lines queued together once (not tool results, meta lines or compaction summaries).",
+    "agent_nav_api_calls": "Distinct API responses (message ids) of the main sessions in the window.",
+    "agent_nav_cache_read_tokens": "Cache-read input tokens of those API responses, each message id counted once.",
     "agent_nav_collector_skipped": "A guest's transcripts left out this run: refused (a link, FIFO or other non-regular file on the path), too_large (over FILE_MAX bytes), too_many (past FILES_MAX) or too_much_state (over STATE_MAX or CMD_MAX).",
 }
 ROLES = ("coordinator", "worker")
-SECTIONS = ("scan", "stretches", "misses", "rereads")
+SECTIONS = ("scan", "stretches", "misses", "rereads", "cost")
 MIN_SAMPLE = 50  # repo navigation calls; the retro's minimum before a day's ratios stop swinging
 DEADLINE = time.monotonic() + 240  # the unit's TimeoutStartSec is above this
 # guests only, from the owner's transcripts: 107 written in his busiest day, the largest 119 MB, the longest line 660 KB
@@ -56,6 +61,8 @@ LINE_MAX = 2 * 1024 * 1024  # a line is decoded and parsed whole: this keeps the
 # repo files, had 3 calls awaiting a result at once, 12 top-level dirs in a stretch and 180 stretches (530 in all), and
 # the longest Bash command was 23 KB. At these caps a run stays far below the guest unit's MemoryMax.
 STATE_MAX = 10000
+ID_MAX = 128
+RESPONSES_MAX = 50000
 CMD_MAX = 64 * 1024
 SKIPS = ("refused", "too_large", "too_many", "too_much_state")
 WORKER_RE = re.compile(r"[a-z][a-z0-9-]{0,10}")
@@ -95,7 +102,7 @@ HEREDOC_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 # a busy day against a 48M MemoryMax. Reading drops each file's pages behind it, every DROP_EVERY bytes and at the end,
 # so the cgroup's peak stays at the process's own few MB, flat in the transcripts' size
 DROP_EVERY = 8 * 1024 * 1024
-WANTED = ('"tool_use"', '"tool_result"', '"origin"', '"agentName"')
+WANTED = ('"tool_use"', '"tool_result"', '"origin"', '"agentName"', '"usage"')
 
 
 class TooMuchState(Exception):
@@ -351,6 +358,28 @@ def is_prompt(rec):
     return isinstance(o, dict) and o.get("kind") in ("human", "peer")
 
 
+def has_origin(rec):
+    """A user line from the owner, a peer, a notification or a schedule (tool results have no origin); the turn it
+    asks for starts only when an API response follows it, so lines queued together are one turn."""
+    return rec.get("type") == "user" and isinstance(rec.get("origin"), dict) and not (
+        rec.get("isMeta") or rec.get("isCompactSummary"))
+
+
+def api_response(rec):
+    """(message id, cache-read tokens) of an assistant line, else None; one response spans several lines. An id over
+    ID_MAX characters is no response: a guest writes its own ids (real ones are about 30 characters), and ID_MAX with
+    RESPONSES_MAX bounds the set to a few MB."""
+    m = rec.get("message")
+    if rec.get("type") != "assistant" or not isinstance(m, dict):
+        return None
+    mid, usage = m.get("id"), m.get("usage")
+    if not isinstance(mid, str) or len(mid) > ID_MAX:
+        return None
+    n = usage.get("cache_read_input_tokens") if isinstance(usage, dict) else None
+    tokens = n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+    return mid, tokens
+
+
 def stamp(rec):
     try:
         return datetime.fromisoformat(str(rec["timestamp"]).replace("Z", "+00:00")).timestamp()
@@ -383,16 +412,19 @@ def tool_call(name, inp, cwd):
 
 def tally():
     """One role's running counts over the day: per repo stretch the nav calls and top-level directories before its
-    first change, and the repo nav calls judged (their result seen) and missed, repo file reads and repeats."""
-    return {"before": [], "dirs": [], "judged": 0, "missed": 0, "reads": 0, "repeats": 0}
+    first change, and the repo nav calls judged (their result seen) and missed, repo file reads and repeats; turns,
+    API calls and their cache-read tokens."""
+    return {"before": [], "dirs": [], "judged": 0, "missed": 0, "reads": 0, "repeats": 0, "turns": 0, "api_calls": 0,
+            "cache_read": 0}
 
 
-def scan_file(path, since, t, line_max=-1, byte_max=None):
+def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
     """One main-session transcript (a path, or a binary file it closes), line by line, into its role's tally
     `t[role]`. Nothing per call outlives the call: a stretch keeps its counters and the directories it saw, a nav call
     waits only for its result, and the session keeps the set of repo files it read (for repeats). A line longer than
     line_max is skipped in line_max pieces, and reading stops after byte_max. Raises TooMuchState, before anything
-    reaches `t`, once the files read, the calls pending, a stretch's directories or the run's stretches pass STATE_MAX.
+    reaches `t`, once the files read, the calls pending, a stretch's directories or the run's stretches pass STATE_MAX,
+    or the API responses RESPONSES_MAX.
     Returns the session's role."""
     role, pending, reads_seen = "worker", {}, set()
     earlier = sum(len(r["before"]) for r in t.values())
@@ -405,7 +437,8 @@ def scan_file(path, since, t, line_max=-1, byte_max=None):
             if earlier + len(done) > STATE_MAX:
                 raise TooMuchState("stretches")
 
-    judged = missed = reads = repeats = 0
+    judged = missed = reads = repeats = turns = cache_read = 0
+    responses, asked = set(), False
     with open(path, "rb") if isinstance(path, (str, os.PathLike)) else path as fh:
         fd, read, dropped, overlong = fh.fileno(), 0, 0, False
         while raw := fh.readline(line_max):
@@ -435,8 +468,17 @@ def scan_file(path, since, t, line_max=-1, byte_max=None):
             if rec.get("isSidechain"):
                 continue
             ts_ = stamp(rec)
-            if ts_ is None or ts_ < since:
+            if ts_ is None or not since <= ts_ < until:
                 continue
+            asked = asked or has_origin(rec)
+            resp = api_response(rec)
+            if resp is not None and resp[0] not in responses:
+                responses.add(resp[0])
+                cache_read += resp[1]
+                if asked:
+                    turns, asked = turns + 1, False
+                if len(responses) > RESPONSES_MAX:
+                    raise TooMuchState("API responses")
             if is_prompt(rec):
                 close()
                 stretch = [0, 0, set(), False, False]
@@ -483,6 +525,9 @@ def scan_file(path, since, t, line_max=-1, byte_max=None):
     r["missed"] += missed
     r["reads"] += reads
     r["repeats"] += repeats
+    r["turns"] += turns
+    r["api_calls"] += len(responses)
+    r["cache_read"] += cache_read
     return role
 
 
@@ -585,13 +630,13 @@ def guest_transcripts(state_dir, name, since, skipped):
             os.close(fd)
 
 
-def scan(projects, since, files=None, skipped=None, **caps):
+def scan(projects, since, files=None, skipped=None, until=float("inf"), **caps):
     """Every transcript's counts, by role: those under `projects`, or the open `files`. A file that vanishes or
     cannot be read is skipped, one over the state caps too (counted in `skipped`, if given)."""
     t = {r: tally() for r in ROLES}
     for p in transcripts(projects, since) if files is None else files:
         try:
-            scan_file(p, since, t, **caps)
+            scan_file(p, since, t, until=until, **caps)
         except TooMuchState as e:
             print(f"nav-metrics: a transcript was over a state cap ({e}), skipped", file=sys.stderr)
             if skipped is not None:
@@ -628,6 +673,14 @@ def rereads(out, t, enough):
         out.add("agent_nav_repo_reads", r["reads"], role=role)
         if r["reads"]:
             out.add("agent_nav_repeat_read_ratio", r["repeats"] / r["reads"], role=role)
+
+
+def cost(out, t):
+    """Always written, thin or not: a count of 0 is a reading."""
+    for role, r in t.items():
+        out.add("agent_nav_turns", r["turns"], role=role)
+        out.add("agent_nav_api_calls", r["api_calls"], role=role)
+        out.add("agent_nav_cache_read_tokens", r["cache_read"], role=role)
 
 
 def previous_success(path):
@@ -676,6 +729,7 @@ def collect(out, stamps, scan_fn, **labels):
         section("stretches", lambda o: stretches(o, by_role, enough))
         section("misses", lambda o: misses(o, by_role, enough))
         section("rereads", lambda o: rereads(o, by_role, enough))
+        section("cost", lambda o: cost(o, by_role))
     for name in SECTIONS:
         # a section that did not run (scan failed) failed
         out.add("agent_nav_collector_section_failed", failed.get(name, 1), section=name, **labels)
@@ -696,6 +750,7 @@ def main(argv=None):
     p.add_argument("--out")
     p.add_argument("--projects", default=os.path.join(HOME, ".claude", "projects"))
     p.add_argument("--hours", type=float, default=24)
+    p.add_argument("--until", type=float, help="the window's end, Unix time (default: the last full hour)")
     p.add_argument("--state-dir", help="the dev environments' state dir: <state-dir>/<worker>/home is a guest's home")
     p.add_argument("--home", help="the guests' home as they see it, which their transcripts' paths name")
     p.add_argument("--worker", type=worker_name, action="append", default=[], help="a declared instance")
@@ -703,11 +758,13 @@ def main(argv=None):
     if a.list:
         print("\n".join(METRICS))
         return 0
-    since = time.time() - a.hours * 3600
+    until = time.time() // 3600 * 3600 if a.until is None else a.until
+    since = until - a.hours * 3600
     out = Out()
     previous = previous_success(a.out)
     if not a.worker:
-        collect(out, {s: v for (s, w), v in previous.items() if not w}, lambda: scan(a.projects, since))
+        collect(out, {s: v for (s, w), v in previous.items() if not w}, lambda: scan(a.projects, since, until=until))
+        out.add("agent_nav_window_end_timestamp_seconds", until)
     else:
         if not (a.state_dir and a.home and os.path.isabs(a.home)):
             p.error("--worker needs --state-dir and an absolute --home")
@@ -717,7 +774,8 @@ def main(argv=None):
         w, skipped = a.worker[0], dict.fromkeys(SKIPS, 0)
         files = guest_transcripts(a.state_dir, w, since, skipped)
         collect(out, {s: v for (s, ww), v in previous.items() if ww == w},
-                lambda: scan(None, since, files, skipped, line_max=LINE_MAX, byte_max=FILE_MAX), worker=w)
+                lambda: scan(None, since, files, skipped, until, line_max=LINE_MAX, byte_max=FILE_MAX), worker=w)
+        out.add("agent_nav_window_end_timestamp_seconds", until, worker=w)
         files.close()
         for r in SKIPS:
             out.add("agent_nav_collector_skipped", skipped[r], reason=r, worker=w)
