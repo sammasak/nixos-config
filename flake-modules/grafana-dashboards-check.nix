@@ -425,20 +425,22 @@ in
               builtins.readFile ../modules/homelab/monitoring/dashboards/dark-factory.json
             );
             panel = lib.findFirst (
-              p: lib.hasPrefix "Worker slots" (p.title or "")
+              candidate: lib.hasPrefix "Worker slots" (candidate.title or "")
             ) (throw "grafana-workers-join: no Worker slots panel") board.panels;
-            f =
+            queryF =
               lib.replaceStrings [ "$node" ] [ ".*" ]
-                (lib.findFirst (t: t.refId == "F") (throw "grafana-workers-join: no query F") panel.targets).expr;
+                (lib.findFirst (
+                  target: target.refId == "F"
+                ) (throw "grafana-workers-join: no query F") panel.targets).expr;
             task =
-              t: s:
-              ''worker_task_info{node="acer-swift",slot="dev1",task="${t}",repo="r",pr="5",harness="claude",state="running",session="${s}",job="node-exporter"}'';
+              taskId: session:
+              ''worker_task_info{node="acer-swift",slot="dev1",task="${taskId}",repo="r",pr="5",harness="claude",state="running",session="${session}",job="node-exporter"}'';
             pane =
-              p: s:
-              ''herdr_pane_info{node="acer-swift",pane="${p}",name="",harness="claude",session="${s}",job="node-exporter"}'';
+              paneId: session:
+              ''herdr_pane_info{node="acer-swift",pane="${paneId}",name="",harness="claude",session="${session}",job="node-exporter"}'';
             row =
-              t: extra:
-              ''{node="acer-swift",slot="dev1",task="${t}",repo="r",pr="5",harness="claude",state="running"${extra}}'';
+              taskId: extra:
+              ''{node="acer-swift",slot="dev1",task="${taskId}",repo="r",pr="5",harness="claude",state="running"${extra}}'';
             spec = pkgs.writeText "workers-join.yaml" (
               builtins.toJSON {
                 tests = [
@@ -454,13 +456,15 @@ in
                           (task "t1" "s1")
                           (task "t2" "s2")
                           (task "t3" "s9")
+                          (task "t4" "")
                           (pane "w1:p1" "s1")
                           (pane "w2:p1" "s1")
                           (pane "w3:p1" "s2")
+                          (pane "w4:p1" "")
                         ];
                     promql_expr_test = [
                       {
-                        expr = ''count by (task, paned) (label_replace((${f}), "paned", "yes", "pane", ".+"))'';
+                        expr = ''count by (task, paned) (label_replace((${queryF}), "paned", "yes", "pane", ".+"))'';
                         eval_time = "2m";
                         exp_samples = [
                           {
@@ -475,10 +479,14 @@ in
                             labels = ''{task="t3"}'';
                             value = 1;
                           }
+                          {
+                            labels = ''{task="t4"}'';
+                            value = 1;
+                          }
                         ];
                       }
                       {
-                        expr = ''(${f}) unless on (task) worker_task_info{task="t1"}'';
+                        expr = ''(${queryF}) unless on (task) worker_task_info{task=~"t1|t4"}'';
                         eval_time = "2m";
                         exp_samples = [
                           {

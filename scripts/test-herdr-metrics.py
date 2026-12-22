@@ -198,6 +198,11 @@ for line in [
     'herdr_pane_blocked_seconds{pane="w8:p1",name="a3-pi1",harness="pi",role="worker"} 700',
 ]:
     check(f"textfile has {line}", line in role_text, True)
+check("a label with a lone surrogate renders as valid UTF-8, the surrogate as ?", hm.label("w\ud800x"), "w?x")
+odd = hm.Pane(pane="w6:p1", name="", harness="claude", status="idle", seq=1, reason="", session='a"b\\c\nd\udcff')
+check("a pane's session is escaped in herdr_pane_info and stays valid UTF-8",
+      [line for line in hm.render(True, [odd], {}, 0).splitlines() if line.startswith("herdr_pane_info{")],
+      ['herdr_pane_info{pane="w6:p1",name="",harness="claude",session="a\\"b\\\\c\\nd?"} 1'])
 check("no pane text in the textfile", any(w in text for w in ("weekly", "proceed", "cargo", "branch")), False)
 check("--list names every metric", subprocess.run([sys.executable, HERE / "herdr-metrics.py", "--list"],
       capture_output=True, text=True, check=True).stdout.split(), list(hm.METRICS))
@@ -227,10 +232,10 @@ else:
           [line.split("role=")[1][:14] for line in out.read_text().splitlines()
            if line.startswith("herdr_pane_blocked_seconds{pane=\"w2:p1\"")], ['"coordinator"}'])
     check("end to end: a pane's info carries its agent session id, and a pane without one, or with another kind, an empty session",
-          ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",session="8a543a8b-f394"} 1' in out.read_text(),
-           'herdr_pane_info{pane="w1:p2",name="",harness="codex",session=""} 1' in out.read_text(),
-           'herdr_pane_info{pane="w2:p1",name="dev2",harness="claude",session=""} 1' in out.read_text()),
-          (True, True, True))
+          [line for line in ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",session="8a543a8b-f394"} 1',
+                             'herdr_pane_info{pane="w1:p2",name="",harness="codex",session=""} 1',
+                             'herdr_pane_info{pane="w2:p1",name="dev2",harness="claude",session=""} 1')
+           if line not in out.read_text().splitlines()], [])
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"

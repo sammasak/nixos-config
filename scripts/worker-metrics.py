@@ -37,6 +37,7 @@ MAX_TASK = 64 * 1024
 MAX_TASKS = 32
 MAX_SCAN = 1024
 MAX_LABEL = 200
+Row = tuple[str, object, dict[str, str]]
 
 
 def escape(value: str) -> str:
@@ -109,9 +110,9 @@ def tasks(home: pathlib.Path) -> list[dict[str, str]]:
     return found
 
 
-def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str]) -> list[tuple[str, object, dict[str, str]]]:
+def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str]) -> list[Row]:
     active = props["ActiveState"] == "active"
-    rows: list[tuple[str, object, dict[str, str]]] = [("worker_up", int(active), {})]
+    rows: list[Row] = [("worker_up", int(active), {})]
     if "FreezerState" in props:
         rows.append(("worker_frozen", int(props["FreezerState"] in ("frozen", "freezing")), {}))
     if active and props.get("MemoryCurrent", "").isdigit():
