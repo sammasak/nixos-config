@@ -291,7 +291,5 @@ dual boot: `docs/new-host.md`.
 
 ## Further Documentation
 
-The vault (`~/knowledge`) owns concepts, runbooks, and ADRs for everything
-this repo touches — route via `~/knowledge/CLAUDE.md`; start at `nix/` for
-NixOS concepts and `homelab/` for runbooks and decisions (ADR-025 kernel choice is referenced
-from code here; ADR-024's rebuild trigger was deleted by #1514).
+Decisions are ADRs in `docs/adr/`, runbooks and reference are in `docs/`; the vault (`~/knowledge`) holds private
+reference only (ADR-025, the kernel choice that `modules/core/boot.nix` links, is still there).
