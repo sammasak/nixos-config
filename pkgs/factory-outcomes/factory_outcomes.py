@@ -45,8 +45,8 @@ HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
 LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+(\S+)", re.MULTILINE)
-HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
-MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
+HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
+MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
 QUERY = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 50, after: $after, states: [OPEN, MERGED, CLOSED],
