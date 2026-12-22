@@ -22,7 +22,15 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      nixos = host: config.flake.nixosConfigurations.${host}.config.systemd;
+      fleetBuilder = config.flake.nixosConfigurations.lenovo.config.sam.fleet.builder;
+      duty =
+        date: host:
+        (config.flake.nixosConfigurations.${host}.extendModules {
+          modules = [ { sam.fleet.hosts.${fleetBuilder}.alwaysOnUntilOwnerSays = lib.mkForce date; } ];
+        }).config;
+      offDuty = duty null;
+      onDuty = duty "2026-12-21";
+      nixos = host: (offDuty host).systemd;
       conditions =
         host:
         lib.toList ((nixos host).services.nix-builder-window.serviceConfig.ExecCondition or [ ])
@@ -38,12 +46,51 @@ in
           inherit (config.flake.nixosConfigurations.${host}.config.sam.fleet) hosts builder;
         in
         hosts.${builder}.address;
-      reachLocal =
-        host: port:
-        if lib.hasSuffix " ${builder host} 22" (reach host) then
-          lib.removeSuffix " ${builder host} 22" (reach host) + " 127.0.0.1 ${port}"
+      local =
+        host: port: probe:
+        if lib.hasSuffix " ${builder host} 22" probe then
+          lib.removeSuffix " ${builder host} 22" probe + " 127.0.0.1 ${port}"
         else
-          reach host;
+          probe;
+      reachLocal = host: port: local host port (reach host);
+      duty24 = host: (onDuty host).systemd;
+      dutyConditions =
+        host: lib.toList ((duty24 host).services.nix-builder-window.serviceConfig.ExecCondition or [ ]);
+      dutyUnit =
+        host:
+        pkgs.writeText "nix-builder-window-duty-${host}.service"
+          (duty24 host).units."nix-builder-window.service".text;
+      dutyCalendar = host: lib.toList (duty24 host).timers.nix-builder-window.timerConfig.OnCalendar;
+      dutyCases =
+        host:
+        lib.concatMapStrings (t: ''
+          ${lib.concatMapStrings (c: ''
+            ${faketime} -f "${t}" ${local host "40022" c} || fail "${host} $TZ on duty: the window refused to open at ${t}"
+          '') (dutyConditions host)}
+          for c in ${lib.escapeShellArgs (dutyCalendar host)}; do
+            next=$(${pkgs.systemd}/bin/systemd-analyze calendar --base-time="${t}" "$c" | sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p')
+            [[ -n "$next" && "$next" < "$(date -d '${t} 1 hour' '+%F %T')" || "$next" == "$(date -d '${t} 1 hour' '+%F %T')" ]] || fail "${host} $TZ on duty: no re-open within the hour after ${t} ($c next $next)"
+          done
+        '') (open ++ shut)
+        + ''
+          ${
+            lib.boolToString (dutyConditions host != [ ])
+          } || fail "${host} on duty: the window runs no ExecCondition"
+          ${
+            lib.boolToString (lib.all (c: lib.hasSuffix " ${builder host} 22" c) (dutyConditions host))
+          } || fail "${host} on duty: an ExecCondition other than the builder's ssh probe could close the window"
+          for c in ${lib.escapeShellArgs (dutyConditions host)}; do grep -qxF "ExecCondition=$c" ${dutyUnit host} || fail "${host} on duty: the unit does not run $c"; done
+          if ${
+            local host "40023" (lib.last ([ "${pkgs.coreutils}/bin/true" ] ++ dutyConditions host))
+          }; then fail "${host} on duty: the window opened with the builder not answering"; fi
+          ${
+            lib.boolToString (!((duty24 host).timers ? nix-builder-window-close))
+          } || fail "${host} on duty: a close timer withdraws the builder"
+          ${
+            lib.boolToString (!((duty24 host).services ? nix-builder-window-close))
+          } || fail "${host} on duty: a close unit can withdraw the builder"
+          grep -qxF 'RemainAfterExit=true' ${dutyUnit host} || fail "${host} on duty: a second start of an open window is not a no-op"
+        '';
       nc = "${pkgs.netcat-openbsd}/bin/nc";
       wakes =
         let
@@ -70,8 +117,7 @@ in
         host:
         pkgs.writeText "nix-builder-window-close-${host}.service"
           (nixos host).units."nix-builder-window-close.service".text;
-      systemctl =
-        host: "${config.flake.nixosConfigurations.${host}.config.systemd.package}/bin/systemctl";
+      systemctl = host: "${(offDuty host).systemd.package}/bin/systemctl";
       persistent =
         host:
         lib.any (t: (nixos host).timers.${t}.timerConfig.Persistent or true != false) [
@@ -116,10 +162,12 @@ in
             export TZ
             ${cases "lenovo"}
             ${cases "acer-swift"}
+            ${dutyCases "lenovo"}
+            ${dutyCases "acer-swift"}
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed" > $out
+          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer" > $out
           cat $out
         '';
       };

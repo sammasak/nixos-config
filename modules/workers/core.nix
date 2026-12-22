@@ -301,6 +301,7 @@ in
 {
   imports = [
     ./core/firewall.nix
+    ./core/snapshot.nix
   ];
 
   options.services.devEnvironments = {
