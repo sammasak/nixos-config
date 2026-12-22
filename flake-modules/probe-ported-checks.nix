@@ -636,7 +636,7 @@ in
             pkgs.runCommand "ssh-known-hosts"
               {
                 nativeBuildInputs = with pkgs; [
-                  python3
+                  (python3.withPackages (ps: [ ps.pyyaml ]))
                   openssh
                   ssh-to-age
                   just
