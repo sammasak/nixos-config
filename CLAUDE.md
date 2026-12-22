@@ -95,6 +95,12 @@ Every acer-swift recipient except `native-otlp-auth.yaml`, `llm-gateway.yaml` an
 key. A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
 recipient revokes nothing already in git history, only rotating the secret does.
 
+The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
+Wi-Fi PSK) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+(`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
+`sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
+with no cable drops off the LAN from the router change until it reads the new PSK.
+
 The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
 
 ### Claude Code
@@ -208,7 +214,10 @@ file renamed to a name it no longer reads fails; totals split by top-level direc
 build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
 line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
 must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
-The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
+The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff. `.gitattributes`
+merges it with git's built-in union driver, so two branches adding lines merge cleanly in a local `git merge` (two
+edits of one line keep both, which lint_ratchet refuses as "listed twice"); GitHub's own merge may not honour the
+driver, so a PR GitHub calls conflicting merges main in locally.
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).
 
