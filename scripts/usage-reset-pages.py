@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Pages the owner on homelab-owner once per usage-limit window that is at 95 % or more, so a limit reset is spent in
-time. Claude's windows come from the file the Claude Code statusline writes (its rate_limits object), Codex's from the
-last token_count event with limit_id "codex" of the newest ~/.codex/sessions rollout that has one (a model's own
-bucket, such as "premium", is not the account's 5-hour or weekly window). A window is paged once per reset: the
-state file keeps the resets_at last paged for each product and window until it passes, and a reading pages again only
+time. Claude's windows only, from the file the Claude Code statusline writes (its rate_limits object): Codex has no
+reset left to spend, so its limits page nothing. A window is paged once per reset: the state file keeps the resets_at last paged for each product and window until it passes, and a reading pages again only
 when its resets_at is over DRIFT seconds later, a new window rather than the same one reported a little differently.
 
-Usage: usage-reset-pages.py --claude FILE --codex DIR --state FILE --url URL"""
+Usage: usage-reset-pages.py --claude FILE --state FILE --url URL"""
 import argparse
 import json
 import sys
@@ -17,10 +15,7 @@ from pathlib import Path
 
 THRESHOLD = 95.0
 DRIFT = 600
-NEWEST_ROLLOUTS = 20
 CLAUDE_WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
-CODEX_WINDOWS = {"primary": "5-hour", "secondary": "weekly"}
-CODEX_MINUTES = {300: "5-hour", 10080: "weekly"}
 
 
 @dataclass(frozen=True)
@@ -52,45 +47,6 @@ def claude(path: Path) -> list[Window]:
     if not isinstance(limits, dict):
         return []
     found = (window("Claude", name, limits.get(key), "used_percentage") for key, name in CLAUDE_WINDOWS.items())
-    return [w for w in found if w]
-
-
-def mtime(path: Path) -> float:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def last_limits(path: Path) -> dict[str, object] | None:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    limits = None
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        payload = event.get("payload") if isinstance(event, dict) else None
-        found = payload.get("rate_limits") if isinstance(payload, dict) else None
-        if isinstance(found, dict) and found.get("limit_id") == "codex":
-            limits = found
-    return limits
-
-
-def codex(sessions: Path) -> list[Window]:
-    rollouts = sorted(sessions.glob("*/*/*/*.jsonl"), key=mtime, reverse=True)[:NEWEST_ROLLOUTS]
-    limits = next((found for found in map(last_limits, rollouts) if found is not None), None)
-    if limits is None:
-        return []
-    found = []
-    for key, name in CODEX_WINDOWS.items():
-        raw = limits.get(key)
-        minutes = raw.get("window_minutes") if isinstance(raw, dict) else None
-        found.append(window("Codex", CODEX_MINUTES.get(minutes, name) if isinstance(minutes, int) else name, raw,
-                            "used_percent"))
     return [w for w in found if w]
 
 
@@ -142,14 +98,13 @@ def save(path: Path, state: dict[str, int]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--claude", type=Path, required=True)
-    parser.add_argument("--codex", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--url", required=True)
     args = parser.parse_args()
     now = int(time.time())
     sent = {k: v for k, v in load(args.state).items() if v > now}
     failed = 0
-    for w in due(claude(args.claude) + codex(args.codex), sent, now):
+    for w in due(claude(args.claude), sent, now):
         if publish(args.url, *page(w, now)):
             sent[w.slot] = w.resets_at
         else:

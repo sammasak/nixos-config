@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""usage-reset-pages.py against a stub ntfy: the 95 % threshold, one page per window and reset, and a missing or empty
-Claude file or Codex sessions directory."""
+"""usage-reset-pages.py against a stub ntfy: the 95 % threshold, one page per window and reset, a missing or empty
+Claude file, and Codex limits that page nothing."""
 import json
 import os
 import subprocess
@@ -49,8 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def run_rc() -> tuple[list[tuple[str, dict[str, str], str]], int]:
         pages.clear()
-        done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--codex", str(sessions),
-                               "--state", str(state), "--url", url], capture_output=True, text=True, check=False)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
+                               "--url", url], capture_output=True, text=True, check=False)
         return list(pages), done.returncode
 
     def run() -> list[tuple[str, dict[str, str], str]]:
@@ -107,29 +107,11 @@ with tempfile.TemporaryDirectory() as tmp:
     claude.write_text(json.dumps({"five_hour": {"used_percentage": 99, "resets_at": now + 9 * 3600 + 0.5}}))
     check("a float resets_at is a reading", [p[1]["Title"] for p in run()], ["Reset needed: Claude 5-hour limit at 99%"])
 
-    rollout("old.jsonl", {"primary": {"used_percent": 99.0, "window_minutes": 300, "resets_at": now + 900}}, now - 600)
-    rollout("new.jsonl", {"primary": {"used_percent": 40.0, "window_minutes": 300, "resets_at": now + 900},
-                          "secondary": {"used_percent": 98.6, "window_minutes": 10080, "resets_at": now + 86400}},
-            now)
-    check("Codex: the newest rollout's last rate_limits, weekly at 98.6 %",
-          [p[1]["Title"] for p in run()], ["Reset needed: Codex weekly limit at 98%"])
-    check("Codex: no second page for the same window", run(), [])
-    rollout("active.jsonl", {"primary": {"used_percent": 97.0, "resets_at": now + 4000}}, now + 10)
-    idle = sessions / "2026" / "12" / "22" / "idle.jsonl"
-    idle.write_text(json.dumps({"type": "session_meta", "payload": {"id": "i"}}) + "\n")
-    os.utime(idle, (now + 20, now + 20))
-    check("Codex: a newest rollout without rate_limits falls back to the next; primary with no window_minutes is 5-hour",
-          [p[1]["Title"] for p in run()], ["Reset needed: Codex 5-hour limit at 97%"])
-    rollout("both.jsonl", {"primary": {"used_percent": 96.0, "window_minutes": 10080, "resets_at": now + 3 * 86400},
-                           "secondary": {"used_percent": 99.0, "window_minutes": 10080, "resets_at": now + 3 * 86400}},
-            now + 30)
-    check("Codex: two windows that name the same week page once", [p[1]["Title"] for p in run()],
-          ["Reset needed: Codex weekly limit at 96%"])
-    rollout("premium.jsonl", {"secondary": {"used_percent": 97.0, "window_minutes": 10080, "resets_at": now + 5 * 86400}},
-            now + 40, last={"limit_id": "premium",
-                            "primary": {"used_percent": 99.9, "window_minutes": 300, "resets_at": now + 5000}})
-    check("Codex: a premium snapshot last is not the account's limit; the last codex one pages",
-          [p[1]["Title"] for p in run()], ["Reset needed: Codex weekly limit at 97%"])
+    rollout("full.jsonl", {"primary": {"used_percent": 99.0, "window_minutes": 300, "resets_at": now + 900},
+                           "secondary": {"used_percent": 99.0, "window_minutes": 10080, "resets_at": now + 86400}}, now)
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 96, "resets_at": now + 6 * 86400}}))
+    check("a Codex rollout at 99 % pages nothing; Claude at 96 % still pages", [p[1]["Title"] for p in run()],
+          ["Reset needed: Claude weekly limit at 96%"])
 
     claude.write_text(json.dumps({"five_hour": {"used_percentage": 98, "resets_at": now + 12 * 3600}}))
     answer["status"] = 500
@@ -140,7 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
           ["Reset needed: Claude 5-hour limit at 98%"])
     state.write_text("not json")
     sent, rc = run_rc()
-    check("an unreadable state file is a fresh start, not a crash", (len(sent), rc), (2, 0))
+    check("an unreadable state file is a fresh start, not a crash", (len(sent), rc), (1, 0))
 
 server.shutdown()
 sys.exit(1 if failures else 0)
