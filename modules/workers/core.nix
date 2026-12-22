@@ -556,9 +556,8 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        map (
-          w:
-          lib.nameValuePair "container@${w.name}" {
+        lib.concatMap (w: [
+          (lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;
             onFailure = alertOn;
             startLimitIntervalSec = 600;
@@ -569,8 +568,21 @@ in
               MemoryMin = w.memory.reserved;
               CPUWeight = 200;
             };
-          }
-        ) instances
+          })
+          (lib.nameValuePair "container-idle-restart-${w.name}" {
+            description = "Restart idle slot ${w.name} into its current system: no task dir, no shell open";
+            wantedBy = [ "multi-user.target" ];
+            before = [ "container@${w.name}.service" ];
+            restartTriggers = [ config.containers.${w.name}.path ];
+            unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecCondition = "${pkgs.runtimeShell} -c '! ${config.systemd.package}/bin/systemctl -M ${w.name} is-active --quiet user-${toString cfg.uid}.slice'";
+              ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
+            };
+          })
+        ]) instances
       );
 
       networking = {
