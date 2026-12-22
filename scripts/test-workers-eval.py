@@ -726,8 +726,10 @@ API_PATHS = ["/api/oauth/usage/x", "/api/oauth/usage/", "/API/oauth/usage", "/ap
 
 def check_ntfy_site(site, port):
     """acer's ntfy site (hostEgress) publishes to the fleet topics alone, POST or PUT, with the publish token it loads
-    as a credential, and refuses anything else; the agents' skill posts here with no header of their own."""
-    topics = re.findall(r'"([a-z-]+)"', pathlib.Path(ROOT, "modules/homelab/ntfy-topics.nix").read_text())
+    as a credential, and refuses anything else, homelab-owner included (only lenovo's egress pages the owner); the
+    agents' skill posts here with no header of their own."""
+    topics = [t for t in re.findall(r'"([a-z-]+)"', pathlib.Path(ROOT, "modules/homelab/ntfy-topics.nix").read_text())
+              if t != "homelab-owner"]
     with tempfile.TemporaryDirectory() as d:
         token = pathlib.Path(d, "ntfy_publish_token")
         token.write_text("test-token")
@@ -738,6 +740,7 @@ def check_ntfy_site(site, port):
         try:
             cases = ([("POST", f"/{t}", 200) for t in topics] + [("PUT", f"/{topics[0]}", 200)]
                      + [(m, p, False) for m, p in [("GET", f"/{topics[0]}"), ("POST", "/"), ("POST", "/homelab-other"),
+                                                    ("POST", "/homelab-owner"), ("PUT", "/homelab-owner"),
                                                     ("POST", f"/{topics[0]}/json"), ("POST", f"//{topics[0]}"),
                                                     ("GET", f"/{topics[0]}/json?poll=1"), ("DELETE", f"/{topics[0]}")]])
             wrong = (site_wrong(site, rf"http://[0-9.]+:{port}", cases, f"http://127.0.0.1:{stub.server_port}")
@@ -747,7 +750,7 @@ def check_ntfy_site(site, port):
     auth = {a for _, a in GitHubRecorder.seen}
     check(len(topics) == 4 and wrong == [] and auth == {"Bearer test-token"},
           f"acer's ntfy site (127.0.0.1:4112) publishes to {topics} by POST or PUT with the loaded publish token, and "
-          f"refuses a read, another topic, the root, a subpath, a doubled slash and DELETE ({wrong}, {sorted(auth, key=str)})")
+          f"refuses a read, another topic, homelab-owner, the root, a subpath, a doubled slash and DELETE ({wrong}, {sorted(auth, key=str)})")
 
 
 def check_token_routes():
