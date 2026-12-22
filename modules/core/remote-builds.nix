@@ -9,6 +9,7 @@ let
   host = config.networking.hostName;
   address = hosts.${builder}.address;
   window = hosts.${builder}.power;
+  onDuty = hosts.${builder}.alwaysOnUntilOwnerSays != null;
   machines = "/run/nix-builders/machines";
   edge = when: builtins.match "(.+) ([0-9]{2}):([0-9]{2})" when;
   wake = edge window.wake;
@@ -103,26 +104,29 @@ in
       nix.settings.builders = lib.mkForce "@${machines}";
       systemd = {
         services.nix-builder-window = {
-          description = "Offer ${builder} as a remote builder inside its power window";
+          description = "Offer ${builder} as a remote builder ${
+            if onDuty then "around the clock while it answers" else "inside its power window"
+          }";
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
             RuntimeDirectory = baseNameOf (dirOf machines);
-            ExecCondition = [
-              (pkgs.writeShellScript "nix-builder-window-open" ''
-                next() {
-                  ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
-                    ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
-                }
-                base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
-                [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
-              '')
-              "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22"
-            ];
+            ExecCondition =
+              lib.optional (!onDuty) (
+                pkgs.writeShellScript "nix-builder-window-open" ''
+                  next() {
+                    ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
+                      ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
+                  }
+                  base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
+                  [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
+                ''
+              )
+              ++ [ "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22" ];
             ExecStart = "${pkgs.coreutils}/bin/ln -s /etc/nix/machines ${machines}";
           };
         };
-        services.nix-builder-window-close = {
+        services.nix-builder-window-close = lib.mkIf (!onDuty) {
           description = "Withdraw ${builder} as a remote builder at its power-off";
           serviceConfig = {
             Type = "oneshot";
@@ -132,14 +136,18 @@ in
         timers.nix-builder-window = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = [
-              opens
-              hourly
-            ];
+            OnCalendar =
+              if onDuty then
+                [ "*-*-* *:00:00" ]
+              else
+                [
+                  opens
+                  hourly
+                ];
             Persistent = false;
           };
         };
-        timers.nix-builder-window-close = {
+        timers.nix-builder-window-close = lib.mkIf (!onDuty) {
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnCalendar = window.off;

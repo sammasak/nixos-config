@@ -13,7 +13,8 @@ PR body, else unknown), and host where one applies. A repository whose query fai
 failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
-       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601] [--max-pages N] | --list"""
+       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601] [--max-pages N]
+       factory-outcomes --list   (the metric names it can write, one per line)"""
 
 from __future__ import annotations
 

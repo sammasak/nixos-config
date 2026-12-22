@@ -764,11 +764,11 @@ in
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
               python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
               python3 -I ${../scripts/worker-metrics.py} --list > worker.prom
+              ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
               } --list > push-filter.prom
-              ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # Authentik's names from the Python package and the Go server acer runs
               python3 -I ${../scripts/authentik-metric-names.py} ${acer.systemd.services.authentik-worker.environment.PYTHONPATH} \
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom

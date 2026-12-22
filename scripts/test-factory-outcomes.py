@@ -254,6 +254,10 @@ def main():
     exe = sys.argv[1]
     fo = load(exe)
     check_parsers(fo)
+    listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
+    check(listed.returncode == 0 and listed.stdout.splitlines() == list(fo.METRICS),
+          f"--list prints every metric it can write, one per line, for the dashboards check ({listed.returncode}, "
+          f"{listed.stdout.splitlines()[:3]}, {listed.stderr[-200:]})")
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
         src = tmp / "src"
