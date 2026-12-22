@@ -11,6 +11,9 @@ let
   container = s: "container@${s}.service";
   work = s: "${workers.stateDir}/${s}/home/work";
   snapshot = s: "${workers.stateDir}/snapshots/${s}.tar.zst";
+  snapshotTar = lib.elemAt (lib.toList
+    acer.systemd.services."worker-snapshot-${lib.head slots}@".serviceConfig.ExecStart
+  ) 1;
   slice = s: acer.systemd.services."container@${s}".serviceConfig.Slice;
   events =
     s:
@@ -97,7 +100,7 @@ in
               ];
             }
             ''
-              python3 ${../scripts/test-worker-reset.py} ${lib.getExe resetter} | tee $out
+              python3 ${../scripts/test-worker-reset.py} ${lib.getExe resetter} ${lib.escapeShellArg snapshotTar} | tee $out
             '';
       };
     };
