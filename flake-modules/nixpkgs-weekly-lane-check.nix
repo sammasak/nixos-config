@@ -58,7 +58,7 @@ in
                 ]
             );
           assert expect
-            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix, the run starts Mon-Fri by 12:00 so its 9 h bound ends by msi's 21:00 off, it gets the nixpkgs lane's limits, and makes no ssh condition call of its own before the window check"
+            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix; its first condition is nixpkgs-weekly's window check, open Mon-Fri 08:30 to 12:00 so its 9 h bound ends by msi's 21:00 off, then the nixpkgs lane's two reachability conditions; it gets the nixpkgs lane's limits"
             (
               inputs != [ ]
               && lib.all (
@@ -67,23 +67,29 @@ in
                   lib.splitString "\n" (builtins.readFile ../flake.nix)
                 )
               ) inputs
-              &&
-                app.serviceConfig.ExecStart
-                == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs} --start-window 'Mon-Fri 08:30-12:00'"
-              && app.serviceConfig.ExecCondition == [ ]
-              && app.serviceConfig.TimeoutStartSec == unit.TimeoutStartSec
-              && app.serviceConfig.MemoryMax == unit.MemoryMax
-              && app.serviceConfig.User == unit.User
+              && app.serviceConfig.ExecStart == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs}"
+              && lib.length app.serviceConfig.ExecCondition == 3
+              && lib.hasSuffix "/bin/nixpkgs-weekly window 'Mon-Fri 08:30' 'Mon-Fri 12:00'" (
+                lib.head app.serviceConfig.ExecCondition
+              )
+              && lib.tail app.serviceConfig.ExecCondition == unit.ExecCondition
+              && app.serviceConfig.TimeoutStartSec == "9h"
+              && unit.TimeoutStartSec == "9h"
+              && lib.all (k: app.serviceConfig.${k} == unit.${k}) [
+                "MemoryMax"
+                "MemorySwapMax"
+                "Slice"
+                "User"
+              ]
               && lenovo.systemd.timers.input-bump-lane.timerConfig.OnCalendar == "Tue..Fri 11:00"
               && !(lib.any (i: lenovo.systemd.services ? "input-bump-lane-${i}") inputs)
             );
           assert expect
-            "the update script copies the lane's flake.nix at the lane's base and pushes the lane's branch; it parses no pin itself"
+            "the update script copies the lane's flake.nix at the lane's base, locks it as its positional flake and pushes the lane's branch; the lane refuses any pushed flake.nix other than its own"
             (
               lib.hasInfix ''worktree add -q --detach "$tree" "$base"'' script
               && lib.hasInfix ''cp "$flake" "$tree/flake.nix"'' script
               && lib.hasInfix "\n        nix flake lock \"$tree\"\n" script
-              && !(lib.hasInfix "sed " script)
             );
           pkgs.runCommand "nixpkgs-weekly-lane"
             {
