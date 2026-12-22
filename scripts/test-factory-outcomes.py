@@ -123,10 +123,13 @@ def check_containment(fo, d, shas):
            fo.contained(d, "e" * 40, c4)]
     check(got == [True, False, True, None, None],
           f"a merge is deployed when it is an ancestor of the record, the record's own commit included; a sha the clone lacks is unknown ({got})")
+    got = [fo.has(d, "HEAD"), fo.has(d, "--help"), fo.has(d, c1.upper()), fo.contained(d, "HEAD", c4)]
+    check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
-def run(exe, tmp, deploy, clone, state, out, repos, *extra):
-    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", **GIT_ENV}
+def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None):
+    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
+    env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
     return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
                            "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
                            "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra], capture_output=True, text=True, env=env, timeout=60)
@@ -250,6 +253,75 @@ def check_run(exe, tmp, src, shas):
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
 
 
+def check_host_git_config(exe, tmp, src):
+    home = tmp / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    remote = f"file://{src}"
+    subprocess.run(["git", "config", "--file", str(home / ".config" / "git" / "config"),
+                    "url.file:///nonexistent/.insteadOf", remote], check=True)
+    clone, state = tmp / "hostcfg.git", tmp / "hostcfg-state"
+    state.mkdir()
+    for op in ("clone", "fetch"):
+        out = tmp / "out" / f"hostcfg-{op}.prom"
+        r = run(exe, tmp, tmp / "deploy", clone, state, out, "nixos-config", "--remote", remote, home=home)
+        rows = series(out.read_text() if out.exists() else "")
+        check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="git")) == 0 and clone.exists(),
+              f"the {op} ignores the host user's git config, whose insteadOf rewrites the remote to an unreachable URL"
+              f" (lenovo's owner config rewrites https://github.com/sammasak/ to ssh) ({r.stderr[-300:]})")
+    out = tmp / "out" / "unreachable.prom"
+    r = run(exe, tmp, tmp / "deploy", tmp / "unreachable.git", state, out, "nixos-config",
+            "--remote", "file:///nonexistent/repo")
+    rows = series(out.read_text() if out.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="git")) == 1
+          and "factory-outcomes: git clone: rc " in r.stderr and not (tmp / "unreachable.git").exists()
+          and not (tmp / "unreachable.git.part").exists(),
+          f"an unreachable remote marks the git source failed, names the op and rc and leaves no clone ({r.stderr[-300:]})")
+
+
+def check_git_hangs(fo, tmp):
+    real = fo.subprocess.run
+    for exc in (fo.subprocess.TimeoutExpired(["git"], 150), FileNotFoundError("git")):
+        def raising(cmd, *a, exc=exc, **k):
+            if "clone" in cmd:
+                pathlib.Path(cmd[-1]).mkdir(exist_ok=True)
+            raise exc
+        fo.subprocess.run = raising
+        try:
+            got = (fo.refresh(tmp / "hang.git", "file:///x"), fo.refresh(tmp, "file:///x"),
+                   fo.has(tmp / "hang.git", "0" * 40), fo.contained(tmp / "hang.git", "0" * 40, "1" * 40),
+                   (tmp / "hang.git").exists())
+        except Exception as e:
+            got = e
+        finally:
+            fo.subprocess.run = real
+        check(got == (False, False, False, None, False),
+              f"git raising {type(exc).__name__} is a failed source, not a crashed run or a half clone ({got!r})")
+
+
+def check_clone_paths(fo, tmp, src):
+    cwd = os.getcwd()
+    (tmp / "rel").mkdir()
+    os.chdir(tmp)
+    try:
+        got = fo.refresh(pathlib.Path("rel/c.git"), str(src))
+    finally:
+        os.chdir(cwd)
+    check(got and (tmp / "rel" / "c.git").is_dir() and not (tmp / "rel" / "rel").exists(),
+          f"a relative --clone clones beside itself, not under its own parent again ({got})")
+    real = pathlib.Path.rename
+    def failing(self, target):
+        raise OSError("raced")
+    pathlib.Path.rename = failing
+    try:
+        got = fo.refresh(tmp / "raced.git", str(src))
+    except Exception as e:
+        got = e
+    finally:
+        pathlib.Path.rename = real
+    check(got is False and not (tmp / "raced.git").exists(),
+          f"a clone whose rename into place fails is a failed source, not a crashed run ({got!r})")
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
@@ -265,6 +337,9 @@ def main():
         shas = make_repo(src)
         check_containment(fo, src, shas)
         check_run(exe, tmp, src, shas)
+        check_host_git_config(exe, tmp, src)
+        check_git_hangs(fo, tmp)
+        check_clone_paths(fo, tmp, src)
     finish()
 
 
