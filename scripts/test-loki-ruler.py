@@ -3,8 +3,8 @@ lines pushed to Loki must reach a real Prometheus by remote write as the per-hos
 Alertmanager as UnitOOMKilled, with no other label, whose query annotation runs on that Loki; the gate-step records
 platform-record wrote to a journal (GATE_STEPS, captured with journalctl -o json) must record each gated host's
 newest flake-check-host result as deferred 1 or 0; pi-ticket's issue outcomes must record each served model's
-local-lane tasks and those that reached review, requeues, blocks before Pi and hosted runs left out. The rules are
-evaluated as Loki parses them, not imitated.
+local-lane tasks and those that reached review, requeues, records with no served model and hosted runs left out.
+The rules are evaluated as Loki parses them, not imitated.
 Usage: test-loki-ruler.py LOKI PROMETHEUS CONFIG_JSON WORKDIR GATE_STEPS"""
 import http.server
 import json
@@ -122,6 +122,7 @@ try:
                   dict(lane='local', served_model='qwen', status='unavailable', outcome='later'),
                   dict(lane='local', outcome='blocked', gate='lint'),
                   dict(lane='local', served_model='gemma', status='failed', outcome='blocked', gate='g2'),
+                  dict(lane='local', served_model='gemma', status='passed', outcome='review-flaky'),
                   dict(served_model='gemini', status='passed', outcome='review')]),
     ])
     # a second batch a minute boundary later: counted once, in its own window
@@ -136,8 +137,8 @@ try:
                      (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'}
 
     qwen, gemma = (('served_model', 'qwen'),), (('served_model', 'gemma'),)
-    want_local = {'served_model:pi_ticket_local_tasks:count7d': {qwen: '2', gemma: '1'},
-                  'served_model:pi_ticket_local_passed:count7d': {qwen: '1', gemma: '0'}}
+    want_local = {'served_model:pi_ticket_local_tasks:count7d': {qwen: '2', gemma: '2'},
+                  'served_model:pi_ticket_local_passed:count7d': {qwen: '1', gemma: '1'}}
 
     def series(q):
         result = json.loads(get(f"http://127.0.0.1:{PROM}/api/v1/query?{urllib.parse.urlencode({'query': q})}"))

@@ -70,7 +70,7 @@ test.
 | # | Unit | Paths | Consumers counted for Both | Lines | PRs | Both | Target repository |
 |--:|---|---|---|--:|--:|--:|---|
 | 1 | pi-harness bundle (vendored build output) | `modules/home/pi-harness/pi-harness.bundle.mjs` | `modules/home/pi-harness/default.nix` | 468 | 0 | 0 | pi-harness (existing, already the source) |
-| 2 | local-lane and its lane checks | deleted by #1367 with the execution pool | none | 0 | 2 | 1 | none |
+| 2 | local-lane and its lane checks | deleted by #1367 (`local-lane.py`) and #1393 (lane checks) | none | 0 | 2 | 1 | none |
 | 3 | alert-investigations | `pkgs/alert-investigations/` | `alert-investigations.nix`, `alert-investigations-check.nix` | 921 | 3 | 1 | agent-runtime (new), after exec-pool, whose `exec-pool start` it calls |
 | 4 | heavy-lock | deleted by #1514 step 19, slice 4 (plan A below) | none | 0 | 3 | 3 | none: `flock -w` in `devenv.nix` |
 | 5 | scorecard | `pkgs/scorecard/` | `devenv.nix`, `metrics/targets.json` | 710 | 4 | 3 | devenv-platform (existing) |
@@ -84,8 +84,8 @@ test.
 | 13 | shipping-metrics | `scripts/shipping-metrics.py` | `modules/homelab/shipping-metrics.nix`, `flake-modules/shipping-check.nix` | 1347 | 21 | 16 | platform-metrics (new) |
 | 14 | exec-pool | `pkgs/exec-pool/` | `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `execution-pool.nix`, `exec-pool.nix`, `exec-pool-ssh.nix` | 21333 | 76 | 32 | agent-runtime (new) |
 
-`devenv.nix` is one of the consumers for platform-record, scorecard and local-lane. 126 PRs touched that
-file in the window, so "Both" is an upper bound for those three.
+`devenv.nix` is one of the consumers for platform-record and scorecard. 126 PRs touched that
+file in the window, so "Both" is an upper bound for those two.
 
 exec-pool's NixOS module would also take the shell glue now embedded in `exec-pool.nix`,
 `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-ssh.nix` and

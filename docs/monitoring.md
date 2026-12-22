@@ -112,9 +112,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
     each minute counted once: a sum over a day is a lower bound (late lines, minutes Loki was down).
     ClaudeCompactionLoop (`homelab.yaml`) fires when one host or worker sums over 5 in an hour.
   - `served_model:pi_ticket_local_tasks:count7d{served_model}` and `served_model:pi_ticket_local_passed:count7d`:
-    pi-ticket's local-lane issue outcomes in 7 days per served model, and those with outcome review or review-flaky,
-    a draft PR (#807). `later` outcomes and blocks before Pi ran (no served model) are left out. A draft is not a
-    merge: #807 defines the share on merged tasks, but `issue_outcome` has no merge field.
+    pi-ticket's local-lane issue outcomes in 7 days per served model, and those that reached a draft PR (#807);
+    what is counted and why: [LocalLaneRescueHigh](alert-runbooks.md#locallanerescuehigh).
     LocalLaneRescueHigh (`factory.yaml`) fires when a model's share is under 30 percent after 10 tasks.
   - UnitOOMKilled (warning): systemd logged an OOM kill in a system unit, named in `oom_unit`; while it fires, it
     inhibits NodeOOMKill on the same host, so one kill pages once.
