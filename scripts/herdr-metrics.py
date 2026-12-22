@@ -6,7 +6,10 @@ usage_limit, permission_prompt, question or other, from fixed patterns on that t
 How long a pane has been blocked, or idle or done, comes from a state file keyed on the agent's state_change_seq, since
 Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
 that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
-whose `herdr agent list` fails writes up 0 and leaves the state file as it was.
+whose `herdr agent list` fails writes up 0 and leaves the state file as it was. Each clocked pane has a role: coordinator
+for a pane in the workspace labelled coordinator, viewer for a pi agent pane titled "pi: ..." (pi-offload's pi-view),
+worker otherwise, also when `herdr workspace list` fails or lists a workspace malformed (that one only); the pane alerts
+page for workers only. The workspace list is read only in a run with a pane not working, the only one it can label.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -23,10 +26,12 @@ from dataclasses import dataclass
 METRICS = {
     "herdr_server_up": "1 when this host's Herdr server answered `herdr agent list`, else 0.",
     "herdr_panes": "Herdr agent panes on this host by harness, Herdr status and, for a blocked pane, its reason.",
-    "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq.",
-    "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way.",
+    "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq, by role (worker, coordinator or viewer).",
+    "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way, by role.",
 }
 HARNESSES = frozenset({"claude", "codex", "pi"})
+COORDINATOR_WORKSPACE = "coordinator"
+VIEWER_TITLE = "pi: "
 TAIL_LINES = 15
 REASONS = (
     ("usage_limit", re.compile(
@@ -48,6 +53,7 @@ class Pane:
     status: str
     seq: int
     reason: str
+    role: str = "worker"
 
     @property
     def blocked(self) -> bool:
@@ -64,7 +70,16 @@ def reason_of(text: str) -> str:
     return next((name for name, pattern in REASONS if pattern.search(tail)), "")
 
 
-def panes_of(agents: list[dict[str, object]], read: Callable[[str], str]) -> list[Pane]:
+def role_of(agent: dict[str, object], workspaces: dict[str, str]) -> str:
+    if workspaces.get(str(agent.get("workspace_id") or "")) == COORDINATOR_WORKSPACE:
+        return "coordinator"
+    if agent.get("agent") == "pi" and str(agent.get("title") or "").startswith(VIEWER_TITLE):
+        return "viewer"
+    return "worker"
+
+
+def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
+             workspaces: dict[str, str] | None = None) -> list[Pane]:
     panes = []
     for agent in agents:
         pane = str(agent.get("pane_id") or "")
@@ -78,7 +93,8 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str]) -> lis
             reason = "other"
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
-                          seq=seq if isinstance(seq, int) else -1, reason=reason))
+                          seq=seq if isinstance(seq, int) else -1, reason=reason,
+                          role=role_of(agent, workspaces or {})))
     return panes
 
 
@@ -112,11 +128,12 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
                     for (h, s, r), n in sorted(counts.items())]
         elif metric == "herdr_pane_blocked_seconds":
             out += [f'herdr_pane_blocked_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}"}} {now - clocks[p.pane]["blocked"]}'
+                    f'harness="{label(p.harness)}",role="{p.role}"}} {now - clocks[p.pane]["blocked"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}",status="{label(p.status)}"}} {now - clocks[p.pane]["idle"]}'
+                    f'harness="{label(p.harness)}",status="{label(p.status)}",role="{p.role}"}} '
+                    f'{now - clocks[p.pane]["idle"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.idle and p.pane in clocks]
     return "\n".join(out) + "\n"
 
@@ -142,6 +159,14 @@ class Reader:
         except (ValueError, AttributeError):
             return None
         return [a for a in agents if isinstance(a, dict)] if isinstance(agents, list) else None
+
+    def workspaces(self) -> dict[str, str]:
+        try:
+            listed = json.loads(self.run("workspace", "list") or "")["result"]["workspaces"]
+        except (ValueError, KeyError, TypeError):
+            return {}
+        return {str(w["workspace_id"]): str(w["label"]) for w in listed if isinstance(w, dict)
+                and "workspace_id" in w and "label" in w} if isinstance(listed, list) else {}
 
 
 def load(path: str) -> dict[str, dict[str, int]]:
@@ -175,7 +200,8 @@ def main() -> int:
     now = int(time.time())
     reader = Reader(args.herdr)
     agents = reader.agents()
-    panes = panes_of(agents or [], reader)
+    waiting = any(a.get("agent_status") != "working" for a in agents or [])
+    panes = panes_of(agents or [], reader, reader.workspaces() if waiting else {})
     clocks = since(panes, load(args.state), now)
     if agents is not None:
         write(args.state, json.dumps(clocks))

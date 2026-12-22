@@ -2,7 +2,7 @@
 
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
 configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
-`agent-run` starts for one headless task, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
+`agent-run` starts for one headless task, `ticket1`, which `agent-run --local` starts for one local Pi ticket, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
 `pi1` and `pi2`; on msi-ms7758 and asus-b460m `dev1` and `dev2`; lenovo declares no instance.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
@@ -73,6 +73,59 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
+## Each slot's task on its Herdr pane
+
+`worker-task-pane.timer` (`modules/workers/task-pane.nix`) runs once a minute on every devTools host with a
+`shell = true` instance. It reads only those slots; headless ones (`agent<n>`, `ticket1`) are left out. It has two
+steps:
+
+- **collect** (`ExecStartPre`), as root with only `CAP_DAC_READ_SEARCH`, reads each slot's `~/work/<id>/task.json`,
+  the `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects`
+  or `.pi/agent/sessions` transcript of `~/work/<id>/repo`). It writes `/run/worker-task-pane/<slot>.json`: the
+  directory is 2750 root and the files 0640, so root and `lukas`'s primary group (`users`) can read them.
+- **report** (`ExecStart`), as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
+  (`herdr pane process-info`; never the label, since host panes share it). It sets that pane's title to
+  `<id> #<issue>` and four tokens, `issue`, `branch`, `session` and `handoff`, and sets the same tokens on its
+  workspace, with `branch` named `task` there (`report-metadata --source worker-task`, three minutes' TTL). The
+  sidebar's workspace rows and pane (agent) rows show them (`modules/programs/cli/herdr/default.nix`).
+
+The task contract is in [skills#265](https://github.com/sammasak/skills/pull/265), still open. collect checks only
+these fields: `schema` 1, `id` equal to the dir name, `issue` a positive integer, `branch` `pool/<id>`, `state`
+(`working`, `paused`, `moving` or `done`), `paused_reason` (one of `usage_limit`, `power_window`, `deploy` or
+`operator` when paused, otherwise null), `harness` (`claude`, `codex` or `pi`) and `session` (present; null or a
+string, a UUID for Claude). It does not check `repo`, `base`, `pr`, `check`, `host` or `slot`.
+
+What the pane shows:
+
+- `session` is the first eight characters of the transcript the guest wrote, or `none`. It is not Herdr's
+  `agent_session`, because Herdr sees only the host's `machinectl`. If task.json names a different session, the
+  value ends in `≠task`. Codex transcripts are not read, so a codex task always shows `none`, never `≠task`.
+- `handoff` is the seven-character `Head:` of the `HANDOFF.md` header, `none` without a `HANDOFF.md`, or `unknown`
+  when no header line is in its first five lines.
+- `conflict` (title `conflict <ids>`) when a slot has more than one task that is not `done` or is `unknown`, or
+  (title `conflict <slot> on <n> panes`) when two panes run the same slot.
+- `unknown` (title `<id> unknown`) when a task dir cannot be read, its task.json breaks the contract, or its
+  `HANDOFF.md` header names another branch. collect logs why. A symlinked task.json or `HANDOFF.md` is never followed
+  and makes the task `unknown`; a symlinked transcript dir is not followed either and observes no session. An
+  unreadable home or `work/` shows as `home unknown`.
+- Nothing for a link in `work/` itself, a name that is no task id, a dir without task.json, a `done` task, a slot
+  with no home yet, or a slot no pane runs (logged and skipped).
+- If two reported slot panes share a workspace, the workspace's own tokens are left unchanged; panes of slots with
+  nothing to show do not count.
+- Each report carries `--seq`, the current unix second. Herdr drops a report whose seq is lower than the last one,
+  so after the clock steps back the old values stay until their TTL lapses.
+
+Exit codes and Herdr's socket:
+
+- A missing socket, or one that refuses the connection (ECONNREFUSED): no server, nothing to show, exit 0, no log.
+- Any other connect error (a server that never accepts): herdr is still called and its pane list decides.
+- report exits 1 when the pane list is unreadable or every slot's report failed. collect exits 1 only when no
+  slot's summary could be written. A slot whose summary could not be written loses its file and is skipped, so its
+  pane's tokens lapse after the TTL.
+
+Logs: `journalctl -u worker-task-pane`; `systemctl start worker-task-pane` runs it once. The `worker-task-pane`
+check runs both steps against a fake herdr.
+
 ## Run a task
 
 On acer:
@@ -86,10 +139,51 @@ the first slot whose `container@` is inactive or failed (else exits 1: every slo
 `spec.env` and `check` (empty without `CHECK`) under `/run/agents/<slot>`, which `container@<slot>` hands the guest as nspawn credentials (`--load-credential`; no bind mount), empties the slot's home except `~/.cache`, and empties its
 eval cache, starts `container@<slot>` and prints `<slot>: journalctl -M <slot> -u agent`.
 
-In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
-`claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers (`auto`) otherwise.
-It stops after at most 2 hours; on stop it commits any change and pushes `HEAD` to `pool/<ID>` (5 attempts), then
-powers the container off if the task succeeded; a failed task or push fails the container instead. The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
+The local ticket guest `ticket1` starts with no sudo:
+
+```
+agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK NEW_FILE < prompt
+```
+
+- **Client.** Run as `lukas`, it writes `{argv, prompt}` as JSON to `/run/agents/spool/tmp/<epoch>-<pid>`, renames it
+  into `spool/new` and waits up to 170 s for `/run/agents/results/<epoch>-<pid>`. It prints the service's output and
+  exits with the service's code: 0 once `ticket1` started, 2 for a refusal, 1 when `ticket1 is busy` or did not start.
+  It exits 1 itself on a timeout, 130 on Ctrl-C and 143 on SIGTERM, and on every exit it removes its request if the
+  service has not taken it; a request already taken may still start `ticket1`.
+- **Service.** `agent-run-spool.path` (`DirectoryNotEmpty`) starts the root oneshot `agent-run-spool.service`
+  (`agent-run --spool`).
+  - `/run/agents/spool` is root's, so `lukas` owns only `tmp` and `new`. The service refuses a `new` that is a
+    symlink or not a 0700 directory of `lukas`.
+  - It moves each entry into the root-only `/run/agents/inbox` and drops a name that is not `<digits>-<digits>`.
+  - It refuses anything but a single-link regular file of at most 256 KiB, copies it once and reads only that copy,
+    so a writer still holding an fd cannot change what runs.
+  - It refuses a spec whose argv is not exactly the 12 `--local` arguments, then runs `agent-run --local` with them.
+    That refuses a repository outside `sam.agents.repos`, a CHECK that is not exactly one of that repository's
+    `sam.agents.ticketChecks`, a `REV` that is not 40 hex, a bad `ID`, a project or target path with `..` or `.git`,
+    rounds outside 1-3 and a timeout over 900 s.
+  - One bad entry never ends the drain. No sudoers rule names `agent-run`.
+  - For `checks.x86_64-linux.agent-run-spool` only, `AGENT_RUN_DIR`, `AGENT_RUN_STATE`, `AGENT_RUN_SYSTEMCTL` and
+    `AGENT_RUN_SPOOL_USER` replace `/run/agents`, the workers' state directory, `systemctl` and `lukas`; the unit
+    sets none of them.
+- **Guest uids.** Each guest's root is uid 0 only inside its own user namespace (`privateUsers`, a range of 65536
+  host uids per guest, `--private-users-ownership=auto`): on the host it is an unprivileged uid such as
+  `vu-ticket1-0`, except the identity-idmapped profile and gcroots binds described under
+  [Guest root and the host](#guest-root-and-the-host).
+
+In both guests the `agent` unit clones `https://github.com/<REPO>` and checks out `pool/<ID>` at `REV`.
+
+- **`agent<n>`** runs `claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on
+  Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers
+  (`auto`) otherwise. It stops after at most 2 hours; on stop it commits any change and pushes `HEAD` to `pool/<ID>`
+  (5 attempts), then powers the container off if the task succeeded; a failed task or push fails the container
+  instead.
+- **`ticket1`** always runs on the local model (`--local` writes `MODEL=local`), with no hosted fallback: when the
+  gateway lists anything but `local`, or the check cannot run, it reports `unavailable` (exit 75). It first runs
+  `CHECK`, which must fail, then `pi-offload` on `homelab/local` within `--rounds` and `--check-timeout`, and accepts a
+  pass only when Paddock's stable model served it. A passed ticket is committed and pushed to `pool/<ID>`; any other
+  outcome powers the container off with nothing pushed.
+
+The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 
 ## Sizing
 
@@ -110,10 +204,61 @@ build in an environment spikes to 4 to 5G.
 | Work | `agent-run` on the host (Run a task) |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
+| Assign a task | from lenovo: `ssh deploy@<host> sudo -n worker-assign <slot> < task.json` |
+| Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
+| Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
+| Move a snapshot | from lenovo, after the destination slot is running (below) |
+| Resume a moved task | in the destination guest, after the move: the fish recipe below |
+
+`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
+`work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
+`.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
+and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
+It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
+median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
+parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
+the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar runs as root but sees only the
+store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
+guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
+hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
+a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/task.json` names the task and `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
+was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
+
+In the guest's fish, with `ID` and `SID` set, the resume launches only when the trust step succeeded (a refused task
+prints nothing, and a bare `cd` would go home and still launch):
+
+```fish
+set -l root (worker-task-trust "$ID")
+and cd -- "$root"
+and claude --resume "$SID"
+```
+
+The move extracts inside the destination guest as its own user, which maps the owners and never writes under a guest
+root from the host. The guest's transient unit has no `tar` or `zstd` on its PATH, hence the absolute path and the
+`--setenv` (#1688 R1):
+
+```sh
+ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
+  | ssh deploy@<dst> sudo -n systemd-run -q --wait --pipe -M <dst-slot> --uid=lukas \
+      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd -x -C /home/lukas
+```
 
 Removing a declaration only stops the environment: nothing deletes its home.
 The store is the host's, read-only, with builds going through the host's
 daemon, so anything one environment or the host built is there for the next.
+
+`worker-assign <slot>` (`pkgs/worker-assign`, #1688 assignment 3) is the one way a `task.json` (the factory-loop
+skill's task contract) enters a slot: it checks the contract's 14 fields and their rules (`branch` = `pool/<id>`,
+`slot` = the slot, a Claude session is a UUID, `paused_reason` exactly when paused, a `pr` when done), then writes
+`~/work/<id>/task.json` as the slot's own uid, mode 0644. One task per slot: while another task there is not `done`
+(or its `task.json` is unreadable) a competing assignment waits, `--wait` seconds (600 by default), then exits 75
+naming the holder and writes nothing. A task that is itself live in the slot may always be rewritten (a state
+change), and marking a task done always goes through; a done one coming back is a new assignment and waits like any
+other. Root only reads the slot's home and takes a per-slot lock in `/run/worker-assign`; every guest path is opened
+after dropping to the slot's uid, relative to its home and never through a symlink; another task's `task.json` is
+read only when it is a regular file of at most 64 KiB, so a FIFO or a link the guest planted holds the slot rather
+than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
+`checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
 
 ## Alerts
 
