@@ -12,6 +12,13 @@ let
   work = s: "${workers.stateDir}/${s}/home/work";
   snapshot = s: "${workers.stateDir}/snapshots/${s}.tar.zst";
   slice = s: acer.systemd.services."container@${s}".serviceConfig.Slice;
+  producer = lib.filter (lib.hasPrefix "--exclude=") (
+    lib.splitString " " (
+      lib.findFirst (lib.hasInfix "/bin/tar ") "" (
+        lib.toList acer.systemd.services."worker-snapshot-dev1@".serviceConfig.ExecStart
+      )
+    )
+  );
   events =
     s:
     {
@@ -87,6 +94,9 @@ in
                 && (sc s).CapabilityBoundingSet == ""
               )
             );
+          assert expect
+            "the test snapshots with the producer's own exclusions, result* among them (${toString producer})"
+            (lib.elem "--exclude=result*" producer);
           pkgs.runCommand "worker-reset"
             {
               nativeBuildInputs = [
@@ -97,7 +107,7 @@ in
               ];
             }
             ''
-              python3 ${../scripts/test-worker-reset.py} ${lib.getExe resetter} | tee $out
+              python3 ${../scripts/test-worker-reset.py} ${lib.getExe resetter} ${lib.escapeShellArgs producer} | tee $out
             '';
       };
     };

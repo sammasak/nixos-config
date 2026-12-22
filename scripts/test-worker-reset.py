@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 PROGRAM = sys.argv[1]
+PRODUCER = sys.argv[2:]
 failures = 0
 
 
@@ -44,8 +45,8 @@ def task(work: Path, remote: Path, tid: str, *, push: bool = True) -> Path:
     return repo
 
 
-def snapshot(home: Path, snap: Path, tid: str) -> None:
-    subprocess.run(["tar", "--zstd", "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
+def snapshot(home: Path, snap: Path, tid: str, *flags: str) -> None:
+    subprocess.run(["tar", "--zstd", *flags, "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
     later = time.time() + 5
     os.utime(snap, (later, later))
 
@@ -343,6 +344,80 @@ def _(name, home, remotes):
     remotes.mkdir()
     task(home / "work", remotes / "a.git", "t1", push=False)
     snapshot(home, home / "slot.tar.zst", "t1")
+    rc, out, before, after = run(home)
+    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+
+
+def edited(work: Path, remote: Path, tid: str, name: str) -> Path:
+    repo = task(work, remote, tid)
+    (repo / "src").mkdir()
+    (repo / "src" / name).write_text("value = 1\n")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", name)
+    git(repo, "push", "-q", "origin", f"pool/{tid}")
+    (repo / "src" / name).write_text("value = 42\n")
+    return repo
+
+
+@case("a snapshot the producer's exclusions cut short (a tracked edit to src/result.py) keeps both tasks")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "a")
+    repo = edited(home / "work", remotes / "b.git", "b", "result.py")
+    snapshot(home, home / "slot.tar.zst", "b", *PRODUCER)
+    rc, out, before, after = run(home)
+    edit = repo / "src" / "result.py"
+    kept = edit.exists() and edit.read_text() == "value = 42\n"
+    check(PRODUCER != [] and rc == 1 and before == after and kept and "work/b" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a complete snapshot of a tracked edit lets both tasks go, and restores the edit")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "a")
+    edited(home / "work", remotes / "b.git", "b", "value.py")
+    snapshot(home, home / "slot.tar.zst", "b", *PRODUCER)
+    rc, out, before, after = run(home)
+    back = home / "restored"
+    back.mkdir()
+    subprocess.run(["tar", "--zstd", "-xf", str(home / "slot.tar.zst"), "-C", str(back)], check=True)
+    restored = (back / "work" / "b" / "repo" / "src" / "value.py").read_text()
+    check(rc == 0 and after == [] and restored == "value = 42\n", f"{name} ({rc}, {out!r}, {after}, {restored!r})")
+
+
+@case("a snapshot the producer's exclusions cut short (an untracked result_parser.py) is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    (repo / "result_parser.py").write_text("print('only copy')\n")
+    snapshot(home, home / "slot.tar.zst", "t1", *PRODUCER)
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
+
+
+@case("a snapshot the producer's exclusions cut short (a local branch result-x under .git/refs) is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "switch", "-q", "-c", "result-x")
+    (repo / "a.txt").write_text("on result-x\n")
+    git(repo, "commit", "-q", "-am", "result-x")
+    snapshot(home, home / "slot.tar.zst", "t1", *PRODUCER)
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
+
+
+@case("a snapshot that leaves out only git-ignored build output still covers the task")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    (repo / ".gitignore").write_text("target/\nresult\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    (repo / "target" / "debug").mkdir(parents=True)
+    (repo / "target" / "debug" / "bin").write_text("build\n")
+    (repo / "result").symlink_to("/nix/store")
+    snapshot(home, home / "slot.tar.zst", "t1", *PRODUCER)
     rc, out, before, after = run(home)
     check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
 
