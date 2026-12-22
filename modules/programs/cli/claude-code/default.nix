@@ -11,6 +11,13 @@
           dir=$(echo "$input" | $jq -r '.workspace.current_dir // .cwd')
           model=$(echo "$input" | $jq -r '.model.display_name')
           used=$(echo "$input" | $jq -r '.context_window.used_percentage // empty')
+          limits=$(echo "$input" | $jq -c '.rate_limits // empty')
+          if [ -n "$limits" ]; then
+            cache=$HOME/.cache/claude-code
+            tmp=$cache/rate-limits.json.$$
+            { mkdir -p "$cache" && printf '%s\n' "$limits" > "$tmp" && mv -f "$tmp" "$cache/rate-limits.json"; } \
+              || rm -f "$tmp"
+          fi 2>/dev/null
           br=$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" symbolic-ref --short HEAD 2>/dev/null \
             || GIT_OPTIONAL_LOCKS=0 git -C "$dir" rev-parse --short HEAD 2>/dev/null)
           printf '\033[36m%s\033[0m' "''${dir/#$HOME/\~}"
