@@ -45,70 +45,6 @@ let
     u = toString (baseOf w + cfg.uid);
     g = toString (baseOf w + gid);
   };
-  resetter = lib.getExe (pkgs.callPackage ../../pkgs/worker-reset/package.nix { });
-  reset =
-    w:
-    let
-      o = owner w;
-      work = "${cfg.stateDir}/${w.name}/home/work";
-      snapshot = "${cfg.stateDir}/snapshots/${w.name}.tar.zst";
-      lock = "${cfg.stateDir}/snapshots/${w.name}.lock";
-      container = "container@${w.name}.service";
-      systemctl = "${config.systemd.package}/bin/systemctl";
-      parts = lib.splitString "-" (
-        lib.removeSuffix ".slice" config.systemd.services."container@${w.name}".serviceConfig.Slice
-      );
-      sliceDir = lib.concatMapStringsSep "/" (i: "${lib.concatStringsSep "-" (lib.take i parts)}.slice") (
-        lib.range 1 (lib.length parts)
-      );
-    in
-    {
-      description = "Fresh task scratch for worker slot ${w.name}: its work dirs go only when its snapshot holds every byte";
-      before = [ container ];
-      path = [ pkgs.git ];
-      environment = {
-        GIT_CONFIG_NOSYSTEM = "1";
-        GIT_CONFIG_GLOBAL = "/dev/null";
-        HOME = "/";
-      };
-      serviceConfig = {
-        Type = "oneshot";
-        User = o.u;
-        Group = o.g;
-        ExecStartPre = "+-${systemctl} freeze ${container}";
-        ExecStart = "${resetter} ${work} ${snapshot} /sys/fs/cgroup/${sliceDir}/${container}/cgroup.events ${lock}";
-        ExecStopPost = "+-${lib.getExe' pkgs.util-linux "flock"} ${lock} ${systemctl} thaw ${container}";
-        TimeoutStartSec = "10min";
-        MemoryMax = "1G";
-        TemporaryFileSystem = "/";
-        BindReadOnlyPaths = [
-          "/nix/store"
-          "-${snapshot}"
-          "-${lock}"
-          "-${cfg.paths.cgroup}"
-        ];
-        BindPaths = [ "-${work}" ];
-        PrivateDevices = true;
-        PrivateNetwork = true;
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = "";
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        ProtectClock = true;
-        ProtectHostname = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        LockPersonality = true;
-        SystemCallFilter = [ "@system-service" ];
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        PrivateIPC = true;
-        ProcSubset = "pid";
-        ProtectProc = "invisible";
-      };
-    };
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -619,8 +555,7 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        map (w: lib.nameValuePair "worker-reset@${w.name}" (reset w)) instances
-        ++ map (
+        map (
           w:
           lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;

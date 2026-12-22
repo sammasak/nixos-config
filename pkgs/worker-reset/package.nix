@@ -32,7 +32,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   meta = {
-    description = "Discard a worker slot's task dirs only when each is pushed and clean or in its snapshot";
+    description = "Discard a worker slot's task dirs only when its snapshot holds each by content";
     mainProgram = "worker-reset";
   };
 }

@@ -36,7 +36,7 @@ in
               )
             );
           assert expect
-            "ExecStartPre freezes the slot's container and ExecStopPost thaws it under the slot's lock (#1688 PR 6) and drops a failed run's .part"
+            "ExecStartPre freezes the slot's container and ExecStopPost thaws it under the slot's lock (#1688 PR 6) and drops a failed run's own .part, named per task so two runs never touch each other's"
             (
               every (
                 s:
@@ -50,17 +50,17 @@ in
                 && lib.hasSuffix " ${acer.systemd.package}/bin/systemctl thaw container@${s}.service" (
                   lib.head post
                 )
-                && lib.last post == "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.tar.zst.part"
+                && lib.last post == "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.%i.tar.zst.part"
               )
             );
           assert expect
-            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, under the slot's lock, takes one task dir and those, zstd, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
+            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, under the slot's lock, takes one task dir and those, zstd, with user xattrs, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
             (
               every (
                 s:
                 let
                   tar = lib.elemAt (execStart s) 1;
-                  part = "${snapshots}/${s}.tar.zst.part";
+                  part = "${snapshots}/${s}.%i.tar.zst.part";
                 in
                 lib.length (execStart s) == 3
                 && (sc s).PrivateTmp
@@ -73,6 +73,7 @@ in
                 && !(lib.hasInfix "result" tar)
                 && lib.all (f: lib.hasInfix " ${f}" tar) [
                   "--zstd"
+                  "--xattrs"
                   "--numeric-owner"
                   "--owner=${toString workers.uid}"
                   "--group=${toString acer.users.groups.users.gid}"
@@ -89,13 +90,14 @@ in
               )
             );
           assert expect
-            "a root tar sees only the store, /bin/sh (tar runs zstd through it), the slot's home and the snapshots: no guest symlink leads out"
+            "a root tar sees only the store, /bin/sh (tar runs zstd through it), the slot's home, the snapshots and, read-only, the environments' cgroups its gate reads: no guest symlink leads out"
             (
               every (
                 s:
                 (sc s).TemporaryFileSystem == "/"
                 &&
                   lib.sort lib.lessThan (sc s).BindReadOnlyPaths == [
+                    "-${workers.paths.cgroup}"
                     "/bin/sh"
                     "/nix/store"
                     "${workers.stateDir}/${s}/home"
@@ -130,7 +132,7 @@ in
                 )
                 local rc=$?
               ${lib.concatMapStringsSep "\n" (
-                line: "  ${lib.replaceStrings [ workers.stateDir ] [ "$state" ] line}"
+                line: "  ${lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "t1" ] line}"
               ) (lib.filter (line: !(lib.hasPrefix "+" line)) (lib.toList (sc "dev1").ExecStopPost))}
                 set +f
                 return $rc
@@ -155,10 +157,10 @@ in
               echo pi > $src/.pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl
               echo codex > $src/.codex/sessions/2026/c.jsonl
               run
-              test ! -e $state/snapshots/dev1.tar.zst.part
+              test ! -e $state/snapshots/dev1.t1.tar.zst.part
               dst=$TMPDIR/dst
               mkdir $dst
-              tar --zstd -x -C $dst < $state/snapshots/dev1.tar.zst
+              tar --zstd --xattrs -x -C $dst < $state/snapshots/dev1.tar.zst
               task=work/t1
               want="$task/HANDOFF.md $task/repo/.git/HEAD $task/repo/a.txt $task/repo/result $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
               got=$(cd $dst && find . \( -type f -o -type l \) | sed 's|^\./||' | sort | tr '\n' ' ')
@@ -178,7 +180,7 @@ in
                 || { echo "worker-snapshot: an entry not owned by the guest user" >&2; exit 1; }
               rm -r $src/.pi
               run
-              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -qx "$task/task.json" \
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -x "$task/task.json" > /dev/null \
                 || { echo "worker-snapshot: a slot without Pi sessions gave no snapshot" >&2; exit 1; }
               cp $state/snapshots/dev1.tar.zst $TMPDIR/good.tar.zst
               chmod 000 $src/work/t1/repo/a.txt
@@ -189,7 +191,7 @@ in
               chmod 644 $src/work/t1/repo/a.txt
               cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
                 || { echo "worker-snapshot: a failed tar replaced the last good snapshot" >&2; exit 1; }
-              test ! -e $state/snapshots/dev1.tar.zst.part \
+              test ! -e $state/snapshots/dev1.t1.tar.zst.part \
                 || { echo "worker-snapshot: a failed run left its .part" >&2; exit 1; }
               chmod 000 $src/.claude/projects
               if run; then
@@ -201,7 +203,7 @@ in
                 || { echo "worker-snapshot: a failed find replaced the last good snapshot" >&2; exit 1; }
               rm -r $src/.claude
               run
-              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -q '\.claude' \
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep '\.claude' > /dev/null \
                 && { echo "worker-snapshot: a slot without sessions archived a .claude entry" >&2; exit 1; }
               echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir fails the start, keeps the last good snapshot and leaves no .part" | tee $out
             '';

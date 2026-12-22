@@ -9,21 +9,13 @@ let
   every = f: slots != [ ] && lib.all f slots;
   systemctl = "${acer.systemd.package}/bin/systemctl";
   container = s: "container@${s}.service";
-  work = s: "${workers.stateDir}/${s}/home/work";
+  home = s: "${workers.stateDir}/${s}/home";
   snapshot = s: "${workers.stateDir}/snapshots/${s}.tar.zst";
   lock = s: "${workers.stateDir}/snapshots/${s}.lock";
   locked =
     s: prefix: line:
     builtins.match "${lib.escapeRegex prefix}/nix/store/[^ ]+/bin/flock ${lib.escapeRegex (lock s)} (.*)" line;
   snapshotSc = s: acer.systemd.services."worker-snapshot-${s}@".serviceConfig;
-  snapshotTar =
-    let
-      m = locked (lib.head slots) "" (lib.elemAt (lib.toList (snapshotSc (lib.head slots)).ExecStart) 1);
-    in
-    if m == null then "" else lib.head m;
-  excludes = lib.sort lib.lessThan (
-    lib.filter (lib.hasPrefix "--exclude=") (lib.splitString " " snapshotTar)
-  );
   buildDirs = lib.filter (x: builtins.match "[^ ,()]+" x != null) (
     lib.splitString "\"" (
       lib.findFirst (lib.hasPrefix "BUILD_DIRS = ") "" (
@@ -60,6 +52,17 @@ in
     { pkgs, system, ... }:
     let
       resetter = pkgs.callPackage ../pkgs/worker-reset/package.nix { };
+      gated =
+        s:
+        let
+          m = locked s "" (lib.elemAt (lib.toList (snapshotSc s).ExecStart) 1);
+          gate = "${lib.getExe resetter} --frozen ${events s} ";
+        in
+        if m != null && lib.hasPrefix gate (lib.head m) then lib.removePrefix gate (lib.head m) else "";
+      snapshotTar = gated (lib.head slots);
+      excludes = lib.sort lib.lessThan (
+        lib.filter (lib.hasPrefix "--exclude=") (lib.splitString " " snapshotTar)
+      );
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
@@ -75,7 +78,7 @@ in
                 (sc s).Type == "oneshot"
                 && (unit s).script or "" == ""
                 && events s != null
-                && (sc s).ExecStart == "${lib.getExe resetter} ${work s} ${snapshot s} ${events s} ${lock s}"
+                && (sc s).ExecStart == "${lib.getExe resetter} ${home s}/work ${snapshot s} ${events s} ${lock s}"
               )
             );
           assert expect
@@ -105,27 +108,27 @@ in
               )
             );
           assert expect
-            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work; a container start waits for the reset"
+            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar runs only through the checker's --frozen gate on the reset's cgroup.events, so a thaw that won the lock first fails the snapshot instead of archiving a running guest; a container start waits for the reset"
             (
               every (
                 s:
-                snapshotTar != ""
+                gated s != ""
                 &&
                   locked s "+" (lib.head (lib.toList (snapshotSc s).ExecStopPost)) == [
                     "${systemctl} thaw ${container s}"
                   ]
-                && locked s "" (lib.elemAt (lib.toList (snapshotSc s).ExecStart) 1) != null
                 && lib.elem "f ${lock s} 0644 root root -" acer.systemd.tmpfiles.rules
                 && lib.elem (container s) (unit s).before
               )
             );
           assert expect
-            "sandboxed: an empty root with the store, the slot's work dir, its snapshot and lock and the slice's cgroups"
+            "sandboxed: an empty root with the store, the slot's home, its snapshot and lock and the slice's cgroups; the home's parent is root's, so the guest cannot swap the bind source, and the checker refuses a symlinked ~/work"
             (
               every (
                 s:
                 (sc s).TemporaryFileSystem == "/"
-                && (sc s).BindPaths == [ "-${work s}" ]
+                && (sc s).BindPaths == [ "-${home s}" ]
+                && lib.elem "d ${workers.stateDir}/${s} 0700 root root -" acer.systemd.tmpfiles.rules
                 &&
                   (sc s).BindReadOnlyPaths == [
                     "/nix/store"
@@ -163,6 +166,7 @@ in
                 pkgs.git
                 pkgs.gnutar
                 pkgs.zstd
+                pkgs.util-linux
               ];
             }
             ''
