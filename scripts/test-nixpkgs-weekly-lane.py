@@ -47,6 +47,7 @@ with open(os.environ["LOG"], "a") as f:
 if name == "update":
     if w.get("pushed") and len(args) > 3:
         st["branches"][args[3]] = w["sha"]
+        st["flakes"][w["sha"]] = open(args[2]).read()
         json.dump(st, open(os.environ["STATE"], "w"))
     sys.exit(0)
 if name == "gh":
@@ -81,6 +82,8 @@ if name == "git":
             print((moved["sha"] if moved and asked >= moved["after"] else w["sha"]) + "\t" + args[-1])
     elif sub == "rev-parse":
         print(w["base"])
+    elif sub == "show" and args[3].removesuffix(":flake.nix") in st.get("flakes", {}):
+        print(st["flakes"][args[3].removesuffix(":flake.nix")], end="")
     elif sub == "show" and args[3] == w["sha"] + ":flake.nix" and "tip_flake_nix" in w:
         print(w["tip_flake_nix"])
     elif sub == "show" and args[3].endswith(":flake.nix"):
@@ -172,7 +175,7 @@ def main():
         def run(w, *extra, keep=False):
             (t / "world.json").write_text(json.dumps(w))
             if not keep:
-                (t / "state.json").write_text(json.dumps({"branches": {}, "prs": w.get("prs", [])}))
+                (t / "state.json").write_text(json.dumps({"branches": {}, "prs": w.get("prs", []), "flakes": {}}))
             log.write_text("")
             r = subprocess.run([lane, "--repo-dir", str(t), "--repo", "o/r", "--update", str(bins / "update"),
                                 "--builder", "msi.lan", "--puller", "acer.lan", "--cache", "http://acer.lan:5000",

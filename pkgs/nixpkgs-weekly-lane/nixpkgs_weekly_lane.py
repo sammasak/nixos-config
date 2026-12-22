@@ -210,13 +210,17 @@ def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, str 
             say(f"{input_name}: {branch} is already pushed, with its PR at {tip[0][:12]}")
             continue
         sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", f"refs/heads/{branch}")
-        at = pin(sh("git", "-C", a.repo_dir, "show", f"{tip[0]}:flake.nix").stdout, input_name)
-        if at is None or at[2] != new:
+        if not pins(a.repo_dir, tip[0], input_name, new):
             raise RuntimeError(f"{branch} at {tip[0][:12]} has no PR and does not pin {input_name} at {new[:12]}: "
                                "refusing to build or open a PR from it")
         say(f"{input_name}: {branch} at {tip[0][:12]} has no PR (an earlier run failed after the push): resuming it")
         return input_name, upstream_ref, old, new, line, tip[0]
     return None
+
+
+def pins(repo_dir: str, sha: str, input_name: str, new: str) -> bool:
+    at = pin(sh("git", "-C", repo_dir, "show", f"{sha}:flake.nix").stdout, input_name)
+    return at is not None and at[2] == new
 
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -278,7 +282,8 @@ def main(argv: list[str]) -> int:
                 f.write(moved(text, line, old, new))
                 f.flush()
                 sh(a.update, input_name, base, f.name, branch)
-    head = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
+    head = [resume] if a.inputs and resume else \
+        sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
     if not head and a.inputs:
         say(f"the update pushed no {branch}")
         return 1
@@ -287,6 +292,9 @@ def main(argv: list[str]) -> int:
         return 0
     sha = head[0]
     sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main", f"refs/heads/{branch}")
+    if a.inputs and not resume and not pins(a.repo_dir, sha, input_name, new):
+        say(f"{branch} at {sha[:12]} does not pin {input_name} at {new[:12]}: refusing to build or open a PR from it")
+        return 1
     if not a.inputs:
         lock = f"nixpkgs {lock_date(a.repo_dir, 'origin/main')} -> {lock_date(a.repo_dir, sha)}"
         title, what = f"flake: weekly {lock}", f"Weekly nixpkgs bump, {lock}"
