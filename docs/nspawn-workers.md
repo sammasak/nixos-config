@@ -73,45 +73,58 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
-### Each slot's task on its Herdr pane
+## Each slot's task on its Herdr pane
 
-`worker-task-pane.timer` (`modules/workers/task-pane.nix`, every devTools host with a `shell = true` instance) runs
-once a minute in two steps:
+`worker-task-pane.timer` (`modules/workers/task-pane.nix`) runs once a minute on every devTools host with a
+`shell = true` instance. It reads only those slots; headless ones (`agent<n>`, `ticket1`) are left out. It has two
+steps:
 
-- **collect**, as root with only `CAP_DAC_READ_SEARCH`, reads each interactive slot's `~/work/<id>/task.json`, the
-  `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects` or
-  `.pi/agent/sessions` transcript of `~/work/<id>/repo`), and writes `/run/worker-task-pane/<slot>.json` (dir 2750,
-  files 0640, readable by the owner's group only).
-- **report**, as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
-  (`herdr pane process-info`; never the label, since host panes share it). It reports `issue`, `branch`, `session` and
-  `handoff` on that pane and, with `task` for the branch, on its workspace (`report-metadata --source worker-task`,
-  three minutes' TTL). The sidebar's space and agent rows render them.
+- **collect** (`ExecStartPre`), as root with only `CAP_DAC_READ_SEARCH`, reads each slot's `~/work/<id>/task.json`,
+  the `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects`
+  or `.pi/agent/sessions` transcript of `~/work/<id>/repo`). It writes `/run/worker-task-pane/<slot>.json`: the
+  directory is 2750 root and the files 0640, so root and `lukas`'s primary group (`users`) can read them.
+- **report** (`ExecStart`), as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
+  (`herdr pane process-info`; never the label, since host panes share it). It sets that pane's title to
+  `<id> #<issue>` and four tokens, `issue`, `branch`, `session` and `handoff`, and sets the same tokens on its
+  workspace, with `branch` named `task` there (`report-metadata --source worker-task`, three minutes' TTL). The
+  sidebar's workspace rows and pane (agent) rows show them (`modules/programs/cli/herdr/default.nix`).
 
-The task contract is [skills#257](https://github.com/sammasak/skills/pull/257). collect checks only these fields:
-`schema` 1, `id` equal to the dir name, `issue` a positive integer, `branch` `pool/<id>`, `state` (`working`,
-`paused`, `moving` or `done`), `paused_reason` set only when paused, `harness` (`claude`, `codex` or `pi`) and
-`session` (a UUID for Claude). It does not check `repo`, `base`, `pr`, `check`, `host` or `slot`.
+The task contract is in [skills#265](https://github.com/sammasak/skills/pull/265), still open. collect checks only
+these fields: `schema` 1, `id` equal to the dir name, `issue` a positive integer, `branch` `pool/<id>`, `state`
+(`working`, `paused`, `moving` or `done`), `paused_reason` (one of `usage_limit`, `power_window`, `deploy` or
+`operator` when paused, otherwise null), `harness` (`claude`, `codex` or `pi`) and `session` (present; null or a
+string, a UUID for Claude). It does not check `repo`, `base`, `pr`, `check`, `host` or `slot`.
 
 What the pane shows:
 
-- `session` is the transcript the guest wrote, not Herdr's `agent_session`: Herdr sees only the host's `machinectl`.
-  `≠task` follows it when task.json names another session; only Claude and Pi transcripts are read, so a codex task
-  shows `none` without it.
-- `conflict` when a slot has more than one live or unknown task, or two panes run the same slot.
-- `unknown` when a task dir cannot be read or its task.json or HANDOFF header breaks the contract; collect logs why.
-  A symlinked task.json or HANDOFF.md is never followed and makes the task `unknown`; a symlinked transcript dir is
-  not followed either and observes no session.
-- Nothing for a link under `work/`, a name that is no task id, a `done` task, or a slot with no home yet.
-- A workspace holding two slot panes keeps its own tokens; only reported panes count towards it.
-- `--seq` is the unix second, so after the clock steps back Herdr keeps the old values until the TTL lapses.
+- `session` is the first eight characters of the transcript the guest wrote, or `none`. It is not Herdr's
+  `agent_session`, because Herdr sees only the host's `machinectl`. If task.json names a different session, the
+  value ends in `≠task`. Codex transcripts are not read, so a codex task always shows `none`, never `≠task`.
+- `handoff` is the seven-character `Head:` of the `HANDOFF.md` header, `none` without a `HANDOFF.md`, or `unknown`
+  when no header line is in its first five lines.
+- `conflict` (title `conflict <ids>`) when a slot has more than one task that is not `done` or is `unknown`, or
+  (title `conflict <slot> on <n> panes`) when two panes run the same slot.
+- `unknown` (title `<id> unknown`) when a task dir cannot be read, its task.json breaks the contract, or its
+  `HANDOFF.md` header names another branch. collect logs why. A symlinked task.json or `HANDOFF.md` is never followed
+  and makes the task `unknown`; a symlinked transcript dir is not followed either and observes no session. An
+  unreadable home or `work/` shows as `home unknown`.
+- Nothing for a link in `work/` itself, a name that is no task id, a dir without task.json, a `done` task, a slot
+  with no home yet, or a slot no pane runs (logged and skipped).
+- If two reported slot panes share a workspace, the workspace's own tokens are left unchanged; panes of slots with
+  nothing to show do not count.
+- Each report carries `--seq`, the current unix second. Herdr drops a report whose seq is lower than the last one,
+  so after the clock steps back the old values stay until their TTL lapses.
 
 Exit codes and Herdr's socket:
 
 - A missing socket, or one that refuses the connection (ECONNREFUSED): no server, nothing to show, exit 0, no log.
 - Any other connect error (a server that never accepts): herdr is still called and its pane list decides.
-- Exit 1 when the pane list is unreadable, every slot's report failed, or collect could not write a summary.
+- report exits 1 when the pane list is unreadable or every slot's report failed. collect exits 1 only when no
+  slot's summary could be written. A slot whose summary could not be written loses its file and is skipped, so its
+  pane's tokens lapse after the TTL.
 
-The `worker-task-pane` check runs both steps against a fake herdr.
+Logs: `journalctl -u worker-task-pane`; `systemctl start worker-task-pane` runs it once. The `worker-task-pane`
+check runs both steps against a fake herdr.
 
 ## Run a task
 

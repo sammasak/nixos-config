@@ -17,6 +17,7 @@ worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] [--socket PATH] 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -83,10 +84,10 @@ def head_of(text: str | None, tid: str) -> str:
     return "unknown"
 
 
-def observed(home: int, guest_home: str, tid: str, harness: object) -> str | None:
+def observed(home: int, guest_home: str, tid: str, harness: str) -> str | None:
     if harness not in TRANSCRIPTS:
         return None
-    path, name = TRANSCRIPTS[str(harness)]
+    path, name = TRANSCRIPTS[harness]
     slug = f"{guest_home}/work/{tid}/repo".replace("/", "-")
     try:
         fd = open_dir(home, path.format(slug=slug))
@@ -110,7 +111,7 @@ def observed(home: int, guest_home: str, tid: str, harness: object) -> str | Non
 
 
 def is_task(task: object, tid: str) -> bool:
-    if not isinstance(task, dict):
+    if not isinstance(task, dict) or "session" not in task:
         return False
     state, reason, harness, session = (task.get(k) for k in ("state", "paused_reason", "harness", "session"))
     return all((
@@ -186,16 +187,20 @@ def collect(state_dir: str, out_dir: str, guest_home: str, slots: list[str]) -> 
         except ODD as e:
             log(f"{slot}: home unreadable: {e!r}")
             summary = {"slot": slot, "tasks": [], "unknown": ["home"]}
-        tmp = os.path.join(out_dir, f".{slot}.json")
+        tmp, final = os.path.join(out_dir, f".{slot}.json"), os.path.join(out_dir, f"{slot}.json")
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o640)
+            os.fchmod(fd, 0o640)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(summary, f)
-            os.chmod(tmp, 0o640)
-            os.replace(tmp, os.path.join(out_dir, f"{slot}.json"))
+            os.replace(tmp, final)
         except OSError as e:
-            log(f"{slot}: summary not written: {e!r}")
+            log(f"{slot}: summary not written, its pane left to lapse: {e!r}")
+            for path in (tmp, final):
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
             failed += 1
-    return 1 if failed else 0
+    return 1 if failed == len(slots) else 0
 
 
 class Herdr:
@@ -230,7 +235,8 @@ class Herdr:
 
     def foreground(self, pane: str) -> list[dict[str, Any]]:
         result = self.result("pane", "process-info", "--pane", pane)
-        procs = ((result or {}).get("process_info") or {}).get("foreground_processes")
+        info = (result or {}).get("process_info")
+        procs = info.get("foreground_processes") if isinstance(info, dict) else None
         if not isinstance(procs, list):
             log(f"process-info of {pane} unreadable")
             return []
@@ -247,8 +253,8 @@ def slot_of(procs: list[dict[str, Any]], user: str) -> str | None:
     return None
 
 
-def tokens_of(summary: dict[str, Any], panes: int) -> tuple[str, dict[str, str]]:
-    tasks, unknown, slot = summary["tasks"], summary["unknown"], summary["slot"]
+def tokens_of(slot: str, summary: dict[str, Any], panes: int) -> tuple[str, dict[str, str]]:
+    tasks, unknown = summary["tasks"], summary["unknown"]
     if panes > 1:
         return f"conflict {slot} on {panes} panes", {"issue": "conflict", "branch": f"{panes}-panes",
                                                       "session": "?", "handoff": "?"}
@@ -328,7 +334,7 @@ def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int, so
             spaces[pane["workspace_id"]] = spaces.get(pane["workspace_id"], 0) + 1
     failed = 0
     for slot, summary, targets in shown:
-        title, tokens = tokens_of(summary, len(targets))
+        title, tokens = tokens_of(slot, summary, len(targets))
         done = [put(herdr, p, title, tokens, tail, spaces[p["workspace_id"]] == 1) for p in targets]
         if done.count(False):
             log(f"{slot}: report failed")

@@ -22,7 +22,7 @@ in
           Type = "oneshot";
           User = cfg.user;
           ExecStartPre = "!${pane} collect ${cfg.stateDir} ${dir} ${cfg.paths.home} ${args}";
-          ExecStart = "${pane} report ${dir} ${cfg.user} --herdr ${lib.getExe pkgs.herdr} --ttl-ms 180000 ${args}";
+          ExecStart = "${pane} report ${dir} ${cfg.user} --herdr ${lib.getExe pkgs.herdr} ${args}";
           TimeoutStartSec = 50;
           Nice = 10;
           MemoryMax = "64M";

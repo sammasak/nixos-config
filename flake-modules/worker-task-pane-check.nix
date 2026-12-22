@@ -7,7 +7,9 @@ let
   unit = acer.systemd.services.worker-task-pane or null;
   sc = unit.serviceConfig;
   timer = acer.systemd.timers.worker-task-pane or null;
-  herdrConfig = acer.home-manager.users.${workers.user}.xdg.configFile."herdr/config.toml".text;
+  sidebar =
+    (builtins.fromTOML acer.home-manager.users.${workers.user}.xdg.configFile."herdr/config.toml".text)
+    .ui.sidebar;
   expect = name: ok: lib.assertMsg ok "worker-task-pane: ${name}";
 in
 {
@@ -31,7 +33,11 @@ in
               && unit != null
               && timer != null
               && lib.elem "timers.target" timer.wantedBy
-              && timer.timerConfig.OnCalendar == "minutely"
+              &&
+                timer.timerConfig == {
+                  OnCalendar = "minutely";
+                  AccuracySec = "5s";
+                }
             );
           assert expect
             "collect runs as root but sandboxed (the ! prefix) over the shell slots alone; report runs as the Herdr owner with HOME for its socket"
@@ -42,17 +48,29 @@ in
               && sc.User == acer.sam.profile.username
               && unit.environment.HOME == workers.paths.home
               && lib.length (lib.toList sc.ExecStartPre) == 1
-              && lib.hasPrefix "!${pane} collect " pre
-              && lib.hasPrefix "${pane} report " sc.ExecStart
-              && lib.all (s: lib.elem s preArgs && lib.elem s startArgs) slots
+              &&
+                lib.take 5 preArgs == [
+                  "!${pane}"
+                  "collect"
+                  workers.stateDir
+                  dir
+                  workers.paths.home
+                ]
+              && lib.drop 5 preArgs == slots
+              &&
+                lib.take 6 startArgs == [
+                  pane
+                  "report"
+                  dir
+                  workers.user
+                  "--herdr"
+                  (lib.getExe pkgs.herdr)
+                ]
+              && lib.drop 6 startArgs == slots
               && lib.all (s: !lib.elem s preArgs && !lib.elem s startArgs) headless
-              && lib.elem workers.stateDir preArgs
-              && lib.elem dir preArgs
-              && lib.elem dir startArgs
-              && lib.elem (lib.getExe pkgs.herdr) startArgs
             );
           assert expect
-            "sandboxed: every hardening key the unit sets, only CAP_DAC_READ_SEARCH, a read-only system but its summary dir, no network, bounded; summaries readable by the Herdr owner's group alone"
+            "sandboxed: every hardening key the unit sets, only CAP_DAC_READ_SEARCH, a read-only system but its summary dir, no network, bounded; summaries readable by root and the Herdr owner's primary group"
             (
               removeAttrs sc [
                 "Type"
@@ -79,15 +97,25 @@ in
               }
               && lib.elem "d ${dir} 2750 root ${acer.users.users.${workers.user}.group} -" acer.systemd.tmpfiles.rules
             );
-          assert expect "the Herdr sidebar renders the task tokens on the space and agent rows" (
-            lib.all (t: lib.hasInfix ''"${t}"'' herdrConfig) [
-              "$issue"
-              "$handoff"
-              "$task"
-              "$branch"
-              "$session"
-            ]
-          );
+          assert expect
+            "the Herdr sidebar's space rows show $issue $handoff $task $session and its agent rows $issue $handoff $branch $session"
+            (
+              let
+                has = table: lib.all (t: lib.elem t (lib.flatten sidebar.${table}.rows));
+              in
+              has "spaces" [
+                "$issue"
+                "$handoff"
+                "$task"
+                "$session"
+              ]
+              && has "agents" [
+                "$issue"
+                "$handoff"
+                "$branch"
+                "$session"
+              ]
+            );
           pkgs.runCommand "worker-task-pane" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             python3 ${../scripts/test-worker-task-pane.py} ${pane} >&2
             echo "worker-task-pane: pass" > $out

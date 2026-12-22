@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,8 @@ with tempfile.TemporaryDirectory() as t:
                         ("t18i", {"harness": "bogus"})):
         task(w["dev18"], tid, 18, **change)
     handoff(task(w["dev18"], "t18e", 18), "t18e", 18, HEAD1, branch="pool/other")
+    (task(w["dev18"], "t18j", 18) / "task.json").write_text(json.dumps(
+        {k: v for k, v in doc("t18j", 18).items() if k != "session"}))
     task(w["dev19"], "t19", 19, harness="claude", session=S1)
     real = transcript(root / "elsewhere" / "c", "t19", f"{S1}.jsonl", 0).parent
     (homes["dev19"] / ".claude/projects").mkdir(parents=True)
@@ -222,8 +225,9 @@ with tempfile.TemporaryDirectory() as t:
     check([x["head"] for x in summary["dev17"]["tasks"]] == ["0123456"] and summary["dev17"]["unknown"] == [],
           f"a multibyte character cut at the read limit keeps the task: {summary['dev17']}")
     check(summary["dev18"] == {"slot": "dev18", "tasks": [], "unknown": [
-        "t18a", "t18b", "t18c", "t18d", "t18e", "t18f", "t18g", "t18h", "t18i"]},
-        f"unknown: id, schema, paused_reason, Claude UUID, HANDOFF branch, state, harness: {summary['dev18']}")
+        "t18a", "t18b", "t18c", "t18d", "t18e", "t18f", "t18g", "t18h", "t18i", "t18j"]},
+        f"unknown: id, schema, paused without a reason, Claude UUID, HANDOFF branch, state, reason when not paused,"
+        f" Claude without a session, harness, no session key: {summary['dev18']}")
     check(summary["dev19"]["tasks"][0]["observed"] is None, "a symlinked Claude project dir is not followed")
     check(summary["dev20"]["tasks"][0]["observed"] is None, "a symlinked Pi session dir is not followed")
     check(summary["dev5"]["tasks"][0]["head"] == "none", "a missing HANDOFF is none")
@@ -264,7 +268,11 @@ with tempfile.TemporaryDirectory() as t:
     out2 = root / "out2"
     (out2 / "dev1.json").mkdir(parents=True)
     rc = wtp.collect(str(state), str(out2), GUEST_HOME, ["dev1", "dev2"])
-    check(rc == 1 and (out2 / "dev2.json").is_file(), f"a failed summary write fails collect, later slots written ({rc})")
+    check(rc == 0 and (out2 / "dev2.json").is_file() and not (out2 / ".dev1.json").exists(),
+          f"one slot's failed summary write leaves no temp file and the other slots reported ({rc})")
+    check(stat.S_IMODE((out2 / "dev2.json").stat().st_mode) == 0o640, "a summary is created 0640")
+    rc = wtp.collect(str(state), str(out2), GUEST_HOME, ["dev1"])
+    check(rc == 1, f"collect fails when no summary could be written ({rc})")
 
     (fake / "herdr").write_text(FAKE.format(python=sys.executable))
     (fake / "herdr").chmod(0o755)
