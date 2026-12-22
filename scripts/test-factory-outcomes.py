@@ -149,6 +149,7 @@ def check_parsers(fo):
           f"the newest whole Live: line wins, a quoted one does not count ({live})")
     cases = [("Harness: claude\nModel: claude-opus-5-5", ("claude", "claude-opus-5-5")),
              ("Built in a slot.\r\nHarness: claude\r\nModel: claude-opus-5-5\r\n", ("claude", "claude-opus-5-5")),
+             ("Harness:\r\nModel: local qwen\r\n", ("unknown", "unknown")),
              ("Harness: Codex\n", ("codex", "unknown")), ("Harness: gpt\nModel: local qwen", ("unknown", "unknown")),
              ("We used Harness: claude here.", ("unknown", "unknown")), ("", ("unknown", "unknown")), (None, ("unknown", "unknown"))]
     got = [fo.labels(b) for b, _ in cases]
