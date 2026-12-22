@@ -182,25 +182,31 @@ ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
 
 Removing a declaration only stops the environment: nothing deletes its home.
 
-`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when each one's repo is clean, has no
-stash, linked worktree, submodule (nor a removed one's repo in `.git/modules`), nested repo (an ignored path included),
-file hidden from `git status` (assume-unchanged, skip-worktree), and no commit on any ref or worktree HEAD outside
-`origin`'s remote-tracking refs, its `origin` fetches and pushes to a forge URL rather than a local path (a bare repo
-inside the task dir is not a push), and it holds nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the
-slot's `snapshots/<slot>.tar.zst` holds every path under `work/<id>` at its size, save the ones git ignores and does not
-track (the snapshot's `target`, `result*` exclusions), and nothing in it changed since; a tracked or untracked
-`result.py` the snapshot left out sends the dir to the checks above, and so does a nested repo under an ignored dir, or
-any file of one, the snapshot left out (a `target/dep` clone with a local commit, a `vendor/dep` edit the `result*`
-exclusion dropped). One blocked dir keeps them all and the unit fails naming it. It runs as the slot's mapped guest user
-in an empty root, since git reads a repo the guest wrote, with `core.fsmonitor` off. The guest's repo config can still
-run its own commands in the checker (a hook, an attributes filter, a `gpg.program`); the sandbox holds them: the guest's
-uid, no network, no capabilities. A worktree added outside the guest's home is gone after a guest restart but still
-blocks: run `git worktree prune` in the guest repo once its commits are pushed. The guest root is already ephemeral;
-`~/work` is the task scratch that persists. A commit counts as pushed when an `origin` remote-tracking ref holds it, so
-one reachable only from the reflog, or behind a `refs/remotes/origin` ref the agent wrote itself, can go: the guest owns
-its repo. The freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a
-missing file is a stopped slot and counts as not running. The path follows the container's slice (the agent slots sit in
-`environments-agents.slice`, nested under `environments.slice`), and the `worker-reset` check pins it for every slot.
+`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when each one is safe to lose by one of
+two paths. Pushed and clean: `task.json` holds `"state": "done"` (otherwise `HANDOFF.md` is the only resume note),
+nothing but `task.json` and `HANDOFF.md` sits beside `repo`, and the repo has no change, stash, linked worktree,
+submodule, nested repo or git dir (a bare one, or one inside `.git`), file hidden from `git status`, ignored file
+outside the build dirs, or commit outside `origin`'s remote-tracking refs, and its `origin` fetches and pushes to a
+forge URL rather than a local path. Snapshotted: the slot's `snapshots/<slot>.tar.zst` holds every path under
+`work/<id>` at its type and size, nothing in the dir changed (ctime) since it was written, and every path it lacks is
+disposable; a damaged snapshot counts as none. Disposable means git ignores it and does not track it, it lies outside
+any git dir and any nested repo's worktree, and a component of its path is a build dir: `target`, `.devenv`,
+`.direnv`, `node_modules` or `result*`, the snapshot's exclusions, which the `worker-reset` check holds equal. One
+blocked dir keeps them all and the unit fails naming it and why. It runs as the slot's mapped guest user in an empty
+root, since git reads a repo the guest wrote: git runs with `core.fsmonitor` off, the guest's stat trust overridden and
+no optional locks. The guest's repo config can still run its own commands in the checker (a hook, an attributes
+filter, a `gpg.program`); the sandbox holds them: the guest's uid, no network or capabilities, and systemd's
+syscall, namespace and kernel sandboxing, each option pinned by the check. The checker re-reads `cgroup.events`
+before each discard and stops, discarding nothing more, once the guest is neither frozen nor stopped. Never run
+`worker-snapshot-<slot>@<id>` and `worker-reset@<slot>` at once: each thaws the guest when it ends, whatever froze it,
+and the reset's thaw also resumes a `usage_limit` pause. A worktree added outside the guest's home is gone after a guest
+restart but still blocks: run `git worktree prune` in the guest repo once its commits are pushed. The guest root is
+already ephemeral; `~/work` is the task scratch that persists. A commit counts as pushed when an `origin`
+remote-tracking ref holds it, so one reachable only from the reflog, or behind a `refs/remotes/origin` ref the agent
+wrote itself, can go: the guest owns its repo. The freeze is by unit name, so a running guest is frozen before the
+checker reads its `cgroup.events`; a missing file is a stopped slot and counts as not running. The path follows the
+container's slice (the agent slots sit in `environments-agents.slice`, nested under `environments.slice`), and the
+`worker-reset` check pins it for every slot.
 The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
 built is there for the next.
 
