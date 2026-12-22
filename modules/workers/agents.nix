@@ -86,7 +86,7 @@ let
       results=$run/results
       inbox=$run/inbox
       drain_one() {
-        local entry=$1 name f spec rc=2 out= kind
+        local entry=$1 name f spec rc=2 out="" kind
         name=''${entry##*/}
         f=$inbox/$name
         rm -rf -- "$f" "$f.spec"
