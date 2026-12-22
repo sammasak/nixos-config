@@ -2,8 +2,8 @@
 
 test-worker-assign.py PROGRAM: each case plants a slot home and a config, pipes a task.json into PROGRAM SLOT, and
 checks the exit code, the message and what is on disk. As an ordinary user the home is the test's own, so PROGRAM
-skips the privilege drop; run as root (`unshare --map-auto --map-root-user`) it adds the cases that chown the home
-to uid 4242 and check the drop.
+skips the privilege drop; run as root it runs only the root cases, and under `unshare --map-root-user` (one mapped
+uid) it skips the two that chown the home to uid 4242.
 """
 
 from __future__ import annotations
@@ -72,20 +72,27 @@ def case(name: str):
 
 
 def root_cases() -> None:
-    def home_of(s: Slot, uid: int) -> None:
-        for d in (s.work.parent, s.work):
-            os.chown(d, uid, uid)
+    def home_of(s: Slot, uid: int) -> bool:
+        try:
+            for d in (s.work.parent, s.work):
+                os.chown(d, uid, uid)
+        except OSError as e:
+            print(f"SKIP: chown to uid {uid}: {e.strerror}: this user namespace maps only root (the VM check runs it)")
+            return False
+        return True
 
     @case("as root it writes as the slot home's owner, never as root")
     def _(name, s):
-        home_of(s, 4242)
+        if not home_of(s, 4242):
+            return
         rc, out = s.run(json.dumps(task("t1")))
         st = [(p.stat().st_uid, p.stat().st_gid) for p in (s.work / "t1", s.work / "t1" / "task.json")]
         check(rc == 0 and st == [(4242, 4242), (4242, 4242)], f"{name} ({rc}, {out!r}, {st})")
 
     @case("as root a work/<id> symlink into a root-only dir writes nothing there")
     def _(name, s):
-        home_of(s, 4242)
+        if not home_of(s, 4242):
+            return
         vault = s.root / "vault"
         vault.mkdir(mode=0o700)
         (s.work / "t1").symlink_to(vault)
@@ -304,12 +311,12 @@ def _(name, s):
           f"{name} ({rc}, {out!r})")
 
 
-@case("an assignment blocks on the slot's lock while another holds it, and goes through once it is released")
+@case("an assignment waits on the slot's lock while another holds it, and goes through once it is released")
 def _(name, s):
     (s.root / "locks").mkdir(mode=0o700)
     held = os.open(s.root / "locks" / "dev1.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(held, fcntl.LOCK_EX)
-    p = s.start(json.dumps(task("t1")), wait=0)
+    p = s.start(json.dumps(task("t1")), wait=20)
     time.sleep(1.5)
     blocked = p.poll() is None and not (s.work / "t1").exists()
     fcntl.flock(held, fcntl.LOCK_UN)
@@ -317,6 +324,39 @@ def _(name, s):
     check(blocked and p.returncode == 0 and (s.work / "t1" / "task.json").exists(), f"{name} ({blocked}, {out!r})")
 
 
+@case("a lock held past --wait exits 75 naming the lock, and writes nothing")
+def _(name, s):
+    (s.root / "locks").mkdir(mode=0o700)
+    held = os.open(s.root / "locks" / "dev1.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    p = s.start(json.dumps(task("t1")), wait=1)
+    try:
+        out, _ = p.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out, _ = p.communicate()
+    check(p.returncode == 75 and "dev1.lock" in out and not (s.work / "t1").exists(),
+          f"{name} ({p.returncode}, {out!r})")
+
+
+for label, broken in [
+    ("missing", lambda s: s.config.unlink()),
+    ("not JSON", lambda s: s.config.write_text("{")),
+    ("without a lockDir", lambda s: s.config.write_text(json.dumps({"stateDir": str(s.root / "state"),
+                                                                    "slots": ["dev1"]}))),
+    ("naming a lock dir that cannot be made", lambda s: (
+        (s.root / "file").write_text(""),
+        s.config.write_text(json.dumps({"stateDir": str(s.root / "state"), "slots": ["dev1"],
+                                        "lockDir": str(s.root / "file" / "locks")})))),
+]:
+    @case(f"a config {label} is a worker-assign error with exit 1, not a traceback")
+    def _(name, s, broken=broken):
+        broken(s)
+        rc, out = s.run(json.dumps(task("t1")))
+        check(rc == 1 and out.startswith("worker-assign: ") and "Traceback" not in out
+              and list(s.work.iterdir()) == [], f"{name} ({rc}, {out!r})")
+
+
 print("SKIP: the root cases (uid drop, root-only symlink, root's home) need root: run this test under "
-      "`unshare --map-auto --map-root-user`")
+      "`unshare --map-root-user` or as root")
 sys.exit(1 if failures else 0)

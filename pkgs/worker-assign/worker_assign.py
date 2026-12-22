@@ -4,8 +4,9 @@
 worker-assign SLOT [--wait SECONDS] [--config PATH] < task.json
     checks task.json against the task contract (sammasak/skills factory-loop/task.schema.json: its 14 fields, branch
     pool/<id>, slot SLOT, paused_reason exactly when paused) and writes it to the slot's work/<id>/task.json as the
-    slot's own uid. While another task in the slot is not done (or its task.json is unreadable), it waits up to
-    SECONDS (default 600), then exits 75 naming the holder and writes nothing. A task that is itself live in the slot
+    slot's own uid. While another task in the slot is not done (or its task.json is unreadable), or another
+    assignment holds the slot's lock, it waits up to SECONDS (default 600), then exits 75 naming the holder and
+    writes nothing. A task that is itself live in the slot
     may always be rewritten (a state change is an update, not a competing assignment), and a write marking a task
     done always goes through, since it adds no live task; a done one coming back is a new assignment. Run as root
     (sudo -n from the coordinator); root only opens the slot's home (refusing one owned by root) and the slot's
@@ -144,6 +145,14 @@ def write(work: int, tid: str, body: bytes) -> None:
         os.close(d)
 
 
+def locked(lock: int) -> bool:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
 def seconds(v: str) -> float:
     s = float(v)
     if not 0 <= s <= 86400:
@@ -162,9 +171,14 @@ def main() -> int:
     ap.add_argument("--wait", type=seconds, default=600)
     ap.add_argument("--config", type=Path, default=Path("/etc/worker-assign.json"))
     args = ap.parse_args()
-    config = json.loads(args.config.read_text())
-    if args.slot not in config["slots"]:
-        return fail(f"{args.slot} is not a slot here ({', '.join(config['slots'])})")
+    try:
+        config = json.loads(args.config.read_text())
+        slots, home, locks = config["slots"], Path(config["stateDir"], args.slot, "home"), Path(config["lockDir"])
+        known = args.slot in slots
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return fail(f"{args.config} is not a readable worker-assign config: {e}")
+    if not known:
+        return fail(f"{args.slot} is not a slot here ({', '.join(map(str, slots))})")
     body = sys.stdin.buffer.read(MAX_TASK + 1)
     if len(body) > MAX_TASK:
         return fail(f"task.json is over {MAX_TASK} bytes: nothing written")
@@ -175,7 +189,6 @@ def main() -> int:
     why = invalid(task, args.slot)
     if why:
         return fail(f"task.json {why}: nothing written")
-    home = Path(config["stateDir"], args.slot, "home")
     try:
         homefd = os.open(home, DIR)
     except OSError as e:
@@ -183,9 +196,11 @@ def main() -> int:
     owner = os.fstat(homefd)
     if owner.st_uid == 0:
         return fail(f"{home} is root's, not a slot uid's: nothing written")
-    locks = Path(config["lockDir"])
-    locks.mkdir(mode=0o700, exist_ok=True)
-    lock = os.open(locks / f"{args.slot}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        locks.mkdir(mode=0o700, exist_ok=True)
+        lock = os.open(locks / f"{args.slot}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as e:
+        return fail(f"{locks}/{args.slot}.lock: {e.strerror}: nothing written")
     if os.geteuid() == 0:
         os.setgroups([])
         os.setresgid(owner.st_gid, owner.st_gid, owner.st_gid)
@@ -203,7 +218,12 @@ def main() -> int:
     tid = task["id"]
     deadline, said = time.monotonic() + args.wait, False
     while True:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        while not locked(lock):
+            if time.monotonic() >= deadline:
+                print(f"worker-assign: {locks}/{args.slot}.lock is still held by another assignment: {tid} not "
+                      "assigned", file=sys.stderr)
+                return TEMPFAIL
+            time.sleep(0.1)
         try:
             own = state_of(work, tid)
             held = [] if task["state"] == "done" or own in STATES - {"done"} else holders(work, tid)
