@@ -239,28 +239,15 @@
               "nodes": [
                 {
                   "body": "Grade: 4/10 (head cccccccc)",
-                  "submittedAt": "2026-12-21T09:50:00Z",
-                  "state": "CHANGES_REQUESTED"
+                  "createdAt": "2026-12-21T09:50:00Z"
                 },
                 {
                   "body": "",
-                  "submittedAt": "2026-12-21T10:10:00Z",
-                  "state": "COMMENTED"
+                  "createdAt": "2026-12-21T10:10:00Z"
                 },
                 {
                   "body": "Looks right now.\n\nGrade: 9/10 (head cccccccc)\nEvidence: ran it",
-                  "submittedAt": "2026-12-21T10:30:00Z",
-                  "state": "APPROVED"
-                },
-                {
-                  "body": "Grade: 10/10 (head cccccccc)",
-                  "submittedAt": null,
-                  "state": "PENDING"
-                },
-                {
-                  "body": "Grade: 2/10 (head cccccccc)",
-                  "submittedAt": "2026-12-21T10:40:00Z",
-                  "state": "DISMISSED"
+                  "createdAt": "2026-12-21T10:30:00Z"
                 }
               ]
             },

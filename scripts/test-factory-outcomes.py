@@ -27,8 +27,13 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
 FAKE_GH = r'''
-import os, pathlib, sys
+import os, pathlib, re, sys
 args = sys.argv[1:]
+query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
+states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
+if not states or sorted(states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]:
+    print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
+    sys.exit(1)
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
 after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
 f = pathlib.Path(os.environ["FIXTURE_DIR"], name + ("@" + after[0] if after else "") + ".json")
@@ -207,7 +212,8 @@ def check_run(exe, tmp, src, shas):
     }
     wrong = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
     check(not wrong, f"the fixture's series and values, the second page's PR 110, the closed PR 111 and PR 112's grade"
-          f" posted as a PR review, after a review's 4 and an issue comment's 6, in time order, a pending review's 10 and a dismissed review's 2 not counted ({wrong})")
+          f" posted as a PR review, after a review's 4 and an issue comment's 6, in time order, from a query that asks GitHub"
+          f" for approving, change-requesting and commenting reviews only ({wrong}, {r.stderr[-800:]})")
     absent = [k for k in rows if 'repo="herman"' in k] + [k for k in rows if 'pr="50"' in k] \
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
