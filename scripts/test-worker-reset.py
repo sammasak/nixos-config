@@ -158,6 +158,7 @@ def case(name: str):
 
 os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_COUNT="1",
+                  GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z",
                   GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
 
 
@@ -562,10 +563,12 @@ def borrowed(repo: Path) -> None:
     (repo / ".git" / "objects" / "info").symlink_to("../../target/i")
 
 
-def packed(repo: Path) -> None:
-    git(repo, "gc", "-q")
-    (repo / ".git" / "objects" / "pack").rename(repo / "target" / "p")
-    (repo / ".git" / "objects" / "pack").symlink_to("../../target/p")
+def packed(link: str = "../../target/p"):
+    def plant(repo: Path) -> None:
+        git(repo, "gc", "-q")
+        (repo / ".git" / "objects" / "pack").rename(repo / "target" / "p")
+        (repo / ".git" / "objects" / "pack").symlink_to(link)
+    return plant
 
 
 def through_cache(repo: Path) -> None:
@@ -587,7 +590,7 @@ def moved(at: str, link: str, *emptied: str):
 
 for what, plant in (("objects dir moved to target/o behind a symlink", moved("target/o", "../target/o")),
                     ("alternates moved to target/i behind a symlinked objects/info", borrowed),
-                    ("pack dir moved to target/p behind a symlink after gc", packed),
+                    ("pack dir moved to target/p behind a symlink after gc", packed()),
                     ("objects dir moved to target/objects, emptied of pack and info, behind a symlink",
                      moved("target/objects", "../target/objects", "pack", "info")),
                     ("objects dir moved to target/o behind an absolute symlink", moved("target/o", "REPO/target/o")),
@@ -604,6 +607,73 @@ for what, plant in (("objects dir moved to target/o behind a symlink", moved("ta
               f"{name}: git still reads the commit")
         snapshot(home, "t1")
         kept(name, home, "leads to repo/target/", ", not in the snapshot")
+
+
+def unpushed(home: Path) -> Path:
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
+    (repo / "target").mkdir()
+    (repo / "work.md").write_text("unpushed\n")
+    commit(repo, "work.md")
+    return repo
+
+
+for what, plant, needle in (
+        ("objects dir behind a link through /proc/self/cwd", moved("target/o", "/proc/self/cwd/target/o"),
+         "repo/.git/objects leads through /proc"),
+        ("pack dir behind a link through /proc/self/cwd after gc", packed("/proc/self/cwd/target/p"),
+         "repo/.git/objects/pack leads through /proc")):
+    @case(f"an unpushed commit whose {what} keeps the task")
+    def _(name, home, plant=plant, needle=needle):
+        repo = unpushed(home)
+        plant(repo)
+        check(subprocess.run(["git", "log", "-1", "--format=%s"], cwd=repo, capture_output=True, text=True).stdout
+              == "c\n", f"{name}: git, run in the repo, still reads the commit")
+        snapshot(home, "t1")
+        kept(name, home, needle)
+
+
+@case("an unpushed commit whose pack dir sits behind a hop outside the home, hidden from the checker, keeps the task")
+def _(name, home):
+    repo = unpushed(home)
+    outside = home.parent / f"{home.name}-outside"
+    outside.mkdir()
+    packed(str(outside / "hop"))(repo)
+    (outside / "hop").symlink_to(repo / "target" / "p")
+    check(git(repo, "log", "-1", "--format=%s") == "c\n", f"{name}: git still reads the commit")
+    snapshot(home, "t1")
+    wrap = ("unshare", "-rm", "sh", "-c", 'mount -t tmpfs hidden "$1" && shift && exec "$@"', "sh", str(outside))
+    kept(name, home, "repo/.git/objects/pack leads to", "outside the home and the store", wrap=wrap)
+    shutil.rmtree(outside)
+
+
+for what, gc in (("loose", False), ("packed", True)):
+    @case(f"an unpushed commit whose {what} objects moved to target/objects for GIT_OBJECT_DIRECTORY keeps the task")
+    def _(name, home, gc=gc):
+        repo = unpushed(home)
+        if gc:
+            git(repo, "gc", "-q")
+        (repo / ".git" / "objects").rename(repo / "target" / "objects")
+        for d in ("info", "pack"):
+            (repo / ".git" / "objects" / d).mkdir(parents=True)
+        env = {**os.environ, "GIT_OBJECT_DIRECTORY": str(repo / "target" / "objects")}
+        check(subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%s"], env=env, capture_output=True,
+                             text=True).stdout == "c\n", f"{name}: git with GIT_OBJECT_DIRECTORY still reads the commit")
+        snapshot(home, "t1")
+        kept(name, home, "is not in the snapshot and holds git objects")
+
+
+@case("a cache file named .pack that is no git pack, in build output, does not stop the discard")
+def _(name, home):
+    repo = task(home / "work")
+    cache = repo / "node_modules" / ".cache" / "webpack" / "default"
+    cache.mkdir(parents=True)
+    (cache / "0.pack").write_bytes(b"wpck" + bytes(64))
+    (repo / "target").mkdir()
+    (repo / "target" / "ab").mkdir()
+    (repo / "target" / "ab" / "notes").write_text("build\n")
+    snapshot(home, "t1")
+    gone(name, home)
 
 
 @case("objects borrowed through objects/info/alternates from a dir the snapshot left out keep the task")
@@ -697,6 +767,11 @@ for what, events, setup, ran, needle in (
         ("a slot snapshot of a task since discarded", FROZEN, discarded, False,
          "holds work/t1, which is no longer in work/: move or remove it first"),
         ("a slot snapshot of a task still in work/", FROZEN, kept_t1, True, ""),
+        ("a slot snapshot of a task a partway reset left as work/t1/repo", FROZEN,
+         lambda home: discarded(home) or (home / "work" / "t1" / "repo").mkdir(parents=True), False,
+         "holds work/t1, which is no longer in work/"),
+        ("a slot snapshot of a task left as an empty work/t1", FROZEN,
+         lambda home: discarded(home) or (home / "work" / "t1").mkdir(), False, "holds work/t1, which is no longer in work/"),
         ("a slot snapshot of the same task", FROZEN, lambda home: snapshot(home, "t2"), True, ""),
         ("an unreadable slot snapshot", FROZEN, lambda home: (home / "slot.tar.zst").write_bytes(b"junk"), False,
          "is unreadable (ReadError): move or remove it first")):

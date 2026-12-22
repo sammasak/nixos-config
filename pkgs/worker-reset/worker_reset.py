@@ -25,6 +25,7 @@ from typing import IO
 BUILD_DIRS = ("target", ".devenv", ".direnv", "node_modules")
 Entry = tuple[str, str, int, tuple[tuple[str, bytes], ...]]
 ALTERNATES = ("objects", "info", "alternates")
+HEX = set("0123456789abcdef")
 
 
 def guest_busy(events: Path) -> str | None:
@@ -81,6 +82,26 @@ def entry(path: str) -> Entry:
     return "dir" if stat.S_ISDIR(mode) else "link" if link else "other", link, stat.S_IMODE(mode), xattrs
 
 
+def leak(link: str, d: Path, held: dict[str, Entry]) -> str | None:
+    r = PurePath(os.path.realpath(link))
+    if os.readlink(link).startswith("/proc"):
+        return "leads through /proc"
+    if not (r.is_relative_to(d.parent.parent) or r.is_relative_to("/nix/store")):
+        return f"leads to {r}, outside the home and the store"
+    if r.is_relative_to(d) and os.path.lexists(r) and f"work/{r.relative_to(d.parent)}" not in held:
+        return f"leads to {r.relative_to(d)}, not in the snapshot"
+    return None
+
+
+def stored(p: str) -> bool:
+    n = os.path.basename(p)
+    if n.endswith((".pack", ".idx", ".rev")) and stat.S_ISREG(os.lstat(p).st_mode):
+        with open(p, "rb") as f:
+            return f.read(4) in (b"PACK", b"\xfftOc", b"RIDX")
+    return (len(n) == 2 and HEX >= set(n) and stat.S_ISDIR(os.lstat(p).st_mode)
+            and any(len(e) in (38, 62) and HEX >= set(e) for e in os.listdir(p)))
+
+
 def raise_error(e: OSError) -> None:
     raise e
 
@@ -106,6 +127,8 @@ def lost(d: Path, missing: list[str]) -> str | None:
             return f"{os.path.relpath(p, d)} is not in the snapshot"
         if any(git_dir(c) for c in chain):
             return f"{os.path.relpath(p, d)} is not in the snapshot and lies in a git dir"
+        if stored(p):
+            return f"{os.path.relpath(p, d)} is not in the snapshot and holds git objects"
     tops = [os.path.relpath(p, repo) for p in missing if os.path.dirname(p) not in gone]
     try:
         git = subprocess.run(["git", "--literal-pathspecs", f"--git-dir={repo}/.git", f"--work-tree={repo}", "-C",
@@ -136,9 +159,8 @@ def gap(d: Path, held: dict[str, Entry]) -> str | None:
                     missing.append(path)
                 elif m != entry(path):
                     return f"{os.path.relpath(path, d)} differs from the snapshot"
-                elif m[0] == "link" and (r := os.path.realpath(path)).startswith(f"{d}{os.sep}") and os.path.lexists(
-                        r) and f"work/{os.path.relpath(r, d.parent)}" not in held:
-                    return f"{os.path.relpath(path, d)} leads to {os.path.relpath(r, d)}, not in the snapshot"
+                elif m[0] == "link" and (why := leak(path, d, held)):
+                    return f"{os.path.relpath(path, d)} {why}"
         return lost(d, missing)
     except OSError as e:
         return f"{os.path.relpath(e.filename, d) if e.filename else 'a path'} is unreadable ({e.strerror})"
@@ -171,7 +193,7 @@ def replaces(task: Path, snapshot: Path) -> str | None:
         return None
     except Exception as e:
         return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
-    if prior == task.name or (task.parent / prior).exists():
+    if prior == task.name or (task.parent / prior / "task.json").is_file():
         return None
     return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
 
