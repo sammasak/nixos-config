@@ -205,6 +205,7 @@ build in an environment spikes to 4 to 5G.
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
 | Assign a task | from lenovo: `ssh deploy@<host> sudo -n worker-assign <slot> < task.json` |
+| Dispatch a herman issue | from lenovo: `just dispatch <issue>` (below) |
 | Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
@@ -259,6 +260,12 @@ after dropping to the slot's uid, relative to its home and never through a symli
 read only when it is a regular file of at most 64 KiB, so a FIFO or a link the guest planted holds the slot rather
 than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
 `checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
+
+`just dispatch <issue>` (`scripts/factory-dispatch.py`, #1688 gap 1) runs the factory-loop's dispatch steps for one
+sammasak/herman issue from lenovo, with no keypress after it: `worker-assign --wait 0` into the first free acer dev
+slot, the clone and the first `HANDOFF.md` as the slot user, then the step 4 launch with `worker-task-trust` before
+claude, and the brief once claude's prompt shows. Its docstring lists what it refuses and its exit codes;
+`checks.x86_64-linux.factory-dispatch` runs it against fake `gh`, `ssh` and `herdr`.
 
 ## Alerts
 

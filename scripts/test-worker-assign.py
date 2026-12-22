@@ -28,10 +28,7 @@ def check(ok: bool, what: str) -> None:
 
 
 def task(tid: str, **over: object) -> dict[str, object]:
-    t: dict[str, object] = {"schema": 1, "id": tid, "repo": "sammasak/nixos-config", "issue": 1688,
-                            "branch": f"pool/{tid}", "base": "0" * 40, "pr": None, "check": "nix build .#x",
-                            "harness": "claude", "session": "0b6e0a52-1f0e-4a8e-9a43-3f2a0d0c5c11",
-                            "host": "acer-swift", "slot": "dev1", "state": "working", "paused_reason": None}
+    t: dict[str, object] = {"id": tid, "repo": "sammasak/nixos-config", "issue": 1688, "state": "working"}
     t.update(over)
     return t
 
@@ -121,29 +118,17 @@ def _(name, s):
 
 for label, body, slot in [
     ("not JSON", "{", "dev1"),
-    ("a slot not declared here", json.dumps(task("t1", slot="dev9")), "dev9"),
-    ("a slot field naming another slot", json.dumps(task("t1", slot="dev2")), "dev1"),
-    ("a branch that is not pool/<id>", json.dumps(task("t1", branch="pool/t2")), "dev1"),
-    ("an id outside [a-z0-9-]", json.dumps(task("../t1", branch="pool/../t1")), "dev1"),
-    ("an extra field", json.dumps({**task("t1"), "note": "x"}), "dev1"),
-    ("a missing field", json.dumps({k: v for k, v in task("t1").items() if k != "check"}), "dev1"),
-    ("paused without a reason", json.dumps(task("t1", state="paused")), "dev1"),
-    ("a reason without paused", json.dumps(task("t1", paused_reason="deploy")), "dev1"),
-    ("an unknown paused_reason", json.dumps(task("t1", state="paused", paused_reason="nap")), "dev1"),
+    ("a slot not declared here", json.dumps(task("t1")), "dev9"),
+    ("an id outside [a-z0-9-]", json.dumps(task("../t1")), "dev1"),
+    ("an empty id", json.dumps(task("")), "dev1"),
+    ("an extra field, such as the old contract's branch", json.dumps({**task("t1"), "branch": "pool/t1"}), "dev1"),
+    ("a missing field", json.dumps({k: v for k, v in task("t1").items() if k != "repo"}), "dev1"),
     ("an unknown state", json.dumps(task("t1", state="queued")), "dev1"),
+    ("a state that is not a string", json.dumps(task("t1", state=["working"])), "dev1"),
     ("an issue that is a boolean", json.dumps(task("t1", issue=True)), "dev1"),
-    ("schema 2", json.dumps(task("t1", schema=2)), "dev1"),
-    ("schema true", json.dumps(task("t1", schema=True)), "dev1"),
+    ("an issue of 0", json.dumps(task("t1", issue=0)), "dev1"),
     ("a repo that is not <owner>/<name>", json.dumps(task("t1", repo="nixos-config")), "dev1"),
-    ("a base that is not a 40-hex sha", json.dumps(task("t1", base="main")), "dev1"),
-    ("a pr of 0", json.dumps(task("t1", pr=0)), "dev1"),
-    ("an empty check", json.dumps(task("t1", check="")), "dev1"),
-    ("a host outside [a-z0-9-]", json.dumps(task("t1", host="Acer")), "dev1"),
-    ("a claude task without a session", json.dumps(task("t1", session=None)), "dev1"),
-    ("a claude session that is not a UUID", json.dumps(task("t1", session="s")), "dev1"),
-    ("an empty pi session", json.dumps(task("t1", harness="pi", session="")), "dev1"),
-    ("a done task without a pr", json.dumps(task("t1", state="done")), "dev1"),
-    ("a task.json over 64 KiB", json.dumps(task("t1", check="x" * 70000)), "dev1"),
+    ("a task.json over 64 KiB", json.dumps(task("t1")) + " " * 70000, "dev1"),
 ]:
     @case(f"{label} is refused and nothing is written")
     def _(name, s, body=body, slot=slot):
@@ -163,7 +148,7 @@ def _(name, s):
 
 @case("a paused or moving task holds the slot too")
 def _(name, s):
-    s.plant("t1", json.dumps(task("t1", state="paused", paused_reason="usage_limit")))
+    s.plant("t1", json.dumps(task("t1", state="paused")))
     s.plant("t3", json.dumps(task("t3", state="moving")))
     rc, out = s.run(json.dumps(task("t2")))
     check(rc == 75 and "t1 (paused)" in out and "t3 (moving)" in out, f"{name} ({rc}, {out!r})")
@@ -178,7 +163,7 @@ def _(name, s):
 
 @case("a done task and a dir with no task.json do not hold the slot")
 def _(name, s):
-    s.plant("t1", json.dumps(task("t1", state="done", pr=1700)))
+    s.plant("t1", json.dumps(task("t1", state="done")))
     (s.work / "old").mkdir()
     rc, out = s.run(json.dumps(task("t2")))
     check(rc == 0 and (s.work / "t2" / "task.json").exists(), f"{name} ({rc}, {out!r})")
@@ -187,7 +172,7 @@ def _(name, s):
 @case("the live task's own state change is an update, not a competitor")
 def _(name, s):
     s.plant("t1", json.dumps(task("t1")))
-    body = json.dumps(task("t1", state="paused", paused_reason="power_window"))
+    body = json.dumps(task("t1", state="paused"))
     rc, out = s.run(body)
     check(rc == 0 and (s.work / "t1" / "task.json").read_text() == body, f"{name} ({rc}, {out!r})")
 
@@ -196,14 +181,14 @@ def _(name, s):
 def _(name, s):
     s.plant("t1", json.dumps(task("t1")))
     s.plant("junk", "nope")
-    body = json.dumps(task("t1", state="done", pr=1700))
+    body = json.dumps(task("t1", state="done"))
     rc, out = s.run(body)
     check(rc == 0 and (s.work / "t1" / "task.json").read_text() == body, f"{name} ({rc}, {out!r})")
 
 
 @case("a done task coming back is a new assignment, and waits while another task is live")
 def _(name, s):
-    s.plant("t1", json.dumps(task("t1", state="done", pr=1700)))
+    s.plant("t1", json.dumps(task("t1", state="done")))
     s.plant("t2", json.dumps(task("t2")))
     rc, out = s.run(json.dumps(task("t1")))
     check(rc == 75 and "t2 (working)" in out and "done" in (s.work / "t1" / "task.json").read_text(),
@@ -212,9 +197,9 @@ def _(name, s):
 
 @case("a write marking a task done goes through while another task is live: it adds no live task")
 def _(name, s):
-    s.plant("t1", json.dumps(task("t1", state="done", pr=5)))
+    s.plant("t1", json.dumps(task("t1", state="done", issue=5)))
     s.plant("t2", json.dumps(task("t2")))
-    body = json.dumps(task("t1", state="done", pr=6))
+    body = json.dumps(task("t1", state="done", issue=6))
     rc, out = s.run(body)
     check(rc == 0 and (s.work / "t1" / "task.json").read_text() == body, f"{name} ({rc}, {out!r})")
 
@@ -241,7 +226,7 @@ def _(name, s):
     waiter = s.start(json.dumps(task("t2")), wait=20)
     time.sleep(1.5)
     early = waiter.poll()
-    rc1, out1 = s.run(json.dumps(task("t1", state="done", pr=1700)), wait=0)
+    rc1, out1 = s.run(json.dumps(task("t1", state="done")), wait=0)
     out2, _ = waiter.communicate(timeout=30)
     check(early is None and rc1 == 0 and waiter.returncode == 0 and (s.work / "t2" / "task.json").exists()
           and "t1 (working)" in out2, f"{name} ({early}, {rc1}, {out1!r}, {waiter.returncode}, {out2!r})")
@@ -255,12 +240,6 @@ def _(name, s):
     check(codes == [0, 75, 75, 75, 75, 75] and len(written) == 1, f"{name} ({codes}, {written})")
 
 
-@case("a pi task with no session yet is taken")
-def _(name, s):
-    rc, out = s.run(json.dumps(task("t1", harness="pi", session=None)))
-    check(rc == 0, f"{name} ({rc}, {out!r})")
-
-
 @case("a --wait outside 0..86400 is a usage error")
 def _(name, s):
     rc, out = s.run(json.dumps(task("t1")), wait=-1)
@@ -270,7 +249,7 @@ def _(name, s):
 for label, plant in [
     ("a FIFO", lambda d: os.mkfifo(d / "task.json")),
     ("a symlink to /dev/zero", lambda d: (d / "task.json").symlink_to("/dev/zero")),
-    ("a task.json over 64 KiB", lambda d: (d / "task.json").write_text(json.dumps(task("t1", check="x" * 70000)))),
+    ("a task.json over 64 KiB", lambda d: (d / "task.json").write_text(json.dumps(task("t1")) + " " * 70000)),
     ("a state outside the contract", lambda d: (d / "task.json").write_text(json.dumps(task("t1", state="idle")))),
 ]:
     @case(f"another task's task.json that is {label} holds the slot, read without blocking or following it")
@@ -285,7 +264,7 @@ for label, plant in [
 def _(name, s):
     real = s.root / "real"
     real.mkdir()
-    (real / "task.json").write_text(json.dumps(task("t1", state="done", pr=1)))
+    (real / "task.json").write_text(json.dumps(task("t1", state="done")))
     (s.work / "t1").symlink_to(real)
     rc, out = s.run(json.dumps(task("t2")))
     check(rc == 75 and "t1 (unreadable)" in out, f"{name} ({rc}, {out!r})")

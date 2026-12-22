@@ -115,6 +115,10 @@ check-commit SHA +NAMES:
     done
     exit $rc
 
+[doc("From lenovo: dispatch sammasak/herman#ISSUE to a free dev slot on acer, with no keypress after it (scripts/factory-dispatch.py); exit 75 when no slot is free")]
+dispatch ISSUE:
+    python3 -I scripts/factory-dispatch.py {{quote(ISSUE)}}
+
 # ── Metrics ───────────────────────────────────────────────────────────
 
 # One evaluation run in a transient user unit under a 7G memory cap, no swap.

@@ -2,8 +2,8 @@
 """Write a task.json into a worker slot, one live task per slot (#1688, assignment 3).
 
 worker-assign SLOT [--wait SECONDS] [--config PATH] < task.json
-    checks task.json against the task contract (sammasak/skills factory-loop/task.schema.json: its 14 fields, branch
-    pool/<id>, slot SLOT, paused_reason exactly when paused) and writes it to the slot's work/<id>/task.json as the
+    checks task.json against the task contract (exactly id, repo, issue and state; the branch is pool/<id>, and the
+    issue and its comments carry the rest of the handover) and writes it to the slot's work/<id>/task.json as the
     slot's own uid. While another task in the slot is not done (or its task.json is unreadable), or another
     assignment holds the slot's lock, it waits up to SECONDS (default 600), then exits 75 naming the holder and
     writes nothing. A task that is itself live in the slot
@@ -29,14 +29,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-FIELDS = {"schema", "id", "repo", "issue", "branch", "base", "pr", "check", "harness", "session", "host", "slot",
-          "state", "paused_reason"}
+FIELDS = {"id", "repo", "issue", "state"}
 STATES = {"working", "paused", "moving", "done"}
-REASONS = {"usage_limit", "power_window", "deploy", "operator"}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SHA = re.compile(r"[0-9a-f]{40}")
-UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TEMPFAIL = 75
 MAX_TASK = 64 * 1024
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -50,30 +46,14 @@ def text(v: Any, pattern: re.Pattern[str] | None = None) -> bool:
     return isinstance(v, str) and v != "" and (pattern is None or pattern.fullmatch(v) is not None)
 
 
-def invalid(task: Any, slot: str) -> str | None:
+def invalid(task: Any) -> str | None:
     if not isinstance(task, dict) or set(task) != FIELDS:
         return f"needs exactly the fields {sorted(FIELDS)}"
-    tid, session = task["id"], task["session"]
     checks = [
-        (task["schema"] == 1 and not isinstance(task["schema"], bool), "schema is not 1"),
-        (text(tid, NAME), "id is not [a-z0-9][a-z0-9-]*"),
-        (task["branch"] == f"pool/{tid}", "branch is not pool/<id>"),
-        (task["slot"] == slot, f"slot is not {slot}"),
+        (text(task["id"], NAME), "id is not [a-z0-9][a-z0-9-]*"),
         (text(task["repo"], REPO), "repo is not <owner>/<name>"),
         (count(task["issue"]), "issue is not a positive integer"),
-        (text(task["base"], SHA), "base is not a 40-hex sha"),
-        (task["pr"] is None or count(task["pr"]), "pr is not null or a positive integer"),
-        (text(task["check"]), "check is empty"),
-        (text(task["host"], NAME), "host is not [a-z0-9][a-z0-9-]*"),
-        (task["harness"] in {"claude", "codex", "pi"}, "harness is not claude, codex or pi"),
-        (session is None or text(session), "session is not null or a non-empty string"),
-        (task["harness"] != "claude" or text(session, UUID), "a claude task's session is not a UUID"),
-        (task["state"] in STATES, f"state is not one of {sorted(STATES)}"),
-        (task["paused_reason"] is None or task["paused_reason"] in REASONS,
-         f"paused_reason is not one of {sorted(REASONS)}"),
-        ((task["state"] == "paused") == (task["paused_reason"] in REASONS),
-         "paused_reason is set exactly when the state is paused"),
-        (task["state"] != "done" or count(task["pr"]), "a done task has no pr"),
+        (isinstance(task["state"], str) and task["state"] in STATES, f"state is not one of {sorted(STATES)}"),
     ]
     return next((why for ok, why in checks if not ok), None)
 
@@ -186,7 +166,7 @@ def main() -> int:
         task = json.loads(body)
     except ValueError as e:
         return fail(f"task.json is not JSON: {e}")
-    why = invalid(task, args.slot)
+    why = invalid(task)
     if why:
         return fail(f"task.json {why}: nothing written")
     try:

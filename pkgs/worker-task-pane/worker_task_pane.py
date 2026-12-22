@@ -2,13 +2,14 @@
 """Show each worker slot's task on its Herdr pane and workspace (#1688, one task per slot).
 
 worker-task-pane collect STATE_DIR OUT_DIR GUEST_HOME SLOT...
-    as root: read STATE_DIR/SLOT/home/work/ID/task.json and HANDOFF.md of every task not done, and the session
-    the guest's harness last wrote for it (Claude's or Pi's transcript under GUEST_HOME's slug), without following
-    a link the guest planted, and write OUT_DIR/SLOT.json. A link or a name that is no task id under work/ is skipped;
-    a task dir whose files break the task contract is listed as unknown. Exits 1 when a summary was not written.
+    as root: read STATE_DIR/SLOT/home/work/ID/task.json of every task not done, and the session a harness last
+    wrote for it (the newest of Claude's and Pi's transcripts under GUEST_HOME's slug), without following a link the
+    guest planted, and write OUT_DIR/SLOT.json. A link or a name that is no task id under work/ is skipped; a task
+    dir whose task.json lacks the id ID, a positive integer issue or a known state is listed as unknown. Exits 1 when
+    a summary was not written.
 worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] [--socket PATH] SLOT...
     as the Herdr owner: find the pane whose foreground process is `machinectl shell USER@SLOT`, and put the slot's
-    task (issue, branch, observed session, HANDOFF head) on it and on its workspace with `report-metadata --source
+    task (issue, branch pool/ID, observed session) on it and on its workspace with `report-metadata --source
     worker-task`; a workspace holding two slot panes keeps its tokens. Two live tasks in a slot, or two panes for one
     slot, show as a conflict. No server listening on --socket is nothing to show: exit 0. Exits 1 when Herdr's pane
     list is unreadable, or when every slot it tried to report failed.
@@ -32,15 +33,12 @@ FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 DIR_FLAGS = FLAGS | os.O_DIRECTORY
 LIMIT = 65536
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
-HEAD = re.compile(r"^Issue: \S+ +Branch: (\S+) +Head: ([0-9a-f]{7,40}) +Pushed: (?:yes|no)\s*$")
 UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-TRANSCRIPTS = {
-    "claude": (".claude/projects/{slug}", re.compile(f"({UUID})\\.jsonl")),
-    "pi": (".pi/agent/sessions/-{slug}--", re.compile(f"[^_]*_({UUID})\\.jsonl")),
-}
-LIVE = {"working", "paused", "moving"}
-REASONS = {"usage_limit", "power_window", "deploy", "operator"}
-HARNESSES = {"claude", "codex", "pi"}
+TRANSCRIPTS = (
+    (".claude/projects/{slug}", re.compile(f"({UUID})\\.jsonl")),
+    (".pi/agent/sessions/-{slug}--", re.compile(f"[^_]*_({UUID})\\.jsonl")),
+)
+STATES = ("working", "paused", "moving", "done")
 ODD = (OSError, ValueError, RecursionError)
 
 
@@ -72,78 +70,49 @@ def read_file(dir_fd: int, name: str) -> str | None:
         os.close(fd)
 
 
-def head_of(text: str | None, tid: str) -> str:
-    if text is None:
-        return "none"
-    for line in text.splitlines()[:5]:
-        m = HEAD.match(line)
-        if m:
-            if m.group(1) != f"pool/{tid}":
-                raise ValueError("HANDOFF.md names another branch")
-            return m.group(2)[:7]
-    return "unknown"
-
-
-def observed(home: int, guest_home: str, tid: str, harness: str) -> str | None:
-    if harness not in TRANSCRIPTS:
-        return None
-    path, name = TRANSCRIPTS[harness]
+def observed(home: int, guest_home: str, tid: str) -> str | None:
     slug = f"{guest_home}/work/{tid}/repo".replace("/", "-")
-    try:
-        fd = open_dir(home, path.format(slug=slug))
-    except OSError:
-        return None
-    try:
-        newest: tuple[float, str] | None = None
-        for entry in os.listdir(fd):
-            m = name.fullmatch(entry)
-            if not m:
-                continue
-            try:
-                st = os.stat(entry, dir_fd=fd, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(st.st_mode) and (newest is None or (st.st_mtime, m.group(1)) > newest):
-                newest = (st.st_mtime, m.group(1))
-        return newest[1] if newest else None
-    finally:
-        os.close(fd)
+    newest: tuple[float, str] | None = None
+    for path, name in TRANSCRIPTS:
+        try:
+            fd = open_dir(home, path.format(slug=slug))
+        except OSError:
+            continue
+        try:
+            for entry in os.listdir(fd):
+                m = name.fullmatch(entry)
+                if not m:
+                    continue
+                try:
+                    st = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(st.st_mode) and (newest is None or (st.st_mtime, m.group(1)) > newest):
+                    newest = (st.st_mtime, m.group(1))
+        finally:
+            os.close(fd)
+    return newest[1] if newest else None
 
 
 def is_task(task: object, tid: str) -> bool:
-    if not isinstance(task, dict) or "session" not in task:
-        return False
-    state, reason, harness, session = (task.get(k) for k in ("state", "paused_reason", "harness", "session"))
-    return all((
-        type(task.get("schema")) is int and task["schema"] == 1,
-        task.get("id") == tid,
-        type(task.get("issue")) is int and task["issue"] >= 1,
-        task.get("branch") == f"pool/{tid}",
-        isinstance(state, str) and state in LIVE | {"done"},
-        (isinstance(reason, str) and reason in REASONS) if state == "paused" else reason is None,
-        isinstance(harness, str) and harness in HARNESSES,
-        session is None or isinstance(session, str),
-        harness != "claude" or (isinstance(session, str) and re.fullmatch(UUID, session) is not None),
-    ))
+    return (isinstance(task, dict) and task.get("id") == tid and type(task.get("issue")) is int
+            and task["issue"] >= 1 and task.get("state") in STATES)
 
 
 def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] | None:
     fd = os.open(tid, DIR_FLAGS, dir_fd=work)
     try:
         text = read_file(fd, "task.json")
-        if text is None:
-            return None
-        task = json.loads(text)
-        if not is_task(task, tid):
-            raise ValueError("task.json is not a task")
-        if task["state"] == "done":
-            return None
-        harness = task["harness"]
-        return {"id": tid, "issue": task["issue"], "branch": task["branch"], "session": task["session"],
-                "harness": harness, "observed": observed(home, guest_home, tid, harness),
-                "head": head_of(read_file(fd, "HANDOFF.md"), tid)}
     finally:
         os.close(fd)
+    if text is None:
+        return None
+    task = json.loads(text)
+    if not is_task(task, tid):
+        raise ValueError("task.json is not a task")
+    if task["state"] == "done":
+        return None
+    return {"id": tid, "issue": task["issue"], "branch": f"pool/{tid}", "observed": observed(home, guest_home, tid)}
 
 
 def collect_slot(state_dir: str, guest_home: str, slot: str) -> dict[str, Any]:
@@ -256,19 +225,15 @@ def slot_of(procs: list[dict[str, Any]], user: str) -> str | None:
 def tokens_of(slot: str, summary: dict[str, Any], panes: int) -> tuple[str, dict[str, str]]:
     tasks, unknown = summary["tasks"], summary["unknown"]
     if panes > 1:
-        return f"conflict {slot} on {panes} panes", {"issue": "conflict", "branch": f"{panes}-panes",
-                                                      "session": "?", "handoff": "?"}
+        return f"conflict {slot} on {panes} panes", {"issue": "conflict", "branch": f"{panes}-panes", "session": "?"}
     if len(tasks) + len(unknown) > 1:
         ids = [t["id"] for t in tasks] + unknown
-        return f"conflict {' '.join(ids)}", {"issue": "conflict", "branch": ",".join(ids)[:32],
-                                             "session": "?", "handoff": "?"}
+        return f"conflict {' '.join(ids)}", {"issue": "conflict", "branch": ",".join(ids)[:32], "session": "?"}
     if unknown:
-        return f"{unknown[0]} unknown", {"issue": "unknown", "branch": "unknown", "session": "?", "handoff": "?"}
+        return f"{unknown[0]} unknown", {"issue": "unknown", "branch": "unknown", "session": "?"}
     task = tasks[0]
-    want, seen = task["session"], task["observed"]
-    session = (seen or "none")[:8] + ("≠task" if want and task["harness"] in TRANSCRIPTS and seen != want else "")
     return f"{task['id']} #{task['issue']}", {"issue": f"#{task['issue']}", "branch": task["branch"],
-                                              "session": session, "handoff": task["head"]}
+                                              "session": (task["observed"] or "none")[:8]}
 
 
 def put(herdr: Herdr, pane: dict[str, Any], title: str, tokens: dict[str, str], tail: list[str], space: bool) -> bool:

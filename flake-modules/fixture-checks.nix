@@ -154,6 +154,11 @@ in
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
             ${test "usage-reset-pages"}
           '';
+          factory-dispatch = run "factory-dispatch" [ pkgs.ruff pkgs.mypy ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/factory-dispatch.py ${self}/scripts/test-factory-dispatch.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/factory-dispatch.py
+            ${test "factory-dispatch"}
+          '';
           rotate-secret = run "rotate-secret" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/rotate-secret.py ${self}/scripts/test-rotate-secret.py
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/rotate-secret.py
