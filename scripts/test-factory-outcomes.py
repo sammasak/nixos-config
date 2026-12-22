@@ -8,6 +8,10 @@ counts as opened and closed; a nixos-config merge counts as deployed on a host w
 /var/lib/deploy/<host>.sha in the cached clone, at that record's time, kept from the first run that saw it, and unknown
 when it was already in the record the first time the host was seen; a sha the clone does not have is unknown, never a
 no; a repository whose query fails leaves its series out and is marked failed; a PR not updated in the window is not read.
+git ignores the host user's git config on both the first clone and each later fetch; an unreachable remote marks the git
+source failed and names the op and rc; git timing out or missing is a failed source, not a crashed run or a half clone;
+the clone goes to <clone>.part and is renamed into place only when it succeeds, a relative --clone included, and a
+failed rename is a failed source; only a lower-case hex sha reaches git, never a ref (HEAD) or an option (--help).
 Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES"""
 
 import importlib.machinery
