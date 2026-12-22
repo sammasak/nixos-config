@@ -57,13 +57,19 @@ let
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
-  offDuty = [ { sam.fleet.hosts.msi-ms7758.alwaysOnUntilOwnerSays = lib.mkForce null; } ];
-  onDutyAt =
-    calendar: extra:
+  duty = since: [ { sam.fleet.hosts.msi-ms7758.alwaysOnUntilOwnerSays = lib.mkForce since; } ];
+  offDuty = duty null;
+  dutyAt =
+    since: calendar: extra:
     (lenovo.extendModules {
-      modules = [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce calendar; } ] ++ extra;
+      modules = [
+        { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce calendar; }
+      ]
+      ++ duty since
+      ++ extra;
     }).config;
-  piAt = calendar: extra: onDutyAt calendar (offDuty ++ extra);
+  onDutyAt = dutyAt "2026-12-21";
+  piAt = dutyAt null;
   opensAt = calendar: [
     { systemd.timers.nix-builder-window.timerConfig.OnCalendar = lib.mkForce calendar; }
   ];
@@ -323,7 +329,7 @@ in
               let
                 at = onDutyAt "Mon-Fri 08:40" [ ];
               in
-              lenovo.config.systemd.timers.nix-builder-window.timerConfig.OnCalendar == [ "*-*-* *:00:00" ]
+              at.systemd.timers.nix-builder-window.timerConfig.OnCalendar == [ "*-*-* *:00:00" ]
               && failing at == [ ]
               && lib.any (lib.hasSuffix "is-active --quiet nix-builder-window.service") at.systemd.services.deploy-black-pi.serviceConfig.ExecCondition
               && caught "black-pi at Mon-Fri 07:00 is not inside the window of msi-ms7758" (
