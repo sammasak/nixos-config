@@ -50,6 +50,17 @@ def claude(path: Path) -> list[Window]:
     return [w for w in found if w]
 
 
+def reading(path: Path, windows: list[Window], now: int) -> str:
+    """The journal line for one run: each window read with its ratio, reset time and the file's age, or why none was."""
+    try:
+        age = f"{max(now - int(path.stat().st_mtime), 0) // 60}m old"
+    except OSError:
+        return f"usage-reset-pages: no Claude reading: {path} is missing (no session's statusline has written it yet)"
+    found = ", ".join(f"{w.window} {w.used:g}% resets {time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(w.resets_at))}"
+                      for w in windows)
+    return f"usage-reset-pages: Claude {found or 'no window'} ({path.name} {age})"
+
+
 def due(windows: list[Window], sent: dict[str, int], now: int) -> list[Window]:
     picked: dict[str, Window] = {}
     for w in windows:
@@ -103,8 +114,10 @@ def main() -> int:
     args = parser.parse_args()
     now = int(time.time())
     sent = {k: v for k, v in load(args.state).items() if v > now}
+    windows = claude(args.claude)
+    print(reading(args.claude, windows, now))
     failed = 0
-    for w in due(claude(args.claude), sent, now):
+    for w in due(windows, sent, now):
         if publish(args.url, *page(w, now)):
             sent[w.slot] = w.resets_at
         else:

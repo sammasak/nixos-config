@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """usage-reset-pages.py against a stub ntfy: the 95 % threshold, one page per window and reset, a missing or empty
-Claude file, and Codex limits that page nothing."""
+Claude file, and Codex limits that page nothing; the journal line of each run; with lenovo's facts, its statusline
+at the stable path that writes the file."""
 import json
 import os
 import subprocess
@@ -47,10 +48,13 @@ with tempfile.TemporaryDirectory() as tmp:
     sessions = root / "sessions"
     state = root / "state" / "sent.json"
 
+    said = {"out": ""}
+
     def run_rc() -> tuple[list[tuple[str, dict[str, str], str]], int]:
         pages.clear()
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
                                "--url", url], capture_output=True, text=True, check=False)
+        said["out"] = done.stdout
         return list(pages), done.returncode
 
     def run() -> list[tuple[str, dict[str, str], str]]:
@@ -72,6 +76,8 @@ with tempfile.TemporaryDirectory() as tmp:
         os.utime(path, (mtime, mtime))
 
     check("no Claude file and no sessions directory: no page, exit 0", run_rc(), ([], 0))
+    check("a missing file is logged as no reading", said["out"],
+          f"usage-reset-pages: no Claude reading: {claude} is missing (no session's statusline has written it yet)\n")
     claude.write_text("")
     sessions.mkdir()
     check("an empty Claude file and an empty sessions directory: no page, exit 0",
@@ -81,6 +87,14 @@ with tempfile.TemporaryDirectory() as tmp:
     claude.write_text(json.dumps({"five_hour": {"used_percentage": 100, "resets_at": now - 60}}))
     check("a window whose reset has passed does not page", run(), [])
 
+    claude.write_text(json.dumps({"seven_day": {"used_percentage": 21, "resets_at": 1798430400}}))
+    os.utime(claude, (now - 7 * 60, now - 7 * 60))
+    at = time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(1798430400))
+    check("a reading below the threshold pages nothing and is logged with its ratio, reset and age",
+          (run(), said["out"]), ([], f"usage-reset-pages: Claude weekly 21% resets {at} (rate-limits.json 7m old)\n"))
+    claude.write_text("{}")
+    run()
+    check("a file with no window is logged as such", said["out"].endswith("Claude no window (rate-limits.json 0m old)\n"), True)
     claude.write_text(json.dumps({
         "five_hour": {"used_percentage": 94.9, "resets_at": now + 3600},
         "seven_day": {"used_percentage": 97.2, "resets_at": now + 2 * 86400 + 3 * 3600 + 5 * 60},
@@ -125,4 +139,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("an unreadable state file is a fresh start, not a crash", (len(sent), rc), (1, 0))
 
 server.shutdown()
+if len(sys.argv) > 1:
+    facts = json.loads(Path(sys.argv[1]).read_text())
+    check("lenovo's statusline is the stable ~/.claude/statusline link, so a running session reads each new generation",
+          facts["statusLine"], {"type": "command", "command": f"{facts['homeDirectory']}/.claude/statusline"})
+    check("the linked statusline writes rate-limits.json from the rate_limits input",
+          all(t in Path(facts["statusline"]).read_text() for t in (".rate_limits", "rate-limits.json")), True)
 sys.exit(1 if failures else 0)
