@@ -123,6 +123,8 @@ def check_containment(fo, d, shas):
            fo.contained(d, "e" * 40, c4)]
     check(got == [True, False, True, None, None],
           f"a merge is deployed when it is an ancestor of the record, the record's own commit included; a sha the clone lacks is unknown ({got})")
+    got = [fo.has(d, "HEAD"), fo.has(d, "--help"), fo.has(d, c1.upper()), fo.contained(d, "HEAD", c4)]
+    check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
 def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None):
@@ -296,6 +298,30 @@ def check_git_hangs(fo, tmp):
               f"git raising {type(exc).__name__} is a failed source, not a crashed run or a half clone ({got!r})")
 
 
+def check_clone_paths(fo, tmp, src):
+    cwd = os.getcwd()
+    (tmp / "rel").mkdir()
+    os.chdir(tmp)
+    try:
+        got = fo.refresh(pathlib.Path("rel/c.git"), str(src))
+    finally:
+        os.chdir(cwd)
+    check(got and (tmp / "rel" / "c.git").is_dir() and not (tmp / "rel" / "rel").exists(),
+          f"a relative --clone clones beside itself, not under its own parent again ({got})")
+    real = pathlib.Path.rename
+    def failing(self, target):
+        raise OSError("raced")
+    pathlib.Path.rename = failing
+    try:
+        got = fo.refresh(tmp / "raced.git", str(src))
+    except Exception as e:
+        got = e
+    finally:
+        pathlib.Path.rename = real
+    check(got is False and not (tmp / "raced.git").exists(),
+          f"a clone whose rename into place fails is a failed source, not a crashed run ({got!r})")
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
@@ -309,6 +335,7 @@ def main():
         check_run(exe, tmp, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
+        check_clone_paths(fo, tmp, src)
     finish()
 
 

@@ -187,12 +187,15 @@ def refresh(clone: pathlib.Path, remote: str) -> bool:
     if clone.exists():
         op, r = "fetch", git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main")
     else:
-        part = clone.with_name(f"{clone.name}.part")
+        part = clone.resolve().with_name(f"{clone.name}.part")
         shutil.rmtree(part, ignore_errors=True)
-        op, r = "clone", git(clone.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part),
+        op, r = "clone", git(part.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part),
                              timeout=150)
         if r.returncode == 0:
-            part.rename(clone)
+            try:
+                part.rename(clone)
+            except OSError as e:
+                r = subprocess.CompletedProcess(r.args, -1, "", f"rename {part}: {e}")
     if r.returncode != 0:
         print(f"factory-outcomes: git {op}: rc {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
     return r.returncode == 0
