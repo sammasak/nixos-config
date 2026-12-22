@@ -24,7 +24,7 @@ in
           "--state"
           "%S/usage-reset-pages/sent"
           "--url"
-          "http://127.0.0.1:4112/homelab-owner"
+          "http://127.0.0.1:${toString config.services.devEnvironments.egress.ntfy.port}/homelab-owner"
         ];
       };
     };

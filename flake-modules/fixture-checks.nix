@@ -110,6 +110,7 @@ let
       authTemplate = c.sops.templates."native-otel-relay-auth.conf".content or null;
       authRestartUnits = c.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
     };
+
   usagePages =
     let
       c = hosts.lenovo.config;

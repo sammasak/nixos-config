@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """usage-reset-pages.py against a stub ntfy: only a weekly Claude window at 95 to 99 % pages, once per reset; a 5-hour
 window and a Codex-shaped file page nothing; a missing, unreadable or malformed file; the journal line of each run; a
-refused, truncated or malformed ntfy reply keeps the state and is retried. With lenovo's facts: its statusline at the
-stable path that writes the file, and a unit that reads no Codex input."""
+refused, truncated or malformed ntfy reply or a bad --url keeps the state and is retried. With lenovo's facts: its
+statusline at the stable path that writes the file, and a unit that reads no Codex input."""
 import json
 import os
 import subprocess
@@ -18,6 +18,8 @@ SCRIPT = Path(__file__).with_name("usage-reset-pages.py")
 Page = tuple[str, dict[str, str], str]
 pages: list[Page] = []
 failures = 0
+REPLIES = {"ok": (200, b'{"id":"x"}', None), "refused": (500, b'{"id":"x"}', None),
+           "truncated": (200, b'{"id"', 100), "not-object": (200, b"123", None)}
 
 
 def check(name: str, got: object, want: object) -> None:
@@ -33,9 +35,9 @@ class Ntfy(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         pages.append((self.path, {k: self.headers[k] for k in ("Title", "Priority", "Tags")}, body))
-        payload = {"ok": b'{"id":"x"}', "refused": b'{"id":"x"}', "truncated": b'{"id"', "not-object": b"123"}[self.reply]
-        self.send_response(500 if self.reply == "refused" else 200)
-        self.send_header("Content-Length", str(100 if self.reply == "truncated" else len(payload)))
+        status, payload, length = REPLIES[self.reply]
+        self.send_response(status)
+        self.send_header("Content-Length", str(length or len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
@@ -64,13 +66,11 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     claude = root / "rate-limits.json"
     state = root / "state" / "sent.json"
-    every_title: list[str] = []
 
-    def run() -> Run:
+    def run(to: str = url) -> Run:
         pages.clear()
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
-                               "--url", url], capture_output=True, text=True, check=False)
-        every_title.extend(titles(pages))
+                               "--url", to], capture_output=True, text=True, check=False)
         return Run(list(pages), done.returncode, done.stdout, done.stderr)
 
     def limits(**windows: object) -> None:
@@ -85,6 +85,12 @@ with tempfile.TemporaryDirectory() as tmp:
         r = run()
         check(f"a Claude file holding {text!r}: no page, exit 0, logged as not a JSON object",
               (r.pages, r.rc, "is not a JSON object" in r.out), ([], 0, True))
+    claude.unlink()
+    claude.mkdir()
+    r = run()
+    check("a Claude path that cannot be read: no page, exit 0, logged with why",
+          (r.pages, r.rc, f"{claude} cannot be read (" in r.out), ([], 0, True))
+    claude.rmdir()
     claude.write_text("{}")
     r = run()
     check("a Claude file without windows: no page, logged as no window",
@@ -137,8 +143,6 @@ with tempfile.TemporaryDirectory() as tmp:
     limits(limit_id="codex", primary={"used_percent": 95.0, "window_minutes": 300, "resets_at": now + 900},
            secondary={"used_percent": 95.0, "window_minutes": 10080, "resets_at": now + 86400})
     check("a Codex-shaped 95 % weekly and 5-hour snapshot pages nothing", run().pages, [])
-    check("every page so far was a Claude weekly one", all(t.startswith("Reset needed: Claude weekly") for t in
-                                                             every_title), True)
 
     for n, reply in enumerate(("refused", "truncated", "not-object")):
         used = 96 + n
@@ -146,22 +150,27 @@ with tempfile.TemporaryDirectory() as tmp:
         Ntfy.reply = reply
         r = run()
         check(f"a {reply} ntfy reply exits 1, logs why and keeps the state file readable",
-              (len(r.pages), r.rc, "failed (" in r.err, "Traceback" in r.err, json.loads(state.read_text()) != {}),
-              (1, 1, True, False, True))
+              (titles(r.pages), r.rc, "failed (" in r.err, "Traceback" in r.err, json.loads(state.read_text()) != {}),
+              ([WEEKLY.format(used)], 1, True, False, True))
         Ntfy.reply = "ok"
         check(f"after a {reply} reply the window pages on the next run", titles(run().pages), [WEEKLY.format(used)])
+    limits(seven_day={"used_percentage": 98, "resets_at": now + 19 * 86400})
+    r = run("homelab-owner")
+    check("a --url with no scheme is a logged failure, not a traceback",
+          (r.rc, "failed (ValueError" in r.err, "Traceback" in r.err), (1, True, False))
     state.write_text("not json")
     r = run()
-    check("an unreadable state file is a fresh start, not a crash", (len(r.pages), r.rc), (1, 0))
-    state.write_text(json.dumps({"Claude/weekly": now - 60, "weekly": now + 86400}))
+    check("an unreadable state file is a fresh start, not a crash", (titles(r.pages), r.rc), ([WEEKLY.format(98)], 0))
+    state.write_text(json.dumps({"Claude/weekly": now - 60, "seven_day": now + 86400}))
     limits()
     run()
-    check("an expired state entry, such as the slot name before this change, is dropped on the next run",
-          json.loads(state.read_text()), {"weekly": now + 86400})
+    check("an expired state entry under any key, here Claude/weekly, is dropped on the next run",
+          json.loads(state.read_text()), {"seven_day": now + 86400})
     limits(seven_day={"used_percentage": 98, "resets_at": now + 20 * 86400})
-    state.write_text(json.dumps({"weekly": True}))
+    state.write_text(json.dumps({"seven_day": True}))
     r = run()
-    check("a boolean in the state file is dropped, not read as a reset time", (len(r.pages), r.rc), (1, 0))
+    check("a boolean in the state file does not crash the run or block a page", (titles(r.pages), r.rc),
+          ([WEEKLY.format(98)], 0))
 
 server.shutdown()
 if len(sys.argv) > 1:
