@@ -7,7 +7,9 @@ How long a pane has been blocked, or idle or done, comes from a state file keyed
 Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
 that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
 whose `herdr agent list` fails writes up 0 and leaves the state file as it was. Each pane's series carry its workspace,
-the label `herdr workspace list` gives its workspace_id, or "" when that list fails or does not name it.
+the label `herdr workspace list` gives its workspace_id, or "" when it does not name it; a run whose workspace list
+fails writes no idle series, since an alert that excludes a workspace by its label would page on it, and keeps the
+clocks.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -100,7 +102,7 @@ def label(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: int) -> str:
+def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: int, idle: bool = True) -> str:
     out = []
     for metric, help_text in METRICS.items():
         out += [f"# HELP {metric} {help_text}", f"# TYPE {metric} gauge"]
@@ -121,7 +123,7 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
                     f'harness="{label(p.harness)}",status="{label(p.status)}",workspace="{label(p.workspace)}"}} '
                     f'{now - clocks[p.pane]["idle"]}'
-                    for p in sorted(panes, key=lambda p: p.pane) if p.idle and p.pane in clocks]
+                    for p in sorted(panes, key=lambda p: p.pane) if idle and p.idle and p.pane in clocks]
     return "\n".join(out) + "\n"
 
 
@@ -147,14 +149,14 @@ class Reader:
             return None
         return [a for a in agents if isinstance(a, dict)] if isinstance(agents, list) else None
 
-    def workspaces(self) -> dict[str, str]:
+    def workspaces(self) -> dict[str, str] | None:
         text = self.run("workspace", "list")
         try:
             listed = json.loads(text or "").get("result", {}).get("workspaces")
         except (ValueError, AttributeError):
-            return {}
+            return None
         if not isinstance(listed, list):
-            return {}
+            return None
         return {str(w["workspace_id"]): str(w.get("label") or "")
                 for w in listed if isinstance(w, dict) and w.get("workspace_id")}
 
@@ -190,11 +192,12 @@ def main() -> int:
     now = int(time.time())
     reader = Reader(args.herdr)
     agents = reader.agents()
-    panes = panes_of(agents or [], reader, reader.workspaces() if agents else {})
+    named = reader.workspaces() if agents else {}
+    panes = panes_of(agents or [], reader, named or {})
     clocks = since(panes, load(args.state), now)
     if agents is not None:
         write(args.state, json.dumps(clocks))
-    write(args.out, render(agents is not None, panes, clocks, now))
+    write(args.out, render(agents is not None, panes, clocks, now, idle=named is not None))
     return 0
 
 

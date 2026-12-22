@@ -15,7 +15,7 @@ groups:
           description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been blocked for {{ $value | humanizeDuration }} (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 40 shows the pane before any key is sent."
       - alert: HerdrPaneIdle
         expr: |
-          max by (node, pane, name, harness, status, workspace) (herdr_pane_idle_seconds{workspace!="pi-view"}) > 3600
+          max by (node, pane, name, harness, status, workspace) (herdr_pane_idle_seconds{workspace!~"pi-agents|pi-view"}) > 3600
           and on () count(shipping_queue_issue_age_days{label="approved"}) > 0
         for: 1m
         labels:
