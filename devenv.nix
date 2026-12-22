@@ -352,15 +352,9 @@ let
         ${pkgs.python3}/bin/python scripts/test-systemd-calendar.py
       '';
 
-  systemdVerifyTest =
-    gate "systemd-verify-test"
-      (with pkgs; [
-        python3
-        systemd
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
-      '';
+  systemdVerifyTest = gate "systemd-verify-test" [ pkgs.python3 ] ''
+    ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
+  '';
 
   nightQuietTest =
     gate "night-quiet-test"
