@@ -117,10 +117,20 @@ agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK N
   `vu-ticket1-0`, except the identity-idmapped profile and gcroots binds described under
   [Guest root and the host](#guest-root-and-the-host).
 
-In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
-`claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers (`auto`) otherwise.
-It stops after at most 2 hours; on stop it commits any change and pushes `HEAD` to `pool/<ID>` (5 attempts), then
-powers the container off if the task succeeded; a failed task or push fails the container instead. The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
+In both guests the `agent` unit clones `https://github.com/<REPO>` and checks out `pool/<ID>` at `REV`.
+
+- **`agent<n>`** runs `claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on
+  Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers
+  (`auto`) otherwise. It stops after at most 2 hours; on stop it commits any change and pushes `HEAD` to `pool/<ID>`
+  (5 attempts), then powers the container off if the task succeeded; a failed task or push fails the container
+  instead.
+- **`ticket1`** always runs on the local model (`--local` writes `MODEL=local`), with no hosted fallback: when the
+  gateway lists anything but `local`, or the check cannot run, it reports `unavailable` (exit 75). It first runs
+  `CHECK`, which must fail, then `pi-offload` on `homelab/local` within `--rounds` and `--check-timeout`, and accepts a
+  pass only when Paddock's stable model served it. A passed ticket is committed and pushed to `pool/<ID>`; any other
+  outcome powers the container off with nothing pushed.
+
+The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 
 ## Sizing
 
