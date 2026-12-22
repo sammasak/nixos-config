@@ -12,6 +12,7 @@ in
   config = lib.mkIf (cfg.instances != { }) {
     services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
     systemd = {
+      tmpfiles.rules = [ "d ${dir} 0755 root root -" ];
       services.worker-metrics = {
         description = "Each worker slot's state, memory, uptime, snapshot age and tasks, for node-exporter";
         serviceConfig = {
