@@ -115,7 +115,8 @@ let
           ]
         )
         ++ lib.optionals (c.homelab.nixpkgsWeeklyLane.enable or false) (
-          [ "nixpkgs-weekly-lane" ] ++ map (i: "input-bump-lane-${i}") c.homelab.nixpkgsWeeklyLane.inputs
+          [ "nixpkgs-weekly-lane" ]
+          ++ lib.optional (c.homelab.nixpkgsWeeklyLane.inputs != [ ]) "input-bump-lane"
         )
         ++ lib.optionals (c.homelab.acme.enable or false) (
           map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)

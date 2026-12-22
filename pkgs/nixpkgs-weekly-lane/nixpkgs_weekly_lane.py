@@ -2,13 +2,16 @@
 """The weekly nixpkgs lane on the deployer (#1195 slice 3): one run from lock to PR, no hand step.
 
 nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARGET --puller TARGET --cache URL
-                    --targets JSON [--input NAME]
---input NAME (default nixpkgs) other than nixpkgs is an app repo pinned by `rev=` in origin/main's flake.nix (#1688):
-step 2 then reads the pin's ref (HEAD without one) by `git ls-remote`; the pinned rev ends the run with exit 0, a new
-one runs `CMD NAME REV`, which pushes pool/NAME-<rev12> with the pin moved, and steps 3 to 5 follow unchanged.
+                    --targets JSON [--inputs NAME... --start-window HH:MM-HH:MM]
 1. `gh auth status`, before anything is pushed: no login, no run.
 2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
    branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
+   With --inputs (app repos pinned by `rev=` in origin/main's flake.nix, #1688) the run bumps at most one pin. Started
+   outside --start-window it exits 0 before any call. Otherwise it walks the inputs from today's ordinal modulo their
+   count and takes the first due pin: its ref (HEAD without one) has moved by `git ls-remote`, and origin has no
+   pool/NAME-<rev12> yet. Then it checks with `ssh true` that the builder and the puller answer (no answer: exit 0).
+   It writes flake.nix with only that input's line moved and runs `CMD NAME BASE FILE BRANCH`, which locks, commits
+   and pushes that branch at origin/main's BASE. No branch after that: exit 1. Steps 3 to 5 then run unchanged.
 3. `nix flake archive --to ssh-ng://deploy@TARGET github:OWNER/NAME/SHA` here, to the builder then the puller, so
    each has the flake's private git+ssh inputs (llm-gateway, skills, factum...) by narHash without a GitHub credential
    of its own; a failed archive starts nothing. Then `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder
@@ -33,6 +36,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -159,13 +163,52 @@ def body(sha: str, what: str, steps: list[str], rows: list[dict[str, Any]], fail
     return "\n".join(lines) + "\n"
 
 
-def pin(repo_dir: str, input_name: str) -> tuple[str, str, str] | None:
-    text = sh("git", "-C", repo_dir, "show", "origin/main:flake.nix").stdout
-    m = re.search(rf'^\s*{re.escape(input_name)}\.url\s*=\s*"git\+([^"?]+)\?([^"]*)";', text, re.MULTILINE)
-    query = dict(kv.split("=", 1) for kv in m.group(2).split("&") if "=" in kv) if m else {}
-    if not m or not re.fullmatch(r"[0-9a-f]{40}", query.get("rev", "")):
-        return None
-    return m.group(1), f"refs/heads/{query['ref']}" if "ref" in query else "HEAD", query["rev"]
+def pin(text: str, input_name: str) -> tuple[str, str, str, int] | None:
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        m = re.fullmatch(rf'\s*{re.escape(input_name)}\.url\s*=\s*"git\+([^"?]+)\?([^"]*)";', line)
+        if m:
+            query = dict(kv.split("=", 1) for kv in m.group(2).split("&") if "=" in kv)
+            if not re.fullmatch(r"[0-9a-f]{40}", query.get("rev", "")):
+                return None
+            want = query.get("ref", "HEAD")
+            want = want if want == "HEAD" or want.startswith("refs/") else f"refs/heads/{want}"
+            return m.group(1), want, query["rev"], i
+    return None
+
+
+def moved(text: str, line: int, old: str, new: str) -> str:
+    lines = text.split("\n")
+    lines[line] = lines[line].replace(f"rev={old}", f"rev={new}")
+    return "\n".join(lines)
+
+
+def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int] | None:
+    k = datetime.date.today().toordinal() % len(a.inputs)
+    for input_name in a.inputs[k:] + a.inputs[:k]:
+        pinned = pin(text, input_name)
+        if pinned is None:
+            raise RuntimeError(f"{input_name} is not pinned by rev in origin/main's flake.nix: nothing to bump")
+        url, upstream_ref, old, line = pinned
+        seen = [r.split("\t") for r in sh("git", "-C", a.repo_dir, "ls-remote", "--", url, upstream_ref)
+                .stdout.splitlines()]
+        new = next((r[0] for r in seen if len(r) == 2 and r[1] == upstream_ref), "")
+        if not re.fullmatch(r"[0-9a-f]{40}", new):
+            raise RuntimeError(f"{url} has no {upstream_ref}: nothing to bump")
+        if new == old:
+            say(f"{input_name} is current at {old[:12]} ({upstream_ref})")
+            continue
+        branch = f"pool/{input_name}-{new[:12]}"
+        if sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.strip():
+            say(f"{input_name}: {branch} is already pushed")
+            continue
+        return input_name, upstream_ref, old, new, line
+    return None
+
+
+def in_window(window: str) -> bool:
+    lo, hi = (datetime.time.fromisoformat(t) for t in window.split("-"))
+    return lo <= datetime.datetime.now().time() <= hi
 
 
 def lock_date(repo_dir: str, rev: str) -> str:
@@ -182,45 +225,53 @@ def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="nixpkgs-weekly-lane")
     for arg in ("--repo-dir", "--repo", "--update", "--builder", "--puller", "--cache", "--targets"):
         p.add_argument(arg, required=True)
-    p.add_argument("--input", default="nixpkgs")
+    p.add_argument("--inputs", nargs="+")
+    p.add_argument("--start-window", default="00:00-23:59")
     a = p.parse_args(argv)
     targets: dict[str, str] = json.loads(a.targets)
+    if a.inputs and not in_window(a.start_window):
+        say(f"started outside {a.start_window}, too late for the builder's power window: no call made")
+        return 0
     auth = sh("gh", "auth", "status", "--hostname", "github.com", check=False)
     if auth.returncode != 0:
         say(f"gh is not signed in for this user: {auth.stderr.strip()[-300:]}; nothing pushed")
         return 1
-    if a.input == "nixpkgs":
+    if not a.inputs:
         week = datetime.date.today().isocalendar()
         branch = f"pool/nixpkgs-{week.year}-W{week.week:02d}"
         sh(a.update)
     else:
         sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main")
-        pinned = pin(a.repo_dir, a.input)
-        if pinned is None:
-            say(f"{a.input} is not pinned by rev in origin/main's flake.nix: nothing to bump")
-            return 1
-        url, upstream_ref, old = pinned
-        seen = sh("git", "-C", a.repo_dir, "ls-remote", url, upstream_ref).stdout.split()
-        if not seen:
-            say(f"{url} has no {upstream_ref}: nothing to bump")
-            return 1
-        new = seen[0]
-        if new == old:
-            say(f"{a.input} is current at {old[:12]} ({upstream_ref}), nothing to build")
+        base = sh("git", "-C", a.repo_dir, "rev-parse", "origin/main").stdout.strip()
+        text = sh("git", "-C", a.repo_dir, "show", f"{base}:flake.nix").stdout
+        picked = due(a, text)
+        if picked is None:
+            say("every pin is current or already pushed, nothing to build")
             return 0
-        branch = f"pool/{a.input}-{new[:12]}"
-        sh(a.update, a.input, new)
+        input_name, upstream_ref, old, new, line = picked
+        for target in (a.builder, a.puller):
+            if remote(target, "true", check=False).returncode != 0:
+                say(f"{target} down or asleep: skipped before the {input_name} bump")
+                return 0
+        branch = f"pool/{input_name}-{new[:12]}"
+        with tempfile.NamedTemporaryFile("w", suffix="-flake.nix") as f:
+            f.write(moved(text, line, old, new))
+            f.flush()
+            sh(a.update, input_name, base, f.name, branch)
     head = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
+    if not head and a.inputs:
+        say(f"the update pushed no {branch}")
+        return 1
     if not head:
-        say(f"no {branch}: the {a.input} lock is current, nothing to build")
+        say(f"no {branch}: the nixpkgs lock is current, nothing to build")
         return 0
     sha = head[0]
     sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main", f"refs/heads/{branch}")
-    if a.input == "nixpkgs":
+    if not a.inputs:
         lock = f"nixpkgs {lock_date(a.repo_dir, 'origin/main')} -> {lock_date(a.repo_dir, sha)}"
         title, what = f"flake: weekly {lock}", f"Weekly nixpkgs bump, {lock}"
     else:
-        lock = f"{a.input} {old[:8]} -> {new[:8]}"
+        lock = f"{input_name} {old[:8]} -> {new[:8]}"
         title, what = f"flake: {lock}", f"Pin bump, {lock} ({upstream_ref})"
     steps: list[str] = []
     failure: str | None = None
