@@ -36,6 +36,7 @@ import argparse
 import datetime
 import json
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -307,12 +308,15 @@ def main(argv: list[str]) -> int:
     manifest: dict[str, Any] = {}
     units: tuple[tuple[str, str], ...] = ((a.builder, f"nixpkgs-weekly@{sha}.service"),
                                           (a.puller, f"nixpkgs-weekly-pull@{sha}.service"))
+    lane_unit = "input-bump-lane" if a.inputs else "nixpkgs-weekly-lane"
     for target in (a.builder, a.puller):
         archive = sh("nix", "flake", "archive", "--to", f"ssh-ng://deploy@{target}", f"github:{a.repo}/{sha}",
                      check=False)
         if archive.returncode != 0:
-            failure = f"nix flake archive of {sha[:12]} to {target} failed (exit {archive.returncode})"
-            steps.append(f"{failure}:\n\n```\n{archive.stderr.strip()[-1500:]}\n```")
+            say(f"nix flake archive to {target} exited {archive.returncode}:\n{archive.stderr.strip()}")
+            failure = (f"nix flake archive of {sha[:12]} to {target} failed (exit {archive.returncode}): "
+                       f"`journalctl -u {lane_unit}` on {socket.gethostname()}")
+            steps.append(failure)
             units = ()
             break
         steps.append(f"flake and inputs archived to {target}")
@@ -322,8 +326,9 @@ def main(argv: list[str]) -> int:
         took = f"{(time.monotonic() - start) / 60:.0f} min"
         if rc != 0:
             tail = remote(target, f"sudo journalctl -u {unit} -n 30 -o cat --no-pager", check=False).stdout
-            failure = f"{unit} on {target} failed (exit {rc}, {took})"
-            steps.append(f"{failure}; its journal's last lines:\n\n```\n{tail.strip()}\n```")
+            say(f"{unit} on {target} exited {rc}, its journal's last lines:\n{tail.strip()}")
+            failure = f"{unit} on {target} failed (exit {rc}, {took}): `journalctl -u {unit}` on {target}"
+            steps.append(failure)
             break
         steps.append(f"{unit} on {target}: ok, {took}")
         if target == a.builder:
