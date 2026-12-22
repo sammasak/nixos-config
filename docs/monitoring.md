@@ -111,6 +111,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   - `host_worker:claude_code_auto_compactions:count1m{host,worker}`: Claude Code's auto compactions per minute (#626),
     each minute counted once: a sum over a day is a lower bound (late lines, minutes Loki was down).
     ClaudeCompactionLoop (`homelab.yaml`) fires when one host or worker sums over 5 in an hour.
+  - `served_model:pi_ticket_local_tasks:count7d{served_model}` and `served_model:pi_ticket_local_passed:count7d`:
+    pi-ticket's local-lane issue outcomes in 7 days per served model, and those that passed (#807).
+    LocalLaneRescueHigh (`factory.yaml`) fires when a model's share is under 30 percent after 10 tasks.
   - UnitOOMKilled (warning): systemd logged an OOM kill in a system unit, named in `oom_unit`; while it fires, it
     inhibits NodeOOMKill on the same host, so one kill pages once.
 - Alertmanager publishes every alert to lenovo's ntfy except Watchdog, HostExpectedOff, any alert labelled

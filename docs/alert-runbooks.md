@@ -166,6 +166,16 @@ repository's `factory_*` series are missing or cut short, so its alerts can reso
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
 modules/homelab/factory-outcomes.nix or shorten `--days`.
 
+## LocalLaneRescueHigh
+
+Fires: for 30 min, under 30 percent of one served model's pi-ticket local-lane tasks in 7 days passed, with at least 10
+tasks (#807). Loki's ruler on black-pi records `served_model:pi_ticket_local_tasks:count7d` and
+`served_model:pi_ticket_local_passed:count7d` from the `issue_outcome` events with `lane=local`. The local lane never
+falls back to hosted inference, so `status=passed` (G2 and G3 green, a draft PR) is a task finished without rescue
+and a blocked one needs a hosted agent. The events carry no merge, so the share counts drafts, not merges.
+First: the LLM dashboard's local-lane table (the gates its blocked tasks stopped at), then stop running
+`pi-ticket --local` on that model. Keep a model on the lane only while it holds 50 percent after 20 tasks.
+
 ## NodeSystemdCollectorFailed
 
 Fires: the host's node-exporter answers but `node_scrape_collector_success{collector="systemd"}` is 0 for 10

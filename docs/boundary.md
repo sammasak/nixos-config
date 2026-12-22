@@ -70,7 +70,7 @@ test.
 | # | Unit | Paths | Consumers counted for Both | Lines | PRs | Both | Target repository |
 |--:|---|---|---|--:|--:|--:|---|
 | 1 | pi-harness bundle (vendored build output) | `modules/home/pi-harness/pi-harness.bundle.mjs` | `modules/home/pi-harness/default.nix` | 468 | 0 | 0 | pi-harness (existing, already the source) |
-| 2 | local-lane and its lane checks | `local-lane.py`, `scripts/lane-checks/` | `devenv.nix` | 634 | 2 | 1 | agent-runtime (new) |
+| 2 | local-lane and its lane checks | deleted by #1367 with the execution pool | none | 0 | 2 | 1 | none |
 | 3 | alert-investigations | `pkgs/alert-investigations/` | `alert-investigations.nix`, `alert-investigations-check.nix` | 921 | 3 | 1 | agent-runtime (new), after exec-pool, whose `exec-pool start` it calls |
 | 4 | heavy-lock | deleted by #1514 step 19, slice 4 (plan A below) | none | 0 | 3 | 3 | none: `flock -w` in `devenv.nix` |
 | 5 | scorecard | `pkgs/scorecard/` | `devenv.nix`, `metrics/targets.json` | 710 | 4 | 3 | devenv-platform (existing) |

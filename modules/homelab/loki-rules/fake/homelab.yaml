@@ -52,6 +52,26 @@ groups:
             [7d]
           ) by (node, gated)
 
+  - name: pi-ticket.records
+    interval: 1m
+    rules:
+      - record: served_model:pi_ticket_local_tasks:count7d
+        expr: |
+          sum by (served_model) (
+            count_over_time({job="pi-agent", source="pi-ticket"} | json | event="issue_outcome" | lane="local" [7d])
+          )
+      - record: served_model:pi_ticket_local_passed:count7d
+        expr: |
+          sum by (served_model) (
+            sum_over_time(
+              {job="pi-agent", source="pi-ticket"} | json | event="issue_outcome" | lane="local"
+                | label_format passed=`{{ if eq .status "passed" }}1{{ else }}0{{ end }}`
+                | unwrap passed
+                | __error__=""
+              [7d]
+            )
+          )
+
   - name: journal.alerts
     rules:
       # systemd's line when a unit's cgroup sees OOM kills, at its own MemoryMax or for the whole host (several kills
