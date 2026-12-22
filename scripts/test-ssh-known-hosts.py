@@ -99,9 +99,9 @@ def missing_keys(keys, files, paths_of):
                   if k["format"] != "yaml" or k["key"] not in paths_of(files[n]))
 
 
-def encrypted_files():
-    """Every sops file in the repo, repo-relative: the ones no host declares are checked too."""
-    return sorted(str(p.relative_to(ROOT)) for p in (ROOT / "secrets").rglob("*")
+def encrypted_files(root=ROOT):
+    """Every sops file under root, root-relative: the ones no host declares are checked too."""
+    return sorted(str(p.relative_to(root)) for p in (root / "secrets").rglob("*")
                   if p.is_file() and p.name != ".sops.yaml" and sops_recipients(p))
 
 
@@ -145,6 +145,18 @@ def recipient_checks():
           "acer's lukas user key is on no rule and no file (#1514 O1)")
     check(strays({DROPPED_RECIPIENT, PERSONAL_RECIPIENT, SOPS_RECIPIENTS["acer-swift"]}) == [DROPPED_RECIPIENT],
           "seeded: acer's lukas user key added back to a file is a stray recipient")
+    wifi = (ROOT / "secrets/homelab/wifi.yaml").read_text()
+    entry = "    age:\n        - recipient: {}\n          enc: x\n"
+    seeds = {"double": f'"{DROPPED_RECIPIENT}"', "single": f"'{DROPPED_RECIPIENT}'"}
+    with tempfile.TemporaryDirectory() as tmp:
+        seeded = pathlib.Path(tmp)
+        (seeded / "secrets").mkdir()
+        for name, quoted in seeds.items():
+            (seeded / f"secrets/{name}.yaml").write_text(wifi.replace("    age:\n", entry.format(quoted), 1))
+        found = encrypted_files(seeded)
+        check(found == ["secrets/double.yaml", "secrets/single.yaml"]
+              and all(DROPPED_RECIPIENT in sops_recipients(seeded / f) for f in found),
+              f"seeded: wifi.yaml with acer's lukas key added back quoted is found and names it ({found})")
 
 
 def sops_checks(S, nodes):
