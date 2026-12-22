@@ -168,7 +168,7 @@ the `.part` is synced to disk before the `mv`. tar runs as root but sees only th
 store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
 guest is frozen for the whole tar: under the slot's lock tar starts only through `worker-reset --frozen`, which
 fails the snapshot unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/task.json` is still there and
-the slot's snapshot holds this task or one still in `work/`. So a reset's thaw that won the lock first never yields an
+the slot's snapshot holds this task or one whose `task.json` is still in `work/`. So a reset's thaw that won the lock first never yields an
 archive of a running guest, a reset that stopped partway never yields one of its remnant, and a snapshot never
 replaces the only copy of a task a reset discarded. After a reset, move the slot's snapshot (below) or remove it
 before the next `worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
@@ -196,10 +196,11 @@ times and sizes count for nothing. A path the snapshot lacks may go only when a 
 real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
 exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there, and no dir from
 `repo` down to it is a git dir (a `.git` entry in any case, a `refs` entry, a `packed-refs`, `gitdir` or `commondir`
-file, or `HEAD` with `objects`); ignore rules do not matter. Any
-`objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds that resolves, through any
-number of links, to an existing path in the task the snapshot lacks (an object store moved into `target/` behind a
-link), and a dir the guest user neither owns nor may write, so no
+file, or `HEAD` with `objects`) and the path is no git pack, index or reverse index (by name and magic) and no
+loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules do not matter. Any
+`objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
+that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
+existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no
 discard stops partway for want of permission. One blocked dir keeps them all and the unit fails naming it and why; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
@@ -214,6 +215,12 @@ freeze is by unit name, so a running guest is frozen before the checker reads it
 a stopped slot and counts as not running. The path follows the container's slice (the agent slots sit in
 `environments-agents.slice`, nested under `environments.slice`), and the
 `worker-reset` check pins it for every slot.
+
+`worker-reset` guards against accidental loss and against git layouts that make archived git data depend on paths the
+snapshot leaves out. Anything else a guest deliberately places under a build dir is disposable by policy. Task ids
+are never reused on a slot. A link the snapshot holds into build output keeps the task, failing safe: remove the
+link or keep its target outside the build dirs before the snapshot.
+
 The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
 built is there for the next.
 
