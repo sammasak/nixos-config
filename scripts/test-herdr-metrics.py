@@ -210,6 +210,9 @@ else:
               ("herdr_server_up 1" in lines, sorted(healed["clocks"]) == sorted(saved["clocks"]),
                healed["workspaces"]), (True, True, {**WORKSPACE_LABELS, "w5": ""}))
 
+    state.write_text(json.dumps({"clocks": {"w4:p2": {"seq": 1, "idle": 1000}}}))
+    check("a state file with clocks and no workspaces keeps its clocks", hm.load(str(state)),
+          ({"w4:p2": {"seq": 1, "idle": 1000}}, {}))
     state.write_text(json.dumps({"w4:p2": {"seq": 1, "idle": 1000}}))
     check("an old flat state file loads as clocks with no workspaces",
           hm.load(str(state)), ({"w4:p2": {"seq": 1, "idle": 1000}}, {}))

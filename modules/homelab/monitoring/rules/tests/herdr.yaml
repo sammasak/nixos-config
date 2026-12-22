@@ -16,6 +16,9 @@ tests:
         eval_time: 10m
         exp_alerts: []
       - alertname: HerdrPaneBlocked
+        eval_time: 11m
+        exp_alerts: []
+      - alertname: HerdrPaneBlocked
         eval_time: 13m
         exp_alerts:
           - exp_labels:
