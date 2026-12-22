@@ -1,5 +1,6 @@
 { config, pkgs, ... }:
 let
+  # Mirrors the starship prompt (directory, git branch) plus model and context use.
   statusline = pkgs.writeShellScript "claude-statusline" ''
     input=$(cat)
     jq=${pkgs.jq}/bin/jq
@@ -26,10 +27,9 @@ in
   home.file.".claude/statusline".source = statusline;
 
   programs = {
-    # Mirrors the starship prompt (directory, git branch) plus model and context use.
     claude-code.settings.statusLine = {
       type = "command";
-      command = "${config.home.homeDirectory}/.claude/statusline";
+      command = "${config.home.homeDirectory}/${config.home.file.".claude/statusline".target}";
     };
 
     # Auto-approve with destructive classes carved out: deny wins over allow,
