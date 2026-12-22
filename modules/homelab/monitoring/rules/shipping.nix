@@ -55,6 +55,24 @@ in
       ]) leaves;
     }
     {
+      name = "shipping.notify";
+      rules = [
+        {
+          record = "shipping:notify_quiet";
+          expr =
+            let
+              at = "(hour() + minute() / 60)";
+              from = toString policy.notify.quietFromUtcHour.value;
+              until = toString policy.notify.quietUntilUtcHour.value;
+            in
+            if policy.notify.quietFromUtcHour.value > policy.notify.quietUntilUtcHour.value then
+              "(${at} >= bool ${from}) + (${at} < bool ${until})"
+            else
+              "(${at} >= bool ${from}) * (${at} < bool ${until})";
+        }
+      ];
+    }
+    {
       name = "shipping.alerts";
       rules = [
         # for: hours up and behind in a row, so a host that slept through a merge is not paged the minute it wakes.

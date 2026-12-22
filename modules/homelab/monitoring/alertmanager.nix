@@ -98,7 +98,6 @@ in
                 "repo"
                 "pr"
               ];
-              mute_time_intervals = [ "night" ];
             }
             {
               receiver = "ntfy";
