@@ -19,6 +19,7 @@
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/herdr-metrics.nix
+    ../../modules/homelab/usage-reset-pages.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/deploy-units.nix
