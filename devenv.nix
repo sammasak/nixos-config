@@ -342,23 +342,34 @@ let
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
       '';
 
+  flakeSystemd = ''
+    lock=()
+    [ -n "''${WORK_LOCKS_HELD:-}" ] || [ ! -e /run/work-locks/light-work.lock ] || lock=(flock -o -w 900 /run/work-locks/light-work.lock)
+    systemd=$(WORK_LOCKS_HELD=1 "''${lock[@]}" nix build --builders "" --no-link --print-out-paths --inputs-from . 'nixpkgs#systemd^out')
+    export PATH="$systemd/bin:$PATH"
+  '';
+
   systemdCalendarTest =
     gate "systemd-calendar-test"
       (with pkgs; [
+        nix
         python3
-        systemd
+        util-linux
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-calendar.py
       '';
 
   systemdVerifyTest =
     gate "systemd-verify-test"
       (with pkgs; [
+        nix
         python3
-        systemd
+        util-linux
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
       '';
 
