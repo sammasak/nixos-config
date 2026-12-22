@@ -81,7 +81,7 @@ let
 in
 {
   options.homelab.nixpkgsWeeklyLane = {
-    enable = lib.mkEnableOption "nixpkgs-weekly-lane.service on the deployer, weekly: the nixpkgs lock pushed as pool/nixpkgs-<ISO week> (nixos-config-flake-update), nixpkgs-weekly@<sha> on sam.fleet.builder, nixpkgs-weekly-pull@<sha> on the puller, then the PR with the manifest table, under the owner's own gh login; skipped while the builder or the puller does not answer ssh";
+    enable = lib.mkEnableOption "nixpkgs-weekly-lane.service on the deployer, weekly: the nixpkgs lock pushed as lane/nixpkgs-<ISO week> (nixos-config-flake-update), nixpkgs-weekly@<sha> on sam.fleet.builder, nixpkgs-weekly-pull@<sha> on the puller, then the PR with the manifest table, under the owner's own gh login; skipped while the builder or the puller does not answer ssh";
     calendar = lib.mkOption {
       type = lib.types.str;
       default = "Mon 11:00";
@@ -95,7 +95,7 @@ in
     inputs = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[a-z0-9][a-z0-9-]*");
       default = [ ];
-      description = "App inputs pinned by rev in flake.nix (#1688). input-bump-lane.service, ${inputsCalendar}, bumps at most one of them per run: the first due pin from a daily rotation, through the same build, pull and PR from pool/<input>-<rev12>. It makes no call when started too late for the builder's power window.";
+      description = "App inputs pinned by rev in flake.nix (#1688). input-bump-lane.service, ${inputsCalendar}, bumps at most one of them per run: the first due pin from a daily rotation, through the same build, pull and PR from lane/<input>-<rev12>. It makes no call when started too late for the builder's power window.";
     };
   };
 

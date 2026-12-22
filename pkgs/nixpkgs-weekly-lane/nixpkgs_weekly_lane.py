@@ -45,6 +45,8 @@ from typing import Any
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STATE = "/var/lib/nixpkgs-weekly"
+TRIES = 3
+FAILED = "Lane run failed: attempt"
 WATCH = {"nvidia": r"nvidia-x11-(\d[\w.]*)", "grub": r"grub-(\d[\w.~]*)", "lego": r"lego-(\d[\w.]*)",
          "postgresql": r"postgresql-(\d[\w.]*)"}
 
@@ -194,7 +196,26 @@ def tip(repo_dir: str, remote_url: str, ref: str) -> str | None:
     return sha
 
 
-def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, str | None] | None:
+def lookup(a: argparse.Namespace, branch: str) -> tuple[str | None, int] | None:
+    prs = json.loads(sh("gh", "pr", "list", "--repo", a.repo, "--head", branch, "--state", "all",
+                        "--json", "number,state,headRefOid,body").stdout)
+    done = [p for p in prs if p["state"] != "OPEN"]
+    if done:
+        say(f"{branch}: PR #{done[0]['number']} is {done[0]['state'].lower()}: handled")
+        return None
+    if not prs:
+        return None, 0
+    m = re.search(rf"^{FAILED} (\d+) of {TRIES}$", prs[0]["body"], re.M)
+    if not m:
+        say(f"{branch}: PR #{prs[0]['number']} is open at {prs[0]['headRefOid'][:12]}: handled")
+        return None
+    if int(m.group(1)) >= TRIES:
+        say(f"{branch}: PR #{prs[0]['number']} failed {m.group(1)} times: handled, left to its reviewer")
+        return None
+    return str(prs[0]["number"]), int(m.group(1))
+
+
+def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, tuple[str | None, int]] | None:
     k = datetime.date.today().toordinal() % len(a.inputs)
     for input_name in a.inputs[k:] + a.inputs[:k]:
         pinned = pin(text, input_name)
@@ -207,27 +228,43 @@ def due(a: argparse.Namespace, text: str) -> tuple[str, str, str, str, int, str 
         if new == old:
             say(f"{input_name} is current at {old[:12]} ({upstream_ref})")
             continue
-        branch = f"pool/{input_name}-{new[:12]}"
-        at = tip(a.repo_dir, "origin", f"refs/heads/{branch}")
-        if not at:
-            return input_name, upstream_ref, old, new, line, None
-        prs = json.loads(sh("gh", "pr", "list", "--repo", a.repo, "--head", branch, "--state", "all",
-                            "--json", "headRefOid").stdout)
-        if any(p.get("headRefOid") == at for p in prs):
-            say(f"{input_name}: {branch} is already pushed, with its PR at {at[:12]}")
-            continue
-        sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", f"refs/heads/{branch}")
-        if not pins(a.repo_dir, at, input_name, new):
-            raise RuntimeError(f"{branch} at {at[:12]} has no PR and does not pin {input_name} at {new[:12]}: "
-                               "refusing to build or open a PR from it")
-        say(f"{input_name}: {branch} at {at[:12]} has no PR (an earlier run failed after the push): resuming it")
-        return input_name, upstream_ref, old, new, line, at
+        got = lookup(a, f"lane/{input_name}-{new[:12]}")
+        if got is not None:
+            return input_name, upstream_ref, old, new, line, got
     return None
 
 
-def pins(repo_dir: str, sha: str, input_name: str, new: str) -> bool:
-    at = pin(sh("git", "-C", repo_dir, "show", f"{sha}:flake.nix").stdout, input_name)
-    return at is not None and at[2] == new
+def roots(text: str) -> dict[str, Any]:
+    lock = json.loads(text)
+    nodes = lock["nodes"]
+    return {k: nodes.get(v) if isinstance(v, str) else v for k, v in nodes[lock["root"]]["inputs"].items()}
+
+
+def refusal(repo_dir: str, base: str, sha: str, input_name: str, new: str) -> str | None:
+    def git(*argv: str) -> str:
+        return sh("git", "-C", repo_dir, *argv).stdout
+
+    parents = git("rev-list", "--parents", "-n", "1", sha).split()[1:]
+    if len(parents) != 1:
+        return f"has {len(parents)} parents, not one"
+    if sh("git", "-C", repo_dir, "merge-base", "--is-ancestor", parents[0], base, check=False).returncode != 0:
+        return f"has its parent {parents[0][:12]} off origin/main"
+    files = sorted(git("diff", "--no-renames", "--name-only", parents[0], sha).split())
+    want = ["flake.lock", "flake.nix"] if new else ["flake.lock"]
+    if files != want:
+        return f"changes {', '.join(files) or 'nothing'}, not only {' and '.join(want)}"
+    if new:
+        before = git("show", f"{parents[0]}:flake.nix")
+        pinned = pin(before, input_name)
+        if pinned is None or git("show", f"{sha}:flake.nix") != moved(before, pinned[3], pinned[2], new):
+            return f"has a flake.nix other than its parent's with only {input_name}'s rev moved to {new[:12]}"
+    old_lock, new_lock = (roots(git("show", f"{c}:flake.lock")) for c in (parents[0], sha))
+    if old_lock.keys() != new_lock.keys() or any(old_lock[k] != new_lock[k] for k in old_lock if k != input_name):
+        return f"moves a root input's lock other than {input_name}'s"
+    node = new_lock.get(input_name)
+    if new and not (isinstance(node, dict) and node.get("locked", {}).get("rev") == new):
+        return f"does not lock {input_name} at {new[:12]}"
+    return None
 
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -266,40 +303,40 @@ def main(argv: list[str]) -> int:
     if auth.returncode != 0:
         say(f"gh is not signed in for this user: {auth.stderr.strip()[-300:]}; nothing pushed")
         return 1
+    sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main")
+    base = sh("git", "-C", a.repo_dir, "rev-parse", "origin/main").stdout.strip()
+    new = ""
     if not a.inputs:
         week = datetime.date.today().isocalendar()
-        branch = f"pool/nixpkgs-{week.year}-W{week.week:02d}"
-        sh(a.update)
+        branch, input_name = f"lane/nixpkgs-{week.year}-W{week.week:02d}", "nixpkgs"
+        got = lookup(a, branch)
+        if got is None:
+            return 0
+        sh(a.update, input_name, base, "", branch)
     else:
-        sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main")
-        base = sh("git", "-C", a.repo_dir, "rev-parse", "origin/main").stdout.strip()
         text = sh("git", "-C", a.repo_dir, "show", f"{base}:flake.nix").stdout
         picked = due(a, text)
         if picked is None:
-            say("every pin is current or already pushed, nothing to build")
+            say("every pin is current or handled, nothing to build")
             return 0
-        input_name, upstream_ref, old, new, line, resume = picked
+        input_name, upstream_ref, old, new, line, got = picked
         for target in (a.builder, a.puller):
             if remote(target, "true", check=False).returncode != 0:
                 say(f"{target} down or asleep: skipped before the {input_name} bump")
                 return 0
-        branch = f"pool/{input_name}-{new[:12]}"
-        if resume is None:
-            with tempfile.NamedTemporaryFile("w", suffix="-flake.nix") as f:
-                f.write(moved(text, line, old, new))
-                f.flush()
-                sh(a.update, input_name, base, f.name, branch)
-    head = [resume] if a.inputs and resume else [s for s in [tip(a.repo_dir, "origin", f"refs/heads/{branch}")] if s]
-    if not head and a.inputs:
-        say(f"the update pushed no {branch}")
-        return 1
-    if not head:
-        say(f"no {branch}: the nixpkgs lock is current, nothing to build")
-        return 0
-    sha = head[0]
+        branch = f"lane/{input_name}-{new[:12]}"
+        with tempfile.NamedTemporaryFile("w", suffix="-flake.nix") as f:
+            f.write(moved(text, line, old, new))
+            f.flush()
+            sh(a.update, input_name, base, f.name, branch)
+    sha = tip(a.repo_dir, "origin", f"refs/heads/{branch}")
+    if sha is None:
+        say(f"the update pushed no {branch}" if a.inputs else f"no {branch}: the nixpkgs lock is current, nothing to build")
+        return 1 if a.inputs else 0
     sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main", f"refs/heads/{branch}")
-    if a.inputs and not resume and not pins(a.repo_dir, sha, input_name, new):
-        say(f"{branch} at {sha[:12]} does not pin {input_name} at {new[:12]}: refusing to build or open a PR from it")
+    why = refusal(a.repo_dir, base, sha, input_name, new)
+    if why:
+        say(f"{branch} at {sha[:12]} {why}: refusing to archive, build or open a PR from it")
         return 1
     if not a.inputs:
         lock = f"nixpkgs {lock_date(a.repo_dir, 'origin/main')} -> {lock_date(a.repo_dir, sha)}"
@@ -315,11 +352,15 @@ def main(argv: list[str]) -> int:
                                           (a.puller, f"nixpkgs-weekly-pull@{sha}.service"))
     lane_unit = "input-bump-lane" if a.inputs else "nixpkgs-weekly-lane"
     for target in (a.builder, a.puller):
-        archive = sh("nix", "flake", "archive", "--to", f"ssh-ng://deploy@{target}", f"github:{a.repo}/{sha}",
-                     check=False)
+        for attempt in range(1, TRIES + 1):
+            archive = sh("nix", "flake", "archive", "--to", f"ssh-ng://deploy@{target}", f"github:{a.repo}/{sha}",
+                         check=False)
+            if archive.returncode == 0:
+                break
+            say(f"nix flake archive to {target}, try {attempt} of {TRIES}, exited {archive.returncode}:\n"
+                f"{archive.stderr.strip()}")
         if archive.returncode != 0:
-            say(f"nix flake archive to {target} exited {archive.returncode}:\n{archive.stderr.strip()}")
-            failure = (f"nix flake archive of {sha[:12]} to {target} failed (exit {archive.returncode}): "
+            failure = (f"nix flake archive of {sha[:12]} to {target} failed {TRIES} times (exit {archive.returncode}): "
                        f"`journalctl -u {lane_unit}` on {socket.gethostname()}")
             steps.append(failure)
             units = ()
@@ -356,14 +397,13 @@ def main(argv: list[str]) -> int:
     if failure is None:
         steps.append("checks: not run on the builder; this PR's push checks and the scheduled gate on main run them")
         rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
-    text = body(sha, what, steps, rows, failure)
+    text = body(sha, what, steps, rows, failure) + (f"\n{FAILED} {got[1] + 1} of {TRIES}\n" if failure else "")
     now = tip(a.repo_dir, "origin", f"refs/heads/{branch}")
     if now != sha:
         say(f"{branch} moved from {sha[:12]} to {now} while it was built: no PR opened or edited")
         return 1
-    view = sh("gh", "pr", "view", branch, "--repo", a.repo, "--json", "number", check=False)
-    if view.returncode == 0:
-        number = str(json.loads(view.stdout)["number"])
+    number = got[0]
+    if number:
         sh("gh", "pr", "edit", number, "--repo", a.repo, "--body", text)
     else:
         made = sh("gh", "pr", "create", "--repo", a.repo, "--base", "main", "--head", branch,
@@ -376,7 +416,7 @@ def main(argv: list[str]) -> int:
         sh("gh", "pr", "edit", number, "--repo", a.repo, "--body", body(sha, what, steps, rows, moved_off))
         say(f"PR #{number}: {moved_off}")
         return 1
-    say(f"{'updated' if view.returncode == 0 else 'opened'} PR #{number} for {branch} at {sha[:12]}"
+    say(f"{'updated' if got[0] else 'opened'} PR #{number} for {branch} at {sha[:12]}"
         + (f": {failure}" if failure else ""))
     return 1 if failure else 0
 

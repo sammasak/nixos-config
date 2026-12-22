@@ -16,7 +16,7 @@ let
       repo="$HOME/nixos-config"
       dry=()
       [ "''${1:-}" != --dry-run ] || { dry=(--dry-run); shift; }
-      input=''${1:-nixpkgs} base=''${2:-origin/main} flake=''${3:-} branch=''${4:-pool/nixpkgs-$(date +%G-W%V)}
+      input=''${1:-nixpkgs} base=''${2:-origin/main} flake=''${3:-} branch=''${4:-lane/nixpkgs-$(date +%G-W%V)}
 
       if [ ! -d "$repo/.git" ]; then
         echo "flake-update: $repo is not a git checkout, nothing to do"
@@ -59,7 +59,7 @@ lib.mkIf (osConfig.networking.hostName == osConfig.sam.fleet.deployer) {
 
   systemd.user.services.nixos-config-flake-update = {
     Unit = {
-      Description = "The nixpkgs lock update, pushed as pool/nixpkgs-<ISO week>; nixpkgs-weekly-lane runs it";
+      Description = "The nixpkgs lock update, pushed as lane/nixpkgs-<ISO week>; nixpkgs-weekly-lane runs it";
       After = [ "network-online.target" ];
       Wants = [ "network-online.target" ];
     };
