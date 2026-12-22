@@ -11,7 +11,7 @@ tests:
         values: '0+60x30'
       - series: 'shipping_queue_issue_age_days{repo="sammasak/nixos-config",issue="1704",label="approved",node="lenovo-21CB001PMX",job="node-exporter"}'
         values: '2x30'
-      - series: 'herdr_pane_blocked_seconds{node="msi-ms7758",pane="w7V:p2",name="",harness="claude",role="worker",job="node-exporter"}'
+      - series: 'herdr_pane_blocked_seconds{node="msi-ms7758",pane="w7V:p2",name="msi-dev1",harness="claude",role="worker",job="node-exporter"}'
         values: '0+60x13 _x10'
     alert_rule_test:
       - alertname: HerdrPaneBlocked
@@ -25,13 +25,13 @@ tests:
               team: homelab
               node: msi-ms7758
               pane: "w7V:p2"
-              name: ""
+              name: msi-dev1
               harness: claude
             exp_annotations:
               summary: "A Herdr agent pane has waited over 10 minutes"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneblocked"
               query: 'herdr_pane_blocked_seconds{node="msi-ms7758"} or herdr_panes{node="msi-ms7758",reason!=""}'
-              description: "The claude pane w7V:p2 () on msi-ms7758 has been blocked for 12m 0s (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read w7V:p2 --source recent-unwrapped --lines 40 shows the pane before any key is sent."
+              description: "The claude pane w7V:p2 (msi-dev1) on msi-ms7758 has been blocked for 12m 0s (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read w7V:p2 --source recent-unwrapped --lines 40 shows the pane before any key is sent."
       - alertname: HerdrPaneBlocked
         eval_time: 25m
         exp_alerts: []
