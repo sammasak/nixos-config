@@ -14,8 +14,9 @@
           limits=$(echo "$input" | $jq -c '.rate_limits // empty')
           if [ -n "$limits" ]; then
             cache=$HOME/.cache/claude-code
-            mkdir -p "$cache" && printf '%s\n' "$limits" > "$cache/rate-limits.json.$$" \
-              && mv -f "$cache/rate-limits.json.$$" "$cache/rate-limits.json"
+            tmp=$cache/rate-limits.json.$$
+            { mkdir -p "$cache" && printf '%s\n' "$limits" > "$tmp" && mv -f "$tmp" "$cache/rate-limits.json"; } \
+              || rm -f "$tmp"
           fi 2>/dev/null
           br=$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" symbolic-ref --short HEAD 2>/dev/null \
             || GIT_OPTIONAL_LOCKS=0 git -C "$dir" rev-parse --short HEAD 2>/dev/null)

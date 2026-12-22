@@ -56,16 +56,18 @@ with tempfile.TemporaryDirectory() as tmp:
     def run() -> list[tuple[str, dict[str, str], str]]:
         return run_rc()[0]
 
-    def rollout(name: str, limits: object, mtime: int) -> None:
+    def rollout(name: str, limits: dict[str, object], mtime: int, last: object = None) -> None:
         day = sessions / "2026" / "12" / "22"
         day.mkdir(parents=True, exist_ok=True)
         path = day / name
         path.write_text("\n".join([
             json.dumps({"type": "session_meta", "payload": {"id": "s"}}),
             json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
-                "primary": {"used_percent": 10.0, "window_minutes": 300, "resets_at": now + 600}}}}),
+                "limit_id": "codex", "primary": {"used_percent": 10.0, "window_minutes": 300, "resets_at": now + 600}}}}),
             "not json",
-            json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": None, "rate_limits": limits}}),
+            json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": None,
+                                                         "rate_limits": {"limit_id": "codex", **limits}}}),
+            json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": last}}),
         ]) + "\n")
         os.utime(path, (mtime, mtime))
 
@@ -123,6 +125,11 @@ with tempfile.TemporaryDirectory() as tmp:
             now + 30)
     check("Codex: two windows that name the same week page once", [p[1]["Title"] for p in run()],
           ["Reset needed: Codex weekly limit at 96%"])
+    rollout("premium.jsonl", {"secondary": {"used_percent": 97.0, "window_minutes": 10080, "resets_at": now + 5 * 86400}},
+            now + 40, last={"limit_id": "premium",
+                            "primary": {"used_percent": 99.9, "window_minutes": 300, "resets_at": now + 5000}})
+    check("Codex: a premium snapshot last is not the account's limit; the last codex one pages",
+          [p[1]["Title"] for p in run()], ["Reset needed: Codex weekly limit at 97%"])
 
     claude.write_text(json.dumps({"five_hour": {"used_percentage": 98, "resets_at": now + 12 * 3600}}))
     answer["status"] = 500

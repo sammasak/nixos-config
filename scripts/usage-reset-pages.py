@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Pages the owner on homelab-owner once per usage-limit window that is at 95 % or more, so a limit reset is spent in
 time. Claude's windows come from the file the Claude Code statusline writes (its rate_limits object), Codex's from the
-last token_count event of the newest ~/.codex/sessions rollout that has one. A window is paged once per reset: the
+last token_count event with limit_id "codex" of the newest ~/.codex/sessions rollout that has one (a model's own
+bucket, such as "premium", is not the account's 5-hour or weekly window). A window is paged once per reset: the
 state file keeps the resets_at last paged for each product and window until it passes, and a reading pages again only
 when its resets_at is over DRIFT seconds later, a new window rather than the same one reported a little differently.
 
@@ -73,8 +74,9 @@ def last_limits(path: Path) -> dict[str, object] | None:
         except ValueError:
             continue
         payload = event.get("payload") if isinstance(event, dict) else None
-        if isinstance(payload, dict) and isinstance(payload.get("rate_limits"), dict):
-            limits = payload["rate_limits"]
+        found = payload.get("rate_limits") if isinstance(payload, dict) else None
+        if isinstance(found, dict) and found.get("limit_id") == "codex":
+            limits = found
     return limits
 
 
