@@ -162,7 +162,7 @@ os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAM
 
 
 @case("a complete snapshot of staged, edited and untracked work, a user xattr, an executable, results.md and a "
-      "result link, build output left out, is discarded and extracts to the same HEAD, index and bytes")
+      "result link and a dangling link, build output left out, is discarded and extracts to the same HEAD, index and bytes")
 def _(name, home):
     work = home / "work"
     repo = task(work)
@@ -180,6 +180,7 @@ def _(name, home):
     (repo / "docs").mkdir()
     (repo / "docs" / "results-2026-12.md").write_text("bench\n")
     (repo / "result").symlink_to("/nix/store")
+    (repo / "stale").symlink_to("gone/x")
     for out in ("target/out", "node_modules/m/x", ".direnv/e", ".devenv/state/db"):
         (repo / out).parent.mkdir(parents=True, exist_ok=True)
         (repo / out).write_text("build\n")
@@ -282,7 +283,9 @@ for what, change, later in (
                                                                                          b"ONLY COPY"), 0),
         ("an uncommitted chmod +x", lambda repo: (repo / "a.txt").chmod(0o755), 0),
         *((("a new user xattr", lambda repo: os.setxattr(repo / "a.txt", "user.draft", b"only copy"), 0),
-           ("a changed user xattr", lambda repo: os.setxattr(repo / "n", "user.note", b"two"), 0)) if XATTRS else ())):
+           ("a changed user xattr", lambda repo: os.setxattr(repo / "n", "user.note", b"two"), 0)) if XATTRS else ()),
+        ("a dir's mode changed", lambda repo: (repo / "d").chmod(0o751), 0),
+        ("the task dir's mode changed", lambda repo: repo.parent.chmod(0o751), 0)):
     @case(f"{what} after the snapshot keeps the task")
     def _(name, home, change=change, later=later):
         repo = task(home / "work")
@@ -350,13 +353,6 @@ def loose_objects(repo: Path, target: Path) -> None:
         shutil.rmtree(objects / d)
 
 
-def moved_objects(repo: Path, target: Path) -> None:
-    (repo / "wip.md").write_text("unpushed\n")
-    commit(repo, "wip.md")
-    (repo / ".git" / "objects").rename(target / "objects")
-    (repo / ".git" / "objects").symlink_to("../target/objects")
-
-
 def commondir(repo: Path, target: Path) -> None:
     store = bare(repo, target / "gd" / "store", "HEAD", "objects", "refs", "config")
     (store / "HEAD").rename(target / "gd" / "HEAD")
@@ -378,8 +374,7 @@ for what, plant in (
             repo, target / "bk.git", "objects", "packed-refs")),
         ("a refs dir with no HEAD", lambda repo, target: bare(repo, target / "bk.git", "refs")),
         ("a packed-refs file alone", lambda repo, target: bare(repo, target / "bk.git", "packed-refs")),
-        ("a git dir of HEAD and loose objects only", loose_objects),
-        ("the repo's objects dir, moved there behind a symlink", moved_objects)):
+        ("a git dir of HEAD and loose objects only", loose_objects)):
     @case(f"{what} under target/, which the snapshot left out, keeps the task")
     def _(name, home, plant=plant):
         repo = task(home / "work")
@@ -552,6 +547,65 @@ for what, plant in (("an untracked file named docs/target", lambda repo: (repo /
         kept(name, home, "is not in the snapshot")
 
 
+def borrowed(repo: Path) -> None:
+    cache = repo / "target" / "objcache"
+    cache.mkdir()
+    (repo / ".git" / "objects" / "info" / "alternates").write_text("../../target/objcache\n")
+    git(repo, "switch", "-q", "-c", "wip")
+    (repo / "wip.md").write_text("unpushed\n")
+    commit(repo, "wip.md")
+    for oid in git(repo, "rev-list", "--objects", "main..wip").split():
+        if len(oid) == 40:
+            (cache / oid[:2]).mkdir(exist_ok=True)
+            (repo / ".git" / "objects" / oid[:2] / oid[2:]).rename(cache / oid[:2] / oid[2:])
+    (repo / ".git" / "objects" / "info").rename(repo / "target" / "i")
+    (repo / ".git" / "objects" / "info").symlink_to("../../target/i")
+
+
+def packed(repo: Path) -> None:
+    git(repo, "gc", "-q")
+    (repo / ".git" / "objects" / "pack").rename(repo / "target" / "p")
+    (repo / ".git" / "objects" / "pack").symlink_to("../../target/p")
+
+
+def through_cache(repo: Path) -> None:
+    hop = repo.parents[2] / ".cache" / "o"
+    hop.parent.mkdir()
+    (repo / ".git" / "objects").rename(repo / "target" / "o")
+    hop.symlink_to(repo / "target" / "o")
+    (repo / ".git" / "objects").symlink_to(hop)
+
+
+def moved(at: str, link: str, *emptied: str):
+    def plant(repo: Path) -> None:
+        (repo / ".git" / "objects").rename(repo / at)
+        (repo / ".git" / "objects").symlink_to(link.replace("REPO", str(repo)))
+        for e in emptied:
+            (repo / at / e).rmdir()
+    return plant
+
+
+for what, plant in (("objects dir moved to target/o behind a symlink", moved("target/o", "../target/o")),
+                    ("alternates moved to target/i behind a symlinked objects/info", borrowed),
+                    ("pack dir moved to target/p behind a symlink after gc", packed),
+                    ("objects dir moved to target/objects, emptied of pack and info, behind a symlink",
+                     moved("target/objects", "../target/objects", "pack", "info")),
+                    ("objects dir moved to target/o behind an absolute symlink", moved("target/o", "REPO/target/o")),
+                    ("objects dir moved to target/o behind a link through ~/.cache", through_cache)):
+    @case(f"an unpushed commit whose {what} keeps the task")
+    def _(name, home, plant=plant):
+        repo = task(home / "work")
+        ignore(repo, "target/\n")
+        (repo / "target").mkdir()
+        (repo / "work.md").write_text("unpushed\n")
+        commit(repo, "work.md")
+        plant(repo)
+        check(git(repo, "log", "-1", "--format=%s", "wip" if (repo / "wip.md").exists() else "main") == "c\n",
+              f"{name}: git still reads the commit")
+        snapshot(home, "t1")
+        kept(name, home, "leads to repo/target/", ", not in the snapshot")
+
+
 @case("objects borrowed through objects/info/alternates from a dir the snapshot left out keep the task")
 def _(name, home):
     repo = task(home / "work")
@@ -622,16 +676,43 @@ def _(name, home):
     kept(name, home, "HOME/work is a symlink")
 
 
-for what, events, ran in (("a frozen guest", FROZEN, True), ("a stopped guest", "populated 0\nfrozen 0\n", True),
-                          ("a running guest", THAWED, False), ("an unreadable cgroup.events", "garbage\n", False)):
-    @case(f"the snapshot's gate {'runs' if ran else 'refuses'} its command on {what}")
-    def _(name, home, events=events, ran=ran):
-        ev, mark = home / "cgroup.events", home / "ran"
+def discarded(home: Path) -> None:
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    shutil.rmtree(home / "work" / "t1")
+
+
+def kept_t1(home: Path) -> None:
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+
+
+for what, events, setup, ran, needle in (
+        ("a frozen guest", FROZEN, None, True, ""),
+        ("a stopped guest", "populated 0\nfrozen 0\n", None, True, ""),
+        ("a running guest", THAWED, None, False, "the guest runs unfrozen"),
+        ("an unreadable cgroup.events", "garbage\n", None, False, "cgroup.events is unreadable"),
+        ("a task whose task.json is gone", FROZEN, lambda home: (home / "work" / "t2" / "task.json").unlink(), False,
+         "work/t2/task.json is gone"),
+        ("a slot snapshot of a task since discarded", FROZEN, discarded, False,
+         "holds work/t1, which is no longer in work/: move or remove it first"),
+        ("a slot snapshot of a task still in work/", FROZEN, kept_t1, True, ""),
+        ("a slot snapshot of the same task", FROZEN, lambda home: snapshot(home, "t2"), True, ""),
+        ("an unreadable slot snapshot", FROZEN, lambda home: (home / "slot.tar.zst").write_bytes(b"junk"), False,
+         "is unreadable (ReadError): move or remove it first")):
+    @case(f"the snapshot's gate {'runs' if ran else 'refuses'} tar on {what}")
+    def _(name, home, events=events, setup=setup, ran=ran, needle=needle):
+        task(home / "work", "t2")
+        if setup:
+            setup(home)
+        ev, mark, snap = home / "cgroup.events", home / "ran", home / "slot.tar.zst"
         ev.write_text(events)
-        p = subprocess.run([PROGRAM, "--frozen", str(ev), shutil.which("touch"), str(mark)], capture_output=True,
-                           text=True, timeout=60)
-        check(p.returncode == (0 if ran else 1) and mark.exists() == ran,
-              f"{name} ({p.returncode}, {p.stderr.replace(str(home), 'HOME')!r})")
+        before = snap.read_bytes() if snap.is_file() else None
+        p = subprocess.run([PROGRAM, "--frozen", str(ev), str(home / "work" / "t2"), str(snap), shutil.which("touch"),
+                            str(mark)], capture_output=True, text=True, timeout=60)
+        err = p.stderr.replace(str(home), "HOME")
+        check(p.returncode == (0 if ran else 1) and mark.exists() == ran and needle in err
+              and (snap.read_bytes() if snap.is_file() else None) == before, f"{name} ({p.returncode}, {err!r})")
 
 
 @case("a held slot lock keeps every task")

@@ -54,7 +54,7 @@ let
           ])
           (lib.concatStringsSep " " [
             (flock name)
-            "${resetter} --frozen ${events name}"
+            "${resetter} --frozen ${events name} ${home'}/work/%i ${snapshots}/${name}.tar.zst"
             "${pkgs.gnutar}/bin/tar"
             "--zstd"
             "--xattrs"
@@ -74,6 +74,7 @@ let
             "-T"
             sessions
           ])
+          "${pkgs.coreutils}/bin/sync ${part}"
           "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];
         ExecStopPost = [
@@ -115,7 +116,7 @@ let
         User = toString (base + cfg.uid);
         Group = toString (base + gid);
         ExecStartPre = "+-${systemctl} freeze ${container name}";
-        ExecStart = "${resetter} ${home name}/work ${snapshot} ${events name} ${lock name}";
+        ExecStart = "${resetter} ${cfg.paths.home}/work ${snapshot} ${events name} ${lock name}";
         ExecStopPost = "+-${flock name} ${systemctl} thaw ${container name}";
         TimeoutStartSec = "10min";
         TemporaryFileSystem = "/";
@@ -125,7 +126,7 @@ let
           "-${lock name}"
           "-${cfg.paths.cgroup}"
         ];
-        BindPaths = [ "-${home name}" ];
+        BindPaths = [ "-${home name}:${cfg.paths.home}" ];
         PrivateDevices = true;
         PrivateNetwork = true;
         NoNewPrivileges = true;

@@ -56,7 +56,7 @@ in
         s:
         let
           m = locked s "" (lib.elemAt (lib.toList (snapshotSc s).ExecStart) 1);
-          gate = "${lib.getExe resetter} --frozen ${events s} ";
+          gate = "${lib.getExe resetter} --frozen ${events s} ${home s}/work/%i ${snapshot s} ";
         in
         if m != null && lib.hasPrefix gate (lib.head m) then lib.removePrefix gate (lib.head m) else "";
       snapshotTar = gated (lib.head slots);
@@ -78,7 +78,9 @@ in
                 (sc s).Type == "oneshot"
                 && (unit s).script or "" == ""
                 && events s != null
-                && (sc s).ExecStart == "${lib.getExe resetter} ${home s}/work ${snapshot s} ${events s} ${lock s}"
+                &&
+                  (sc s).ExecStart
+                  == "${lib.getExe resetter} ${workers.paths.home}/work ${snapshot s} ${events s} ${lock s}"
               )
             );
           assert expect
@@ -108,7 +110,7 @@ in
               )
             );
           assert expect
-            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar runs only through the checker's --frozen gate on the reset's cgroup.events, so a thaw that won the lock first fails the snapshot instead of archiving a running guest; a container start waits for the reset"
+            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar runs only through the checker's --frozen gate on the reset's cgroup.events, the task dir and the slot's snapshot, so a thaw that won the lock first, a task.json gone or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy; a container start waits for the reset"
             (
               every (
                 s:
@@ -122,12 +124,12 @@ in
               )
             );
           assert expect
-            "sandboxed: an empty root with the store, the slot's home, its snapshot and lock and the slice's cgroups; the home's parent is root's, so the guest cannot swap the bind source, and the checker refuses a symlinked ~/work"
+            "sandboxed: an empty root with the store, the slot's home at the guest's own home path (so the guest's absolute symlinks resolve as in the guest), its snapshot and lock and the slice's cgroups; the home's parent is root's, so the guest cannot swap the bind source, and the checker refuses a symlinked ~/work"
             (
               every (
                 s:
                 (sc s).TemporaryFileSystem == "/"
-                && (sc s).BindPaths == [ "-${home s}" ]
+                && (sc s).BindPaths == [ "-${home s}:${workers.paths.home}" ]
                 && lib.elem "d ${workers.stateDir}/${s} 0700 root root -" acer.systemd.tmpfiles.rules
                 &&
                   (sc s).BindReadOnlyPaths == [

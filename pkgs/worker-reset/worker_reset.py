@@ -2,7 +2,8 @@
 """Give a worker slot a fresh task scratch area without losing work (#1688, worker-reset@SLOT).
 
 worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md, under worker-reset.
-worker-reset --frozen EVENTS COMMAND...: runs COMMAND only while the guest is frozen or stopped (the snapshot's tar).
+worker-reset --frozen EVENTS TASK SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest, with
+TASK's task.json in place and SNAPSHOT holding TASK or a task still in work/.
 """
 
 from __future__ import annotations
@@ -90,8 +91,7 @@ def git_dir(path: str) -> bool:
         return False
     names = set(os.listdir(path))
     return (any(n.lower() == ".git" for n in names) or bool({"gitdir", "commondir", "packed-refs", "refs"} & names)
-            or "HEAD" in names and "objects" in names
-            or os.path.basename(path) == "objects" and bool({"pack", "info"} & names))
+            or "HEAD" in names and "objects" in names)
 
 
 def lost(d: Path, missing: list[str]) -> str | None:
@@ -136,6 +136,9 @@ def gap(d: Path, held: dict[str, Entry]) -> str | None:
                     missing.append(path)
                 elif m != entry(path):
                     return f"{os.path.relpath(path, d)} differs from the snapshot"
+                elif m[0] == "link" and (r := os.path.realpath(path)).startswith(f"{d}{os.sep}") and os.path.lexists(
+                        r) and f"work/{os.path.relpath(r, d.parent)}" not in held:
+                    return f"{os.path.relpath(path, d)} leads to {os.path.relpath(r, d)}, not in the snapshot"
         return lost(d, missing)
     except OSError as e:
         return f"{os.path.relpath(e.filename, d) if e.filename else 'a path'} is unreadable ({e.strerror})"
@@ -160,14 +163,30 @@ def refuse(why: str) -> int:
     return 1
 
 
+def replaces(task: Path, snapshot: Path) -> str | None:
+    try:
+        with tarfile.open(snapshot, "r|zst") as t:
+            prior = next((p[1] for m in t if len(p := PurePath(m.name).parts) > 1 and p[0] == "work"), task.name)
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
+    if prior == task.name or (task.parent / prior).exists():
+        return None
+    return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
+
+
 def main() -> int:
-    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 3:
-        if busy := guest_busy(Path(sys.argv[2])):
-            print(f"worker-reset: {busy}: {sys.argv[3]} does not run", file=sys.stderr)
+    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 5:
+        task, snapshot = Path(sys.argv[3]), Path(sys.argv[4])
+        if why := (guest_busy(Path(sys.argv[2])) or (None if (task / "task.json").is_file() else
+                                                     f"{task}/task.json is gone") or replaces(task, snapshot)):
+            print(f"worker-reset: {why}: {sys.argv[5]} does not run", file=sys.stderr)
             return 1
-        os.execv(sys.argv[3], sys.argv[3:])
+        os.execv(sys.argv[5], sys.argv[5:])
     if len(sys.argv) != 5:
-        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS COMMAND...", file=sys.stderr)
+        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK SNAPSHOT COMMAND...",
+              file=sys.stderr)
         return 2
     work, snapshot, events, lock = (Path(a) for a in sys.argv[1:])
     try:

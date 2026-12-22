@@ -54,7 +54,7 @@ in
               )
             );
           assert expect
-            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, under the slot's lock, takes one task dir and those, zstd, with user xattrs, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
+            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, under the slot's lock, takes one task dir and those, zstd, with user xattrs, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file synced to disk and then moved into the slot's one snapshot"
             (
               every (
                 s:
@@ -62,7 +62,7 @@ in
                   tar = lib.elemAt (execStart s) 1;
                   part = "${snapshots}/${s}.%i.tar.zst.part";
                 in
-                lib.length (execStart s) == 3
+                lib.length (execStart s) == 4
                 && (sc s).PrivateTmp
                 && (sc s).WorkingDirectory == "${workers.stateDir}/${s}/home"
                 &&
@@ -86,6 +86,7 @@ in
                 && lib.hasInfix " -cf ${part} " tar
                 && lib.hasSuffix " work/%i --null -T /tmp/sessions" tar
                 && !(lib.hasInfix ".codex" tar)
+                && lib.elemAt (execStart s) 2 == "${pkgs.coreutils}/bin/sync ${part}"
                 && lib.last (execStart s) == "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${s}.tar.zst"
               )
             );
@@ -116,6 +117,7 @@ in
             ''
               state=$TMPDIR/state
               run() {
+                local id=''${1:-t1}
                 set -f
                 ( cd $src
               ${lib.concatMapStringsSep "\n" (
@@ -124,7 +126,7 @@ in
                   argv =
                     lib.replaceStrings
                       [ workers.stateDir "%i" " /tmp/sessions" "( " " )" ]
-                      [ "$state" "t1" " $TMPDIR/sessions" "\\( " " \\)" ]
+                      [ "$state" "$id" " $TMPDIR/sessions" "\\( " " \\)" ]
                       line;
                 in
                 if lib.hasPrefix "-" argv then "  ${lib.removePrefix "-" argv} || true" else "  ${argv} || exit 1"
@@ -132,7 +134,7 @@ in
                 )
                 local rc=$?
               ${lib.concatMapStringsSep "\n" (
-                line: "  ${lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "t1" ] line}"
+                line: "  ${lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "$id" ] line}"
               ) (lib.filter (line: !(lib.hasPrefix "+" line)) (lib.toList (sc "dev1").ExecStopPost))}
                 set +f
                 return $rc
@@ -205,7 +207,27 @@ in
               run
               tar --zstd -tf $state/snapshots/dev1.tar.zst | grep '\.claude' > /dev/null \
                 && { echo "worker-snapshot: a slot without sessions archived a .claude entry" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir fails the start, keeps the last good snapshot and leaves no .part" | tee $out
+              cp $state/snapshots/dev1.tar.zst $TMPDIR/good.tar.zst
+              mv $src/work/t1/task.json $TMPDIR/task.json
+              if run; then
+                echo "worker-snapshot: a task whose task.json went after the start still gave a snapshot" >&2
+                exit 1
+              fi
+              mv $TMPDIR/task.json $src/work/t1/task.json
+              echo '{"id":"t2"}' > $src/work/t2/task.json
+              mv $src/work/t1 $TMPDIR/t1
+              if run t2; then
+                echo "worker-snapshot: a snapshot of t2 replaced the only copy of the discarded t1" >&2
+                exit 1
+              fi
+              cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
+                || { echo "worker-snapshot: a refused snapshot replaced the slot's snapshot" >&2; exit 1; }
+              mv $TMPDIR/t1 $src/work/t1
+              run t2
+              other=work/t2
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -x "$other/task.json" > /dev/null \
+                || { echo "worker-snapshot: t2 did not replace a snapshot of t1, still in work/" >&2; exit 1; }
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, or a task.json gone, fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back" | tee $out
             '';
       };
     };
