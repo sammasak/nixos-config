@@ -3,7 +3,8 @@ lines pushed to Loki must reach a real Prometheus by remote write as the per-hos
 Alertmanager as UnitOOMKilled, with no other label, whose query annotation runs on that Loki; the gate-step records
 platform-record wrote to a journal (GATE_STEPS, captured with journalctl -o json) must record each gated host's
 newest flake-check-host result as deferred 1 or 0; pi-ticket's issue outcomes must record each served model's
-local-lane tasks and those that passed, hosted runs left out. The rules are evaluated as Loki parses them, not imitated.
+local-lane tasks and those that reached review, requeues, blocks before Pi and hosted runs left out. The rules are
+evaluated as Loki parses them, not imitated.
 Usage: test-loki-ruler.py LOKI PROMETHEUS CONFIG_JSON WORKDIR GATE_STEPS"""
 import http.server
 import json
@@ -117,19 +118,19 @@ try:
         journal('nav-metrics.service', ['fatal error: runtime: out of memory']),
         *platform('acer-swift', [json.loads(line) for line in open(gate_steps)]),
         outcomes([dict(lane='local', served_model='qwen', status='passed', outcome='review'),
-                  dict(lane='local', served_model='qwen', status='blocked', outcome='blocked', gate='g3'),
-                  dict(lane='local', served_model='gemma', status='blocked', outcome='blocked', gate='g2'),
+                  dict(lane='local', served_model='qwen', status='passed', outcome='blocked', gate='g3'),
+                  dict(lane='local', served_model='qwen', status='unavailable', outcome='later'),
+                  dict(lane='local', outcome='blocked', gate='lint'),
+                  dict(lane='local', served_model='gemma', status='failed', outcome='blocked', gate='g2'),
                   dict(served_model='gemini', status='passed', outcome='review')]),
     ])
     # a second batch a minute boundary later: counted once, in its own window
     time.sleep(75)
     push([compactions('acer-swift', [dict(worker='herman', trigger='auto')])])
 
-    query = urllib.parse.urlencode({'query': 'sum_over_time(host_worker:claude_code_auto_compactions:count1m[15m])'})
     want_recorded = {(('host', 'acer-swift'), ('worker', 'herman')): '3', (('host', 'acer-swift'), ('worker', 'a1')): '1',
                      (('host', 'acer-swift'),): '1', (('host', 'lenovo-21cb001pmx'), ('worker', 'w2')): '1'}
     want_alerts = {'nav-metrics.service', 'transient', 'session'}
-    deferred_query = urllib.parse.urlencode({'query': 'node_gated:flake_check_host_deferred:last7d'})
     want_deferred = {(('gated', 'asus-b460m'), ('node', 'acer-swift')): '1',
                      (('gated', 'black-pi'), ('node', 'acer-swift')): '1',
                      (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'}
@@ -138,27 +139,25 @@ try:
     want_local = {'served_model:pi_ticket_local_tasks:count7d': {qwen: '2', gemma: '1'},
                   'served_model:pi_ticket_local_passed:count7d': {qwen: '1', gemma: '0'}}
 
+    def series(q):
+        result = json.loads(get(f"http://127.0.0.1:{PROM}/api/v1/query?{urllib.parse.urlencode({'query': q})}"))
+        return {tuple(sorted((k, v) for k, v in s['metric'].items() if k != '__name__')): s['value'][1]
+                for s in result['data']['result']}
+
     def local():
-        found = {}
-        for name in want_local:
-            result = json.loads(get(f"http://127.0.0.1:{PROM}/api/v1/query?{urllib.parse.urlencode({'query': name})}"))
-            found[name] = {tuple(sorted((k, v) for k, v in s['metric'].items() if k != '__name__')): s['value'][1]
-                           for s in result['data']['result']}
-        return found
+        return {name: series(name) for name in want_local}
 
     def deferred():
-        result = json.loads(get(f'http://127.0.0.1:{PROM}/api/v1/query?{deferred_query}'))['data']['result']
-        return {tuple(sorted((k, v) for k, v in s['metric'].items() if k != '__name__')): s['value'][1] for s in result}
+        return series('node_gated:flake_check_host_deferred:last7d')
 
     def read():
-        result = json.loads(get(f'http://127.0.0.1:{PROM}/api/v1/query?{query}'))['data']['result']
         fired = set()
         for a in alerts:
             assert a['labels'] == {'alertname': 'UnitOOMKilled', 'node': 'msi-ms7758', 'oom_unit': a['labels'].get('oom_unit'),
                                    'severity': 'warning', 'team': 'homelab'}, a['labels']
             assert 'OOM event(s) in' in a['annotations']['description'], a['annotations']
             fired.add(a['labels']['oom_unit'])
-        return {tuple(sorted(s['metric'].items())): s['value'][1] for s in result}, fired
+        return series('sum_over_time(host_worker:claude_code_auto_compactions:count1m[15m])'), fired
 
     recorded, fired = read()
     deadline = time.time() + 300

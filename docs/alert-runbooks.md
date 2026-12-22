@@ -168,11 +168,14 @@ modules/homelab/factory-outcomes.nix or shorten `--days`.
 
 ## LocalLaneRescueHigh
 
-Fires: for 30 min, under 30 percent of one served model's pi-ticket local-lane tasks in 7 days passed, with at least 10
-tasks (#807). Loki's ruler on black-pi records `served_model:pi_ticket_local_tasks:count7d` and
-`served_model:pi_ticket_local_passed:count7d` from the `issue_outcome` events with `lane=local`. The local lane never
-falls back to hosted inference, so `status=passed` (G2 and G3 green, a draft PR) is a task finished without rescue
-and a blocked one needs a hosted agent. The events carry no merge, so the share counts drafts, not merges.
+Fires: for 30 min, under 30 percent of one served model's pi-ticket local-lane tasks in 7 days reached a draft PR,
+with at least 10 tasks (#807). Loki's ruler on black-pi records `served_model:pi_ticket_local_tasks:count7d` and
+`served_model:pi_ticket_local_passed:count7d` from the `issue_outcome` events with `lane=local`, leaving out `later`
+outcomes (the runner was unavailable and the issue was requeued) and blocks before Pi ran (no served model). The local
+lane never falls back to hosted inference, so outcome `review` or `review-flaky` (G2 and G3 green, a draft PR) is a
+task finished without rescue and a blocked one needs a hosted agent. `status` is only the runner's G2 result: a task
+blocked at G3 carries `status=passed`. #807 defines the share on merged tasks, but `issue_outcome` has no merge field,
+so the share counts drafts, not merges.
 First: the LLM dashboard's local-lane table (the gates its blocked tasks stopped at), then stop running
 `pi-ticket --local` on that model. Keep a model on the lane only while it holds 50 percent after 20 tasks.
 
