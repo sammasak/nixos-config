@@ -64,7 +64,20 @@ STARTUP_SECONDS = 30
 API_LOOPBACK = "http://127.0.0.1:9"
 
 
-def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work"):
+def git_checkout(path):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True, env=env)
+    subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                    "-m", "init"], check=True, env=env)
+
+
+def task_trust(home, task_id, task=None, env_extra=None):
+    """Run the guest's worker-task-trust in HOME, as the resume run sheet does after a restore."""
+    return subprocess.run([P[WORKER]["taskTrust"], task_id], env={"PATH": os.environ["PATH"], "HOME": str(home), **(env_extra or {})},
+                          capture_output=True, text=True, check=False, timeout=30)
+
+
+def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work", git=False, prepare=None):
     """What `coord:spawn`'s argv shows at startup under the host's rendered settings.json and its pinned Claude Code,
     in a throwaway HOME prepared like a provisioned host (onboarding done, cwd trusted, a dummy API key approved).
 
@@ -82,6 +95,10 @@ def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work"):
         pathlib.Path(home, ".claude.json").write_text(json.dumps({
             "hasCompletedOnboarding": True, "projects": {str(pathlib.Path(home, trusted)): {"hasTrustDialogAccepted": True}},
             "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []}}))
+        if git:
+            git_checkout(work)
+        if prepare:
+            prepare(pathlib.Path(home))
         argv = " ".join([f"{claude}/bin/claude", *extra, *([FLAG] if flag else []), "--model", "claude-opus-5-5"])
         env = {"HOME": home, "PATH": os.environ["PATH"], "SHELL": os.environ.get("SHELL", "/bin/sh"), "TERM": "xterm-256color", "ANTHROPIC_API_KEY": key,
                "ANTHROPIC_BASE_URL": API_LOOPBACK}
@@ -159,6 +176,38 @@ def main():
     check(found, f"the pinned Claude Code ({wrapped.name}) recognises crossSessionInbound; if this fails a Claude Code "
                  "upgrade dropped or renamed the setting and peer messages across permission modes are held again")
 
+    with tempfile.TemporaryDirectory() as d:
+        home = pathlib.Path(d)
+        repo = home / "work/t2/repo"
+        repo.mkdir(parents=True)
+        git_checkout(repo)
+        (home / "work/t2/task.json").write_text(json.dumps({"id": "t2"}))
+        (home / "work/t3").mkdir()
+        (home / "work/t3/task.json").write_text(json.dumps({"id": "t3"}))
+        (home / "work/t3/repo").symlink_to(repo)
+        (home / "work/t4/repo").mkdir(parents=True)
+        (home / "work/t4/task.json").write_text(json.dumps({"id": "t4"}))
+        (home / "work/t5").mkdir()
+        (home / "work/t5/task.json").write_text(json.dumps({"id": "other"}))
+        state = home / ".claude.json"
+        for task_id, why in (("t3", "a repo that is a symlink"), ("t4", "a repo that is no git checkout"),
+                             ("t5", "a task.json naming another task"), ("t9", "no task.json"), ("..", "an id that is a path")):
+            state.write_text('{"projects": {}}')
+            r = task_trust(home, task_id)
+            check(r.returncode != 0 and json.loads(state.read_text()) == {"projects": {}},
+                  f"worker-task-trust refuses {why} and trusts nothing ({r.returncode}: {r.stderr.strip()[:120]})")
+        state.write_text("[]")
+        r = task_trust(home, "t2")
+        check(r.returncode == 1 and state.read_text() == "[]",
+              f"worker-task-trust leaves a ~/.claude.json that is not Claude Code's state object alone ({r.stderr.strip()[:120]})")
+        state.write_text(json.dumps({"theme": "dark", "projects": {"/x": {"hasTrustDialogAccepted": True}}}))
+        r = task_trust(home, "t2")
+        got = json.loads(state.read_text())
+        check(r.returncode == 0 and got == {"theme": "dark", "projects": {"/x": {"hasTrustDialogAccepted": True},
+                                                                       str(repo): {"hasTrustDialogAccepted": True}}}
+              and sorted(p.name for p in home.iterdir()) == [".claude.json", "work"],
+              f"worker-task-trust adds the root's trust and keeps the rest of ~/.claude.json, leaving no temp file ({got})")
+
     home, got = trusted_after_activation(WORKER)
     want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt", "work")), "/tmp"}
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
@@ -174,17 +223,33 @@ def main():
     worker_extra = launched(WORKER, [FLAG])[:2]
     # skills#28: the bare argv a Herdr restore types, through the worker's launcher, must also land in bypassPermissions
     # the three startups wait out their timeout, so they run side by side
+    trusted_roots = []
+
+    def restored(home):
+        (home / "work/t1/task.json").write_text(json.dumps({"schema": 1, "id": "t1", "state": "running"}))
+        r = task_trust(home, "t1")
+        trusted_roots.append((r.returncode, r.stdout.strip(), str(home / "work/t1/repo"), r.stderr.strip()))
+
     with ThreadPoolExecutor() as pool:
-        worker_screen, coordinator_screen, restored_screen, moved_screen, untrusted_screen = (f.result() for f in [
+        worker_screen, coordinator_screen, restored_screen, moved_screen, untrusted_screen, parent_screen = (f.result() for f in [
             pool.submit(startup_screen, WORKER, worker_extra), pool.submit(startup_screen, COORDINATOR),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False),
-            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo"),
-            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo")])
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
+                        git=True, prepare=restored),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
+                        git=True),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo", git=True)])
     check("trustthisfolder" in untrusted_screen,
-          f"{WORKER}: a task dir under no trusted dir stops at the folder-trust dialog (this check sees it): {untrusted_screen[-160:]}")
-    check("trustthisfolder" not in moved_screen and "bypasspermissionson" in moved_screen,
-          f"{WORKER}: `claude` in ~/work/<id>/repo, with only ~/work trusted, reaches its prompt with no folder-trust dialog"
-          f" (#1688 R2: a moved task resumes unattended): {moved_screen[-160:]}")
+          f"{WORKER}: a git checkout under no trusted dir stops at the folder-trust dialog (this check sees it): {untrusted_screen[-160:]}")
+    check("trustthisfolder" in parent_screen,
+          f"{WORKER}: a git checkout in ~/work/<id>/repo with only ~/work trusted still stops at the folder-trust dialog, so the"
+          f" resume must trust the exact root: {parent_screen[-160:]}")
+    check(trusted_roots and trusted_roots[0][0] == 0 and trusted_roots[0][1] == trusted_roots[0][2],
+          f"{WORKER}: worker-task-trust t1 after the restore trusts and prints the task's repo root ({trusted_roots})")
+    check("trustthisfolder" not in moved_screen and "Yes,Iaccept" not in moved_screen and "automodeon" not in moved_screen
+          and "bypasspermissionson" in moved_screen,
+          f"{WORKER}: `claude` in the restored git checkout ~/work/t1/repo, after worker-task-trust t1 and with nothing else"
+          f" trusted, reaches its prompt in bypassPermissions with no trust or mode dialog (#1688 R2): {moved_screen[-160:]}")
     print(f"{WORKER} restored-pane screen: {restored_screen[-160:]}")
     check("bypasspermissionson" in restored_screen and "Yes,Iaccept" not in restored_screen and "automodeon" not in restored_screen,
           f"{WORKER}: a bare `claude` in a Herdr pane (a session restore) reaches its prompt in bypassPermissions, no dialog, not auto mode")

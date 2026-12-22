@@ -261,6 +261,10 @@ let
     '';
   };
 
+  workerTaskTrust = pkgs.writers.writePython3Bin "worker-task-trust" { doCheck = false; } (
+    builtins.readFile ../../scripts/worker-task-trust.py
+  );
+
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
     runtimeInputs = [
@@ -324,6 +328,7 @@ let
       environment.systemPackages = [
         pkgs.time
         pkgs.bc
+        workerTaskTrust
       ];
       networking.firewall.enable = false;
       programs = {
