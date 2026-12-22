@@ -55,22 +55,6 @@ in
       ]) leaves;
     }
     {
-      name = "shipping.notify";
-      rules = [
-        {
-          record = "shipping:notify_open_from_minute";
-          expr = "vector(${toString (builtins.floor (policy.notify.quietUntilUtcHour.value * 60))})";
-        }
-        {
-          record = "shipping:notify_open_until_minute";
-          expr =
-            assert lib.assertMsg (policy.notify.quietFromUtcHour.value > policy.notify.quietUntilUtcHour.value)
-              "shipping-policy.json: notify's quiet hours must span midnight; shipping:notify_open_*_minute bound the day between them";
-            "vector(${toString (builtins.floor (policy.notify.quietFromUtcHour.value * 60) - 5)})";
-        }
-      ];
-    }
-    {
       name = "shipping.alerts";
       rules = [
         # for: hours up and behind in a row, so a host that slept through a merge is not paged the minute it wakes.

@@ -142,9 +142,9 @@ page goes out 30 s (group_wait) after it fires, about 16 min after the verdict b
 the route never repeats it (repeat_interval 8760h; a repeat drifts by a group_interval a day into the night). Past
 Alertmanager's notification log retention (120 h) a PR still ready pages again, at any hour. The shipping quiet hours
 (`notify` in shipping-policy.json, 19:00 to 07:30 UTC) are in the rule, not an Alertmanager mute: a new page starts
-only in the minutes of the day from `shipping:notify_open_from_minute` (07:30) to before
-`shipping:notify_open_until_minute` (18:55, 5 min early so the page is out before 19:00), and with no such series
-none starts. One already firing keeps firing through the night for its exact label set, whatever its age (a
+only in the minutes of the day from `shipping:policy_setting{policy="notify.quietUntilUtcHour"}` (07:30) to 5 min
+before `shipping:policy_setting{policy="notify.quietFromUtcHour"}` (18:55, so the page is out before 19:00), and with
+no such series none starts. One already firing keeps firing through the night for its exact label set, whatever its age (a
 later 9 or better on the same head does not end it), so a merge at night still sends its [RESOLVED] (priority 1, silent); a PR whose task, harness or model label changes at night waits
 until morning. A merge clears it within one exporter run, one scrape and one group_interval (about 11 min). A failed
 scrape of lenovo's node-exporter or a Prometheus outage of more than 5 min at night ends a firing one early, with a
