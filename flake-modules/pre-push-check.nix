@@ -12,16 +12,23 @@
       devenvLock = lib.importJSON "${self}/devenv.lock";
       hookNixpkgs = devenvLock.nodes.${devenvLock.nodes.root.inputs.nixpkgs};
       hookPkgs = import (builtins.fetchTree hookNixpkgs.locked) { inherit system; };
+      treeOf =
+        src:
+        pkgs.runCommandLocal "pre-push-tree" { } ''
+          cp -r ${src} $out
+          chmod -R u+w $out
+          find $out -name .gitignore -delete
+        '';
+      seedDir = pkgs.runCommandLocal "pre-push-seed" { } ''
+        mkdir $out
+        echo '{a=1;}' > $out/unformatted.nix
+        echo unformatted.nix > $out/.gitignore
+      '';
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         pre-push = pkgs.linkFarmFromDrvs "pre-push" [
-          (formatCheck (
-            lib.cleanSourceWith {
-              src = self;
-              filter = path: _: baseNameOf path != ".gitignore";
-            }
-          ))
+          (formatCheck (treeOf self))
           (pkgs.runCommand "pre-push-lints"
             {
               nativeBuildInputs = [
@@ -41,7 +48,7 @@
           )
           (pkgs.testers.testBuildFailure' {
             name = "pre-push-seed-unformatted";
-            drv = formatCheck (pkgs.writeTextDir "unformatted.nix" "{a=1;}\n");
+            drv = formatCheck (treeOf seedDir);
             expectedBuilderLogEntries = [ "unformatted.nix" ];
           })
         ];
