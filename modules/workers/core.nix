@@ -199,7 +199,14 @@ let
     xdg.sounds.enable = false;
 
     environment = {
-      variables = lib.mkMerge (map (s: s.guest.env) (egressOf w));
+      variables = lib.mkMerge (
+        map (s: s.guest.env) (egressOf w)
+        ++ [
+          (lib.optionalAttrs (config.nix.settings.cores > 0) {
+            CARGO_BUILD_JOBS = toString config.nix.settings.cores;
+          })
+        ]
+      );
       etc."dev-environment".text =
         let
           unit = config.systemd.services."container@${w.name}".serviceConfig;
