@@ -342,19 +342,32 @@ let
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
       '';
 
+  flakeSystemd = ''
+    systemd=$(nix build --impure --no-link --print-out-paths --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.systemd.out')
+    export PATH="$systemd/bin:$PATH"
+  '';
+
   systemdCalendarTest =
     gate "systemd-calendar-test"
       (with pkgs; [
+        nix
         python3
-        systemd
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-calendar.py
       '';
 
-  systemdVerifyTest = gate "systemd-verify-test" [ pkgs.python3 ] ''
-    ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
-  '';
+  systemdVerifyTest =
+    gate "systemd-verify-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${flakeSystemd}
+        ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
+      '';
 
   nightQuietTest =
     gate "night-quiet-test"
