@@ -3,7 +3,9 @@
 each dashboard's structure; every PromQL expression, panel or variable, through promtool and every LogQL one through
 logcli's parser; every metric name in an exporter's own output, a rule file's records, a Go service's metric name
 literals or the OTLP allow-list; every `job` a query selects scraped by Prometheus or written to Loki by the repo; every variable
-defined; and no host named by hand in a query.
+defined; no host named by hand in a query; and each host label matched on the node variable reaching, for every
+option, a value its source writes (SPEC label_values: the OTLP pipeline's lower-cased hosts, the deploy records' node
+names; any other host label carries the fleet's hosts).
 Black-pi's alert and recording rules (SPEC alert_rules, YAML: run with PyYAML) are held to the same names and jobs.
 A name selected with a literal job="X" must come from that job: X's expositions or X's name literals (a record, a
 builtin series, or a job the check has no vocabulary for, is not held to it).
@@ -149,8 +151,9 @@ def check_expr(where, expr, variables, loki):
             fail(where, f"undefined variable ${name} in {expr!r}")
     for m in re.finditer(r"\b(" + HOST_LABELS + r")\s*(=|!=|=~|!~)\s*(?:" + QUOTED + ")", expr):
         value = next(g for g in m.groups()[2:] if g is not None)
-        if not re.fullmatch(r"\$\{?\w+\}?|[.*+]*", value):
+        if not re.fullmatch(r"\(\?i:\$\{?\w+\}?\)|\$\{?\w+\}?|[.*+]*", value):
             fail(where, f"host literal {m.group(1)}{m.group(2)}{value!r}: use the fleet variable")
+    check_node_matchers(where, expr, loki)
     jobs = loki_jobs if loki else set(spec["scrape_jobs"])
     for m in re.finditer(r"\bjob\s*=\s*(?:" + QUOTED + ")", expr):
         value = next(g for g in m.groups() if g is not None)
@@ -170,6 +173,42 @@ def check_expr(where, expr, variables, loki):
             else:
                 fail(where, f"unknown metric {name}: no exporter, record or scraped service provides it")
     check_jobs(where, expr)
+
+
+NODE = re.compile(r"\$\{node(?::\w+)?\}|\$node(?!\w)|\[\[node\]\]")
+
+
+def vocabulary(label, loki, stream, metric):
+    for v in spec.get("label_values", []):
+        if v["label"] != label:
+            continue
+        if loki and "loki" in v and all(stream.get(k) == x for k, x in v["loki"].items()):
+            return v["values"], v["source"]
+        if not loki and metric and metric.startswith(tuple(v.get("prefixes", []))):
+            return v["values"], v["source"]
+    return sorted(hosts), "of the fleet"
+
+
+def check_node_matchers(where, expr, loki):
+    """Each host label matched on $node reaches, for every option of the node variable, a value its source writes."""
+    selectors = list(re.finditer(r"([A-Za-z_:][\w:]*)?\s*\{([^}]*)\}", expr))
+    stream = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', selectors[0].group(2))) if loki and selectors else {}
+    found = []
+    if loki:
+        found = [(None, m) for m in re.finditer(r"\b(" + HOST_LABELS + r')\s*(=~|=)\s*"([^"]*)"', expr)]
+    else:
+        for sel in selectors:
+            found += [(sel.group(1), m) for m in re.finditer(r"\b(" + HOST_LABELS + r')\s*(=~|=)\s*"([^"]*)"',
+                                                             sel.group(2))]
+    for metric, m in found:
+        label, op, value = m.groups()
+        if not NODE.search(value):
+            continue
+        values, source = vocabulary(label, loki, stream, metric)
+        for h in sorted(hosts):
+            pattern = NODE.sub(lambda _: re.escape(h) if op == "=~" else h, value)
+            if not (any(re.fullmatch(pattern, x) for x in values) if op == "=~" else pattern in values):
+                fail(where, f"{label}{op}{value!r} matches no {label} value {source} for node option {h!r}")
 
 
 def check_rule(where, expr):

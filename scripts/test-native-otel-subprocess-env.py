@@ -21,6 +21,7 @@ class MockMessagesHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if self.path.startswith(("/v1/metrics", "/v1/logs")):
             self.server.otlp_auth.append(self.headers.get("Authorization", ""))
+            self.server.otlp_bodies.append(body)
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -149,6 +150,7 @@ def run_case(claude, settings, extra_args, commands=(COMMAND,), between_calls=la
     server.issued = 0
     server.results = []
     server.otlp_auth = []
+    server.otlp_bodies = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -212,7 +214,7 @@ def run_case(claude, settings, extra_args, commands=(COMMAND,), between_calls=la
         output = f"{result.stdout[-300:]}\n{result.stderr}"
         output = output.replace("NATIVE_OTLP_FAKE_TOKEN", "<fake-token>")
         output = output.replace("NATIVE_OTLP_FAKE_ANTHROPIC_KEY", "<fake-key>")
-        return mode, server.results, authorized, output.strip()
+        return mode, server.results, authorized, output.strip(), b"".join(server.otlp_bodies)
     finally:
         server.shutdown()
         server.server_close()
@@ -226,7 +228,7 @@ def shell_case(claude, settings):
     with tempfile.TemporaryDirectory(prefix="claude-shell-test-") as profile:
         detected = os.path.join(profile, "bash")
         os.symlink(os.path.realpath(shutil.which("bash")), detected)
-        _, results, _, output = run_case(
+        _, results, _, output, _ = run_case(
             claude, settings, [], commands=("echo first-ok", "echo second-ok"),
             between_calls=lambda: os.unlink(detected), extra_env={"SHELL": detected})
     return configured, [r.strip() for r in results], output
@@ -243,7 +245,7 @@ def main():
     for name, args, want in [("claude", [], "default"),
                              ("claude --dangerously-skip-permissions",
                               ["--dangerously-skip-permissions"], "bypassPermissions")]:
-        mode, results, authorized, output = run_case(claude, settings, args)
+        mode, results, authorized, output, _ = run_case(claude, settings, args)
         result = ("LEAKED" if "NATIVE_OTLP_FAKE_TOKEN" in results[0] else "CLEAN") if results else None
         ok = mode == want and result == "CLEAN" and authorized
         print(f"{'PASS' if ok else 'FAIL (scripts/test-native-otel-subprocess-env.py)'}: {name}: mode={mode} bash_otlp_header={result} "
@@ -251,6 +253,14 @@ def main():
         if not ok:
             failures += 1
             print(output[-500:])
+    coordinator = os.path.join(os.path.dirname(settings), "coordinator-settings.json")
+    _, _, _, output, exported = run_case(claude, settings, ["--settings", coordinator])
+    ok = b"worker.name" in exported and b"coordinator" in exported and b"lenovo-21cb001pmx" in exported
+    print(f"{'PASS' if ok else 'FAIL (scripts/test-native-otel-subprocess-env.py)'}: claude --settings "
+          f"{os.path.basename(coordinator)} exports worker.name=coordinator beside host.name: {ok}")
+    if not ok:
+        failures += 1
+        print(output[-500:])
     configured, results, output = shell_case(claude, settings)
     ok = configured == STABLE_SHELL and results == ["first-ok", "second-ok"]
     print(f"{'PASS' if ok else 'FAIL (scripts/test-native-otel-subprocess-env.py)'}: Bash after the session's "

@@ -87,6 +87,7 @@ in
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/paddock.nix
     ../../modules/homelab/monitoring/node-exporter.nix
+    ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
   ];
@@ -104,9 +105,9 @@ in
   # grub-reboot: the only way into that entry on a host with no keyboard
   environment.systemPackages = [ pkgs.grub2_efi ];
 
-  # 32 GB RAM, the host's own use not yet measured (msi's 2.8G assumed); every instance is retired, and with Paddock on
-  # the pool gets what its pinned experts leave (the RAM assertion below). No ghHostsFile until lukas has a
-  # gh login here.
+  # 32 GB RAM, the host's own use not yet measured (msi's 2.8G assumed); two slots, and with Paddock on
+  # the pool gets what its pinned experts leave (the RAM assertion below). No ghHostsFile: its slots' GitHub calls
+  # go to acer's (sam.fleet github-egress).
   services.devEnvironments = {
     prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
@@ -121,6 +122,7 @@ in
       nativeOtel = true;
     };
     hardware.windowsDualBoot.enable = true;
+    workers.slots = 2;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"

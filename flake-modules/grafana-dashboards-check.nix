@@ -2,8 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py and scripts/shunt-metrics.py
-#   print with --list (shipping.prom, nav.prom, shunt.prom);
+#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py and
+#   scripts/herdr-metrics.py print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -27,6 +27,7 @@ let
   pi = black-pi.config;
   inherit (pi.homelab.grafana) dashboards;
   hosts = lib.attrNames pi.sam.fleet.hosts;
+  otlpHosts = map lib.toLower hosts;
   discard = builtins.unsafeDiscardStringContext;
   prom = builtins.fromJSON (discard pi.services.prometheus.configText);
   jobs = map (c: c.job_name) prom.scrape_configs;
@@ -356,6 +357,14 @@ let
       dashboard = seed ''up{node=~"$nosuch"}'' "prometheus";
       reason = "undefined variable $nosuch";
     };
+    otlp-host-case = {
+      dashboard = seed ''sum(claude_code_session_count_total{host=~"$node"})'' "prometheus";
+      reason = "host=~'$node' matches no host value of the OTLP pipeline for node option 'lenovo-21CB001PMX'";
+    };
+    deploy-node-name = {
+      dashboard = seed ''sum by (node) (count_over_time({job="platform", kind="deploy"} | logfmt | node=~"$node" [5m]))'' "loki";
+      reason = "node=~'$node' matches no node value of the deploy records for node option 'lenovo-21CB001PMX'";
+    };
     duplicate-uid = {
       dashboard = seed "up" "prometheus" // {
         inherit (lib.head (lib.attrValues dashboards)) uid;
@@ -502,6 +511,9 @@ in
             "grafana-dashboards: a collector beyond the defaults and systemd is on; the fixtures may not run it, so add its names as systemd's are";
           assert lib.assertMsg (lib.hasInfix otlpExport acer.homelab.alloy.fragments.otlp)
             "grafana-dashboards: acer's OTLP fragment no longer exports to ${otlpExport}, so the stack run cannot point it at a refusing peer";
+          assert lib.assertMsg
+            (lib.hasInfix "^(${lib.concatStringsSep "|" otlpHosts})$" acer.homelab.alloy.fragments.otlp)
+            "grafana-dashboards: acer's OTLP pipeline no longer admits exactly the lower-cased fleet hosts as host.name, which the host label values here assume";
           assert lib.assertMsg plainContext
             "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
           pkgs.runCommand "grafana-dashboards"
@@ -517,6 +529,48 @@ in
               amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
+                label_values =
+                  let
+                    otlp = {
+                      values = otlpHosts ++ [ "other" ];
+                      source = "of the OTLP pipeline";
+                    };
+                  in
+                  [
+                    (
+                      otlp
+                      // {
+                        label = "host";
+                        prefixes = [
+                          "claude_code_"
+                          "codex_"
+                        ];
+                      }
+                    )
+                    (
+                      otlp
+                      // {
+                        label = "host_name";
+                        loki.job = "claude-code";
+                      }
+                    )
+                    (
+                      otlp
+                      // {
+                        label = "host_name";
+                        loki.job = "codex";
+                      }
+                    )
+                    {
+                      label = "node";
+                      loki = {
+                        job = "platform";
+                        kind = "deploy";
+                      };
+                      values = lib.attrNames config.flake.deploy.nodes;
+                      source = "of the deploy records";
+                    }
+                  ];
                 sources = lib.imap0 (i: s: {
                   inherit (s) prefix strip job;
                   literals = "literals-${toString i}";
@@ -626,6 +680,7 @@ in
               python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
+              python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
@@ -635,7 +690,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=push-filter.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=push-filter.prom
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

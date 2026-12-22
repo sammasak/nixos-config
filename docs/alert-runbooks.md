@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
-`modules/homelab/monitoring/rules/nixpkgs-lock.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -407,6 +407,31 @@ Fires: black-pi's Prometheus cannot scrape llm-gateway's admin port on acer (909
 target. Pi and factum have no LLM path.
 First: on acer, `systemctl status llm-gateway` and `journalctl -u llm-gateway --since -15m`. A unit skipped, not
 failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`).
+
+## HerdrPaneBlocked
+
+Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
+question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
+`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason.
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
+key. A usage limit clears at its reset time: send nothing.
+
+## HerdrPaneIdle
+
+Fires: a Herdr agent pane has been idle or done for over 15 minutes while at least one actionable issue carries the
+`approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
+lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30).
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
+`herdr agent prompt <pane>`, or close it if its PR has merged.
+
+## HerdrMetricsStale
+
+Fires: `herdr.prom` on a host has not been rewritten for over 5 minutes, for 10 minutes. node-exporter keeps serving
+the last file, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there: one under its threshold never fires,
+one over it never clears. A failed `herdr agent list` still rewrites the file (`herdr_server_up 0`), so this is the
+user timer or service itself.
+First: as the owner on that host, `systemctl --user list-timers herdr-metrics` and
+`journalctl --user -u herdr-metrics --since -30m`.
 
 ## LLMGatewayFreeFloorLow
 

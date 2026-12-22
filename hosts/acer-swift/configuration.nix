@@ -5,10 +5,6 @@
   ...
 }:
 let
-  devs = [
-    "dev1"
-    "dev2"
-  ];
   pis = [
     "pi1"
     "pi2"
@@ -26,6 +22,7 @@ in
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
     ../../modules/homelab/monitoring/node-exporter.nix
+    ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/monitoring/alloy-otlp.nix
@@ -56,19 +53,7 @@ in
     agents = {
       enable = true;
       slots = 1;
-      repos = map (r: "sammasak/${r}") [
-        "nixos-config"
-        "skills"
-        "alert-bridge"
-        "factum"
-        "nix-audit"
-        "llm-gateway"
-        "rf-proto"
-        "herman"
-        "devenv-platform"
-        "paddock"
-        "pi-harness"
-      ];
+      inherit (config.sam.workers) repos;
     };
     memory = {
       ram = "15672M";
@@ -91,6 +76,7 @@ in
       };
     };
     workers = {
+      slots = 2;
       ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
     };
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
@@ -113,27 +99,13 @@ in
       "gateway"
     ];
     pool.memory = "9G";
-    instances =
-      lib.genAttrs devs (_: {
-        headlessAgents = [ "claude" ];
-        egress.github = { inherit (config.sam.agents) repos; };
-        memory.reserved = "2G";
-      })
-      // lib.genAttrs pis (_: {
-        headlessAgents = [ "pi" ];
-        egress.github = { inherit (config.sam.agents) repos; };
-        memory.reserved = "512M";
-      });
-  };
-  security.polkit.extraConfig = ''
-    polkit.addRule(function(action, subject) {
-      if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
-          && ${builtins.toJSON (devs ++ pis)}.indexOf(action.lookup("machine")) >= 0
-          && action.lookup("user") == "lukas") {
-        return polkit.Result.YES;
-      }
+    instances = lib.genAttrs pis (_: {
+      headlessAgents = [ "pi" ];
+      egress.github = { inherit (config.sam.workers) repos; };
+      memory.reserved = "512M";
+      shell = true;
     });
-  '';
+  };
 
   # Headless shell mode remains the default for the always-on worker. The GUI
   # variant is an explicit boot-menu specialisation for daily laptop use.
@@ -153,7 +125,9 @@ in
   # wedged, driver stuck, associated but carrying no traffic.
   systemd = lib.mkMerge [
     {
-      tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
+      tmpfiles.rules = map (n: "d /run/agents/dev${toString n} 0755 root root -") (
+        lib.range 1 config.sam.workers.slots
+      );
       services = {
         nix-daemon.serviceConfig = {
           Slice = "system-nixwork.slice";
