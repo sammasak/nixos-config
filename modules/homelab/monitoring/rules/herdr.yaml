@@ -3,7 +3,7 @@ groups:
     rules:
       - alert: HerdrPaneBlocked
         expr: |
-          max by (node, pane, name, harness) (herdr_pane_blocked_seconds) > 600
+          max by (node, pane, harness, workspace) (herdr_pane_blocked_seconds{workspace!~"pi-agents|pi-view"}) > 600
         for: 1m
         labels:
           severity: warning
@@ -12,10 +12,10 @@ groups:
           summary: "A Herdr agent pane has waited over 10 minutes"
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneblocked"
           query: 'herdr_pane_blocked_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}",reason!=""}'
-          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been blocked for {{ $value | humanizeDuration }} (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 40 shows the pane before any key is sent."
+          description: "The {{ $labels.harness }} pane {{ $labels.pane }} (workspace {{ $labels.workspace }}) on {{ $labels.node }} has been blocked for {{ $value | humanizeDuration }} (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 40 shows the pane before any key is sent."
       - alert: HerdrPaneIdle
         expr: |
-          max by (node, pane, name, harness, status, workspace) (herdr_pane_idle_seconds{workspace!~"pi-agents|pi-view"}) > 3600
+          max by (node, pane, harness, status, workspace) (herdr_pane_idle_seconds{workspace!~"pi-agents|pi-view"}) > 3600
           and on () count(shipping_queue_issue_age_days{label="approved"}) > 0
         for: 1m
         labels:
@@ -37,3 +37,14 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrmetricsstale"
           query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/herdr[.]prom"}'
           description: "herdr-metrics has not rewritten its file on {{ $labels.node }} for {{ $value | humanizeDuration }}, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there. Check systemctl --user list-timers herdr-metrics as the owner on that host."
+      - alert: HerdrWorkspaceListDown
+        expr: herdr_workspaces_up == 0 and herdr_server_up == 1
+        for: 30m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Herdr's workspace list fails on {{ $labels.node }}"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrworkspacelistdown"
+          query: 'herdr_workspaces_up{node="{{ $labels.node }}"} or herdr_server_up{node="{{ $labels.node }}"}'
+          description: "herdr workspace list has failed on {{ $labels.node }} for over 30 minutes while herdr agent list answers: herdr-metrics labels its panes from the last good list, and a pane in a workspace that list did not name writes no series, so HerdrPaneBlocked and HerdrPaneIdle cannot see it. On that host, run herdr workspace list as the owner."

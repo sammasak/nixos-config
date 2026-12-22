@@ -412,7 +412,8 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
-`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason.
+`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. A pane in the
+`pi-agents` or `pi-view` workspace never fires (see HerdrPaneIdle): pi-offload leaves a run's viewer pane there.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
 
@@ -420,11 +421,11 @@ key. A usage limit clears at its reset time: send nothing.
 
 Fires: a Herdr agent pane has been idle or done for over 1 hour while at least one actionable issue carries the
 `approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
-lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane in
-pi-offload's `pi-agents` workspace (its pi-view viewer panes) or a workspace labelled `pi-view` (the `workspace` label,
-Herdr's workspace label) never fires: it is idle by design. A run whose `herdr workspace list` fails writes no idle
-series, so the alert resolves for that run rather than page on an excluded pane. The hour
-lets a reviewer parked between rounds wait for its next head without paging; 15 minutes paged on every parked pane.
+lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane whose
+`workspace` label (its Herdr workspace's label) is `pi-agents`, where pi-offload opens its pi-view viewer panes, never
+fires: it is idle by design. `pi-view` is matched too, defensively: nothing creates a workspace by that name today.
+The hour lets a reviewer parked between rounds wait for its next head without paging; 15 minutes paged on every
+parked pane.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 
@@ -436,6 +437,15 @@ one over it never clears. A failed `herdr agent list` still rewrites the file (`
 user timer or service itself.
 First: as the owner on that host, `systemctl --user list-timers herdr-metrics` and
 `journalctl --user -u herdr-metrics --since -30m`.
+
+## HerdrWorkspaceListDown
+
+Fires: `herdr_workspaces_up` is 0 while `herdr_server_up` is 1 on a host for 30 minutes: `herdr agent list` answers
+but `herdr workspace list` fails or returns a shape herdr-metrics does not read (a Herdr upgrade that changed it).
+Meanwhile each pane is labelled from the last good list in the state file, and a pane in a workspace that list did not
+name writes no series, so HerdrPaneBlocked and HerdrPaneIdle cannot see it. A flapping list never holds 30 minutes.
+First: as the owner on that host, `herdr workspace list`, and compare its JSON with what `scripts/herdr-metrics.py`
+reads (`result.workspaces[].workspace_id` and `label`).
 
 ## LLMGatewayFreeFloorLow
 
