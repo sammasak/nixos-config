@@ -47,13 +47,16 @@ let
     let
       starts = lib.filter (m: m != null) (map minutes (lib.toList builderWindow));
     in
-    if starts == [ ] then null else lib.foldl' lib.min (lib.head starts) starts;
+    if starts == [ ] then null else lib.foldl' lib.min (lib.head starts) (lib.tail starts);
   early =
-    h: n: power: at:
-    if n != h && fleetName n == fleet.builder && builderWindow != null then
-      builderOpens == null || at <= builderOpens
-    else
-      at < minutes power.wake;
+    h: n: wake: at:
+    at < minutes wake
+    || (
+      n != h
+      && fleetName n == fleet.builder
+      && builderWindow != null
+      && (builderOpens == null || at <= builderOpens)
+    );
   outside =
     h: hc:
     lib.filter (
@@ -66,7 +69,7 @@ let
       && (
         at == null
         || days hc.calendar != days power.wake
-        || early h n power at
+        || early h n power.wake at
         || at + timeout * 60 + 120 > minutes power.off
       )
     ) ([ h ] ++ hc.needs);
@@ -125,6 +128,10 @@ in
         message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it has a deploy unit without a timer (just deploy ${toString deployerAttr}), never its own timer.";
       }
       {
+        assertion = builderWindow == null || builderOpens != null;
+        message = "homelab.deployUnits: nix-builder-window's OnCalendar (${toString (lib.toList builderWindow)}) has no HH:MM time, so no deploy that needs the fleet builder can be placed after it opens.";
+      }
+      {
         assertion = outsideWindow == { };
         message = "homelab.deployUnits: ${
           lib.concatStringsSep ", " (
@@ -133,7 +140,7 @@ in
               "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
             ) outsideWindow
           )
-        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time), with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run), with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
       }
     ];
 

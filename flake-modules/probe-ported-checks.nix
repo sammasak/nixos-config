@@ -665,10 +665,10 @@ in
                 map (c: lib.last (lib.splitString " " c)) (
                   lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h)
                 );
-              at = f: lib.lists.findFirstIndex f null (conds "black-pi");
-              gate = at (lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service");
-              msi = at (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758");
-              due = at (lib.hasInfix "/bin/deploy-due --repo ");
+              index = f: lib.lists.findFirstIndex f null (conds "black-pi");
+              gate = index (lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service");
+              msi = index (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758");
+              due = index (lib.hasInfix "/bin/deploy-due --repo ");
               gates = lib.concatMap (
                 u:
                 lib.filter (lib.hasInfix "nix-builder-window") (lib.toList (u.serviceConfig.ExecCondition or [ ]))
