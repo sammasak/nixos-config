@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+import yaml
+
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILED = False
@@ -67,11 +69,52 @@ def fingerprint(public_key):
     return out.stdout.split()[1] if out.returncode == 0 else None
 
 
+AGE = re.compile(r"age1[0-9a-z]{58}")
+OTHER_KEY_TYPES = ("pgp", "kms", "gcp_kms", "azure_kv", "hc_vault")
+
+
+def age_list(entries, recipient):
+    """The recipients of one age list, None when it is not a list of entries recipient() reads."""
+    if entries is None:
+        return set()
+    found = [recipient(e) for e in entries] if isinstance(entries, list) else [None]
+    return None if None in found else set(found)
+
+
+def key_group_recipients(groups, age_of):
+    """The age recipients of a mapping and its key_groups, None when an age list is unreadable, a group is not a
+    mapping or another key type holds keys: a recipient this cannot see fails closed."""
+    groups = groups if isinstance(groups, list) else [None]
+    sets = [None if not isinstance(g, dict) or any(g.get(t) for t in OTHER_KEY_TYPES) else age_of(g) for g in groups]
+    return None if None in sets else set().union(*sets)
+
+
+def sops_keys(path):
+    """(recipients, readable) from an encrypted file's `sops:` metadata parsed as YAML, None for a file that is not one;
+    no value is decrypted. Unreadable recipients are an empty set and readable False."""
+    try:
+        doc = yaml.safe_load(path.read_text())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    meta = doc.get("sops") if isinstance(doc, dict) else None
+    if not isinstance(meta, dict):
+        return None
+    entry = lambda e: e["recipient"] if isinstance(e, dict) and AGE.fullmatch(str(e.get("recipient"))) else None
+    top = key_group_recipients([meta], lambda g: age_list(g.get("age"), entry))
+    groups = key_group_recipients(meta.get("key_groups") or [], lambda g: age_list(g.get("age"), entry))
+    found = None if top is None or groups is None else top | groups
+    return (found or set(), found is not None and bool(found))
+
+
 def sops_recipients(path):
-    """The age recipients in an encrypted file's plaintext `sops:` metadata; no other line is kept or decrypted."""
-    lines = path.read_text().splitlines() if path.is_file() else []
-    meta = lines[lines.index("sops:"):] if "sops:" in lines else []
-    return {m.group(1) for line in meta if (m := re.fullmatch(r"\s*(?:- )?recipient: (age1[0-9a-z]+)", line))}
+    """The age recipients sops_keys reads from an encrypted file; none for an unreadable or non-sops file."""
+    keys = sops_keys(path)
+    return keys[0] if keys else set()
+
+
+def unreadable(files, root=ROOT):
+    """The encrypted files whose recipient lists sops_keys cannot read."""
+    return [f for f in files if not sops_keys(root / f)[1]]
 
 
 def key_paths(path):
@@ -102,7 +145,7 @@ def missing_keys(keys, files, paths_of):
 def encrypted_files(root=ROOT):
     """Every sops file under root, root-relative: the ones no host declares are checked too."""
     return sorted(str(p.relative_to(root)) for p in (root / "secrets").rglob("*")
-                  if p.is_file() and p.name != ".sops.yaml" and sops_recipients(p))
+                  if p.is_file() and p.name != ".sops.yaml" and sops_keys(p) is not None)
 
 
 def undecryptable(files, host, recipients_of):
@@ -127,9 +170,27 @@ def strays(recipients):
     return sorted(recipients - {PERSONAL_RECIPIENT} - set(SOPS_RECIPIENTS.values()) - set(KEPT_RECIPIENTS))
 
 
+def rule_keys(text):
+    """(recipients, readable) of a .sops.yaml: every creation rule's `age` (a comma list or a list) and its key groups'
+    age lists parsed as YAML, plus any age1 token in the text; readable only when every rule and age list parses and no
+    other key type is set."""
+    entry = lambda e: e.strip() if isinstance(e, str) and AGE.fullmatch(e.strip()) else None
+    split = lambda v: age_list(v.split(",") if isinstance(v, str) else v, entry)
+    try:
+        rules = (yaml.safe_load(text) or {}).get("creation_rules")
+    except (yaml.YAMLError, AttributeError):
+        rules = None
+
+    def rule(r):
+        own, groups = split(r.get("age")), key_group_recipients(r.get("key_groups") or [], lambda g: split(g.get("age")))
+        return None if own is None or groups is None else own | groups
+    found = key_group_recipients(rules, rule)
+    return (found or set()) | set(AGE.findall(text)), found is not None
+
+
 def rule_recipients():
-    """Every age recipient secrets/.sops.yaml names, from its plain text."""
-    return set(re.findall(r"\bage1[0-9a-z]{58}\b", (ROOT / "secrets/.sops.yaml").read_text()))
+    """Every age recipient secrets/.sops.yaml names (rule_keys)."""
+    return rule_keys((ROOT / "secrets/.sops.yaml").read_text())[0]
 
 
 def recipient_checks():
@@ -137,6 +198,8 @@ def recipient_checks():
     and KEPT_RECIPIENTS, each kept with its reason. DROPPED_RECIPIENT is acer's lukas user key, dropped by #1514 O1:
     lukas on acer could decrypt every file it was on from any checkout, so it must not come back."""
     files = encrypted_files()
+    check(not unreadable(files), f"every encrypted file's recipient list parses as YAML (not: {unreadable(files)})")
+    check(rule_keys((ROOT / "secrets/.sops.yaml").read_text())[1], "secrets/.sops.yaml's creation rules parse as age lists")
     bad = {f: strays(sops_recipients(ROOT / f)) for f in files}
     check(not any(bad.values()), f"every encrypted file's recipients are the personal key, fleet host keys or a kept one "
           f"(not: {({f: r for f, r in bad.items() if r})})")
@@ -157,6 +220,20 @@ def recipient_checks():
         check(found == ["secrets/double.yaml", "secrets/single.yaml"]
               and all(DROPPED_RECIPIENT in sops_recipients(seeded / f) for f in found),
               f"seeded: wifi.yaml with acer's lukas key added back quoted is found and names it ({found})")
+        broken = {"mapping": "    age: {recipient: x}\n", "unknown": "    pgp:\n        - fp: x\n    age:\n",
+                  "entry": entry.format("not-an-age-key")}
+        for name, head in broken.items():
+            (seeded / f"secrets/{name}.yaml").write_text(wifi.replace("    age:\n", head, 1))
+        bad = unreadable(encrypted_files(seeded), seeded)
+        check(bad == ["secrets/entry.yaml", "secrets/mapping.yaml", "secrets/unknown.yaml"],
+              f"seeded: an age list that is a mapping, a pgp key or an entry with no age recipient is unreadable ({bad})")
+    rules = (ROOT / "secrets/.sops.yaml").read_text()
+    escaped = rules.replace(SOPS_RECIPIENTS["acer-swift"], '"\\x61ge1' + DROPPED_RECIPIENT[4:] + '"', 1)
+    comma = f"creation_rules:\n  - age: '{PERSONAL_RECIPIENT}, {DROPPED_RECIPIENT}'\n"
+    check(rule_keys(rules)[1] and DROPPED_RECIPIENT not in rules and rule_keys(escaped)[1]
+          and all(DROPPED_RECIPIENT in rule_keys(t)[0] for t in (escaped, comma))
+          and not rule_keys("creation_rules:\n  - pgp: x\n")[1] and not rule_keys("creation_rules: x\n")[1],
+          "seeded: a rule recipient behind a YAML escape or in a comma list is named; a pgp rule or no rule list is unreadable")
 
 
 def sops_checks(S, nodes):
