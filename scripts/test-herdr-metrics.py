@@ -178,8 +178,8 @@ else:
     check("end to end: the dialog pane is in the textfile",
           'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
     check("end to end: a pane's info carries its agent session, and a pane without one an empty session",
-          ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",status="idle",session="8a543a8b-f394"} 1' in out.read_text(),
-           'herdr_pane_info{pane="w1:p2",name="",harness="codex",status="idle",session=""} 1' in out.read_text()),
+          ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",session="8a543a8b-f394"} 1' in out.read_text(),
+           'herdr_pane_info{pane="w1:p2",name="",harness="codex",session=""} 1' in out.read_text()),
           (True, True))
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)

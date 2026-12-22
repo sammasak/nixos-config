@@ -6,7 +6,8 @@ usage_limit, permission_prompt, question or other, from fixed patterns on that t
 How long a pane has been blocked, or idle or done, comes from a state file keyed on the agent's state_change_seq, since
 Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
 that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
-whose `herdr agent list` fails writes up 0 and leaves the state file as it was.
+whose `herdr agent list` fails writes up 0 and leaves the state file as it was. herdr_pane_info names each pane's
+agent session id (its `agent_session` of kind id), which joins it to a worker's task.json.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -25,7 +26,7 @@ METRICS = {
     "herdr_panes": "Herdr agent panes on this host by harness, Herdr status and, for a blocked pane, its reason.",
     "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq.",
     "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way.",
-    "herdr_pane_info": "1 per agent pane, by its harness, status and agent session id, which a worker's task.json names.",
+    "herdr_pane_info": "1 per agent pane, by its harness and agent session id, which a worker's task.json names.",
 }
 HARNESSES = frozenset({"claude", "codex", "pi"})
 TAIL_LINES = 15
@@ -49,7 +50,7 @@ class Pane:
     status: str
     seq: int
     reason: str
-    session: str = ""
+    session: str
 
     @property
     def blocked(self) -> bool:
@@ -82,7 +83,8 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str]) -> lis
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
                           seq=seq if isinstance(seq, int) else -1, reason=reason,
-                          session=str(session.get("value") or "") if isinstance(session, dict) else ""))
+                          session=str(session.get("value") or "")
+                          if isinstance(session, dict) and session.get("kind") == "id" else ""))
     return panes
 
 
@@ -120,7 +122,7 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
         elif metric == "herdr_pane_info":
             out += [f'herdr_pane_info{{pane="{label(p.pane)}",name="{label(p.name)}",harness="{label(p.harness)}",'
-                    f'status="{label(p.status)}",session="{label(p.session)}"}} 1' for p in sorted(panes, key=lambda p: p.pane)]
+                    f'session="{label(p.session)}"}} 1' for p in sorted(panes, key=lambda p: p.pane)]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
                     f'harness="{label(p.harness)}",status="{label(p.status)}"}} {now - clocks[p.pane]["idle"]}'

@@ -2,8 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py and
-#   scripts/herdr-metrics.py print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom);
+#   the names the shipping, nav, shunt, herdr and worker *-metrics.py scripts and pkgs/factory-outcomes print with
+#   --list (shipping.prom, nav.prom, shunt.prom, herdr.prom, worker.prom, factory.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -419,6 +419,86 @@ in
     }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
+        grafana-workers-join =
+          let
+            board = builtins.fromJSON (
+              builtins.readFile ../modules/homelab/monitoring/dashboards/dark-factory.json
+            );
+            panel = lib.findFirst (
+              p: lib.hasPrefix "Worker slots" (p.title or "")
+            ) (throw "grafana-workers-join: no Worker slots panel") board.panels;
+            f =
+              lib.replaceStrings [ "$node" ] [ ".*" ]
+                (lib.findFirst (t: t.refId == "F") (throw "grafana-workers-join: no query F") panel.targets).expr;
+            task =
+              t: s:
+              ''worker_task_info{node="acer-swift",slot="dev1",task="${t}",repo="r",pr="5",harness="claude",state="running",session="${s}",job="node-exporter"}'';
+            pane =
+              p: s:
+              ''herdr_pane_info{node="acer-swift",pane="${p}",name="",harness="claude",session="${s}",job="node-exporter"}'';
+            row =
+              t: extra:
+              ''{node="acer-swift",slot="dev1",task="${t}",repo="r",pr="5",harness="claude",state="running"${extra}}'';
+            spec = pkgs.writeText "workers-join.yaml" (
+              builtins.toJSON {
+                tests = [
+                  {
+                    interval = "1m";
+                    input_series =
+                      map
+                        (series: {
+                          inherit series;
+                          values = "1x5";
+                        })
+                        [
+                          (task "t1" "s1")
+                          (task "t2" "s2")
+                          (task "t3" "s9")
+                          (pane "w1:p1" "s1")
+                          (pane "w2:p1" "s1")
+                          (pane "w3:p1" "s2")
+                        ];
+                    promql_expr_test = [
+                      {
+                        expr = "count by (task) (${f})";
+                        eval_time = "2m";
+                        exp_samples =
+                          map
+                            (t: {
+                              labels = ''{task="${t}"}'';
+                              value = 1;
+                            })
+                            [
+                              "t1"
+                              "t2"
+                              "t3"
+                            ];
+                      }
+                      {
+                        expr = ''(${f}) unless on (task) worker_task_info{task="t1"}'';
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = row "t2" '',pane="w3:p1"'';
+                            value = 1;
+                          }
+                          {
+                            labels = row "t3" "";
+                            value = 1;
+                          }
+                        ];
+                      }
+                    ];
+                  }
+                ];
+              }
+            );
+          in
+          pkgs.runCommand "grafana-workers-join" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
+            cp ${spec} workers-join.yaml
+            promtool test rules workers-join.yaml
+            touch $out
+          '';
         grafana-dashboards =
           let
             toplevel =
@@ -686,9 +766,7 @@ in
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
               } --list > push-filter.prom
-              ${
-                lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })
-              } --list > factory.prom
+              ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # Authentik's names from the Python package and the Go server acer runs
               python3 -I ${../scripts/authentik-metric-names.py} ${acer.systemd.services.authentik-worker.environment.PYTHONPATH} \
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom

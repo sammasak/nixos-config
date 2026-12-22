@@ -1025,7 +1025,7 @@
         },
         {
           "refId": "F",
-          "expr": "max by (node, slot, task, repo, pr, harness, state, pane) (worker_task_info{node=~\"(?i:$node)\"} * on (session) group_left (pane) max by (session, pane) (herdr_pane_info{session!=\"\"}) or on (node, slot, task) worker_task_info{node=~\"(?i:$node)\"})",
+          "expr": "max by (node, slot, task, repo, pr, harness, state, pane) (worker_task_info{node=~\"(?i:$node)\"} * on (session) group_left (pane) topk by (session) (1, max by (session, pane) (herdr_pane_info{session!=\"\"})) or on (node, slot, task) worker_task_info{node=~\"(?i:$node)\"})",
           "instant": true,
           "range": false,
           "format": "table",
@@ -1135,11 +1135,50 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "up"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "down",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "up",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
               }
             ]
           }
         ]
-      }
+      },
+      "description": "One row per slot from worker-metrics (worker_*) and one per task.json in it. A task's pane comes from herdr_pane_info joined on the agent session id; one pane is taken when a session shows in several. An unreadable slot has no row: unknown, not down. Snapshot age stays empty until a slot has a snapshot (#1713)."
     }
   ]
 }

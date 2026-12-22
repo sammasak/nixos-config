@@ -20,8 +20,6 @@ in
           TimeoutStartSec = 10;
           Nice = 10;
           MemoryMax = "64M";
-          StateDirectory = "worker-metrics";
-          StateDirectoryMode = "0755";
           CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];
           NoNewPrivileges = true;
           ProtectSystem = "strict";
