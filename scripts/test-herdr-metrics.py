@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -69,9 +70,11 @@ OLD_LIMIT_THEN_WORK = "You've hit your weekly limit · resets Dec 24\n" + "\n".j
     f"line {i}" for i in range(30)) + "\n> \n"
 
 AGENTS = [
-    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7,
+     "agent_session": {"agent": "claude", "kind": "id", "value": "8a543a8b-f394"}},
     {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2", "state_change_seq": 3},
     {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11,
+     "agent_session": {"agent": "claude", "kind": "name", "value": "dev2"},
      "workspace_id": "w2"},
     {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2", "name": "rev", "state_change_seq": 4},
     {"agent": "claude", "agent_status": "blocked", "pane_id": "w3:p1", "name": "q", "state_change_seq": 2},
@@ -98,6 +101,14 @@ def check(name: str, got: object, want: object) -> None:
         print(f"FAIL {name}: got {got!r}, want {want!r}", file=sys.stderr)
         sys.exit(1)
     print(f"PASS {name}")
+
+
+def attempt(fn: Callable[[], object]) -> object:
+    """fn's result, or the name of what it raised, so a check names it."""
+    try:
+        return fn()
+    except (ArithmeticError, AttributeError, LookupError, OSError, TypeError, ValueError) as e:
+        return f"raised {type(e).__name__}"
 
 
 panes = {p.pane: p for p in hm.panes_of(AGENTS, TEXTS.__getitem__)}
@@ -196,6 +207,11 @@ for line in [
     'herdr_pane_blocked_seconds{pane="w8:p1",name="a3-pi1",harness="pi",role="worker"} 700',
 ]:
     check(f"textfile has {line}", line in role_text, True)
+check("a label with a lone surrogate renders as valid UTF-8, the surrogate as ?", attempt(lambda: hm.label("w\ud800x")), "w?x")
+odd = hm.Pane(pane="w6:p1", name="", harness="claude", status="idle", seq=1, reason="", session='a"b\\c\nd\udcff')
+check("a pane's session is escaped in herdr_pane_info and stays valid UTF-8",
+      attempt(lambda: [line for line in hm.render(True, [odd], {}, 0).splitlines() if line.startswith("herdr_pane_info{")]),
+      ['herdr_pane_info{pane="w6:p1",name="",harness="claude",session="a\\"b\\\\c\\nd?"} 1'])
 check("no pane text in the textfile", any(w in text for w in ("weekly", "proceed", "cargo", "branch")), False)
 check("--list names every metric", subprocess.run([sys.executable, HERE / "herdr-metrics.py", "--list"],
       capture_output=True, text=True, check=True).stdout.split(), list(hm.METRICS))
@@ -224,6 +240,11 @@ else:
     check("end to end: a pane in the coordinator workspace (w2, from herdr workspace list) is not a worker",
           [line.split("role=")[1][:14] for line in out.read_text().splitlines()
            if line.startswith("herdr_pane_blocked_seconds{pane=\"w2:p1\"")], ['"coordinator"}'])
+    check("end to end: a pane's info carries its agent session id, and a pane without one, or with another kind, an empty session",
+          [line for line in ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",session="8a543a8b-f394"} 1',
+                             'herdr_pane_info{pane="w1:p2",name="",harness="codex",session=""} 1',
+                             'herdr_pane_info{pane="w2:p1",name="dev2",harness="claude",session=""} 1')
+           if line not in out.read_text().splitlines()], [])
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"

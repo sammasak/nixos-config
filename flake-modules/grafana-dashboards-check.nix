@@ -2,8 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py and
-#   scripts/herdr-metrics.py print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom);
+#   the names the shipping, nav, shunt, herdr and worker *-metrics.py scripts and pkgs/factory-outcomes print with
+#   --list (shipping.prom, nav.prom, shunt.prom, herdr.prom, worker.prom, factory.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -419,6 +419,96 @@ in
     }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
+        grafana-workers-join =
+          let
+            board = builtins.fromJSON (
+              builtins.readFile ../modules/homelab/monitoring/dashboards/dark-factory.json
+            );
+            panel = lib.findFirst (
+              candidate: lib.hasPrefix "Worker slots" (candidate.title or "")
+            ) (throw "grafana-workers-join: no Worker slots panel") board.panels;
+            queryF =
+              lib.replaceStrings [ "$node" ] [ ".*" ]
+                (lib.findFirst (
+                  target: target.refId == "F"
+                ) (throw "grafana-workers-join: no query F") panel.targets).expr;
+            task =
+              taskId: session:
+              ''worker_task_info{node="acer-swift",slot="dev1",task="${taskId}",repo="r",pr="5",harness="claude",state="running",session="${session}",job="node-exporter"}'';
+            pane =
+              paneId: session:
+              ''herdr_pane_info{node="acer-swift",pane="${paneId}",name="",harness="claude",session="${session}",job="node-exporter"}'';
+            row =
+              taskId: extra:
+              ''{node="acer-swift",slot="dev1",task="${taskId}",repo="r",pr="5",harness="claude",state="running"${extra}}'';
+            spec = pkgs.writeText "workers-join.yaml" (
+              builtins.toJSON {
+                tests = [
+                  {
+                    interval = "1m";
+                    input_series =
+                      map
+                        (series: {
+                          inherit series;
+                          values = "1x5";
+                        })
+                        [
+                          (task "t1" "s1")
+                          (task "t2" "s2")
+                          (task "t3" "s9")
+                          (task "t4" "")
+                          (pane "w1:p1" "s1")
+                          (pane "w2:p1" "s1")
+                          (pane "w3:p1" "s2")
+                          (pane "w4:p1" "")
+                        ];
+                    promql_expr_test = [
+                      {
+                        expr = ''count by (task, paned) (label_replace((${queryF}), "paned", "yes", "pane", ".+"))'';
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = ''{task="t1",paned="yes"}'';
+                            value = 1;
+                          }
+                          {
+                            labels = ''{task="t2",paned="yes"}'';
+                            value = 1;
+                          }
+                          {
+                            labels = ''{task="t3"}'';
+                            value = 1;
+                          }
+                          {
+                            labels = ''{task="t4"}'';
+                            value = 1;
+                          }
+                        ];
+                      }
+                      {
+                        expr = ''(${queryF}) unless on (task) worker_task_info{task=~"t1|t4"}'';
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = row "t2" '',pane="w3:p1"'';
+                            value = 1;
+                          }
+                          {
+                            labels = row "t3" "";
+                            value = 1;
+                          }
+                        ];
+                      }
+                    ];
+                  }
+                ];
+              }
+            );
+          in
+          pkgs.runCommand "grafana-workers-join" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
+            promtool test rules ${spec}
+            touch $out
+          '';
         grafana-dashboards =
           let
             toplevel =
@@ -681,6 +771,7 @@ in
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
               python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
+              python3 -I ${../scripts/worker-metrics.py} --list > worker.prom
               ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
@@ -691,7 +782,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=factory.prom node-exporter=push-filter.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \
