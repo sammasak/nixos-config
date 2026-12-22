@@ -73,7 +73,9 @@ let
   approvedChecks = lib.concatStrings (
     [ "\n" ]
     ++ lib.concatLists (
-      lib.mapAttrsToList (repo: checks: map (c: "${repo}\t${c}\n") (lib.attrNames checks)) cfg.ticketChecks
+      lib.mapAttrsToList (
+        repo: checks: map (c: "${repo}\t${c}\n") (lib.attrNames checks)
+      ) cfg.ticketChecks
     )
   );
   agentRun = pkgs.writeShellApplication {
