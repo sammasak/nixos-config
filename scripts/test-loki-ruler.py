@@ -122,7 +122,7 @@ try:
                   dict(lane='local', served_model='qwen', status='unavailable', outcome='later'),
                   dict(lane='local', outcome='blocked', gate='lint'),
                   dict(lane='local', served_model='gemma', status='failed', outcome='blocked', gate='g2'),
-                  dict(lane='local', served_model='gemma', status='passed', outcome='review-flaky'),
+                  dict(lane='local', served_model='qwen', status='passed', outcome='review-flaky'),
                   dict(served_model='gemini', status='passed', outcome='review')]),
     ])
     # a second batch a minute boundary later: counted once, in its own window
@@ -137,8 +137,8 @@ try:
                      (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'}
 
     qwen, gemma = (('served_model', 'qwen'),), (('served_model', 'gemma'),)
-    want_local = {'served_model:pi_ticket_local_tasks:count7d': {qwen: '2', gemma: '2'},
-                  'served_model:pi_ticket_local_passed:count7d': {qwen: '1', gemma: '1'}}
+    want_local = {'served_model:pi_ticket_local_tasks:count7d': {qwen: '3', gemma: '1'},
+                  'served_model:pi_ticket_local_passed:count7d': {qwen: '2', gemma: '0'}}
 
     def series(q):
         result = json.loads(get(f"http://127.0.0.1:{PROM}/api/v1/query?{urllib.parse.urlencode({'query': q})}"))
