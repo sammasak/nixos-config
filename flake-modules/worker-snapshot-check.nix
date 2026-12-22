@@ -43,7 +43,7 @@ in
               )
             );
           assert expect
-            "the unsandboxed worker-snapshot-<slot>@ freezes the slot's container, runs the tar unit through scripts/worker-snapshot.py and thaws it in ExecStopPost; the sandboxed tar unit only drops a failed run's .part (worker-snapshot-vm proves the freeze)"
+            "the unsandboxed worker-snapshot-<slot>@ freezes the slot's container, runs the tar unit through scripts/worker-snapshot.py, and in ExecStopPost stops the tar unit (a stopped or timed-out snapshot never finishes after the thaw) and then thaws; the sandboxed tar unit only drops a failed run's .part (worker-snapshot-vm proves the freeze)"
             (
               every (
                 s:
@@ -53,8 +53,10 @@ in
                 lib.toList (oc s).ExecStartPre
                 == [ "${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
                 &&
-                  lib.toList (oc s).ExecStopPost
-                  == [ "${acer.systemd.package}/bin/systemctl thaw container@${s}.service" ]
+                  lib.toList (oc s).ExecStopPost == [
+                    "-${acer.systemd.package}/bin/systemctl stop worker-snapshot-tar-${s}@%i.service"
+                    "${acer.systemd.package}/bin/systemctl thaw container@${s}.service"
+                  ]
                 && lib.hasInfix run (oc s).ExecStart
                 && !((oc s) ? TemporaryFileSystem)
                 && (sc s) ? TemporaryFileSystem

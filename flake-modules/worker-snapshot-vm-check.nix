@@ -46,10 +46,18 @@
           testScript = ''
             import re
 
+            tid = "a-b1"
             home = "/var/lib/workers/dev1/home"
             snap = "/var/lib/workers/snapshots/dev1.tar.zst"
             prom = "/run/node-exporter-textfile/worker-snapshot-dev1.prom"
-            unit = "worker-snapshot-dev1@t1.service"
+            unit = f"worker-snapshot-dev1@{tid}.service"
+            tar = f"worker-snapshot-tar-dev1@{tid}.service"
+
+            def state(u, prop):
+                return machine.succeed(f"systemctl show -p {prop} --value {u}").strip()
+
+            def thawed():
+                return state("container@dev1.service", "FreezerState") == "running"
 
             def run_sampled():
                 return machine.succeed(f"""
@@ -69,9 +77,9 @@
             start_all()
             machine.wait_for_unit("container@dev1.service")
             machine.succeed(
-                f"mkdir -p {home}/work/t1/repo"
-                f" && echo '{{\"id\":\"t1\"}}' > {home}/work/t1/task.json"
-                f" && head -c 400M /dev/urandom > {home}/work/t1/repo/blob"
+                f"mkdir -p {home}/work/{tid}/repo"
+                f" && echo '{{\"id\":\"{tid}\"}}' > {home}/work/{tid}/task.json"
+                f" && head -c 400M /dev/urandom > {home}/work/{tid}/repo/blob"
                 f" && chown -R 1000:100 {home}"
             )
 
@@ -79,11 +87,10 @@
             print(samples)
             during = [s for s in samples if s.startswith("activating ")]
             assert during, f"the snapshot never showed as activating: {samples}"
-            assert "activating frozen" in during, f"container@dev1 was never frozen while the snapshot ran: {during}"
-            assert machine.succeed(f"systemctl show -p Result --value {unit}").strip() == "success"
-            assert machine.succeed("systemctl show -p FreezerState --value container@dev1.service").strip() == "running", \
-                "container@dev1 is not thawed after the snapshot"
-            machine.succeed(f"t=work/t1; tar --zstd -tf {snap} | grep -qx $t/task.json")
+            assert during.count("activating frozen") >= 3, f"container@dev1 was never frozen while the snapshot ran: {during}"
+            assert state(unit, "Result") == "success"
+            assert thawed(), "container@dev1 is not thawed after the snapshot"
+            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -qx $t/task.json")
 
             size = int(machine.succeed(f"stat -c %s {snap}"))
             text = machine.succeed(f"cat {prom}")
@@ -99,12 +106,30 @@
             machine.succeed(f"su -s /bin/sh nobody -c 'cat {prom}' >/dev/null")
             before = machine.succeed(f"sha256sum {snap} {prom}")
 
-            machine.succeed("mv /var/lib/workers/snapshots /var/lib/workers/snapshots.good && touch /var/lib/workers/snapshots")
+            machine.succeed(f"""
+              systemctl start --no-block {unit}
+              for i in $(seq 1 400); do
+                [ "$(systemctl show -p ActiveState --value {tar})" = activating ] && break
+                sleep 0.05
+              done
+              [ "$(systemctl show -p ActiveState --value {tar})" = activating ]
+              systemctl stop {unit}
+            """)
+            assert state(tar, "ActiveState") in ("inactive", "failed"), "stopping the snapshot left its tar running"
+            assert thawed(), "a stopped snapshot left container@dev1 frozen"
+            machine.succeed(f"test ! -e {snap}.part")
+            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a stopped snapshot changed the last good snapshot or its metrics"
+
+            drop = "/run/systemd/system/worker-snapshot-tar-dev1@.service.d"
+            machine.succeed(f"mkdir -p {drop} && printf '[Service]\\nExecStartPre=/run/current-system/sw/bin/false\\n' > {drop}/fail.conf && systemctl daemon-reload")
             machine.fail(f"systemctl start {unit}")
-            assert machine.succeed("systemctl show -p FreezerState --value container@dev1.service").strip() == "running", \
-                "a failed snapshot left container@dev1 frozen"
-            machine.succeed("rm /var/lib/workers/snapshots && mv /var/lib/workers/snapshots.good /var/lib/workers/snapshots")
+            assert thawed(), "a failed snapshot left container@dev1 frozen"
             assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a failed snapshot changed the last good snapshot or its metrics"
+            machine.succeed(f"rm -r {drop} && systemctl daemon-reload")
+
+            machine.fail("systemctl start worker-snapshot-dev1@absent.service")
+            assert thawed(), "a task with no task.json froze container@dev1"
+            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no task.json changed the last good snapshot"
           '';
         };
       };

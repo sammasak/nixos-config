@@ -29,7 +29,10 @@ let
         "${snapshots}/${name}.tar.zst"
         textfiles
       ];
-      ExecStopPost = "${systemctl} thaw container@${name}.service";
+      ExecStopPost = [
+        "-${systemctl} stop worker-snapshot-tar-${name}@%i.service"
+        "${systemctl} thaw container@${name}.service"
+      ];
       TimeoutStartSec = "6min";
     };
   };
@@ -41,7 +44,7 @@ let
       sessions = "/tmp/sessions";
     in
     {
-      description = "The tar of task %i in worker slot ${name}, run by worker-snapshot-${name}@%i while the slot is frozen";
+      description = "The tar of task %i in worker slot ${name}, started only by worker-snapshot-${name}@%i, which freezes the slot first";
       unitConfig.AssertPathExists = task name;
       serviceConfig = {
         Type = "oneshot";
@@ -102,8 +105,10 @@ in
     }) cfg.instances;
     assertions = [
       {
-        assertion = config.services.prometheus.exporters.node.enable;
-        message = "worker-snapshot-<slot>@ writes its metrics to node-exporter's textfile directory ${textfiles}; enable node-exporter (modules/homelab/monitoring/node-exporter.nix) on a host with worker slots.";
+        assertion =
+          config.services.prometheus.exporters.node.enable
+          && lib.elem "--collector.textfile.directory=${textfiles}" config.services.prometheus.exporters.node.extraFlags;
+        message = "worker-snapshot-<slot>@ writes its metrics to ${textfiles}; a host with worker slots needs node-exporter reading it (modules/homelab/monitoring/node-exporter.nix).";
       }
     ];
   };
