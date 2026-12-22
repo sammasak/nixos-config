@@ -8,6 +8,11 @@ docs/nix-audit-pilot.md docs/PILOT.md
 pkgs/nix-audit/package.nix examples/policy.toml
 docs/pi.md docs/virtual-models.md
 docs/pi.md docs/pi-bench.md
+docs/pi.md tests/comment_ban_test.py
+docs/pi.md tests/test_nix_audit_regressions.py
+modules/workers/agents.nix tests/comment_ban_test.py
+modules/workers/agents.nix tests/test_nix_audit_regressions.py
+modules/workers/agents.nix evals/tests/test_nix_audit_regressions.py
 scripts/test-alloy-otlp-sanitizer.sh scripts/test-native-otlp-sanitizer.sh
 # sammasak/paddock, the asus/ssd-expert-backing branch
 modules/homelab/paddock.nix docs/ssd-expert-backing-progress.md
