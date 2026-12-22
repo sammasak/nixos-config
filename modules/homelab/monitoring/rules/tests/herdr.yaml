@@ -34,6 +34,8 @@ tests:
         values: '600+60x120'
       - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w12A:p7",name="",harness="pi",status="idle",workspace="pi-view",job="node-exporter"}'
         values: '3000+60x120'
+      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w12A:p3",name="",harness="pi",status="done",workspace="pi-agents",job="node-exporter"}'
+        values: '3000+60x120'
       - series: 'herdr_pane_idle_seconds{node="lenovo-21CB001PMX",pane="w2:p1",name="",harness="claude",status="idle",workspace="dev2",job="node-exporter"}'
         values: '0+60x50 0+60x70'
       - series: 'shipping_queue_issue_age_days{repo="sammasak/nixos-config",issue="1704",label="approved",node="lenovo-21CB001PMX",job="node-exporter"}'

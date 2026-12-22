@@ -218,7 +218,10 @@ else:
     nows.chmod(0o755)
     subprocess.run([*run[:-1], nows], check=True)
     blocked = [line for line in out.read_text().splitlines() if line.startswith("herdr_pane_blocked_seconds{")]
-    check("workspace list down: up 1 from agent list, every pane series still written with workspace empty",
+    idle = [line for line in out.read_text().splitlines() if line.startswith("herdr_pane_idle_seconds{")]
+    check("workspace list down: up 1 from agent list, blocked series written with workspace empty, no idle series"
+          " (an excluded workspace's pane would page as workspace \"\"), and the idle clocks kept",
           ("herdr_server_up 1" in out.read_text(), len(blocked), all(line.split("workspace=")[1].startswith('""')
-                                                                  for line in blocked)), (True, 6, True))
+                                                                  for line in blocked), idle,
+           len(json.loads(state.read_text()))), (True, 6, True, [], 8))
     check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "nows", "state.json"])
