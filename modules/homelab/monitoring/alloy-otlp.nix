@@ -70,7 +70,7 @@ in
             "^[a-z][a-z0-9-]{0,31}$"
             "^[A-Za-z0-9_.-]{1,100}$"
             "^[A-Za-z0-9_.:/@ -]{1,80}$"
-            "Bash|Read|Edit|Write|Grep|Glob|Agent|Skill|WebFetch|WebSearch|NotebookEdit|TodoWrite"
+            "Bash|Read|Edit|Write|Grep|Glob|Agent|Skill|WebFetch|WebSearch|NotebookEdit|TodoWrite|ExitPlanMode"
           ]
           (builtins.readFile ./alloy-otlp.alloy);
       address = "0.0.0.0";
