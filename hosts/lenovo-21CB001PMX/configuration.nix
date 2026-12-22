@@ -34,6 +34,7 @@
       nativeOtel = true;
     };
     storeCache.enable = true;
+    workers.egressPagesOwner = true;
     cliTools.factum.enable = true;
     cliTools.nixAudit.enable = true;
     claude = {
