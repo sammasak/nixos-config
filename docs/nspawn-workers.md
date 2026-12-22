@@ -120,8 +120,10 @@ included), file hidden from `git status` (assume-unchanged, skip-worktree), and 
 outside its remote-tracking refs, and holds nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the slot's
 `snapshots/<slot>.tar.zst` holds `work/<id>` and nothing in it changed since. One blocked dir keeps them all and the
 unit fails naming it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest
-wrote, with `core.fsmonitor` off so the guest's config runs no command. A worktree added outside the guest's home is
-gone after a guest restart but still blocks: run `git worktree prune` in the guest repo once its commits are pushed.
+wrote, with `core.fsmonitor` off. The guest's repo config can still run its own commands in the checker (a hook, an
+attributes filter, a `gpg.program`); the sandbox holds them: the guest's uid, no network, no capabilities. A worktree
+added outside the guest's home is gone after a guest restart but still blocks: run `git worktree prune` in the guest
+repo once its commits are pushed.
 The guest root is already ephemeral; `~/work` is the task scratch that persists.
 A commit counts as pushed when a remote-tracking ref holds it, so one reachable only from the reflog, or behind a
 `refs/remotes` ref the agent wrote itself, can go: the guest owns its repo. The freeze is by unit name, so a running
