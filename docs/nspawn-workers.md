@@ -126,6 +126,25 @@ Exit codes and Herdr's socket:
 Logs: `journalctl -u worker-task-pane`; `systemctl start worker-task-pane` runs it once. The `worker-task-pane`
 check runs both steps against a fake herdr.
 
+## Picking the next job (factory-pick)
+
+`factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
+`pkgs/factory-pick/factory_pick.py` every five minutes, one pass and no daemon, and only on items authored by
+`sammasak`. It reaps first: on an open `agent:pool-running` item, a slot's latest `Slot: <host>-<slot>` comment
+followed by a `Done: <host>-<slot>` comment frees the slot, and the `Next:` line of that comment (`ready`, `hold`,
+`parked`, `review` or `none`) swaps `agent:pool-running` for that `agent:pool-*` label (`review` and `none` add
+none). A `Done:` without a known `Next:` leaves the item running and is logged. A claim with no later `Done:` keeps
+the slot busy. Each free slot whose window is open (all of them today) and whose Herdr pane runs
+`machinectl shell lukas@<slot>` then takes the oldest job its kinds allow (Pi slots `triage` and `review`, dev slots
+also `fix` and `ready`): `triage` an issue with no `agent:pool-*` or reason label, `ready` an `agent:pool-ready`
+issue, `review` a `pool/*` PR with no `Grade:` on its head (never by the slot that claimed it last), and `fix` one
+graded under 9 on its head after fewer than three grades. `fix` and `ready` wait while factory-outcomes' textfile
+shows two or more PRs awaiting live on a host, or is missing or stale. A claim swaps the labels, comments
+`Slot: <host>-<slot>` and `Job: <kind>`, and sends the pane `work on <owner>/<repo>#<n>` and Enter. The unit runs
+the dry run, the default, for `sammasak/herman` alone: it prints each step as a JSON line to the journal
+(`journalctl --user -u factory-pick`) and changes nothing until `--apply` is added. A failed gh or herdr read
+stops the pass before any step. The `factory-pick` check runs it against a fake gh and herdr.
+
 ## Run a task
 
 On acer:
