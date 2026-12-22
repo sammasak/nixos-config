@@ -482,6 +482,36 @@ def _(name, home, remotes):
           f"{name} ({rc}, {out!r})")
 
 
+@case("a tracked edit to src/result.py in an ignored nested repo whose .git the snapshot holds keeps both tasks")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "a")
+    dep = nested_dep(task(home / "work", remotes / "b.git", "b"), "vendor/dep")
+    (dep / "src").mkdir()
+    (dep / "src" / "result.py").write_text("value = 1\n")
+    git(dep, "add", "src")
+    git(dep, "commit", "-q", "-m", "result")
+    (dep / "src" / "result.py").write_text("value = 42\n")
+    snapshot(home, home / "slot.tar.zst", "b")
+    listed = subprocess.run(["tar", "--zstd", "-tf", str(home / "slot.tar.zst")], capture_output=True, text=True).stdout
+    rc, out, before, after = run(home)
+    edit = dep / "src" / "result.py"
+    kept = edit.exists() and edit.read_text() == "value = 42\n"
+    check("work/b/repo/vendor/dep/.git/HEAD" in listed and "work/b/repo/vendor/dep/src/result.py" not in listed
+          and rc == 1 and before == after and kept, f"{name} ({rc}, {out!r})")
+
+
+@case("an ignored nested repo the snapshot holds in full still lets both tasks go")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "a")
+    dep = nested_dep(task(home / "work", remotes / "b.git", "b"), "vendor/dep")
+    (dep / "d.txt").write_text("edited, held by the snapshot\n")
+    snapshot(home, home / "slot.tar.zst", "b")
+    rc, out, before, after = run(home)
+    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+
+
 @case("a task changed after its snapshot is refused")
 def _(name, home, remotes):
     remotes.mkdir()

@@ -189,19 +189,20 @@ file hidden from `git status` (assume-unchanged, skip-worktree), and no commit o
 inside the task dir is not a push), and it holds nothing beside `repo` but `task.json` and `HANDOFF.md`, or when the
 slot's `snapshots/<slot>.tar.zst` holds every path under `work/<id>` at its size, save the ones git ignores and does not
 track (the snapshot's `target`, `result*` exclusions), and nothing in it changed since; a tracked or untracked
-`result.py` the snapshot left out sends the dir to the checks above, and so does a nested repo under an ignored dir the
-snapshot left out (a `target/dep` clone with a local commit). One blocked dir keeps them all and the unit fails naming
-it. It runs as the slot's mapped guest user in an empty root, since git reads a repo the guest wrote, with
-`core.fsmonitor` off. The guest's repo config can still run its own commands in the checker (a hook, an attributes
-filter, a `gpg.program`); the sandbox holds them: the guest's uid, no network, no capabilities. A worktree added outside
-the guest's home is gone after a guest restart but still blocks: run `git worktree prune` in the guest repo once its
-commits are pushed. The guest root is already ephemeral; `~/work` is the task scratch that persists. A commit counts as
-pushed when an `origin` remote-tracking ref holds it, so one reachable only from the reflog, or behind a
-`refs/remotes/origin` ref the agent wrote itself, can go: the guest owns its repo. The freeze is by unit name, so a
-running guest is frozen before the checker reads its `cgroup.events`; a missing file is a stopped slot and counts as not
-running. The path follows the container's slice (the agent slots sit in `environments-agents.slice`, nested under
-`environments.slice`), and the `worker-reset` check pins it for every slot. The store is the host's, read-only, with
-builds going through the host's daemon, so anything one environment or the host built is there for the next.
+`result.py` the snapshot left out sends the dir to the checks above, and so does a nested repo under an ignored dir, or
+any file of one, the snapshot left out (a `target/dep` clone with a local commit, a `vendor/dep` edit the `result*`
+exclusion dropped). One blocked dir keeps them all and the unit fails naming it. It runs as the slot's mapped guest user
+in an empty root, since git reads a repo the guest wrote, with `core.fsmonitor` off. The guest's repo config can still
+run its own commands in the checker (a hook, an attributes filter, a `gpg.program`); the sandbox holds them: the guest's
+uid, no network, no capabilities. A worktree added outside the guest's home is gone after a guest restart but still
+blocks: run `git worktree prune` in the guest repo once its commits are pushed. The guest root is already ephemeral;
+`~/work` is the task scratch that persists. A commit counts as pushed when an `origin` remote-tracking ref holds it, so
+one reachable only from the reflog, or behind a `refs/remotes/origin` ref the agent wrote itself, can go: the guest owns
+its repo. The freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a
+missing file is a stopped slot and counts as not running. The path follows the container's slice (the agent slots sit in
+`environments-agents.slice`, nested under `environments.slice`), and the `worker-reset` check pins it for every slot.
+The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
+built is there for the next.
 
 ## Alerts
 
