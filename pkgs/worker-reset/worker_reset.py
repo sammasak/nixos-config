@@ -3,17 +3,18 @@
 
 worker-reset WORK SNAPSHOT EVENTS
     discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
-    its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside the
-    remote-tracking refs, and holds nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's
-    worker-snapshot archive) holds every path of work/ID that git does not ignore, and none changed (ctime) after
-    it was written. EVENTS is
-    the guest's cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir,
-    and discard nothing.
+    its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside
+    origin's remote-tracking refs, its origin fetches and pushes to a forge URL, not a local path, and it holds
+    nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds every
+    path of work/ID that git does not ignore, and none changed (ctime) after it was written. EVENTS is the guest's
+    cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard
+    nothing.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import tarfile
 from pathlib import Path
 
 BESIDE_REPO = {"repo", "task.json", "HANDOFF.md"}
+FORGE = re.compile(r"(ssh|git|https?)://[^/]|(?!file:)[^/:]+:")
 
 
 def git(repo: Path, *args: str) -> str | None:
@@ -88,7 +90,9 @@ def blocker(d: Path, snapshot: Path) -> str | None:
     extra = sorted(p.name for p in d.iterdir() if p.name not in BESIDE_REPO)
     status = git(d / "repo", "status", "--porcelain", "--untracked-files=all")
     stash = git(d / "repo", "stash", "list")
-    ahead = git(d / "repo", "rev-list", "--all", "--not", "--remotes")
+    ahead = git(d / "repo", "rev-list", "--all", "--not", "--remotes=origin")
+    urls = git(d / "repo", "remote", "get-url", "--all", "origin")
+    pushes = git(d / "repo", "remote", "get-url", "--push", "--all", "origin")
     trees = git(d / "repo", "worktree", "list", "--porcelain")
     subs = git(d / "repo", "submodule", "status", "--recursive")
     common = git(d / "repo", "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -98,10 +102,14 @@ def blocker(d: Path, snapshot: Path) -> str | None:
     if (status is None or stash is None or ahead is None or trees is None or subs is None or common is None
             or flags is None):
         return "no readable git repo"
+    if urls is None or pushes is None:
+        return "no origin remote"
     if status:
         return "uncommitted changes"
     if stash:
         return "a stash"
+    if not all(FORGE.match(u) for u in (urls + pushes).split()):
+        return "origin is a local path, not a forge"
     if trees.count("worktree ") > 1:
         return "a linked worktree"
     if subs:

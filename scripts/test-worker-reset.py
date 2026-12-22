@@ -31,7 +31,7 @@ def git(repo: Path, *args: str) -> str:
 def task(work: Path, remote: Path, tid: str, *, push: bool = True) -> Path:
     d = work / tid
     git(remote.parent, "init", "-q", "--bare", "-b", "main", str(remote))
-    git(d.parent, "clone", "-q", str(remote), str(d / "repo"))
+    git(d.parent, "clone", "-q", f"ssh://forge.invalid{remote}", str(d / "repo"))
     repo = d / "repo"
     git(repo, "switch", "-q", "-c", f"pool/{tid}")
     (repo / "a.txt").write_text("one\n")
@@ -78,6 +78,10 @@ def case(name: str):
 os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_COUNT="1",
                   GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
+FAKE_SSH = Path(tempfile.mkdtemp()) / "ssh"
+FAKE_SSH.write_text('#!/bin/sh\nexec sh -c "$2"\n')
+FAKE_SSH.chmod(0o755)
+os.environ.update(GIT_SSH_COMMAND=str(FAKE_SSH), GIT_SSH_VARIANT="simple")
 
 
 @case("an unpushed head is refused and kept")
@@ -232,6 +236,45 @@ def _(name, home, remotes):
     rc, out, before, after = run(home)
     (repo / "cache").chmod(0o755)
     check(rc == 1 and "unreadable dir" in out and (repo / "cache" / "x").is_dir(), f"{name} ({rc}, {out!r})")
+
+
+@case("a push to a bare remote stored inside the task dir does not count as pushed")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    bk = repo / ".git" / "bk.git"
+    git(repo, "init", "-q", "--bare", str(bk))
+    git(repo, "remote", "add", "bk", str(bk))
+    git(repo, "push", "-q", "bk", "pool/t1")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("an origin that is a local path is refused, though its refs/remotes hold every commit")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "remote", "set-url", "origin", str(remotes / "a.git"))
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "local path" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("an origin whose push URL is a local path is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "remote", "set-url", "--push", "origin", f"file://{remotes / 'a.git'}")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "local path" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a repo with no origin remote is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "remote", "rename", "origin", "upstream")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "no origin" in out, f"{name} ({rc}, {out!r})")
 
 
 @case("an unpushed commit on a branch that is not checked out is refused")
