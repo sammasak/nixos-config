@@ -681,9 +681,19 @@ in
                   "black-pi"
                   "msi-ms7758"
                 ]
-                && due "black-pi" == 2
+                && due "black-pi" == 3
               )
               "deploy-units-lenovo: lenovo's deploy-black-pi.service must check black-pi, then its builder msi-ms7758, reachable before the due check (homelab.deployUnits.hosts.black-pi.needs); it checks ${builtins.toJSON (reach "black-pi")}";
+            assert lib.assertMsg
+              (
+                let
+                  conds = map builtins.unsafeDiscardStringContext lenovo.systemd.services."deploy-black-pi".serviceConfig.ExecCondition;
+                in
+                lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service" (lib.elemAt conds 1)
+                && lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758" (lib.elemAt conds 2)
+                && lenovo.systemd.services ? nix-builder-window
+              )
+              "deploy-units-lenovo: lenovo's deploy-black-pi.service must require nix-builder-window.service active before it reaches msi-ms7758: lenovo builds black-pi's aarch64 derivations only through msi, offered only inside msi's window, and a deploy outside it failed with a platform mismatch (22 Dec, 243e8967)";
             assert lib.assertMsg (reach "msi-ms7758" == [ "msi-ms7758" ])
               "deploy-units-lenovo: lenovo's deploy-msi-ms7758.service must check only msi-ms7758 reachable; it checks ${builtins.toJSON (reach "msi-ms7758")}";
             pkgs.writeText "deploy-units-lenovo" "ok";
