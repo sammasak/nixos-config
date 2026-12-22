@@ -14,6 +14,16 @@ let
   snapshotTar = lib.elemAt (lib.toList
     acer.systemd.services."worker-snapshot-${lib.head slots}@".serviceConfig.ExecStart
   ) 1;
+  excludes = lib.sort lib.lessThan (
+    lib.filter (lib.hasPrefix "--exclude=") (lib.splitString " " snapshotTar)
+  );
+  buildDirs = lib.filter (x: builtins.match "[^ ,()]+" x != null) (
+    lib.splitString "\"" (
+      lib.findFirst (lib.hasPrefix "BUILD_DIRS = ") "" (
+        lib.splitString "\n" (builtins.readFile ../pkgs/worker-reset/worker_reset.py)
+      )
+    )
+  );
   slice = s: acer.systemd.services."container@${s}".serviceConfig.Slice;
   events =
     s:
@@ -90,6 +100,9 @@ in
                 && (sc s).CapabilityBoundingSet == ""
               )
             );
+          assert expect
+            "the snapshot leaves out exactly the build dirs worker-reset lets go (${toString buildDirs})"
+            (buildDirs != [ ] && excludes == lib.sort lib.lessThan (map (d: "--exclude=${d}") buildDirs));
           pkgs.runCommand "worker-reset"
             {
               nativeBuildInputs = [
