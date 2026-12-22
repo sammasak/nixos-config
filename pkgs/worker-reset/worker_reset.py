@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Give a worker slot a fresh task scratch area without losing work (#1688, worker-reset@SLOT).
+
+worker-reset WORK SNAPSHOT EVENTS
+    discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
+    its repo is clean, has no stash and no commit outside the remote-tracking refs, and holds nothing beside
+    repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds work/ID and
+    nothing in the dir changed (ctime) after it was written. EVENTS is the guest's cgroup.events: the guest
+    must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard nothing.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+BESIDE_REPO = {"repo", "task.json", "HANDOFF.md"}
+
+
+def git(repo: Path, *args: str) -> str | None:
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    return p.stdout if p.returncode == 0 else None
+
+
+def guest_busy(events: Path) -> str | None:
+    try:
+        fields = dict(line.split(" ", 1) for line in events.read_text().splitlines())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return f"{events} is unreadable"
+    return None if fields.get("populated") == "0" or fields.get("frozen") == "1" else "the guest runs unfrozen"
+
+
+def snapshotted(d: Path, snapshot: Path) -> bool:
+    try:
+        taken = snapshot.stat().st_mtime
+        with tarfile.open(snapshot, "r:zst") as t:
+            held = f"work/{d.name}" in t.getnames()
+        return held and all(os.lstat(os.path.join(root, n)).st_ctime <= taken
+                            for root, dirs, files in os.walk(d) for n in [".", *dirs, *files])
+    except (OSError, tarfile.TarError):
+        return False
+
+
+def blocker(d: Path, snapshot: Path) -> str | None:
+    if d.is_symlink() or not d.is_dir():
+        return "not a task dir"
+    if snapshotted(d, snapshot):
+        return None
+    extra = sorted(p.name for p in d.iterdir() if p.name not in BESIDE_REPO)
+    status = git(d / "repo", "status", "--porcelain", "--untracked-files=all")
+    stash = git(d / "repo", "stash", "list")
+    ahead = git(d / "repo", "rev-list", "HEAD", "--branches", "--not", "--remotes")
+    if extra:
+        return f"{', '.join(extra)} beside repo"
+    if status is None or stash is None or ahead is None:
+        return "no readable git repo"
+    if status:
+        return "uncommitted changes"
+    if stash:
+        return "a stash"
+    return f"{len(ahead.split())} unpushed commit(s)" if ahead else None
+
+
+def main() -> int:
+    work, snapshot, events = (Path(a) for a in sys.argv[1:4])
+    busy = guest_busy(events)
+    if busy:
+        print(f"worker-reset: {busy}: refused, nothing discarded", file=sys.stderr)
+        return 1
+    tasks = sorted(work.iterdir()) if work.is_dir() else []
+    refused = [(d, why) for d in tasks if (why := blocker(d, snapshot))]
+    for d, why in refused:
+        print(f"worker-reset: work/{d.name}: {why}, and no snapshot holds it as it is: refused", file=sys.stderr)
+    if refused:
+        print("worker-reset: nothing discarded", file=sys.stderr)
+        return 1
+    for d in tasks:
+        shutil.rmtree(d)
+        print(f"worker-reset: discarded work/{d.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

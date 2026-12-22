@@ -1,0 +1,234 @@
+"""worker-reset discards a slot's task dirs only when every one is pushed and clean or in the slot's snapshot.
+
+test-worker-reset.py PROGRAM: each case plants a slot's work/ (git repos with a bare remote, a PR 6 style
+snapshot, the container's cgroup.events) and runs PROGRAM WORK SNAPSHOT EVENTS; a refusal must exit 1 and
+leave every file in place.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+PROGRAM = sys.argv[1]
+failures = 0
+
+
+def check(ok: bool, what: str) -> None:
+    global failures
+    print(f"{'PASS' if ok else 'FAIL'}: {what}")
+    failures += not ok
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def task(work: Path, remote: Path, tid: str, *, push: bool = True) -> Path:
+    d = work / tid
+    git(remote.parent, "init", "-q", "--bare", "-b", "main", str(remote))
+    git(d.parent, "clone", "-q", str(remote), str(d / "repo"))
+    repo = d / "repo"
+    git(repo, "switch", "-q", "-c", f"pool/{tid}")
+    (repo / "a.txt").write_text("one\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-q", "-m", "one")
+    if push:
+        git(repo, "push", "-q", "origin", f"pool/{tid}")
+    (d / "task.json").write_text(f'{{"id": "{tid}"}}\n')
+    (d / "HANDOFF.md").write_text("# Handoff\n")
+    return repo
+
+
+def snapshot(home: Path, snap: Path, tid: str) -> None:
+    subprocess.run(["tar", "--zstd", "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
+    later = time.time() + 5
+    os.utime(snap, (later, later))
+
+
+def files(work: Path) -> list[str]:
+    return sorted(str(p.relative_to(work)) for p in work.rglob("*"))
+
+
+def run(home: Path, events: str | None = "populated 1\nfrozen 1\n") -> tuple[int, str, list[str], list[str]]:
+    ev = home / "cgroup.events"
+    if events is not None:
+        ev.write_text(events)
+    work = home / "work"
+    before = files(work)
+    p = subprocess.run([PROGRAM, str(work), str(home / "slot.tar.zst"), str(ev)], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr, before, files(work)
+
+
+def case(name: str):
+    def wrap(fn):
+        with tempfile.TemporaryDirectory() as t:
+            home = Path(t)
+            (home / "work").mkdir()
+            fn(name, home, home / "remotes")
+        return fn
+    return wrap
+
+
+os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                  GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+
+
+@case("an unpushed head is refused and kept")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1", push=False)
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "work/t1" in out and "unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a commit beyond the pushed head is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    (repo / "a.txt").write_text("two\n")
+    git(repo, "commit", "-q", "-am", "two")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("an unpushed commit on a detached HEAD (mid-rebase, a checked-out sha) is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "switch", "-q", "--detach")
+    (repo / "a.txt").write_text("detached\n")
+    git(repo, "commit", "-q", "-am", "detached")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("an unpushed commit on a branch that is not checked out is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "switch", "-q", "-c", "side")
+    (repo / "a.txt").write_text("side\n")
+    git(repo, "commit", "-q", "-am", "side")
+    git(repo, "switch", "-q", "pool/t1")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a dirty tree is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    (repo / "new.txt").write_text("x\n")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "uncommitted" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a stash is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    (repo / "a.txt").write_text("stashed\n")
+    git(repo, "stash", "-q")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "stash" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a file beside repo other than task.json and HANDOFF.md is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1")
+    (home / "work" / "t1" / "notes.md").write_text("x\n")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "notes.md" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a task dir without a repo is refused")
+def _(name, home, remotes):
+    (home / "work" / "t1").mkdir()
+    (home / "work" / "t1" / "task.json").write_text("{}\n")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "work/t1" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a pushed and clean task is discarded, ignored build output with it")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    (repo / ".gitignore").write_text("target\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    git(repo, "push", "-q", "origin", "pool/t1")
+    (repo / "target").mkdir()
+    (repo / "target" / "out").write_text("x\n")
+    rc, out, before, after = run(home)
+    check(rc == 0 and after == [] and (home / "work").is_dir(), f"{name} ({rc}, {out!r}, {after})")
+
+
+@case("an unpushed task in the slot's snapshot is discarded")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1", push=False)
+    snapshot(home, home / "slot.tar.zst", "t1")
+    rc, out, before, after = run(home)
+    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+
+
+@case("a task changed after its snapshot is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+    snapshot(home, home / "slot.tar.zst", "t1")
+    old = time.time() - 60
+    os.utime(home / "slot.tar.zst", (old, old))
+    (repo / "a.txt").write_text("after\n")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "snapshot" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a snapshot of another task does not cover this one")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1", push=False)
+    task(home / "work", remotes / "b.git", "t2")
+    snapshot(home, home / "slot.tar.zst", "t2")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "work/t1" in out and "work/t2" not in out, f"{name} ({rc}, {out!r})")
+
+
+@case("one blocked task keeps every task")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1")
+    task(home / "work", remotes / "b.git", "t2", push=False)
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and any(f.startswith("t1/") for f in after), f"{name} ({rc}, {out!r})")
+
+
+@case("a running guest that is not frozen is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1")
+    rc, out, before, after = run(home, "populated 1\nfrozen 0\n")
+    check(rc == 1 and before == after and "frozen" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a stopped guest needs no freeze")
+def _(name, home, remotes):
+    remotes.mkdir()
+    task(home / "work", remotes / "a.git", "t1")
+    rc, out, before, after = run(home, None)
+    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+
+
+@case("an empty work dir is already reset")
+def _(name, home, remotes):
+    rc, out, before, after = run(home, "populated 0\nfrozen 0\n")
+    check(rc == 0 and after == [], f"{name} ({rc}, {out!r})")
+
+
+sys.exit(1 if failures else 0)
