@@ -364,8 +364,8 @@ def check_push_filter():
           and service.get("Type") == "oneshot" and service.get("ExecStart", "").endswith("/bin/agent-run --spool")
           and "User" not in service and "DynamicUser" not in service
           and f"d /run/agents/spool/new 0700 {user} root -" in rules and f"d /run/agents/spool/tmp 0700 {user} root -" in rules
-          and "d /run/agents/inbox 0700 root root -" in rules and "d /run/agents/results 0755 root root 1h" in rules,
-          f"--local dispatch is a spool: {user} writes spool/tmp and spool/new, a path unit starts the root agent-run-spool.service, which drains into a root-only inbox ({ticket.get('spoolPath')}, {service}, {[r for r in rules if '/run/agents/' in r]})")
+          and "d /run/agents/inbox 0700 root root 1h" in rules and "d /run/agents/spool 0755 root root -" in rules and "d /run/agents/results 0755 root root 1h" in rules,
+          f"--local dispatch is a spool: {user} writes only spool/tmp and spool/new under a root-owned spool, a path unit starts the root agent-run-spool.service, which drains into a root-only inbox ({ticket.get('spoolPath')}, {service}, {[r for r in rules if '/run/agents/' in r]})")
     local = json.loads(ticket.get("localJson", "{}"))
     host_site = sites.get("ticket-free-host", "")
     check(ticket.get("freeJson") is None and not host_site and "127.0.0.1:4114" not in acer.get("caddy", "")
