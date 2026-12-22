@@ -34,18 +34,22 @@ in
                 s: (unit s).unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json"
               )
             );
-          assert expect "ExecStartPre freezes the slot's container and ExecStopPost thaws it (#1688 PR 6)" (
-            every (
-              s:
-              lib.toList (sc s).ExecStartPre
-              == [ "+${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
-              &&
-                lib.toList (sc s).ExecStopPost
-                == [ "+${acer.systemd.package}/bin/systemctl thaw container@${s}.service" ]
-            )
-          );
           assert expect
-            "find lists the task's own Claude and Pi session dirs that exist; the tar takes one task dir and those, zstd, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
+            "ExecStartPre freezes the slot's container and ExecStopPost thaws it (#1688 PR 6) and drops a failed run's .part"
+            (
+              every (
+                s:
+                lib.toList (sc s).ExecStartPre
+                == [ "+${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
+                &&
+                  lib.toList (sc s).ExecStopPost == [
+                    "+${acer.systemd.package}/bin/systemctl thaw container@${s}.service"
+                    "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.tar.zst.part"
+                  ]
+              )
+            );
+          assert expect
+            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar takes one task dir and those, zstd, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
             (
               every (
                 s:
@@ -58,7 +62,7 @@ in
                 && (sc s).WorkingDirectory == "${workers.stateDir}/${s}/home"
                 &&
                   lib.head (execStart s)
-                  == "-${pkgs.findutils}/bin/find .claude/projects/-home-lukas-work-%i-repo .pi/agent/sessions/--home-lukas-work-%i-repo-- -maxdepth 0 -fprint0 /tmp/sessions"
+                  == "${pkgs.findutils}/bin/find . -mindepth 1 -maxdepth 4 ( -path ./.claude/projects/-home-lukas-work-%i-repo -o -path ./.pi/agent/sessions/--home-lukas-work-%i-repo-- ) -fprint0 /tmp/sessions -prune -o ( -path ./.claude -o -path ./.claude/projects -o -path ./.pi -o -path ./.pi/agent -o -path ./.pi/agent/sessions ) -o -prune"
                 && !(lib.hasInfix "ignore-failed-read" tar)
                 && lib.all (f: lib.hasInfix " ${f}" tar) [
                   "--zstd"
@@ -110,13 +114,18 @@ in
                 line:
                 let
                   argv =
-                    lib.replaceStrings [ workers.stateDir "%i" " /tmp/sessions" ] [ "$state" "t1" " $TMPDIR/sessions" ]
+                    lib.replaceStrings
+                      [ workers.stateDir "%i" " /tmp/sessions" "( " " )" ]
+                      [ "$state" "t1" " $TMPDIR/sessions" "\\( " " \\)" ]
                       line;
                 in
                 if lib.hasPrefix "-" argv then "  ${lib.removePrefix "-" argv} || true" else "  ${argv} || exit 1"
               ) (execStart "dev1")}
                 )
                 local rc=$?
+              ${lib.concatMapStringsSep "\n" (
+                line: "  ${lib.replaceStrings [ workers.stateDir ] [ "$state" ] line}"
+              ) (lib.filter (line: !(lib.hasPrefix "+" line)) (lib.toList (sc "dev1").ExecStopPost))}
                 set +f
                 return $rc
               }
@@ -170,11 +179,21 @@ in
               chmod 644 $src/work/t1/repo/a.txt
               cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
                 || { echo "worker-snapshot: a failed tar replaced the last good snapshot" >&2; exit 1; }
+              test ! -e $state/snapshots/dev1.tar.zst.part \
+                || { echo "worker-snapshot: a failed run left its .part" >&2; exit 1; }
+              chmod 000 $src/.claude/projects
+              if run; then
+                echo "worker-snapshot: a session dir find cannot read still gave a snapshot" >&2
+                exit 1
+              fi
+              chmod 755 $src/.claude/projects
+              cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
+                || { echo "worker-snapshot: a failed find replaced the last good snapshot" >&2; exit 1; }
               rm -r $src/.claude
               run
-              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -q '^\.claude' \
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -q '\.claude' \
                 && { echo "worker-snapshot: a slot without sessions archived a .claude entry" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file fails the start and keeps the last good snapshot" | tee $out
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir fails the start, keeps the last good snapshot and leaves no .part" | tee $out
             '';
       };
     };

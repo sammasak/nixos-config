@@ -29,12 +29,11 @@ let
         PrivateTmp = true;
         ExecStart = [
           (lib.concatStringsSep " " [
-            "-${pkgs.findutils}/bin/find"
-            ".claude/projects/${cwdSlug}"
-            ".pi/agent/sessions/-${cwdSlug}--"
-            "-maxdepth 0"
-            "-fprint0"
-            sessions
+            "${pkgs.findutils}/bin/find . -mindepth 1 -maxdepth 4"
+            "( -path ./.claude/projects/${cwdSlug} -o -path ./.pi/agent/sessions/-${cwdSlug}-- )"
+            "-fprint0 ${sessions} -prune"
+            "-o ( -path ./.claude -o -path ./.claude/projects -o -path ./.pi -o -path ./.pi/agent -o -path ./.pi/agent/sessions )"
+            "-o -prune"
           ])
           (lib.concatStringsSep " " [
             "${pkgs.gnutar}/bin/tar"
@@ -58,7 +57,10 @@ let
           ])
           "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];
-        ExecStopPost = "+${systemctl} thaw container@${name}.service";
+        ExecStopPost = [
+          "+${systemctl} thaw container@${name}.service"
+          "${pkgs.coreutils}/bin/rm -f ${part}"
+        ];
         TimeoutStartSec = "5min";
         Environment = "PATH=${lib.getBin pkgs.zstd}/bin";
         TemporaryFileSystem = "/";
