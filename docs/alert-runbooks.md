@@ -427,7 +427,10 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
-`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason.
+`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. Only `role="worker"`
+panes page: the coordinator's own pane (workspace `coordinator`) and a pi-view pane (a `pi` agent titled `pi: …`, left
+open after a run that did not pass) are exported with `role="coordinator"` and `role="viewer"` and never fire it or HerdrPaneIdle.
+The page comes about 11 to 12 minutes after the pane blocked and resolves within 5 minutes of it moving on.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
 
