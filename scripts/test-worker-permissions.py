@@ -64,7 +64,7 @@ STARTUP_SECONDS = 30
 API_LOOPBACK = "http://127.0.0.1:9"
 
 
-def startup_screen(host, extra=(), flag=True):
+def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work"):
     """What `coord:spawn`'s argv shows at startup under the host's rendered settings.json and its pinned Claude Code,
     in a throwaway HOME prepared like a provisioned host (onboarding done, cwd trusted, a dummy API key approved).
 
@@ -75,11 +75,12 @@ def startup_screen(host, extra=(), flag=True):
     files, claude = P[host]["home-files"], P[host]["finalPackage"]
     key = "sk-ant-api03-hermetic-startup-check-00000000"
     with tempfile.TemporaryDirectory() as home:
-        work = pathlib.Path(home, "work"); work.mkdir()
+        work = pathlib.Path(home, cwd); work.mkdir(parents=True)
+        pathlib.Path(home, trusted).mkdir(parents=True, exist_ok=True)
         pathlib.Path(home, ".claude").mkdir()
         pathlib.Path(home, ".claude/settings.json").write_text(pathlib.Path(files, ".claude/settings.json").read_text())
         pathlib.Path(home, ".claude.json").write_text(json.dumps({
-            "hasCompletedOnboarding": True, "projects": {str(work): {"hasTrustDialogAccepted": True}},
+            "hasCompletedOnboarding": True, "projects": {str(pathlib.Path(home, trusted)): {"hasTrustDialogAccepted": True}},
             "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []}}))
         argv = " ".join([f"{claude}/bin/claude", *extra, *([FLAG] if flag else []), "--model", "claude-opus-5-5"])
         env = {"HOME": home, "PATH": os.environ["PATH"], "SHELL": os.environ.get("SHELL", "/bin/sh"), "TERM": "xterm-256color", "ANTHROPIC_API_KEY": key,
@@ -161,7 +162,7 @@ def main():
     home, got = trusted_after_activation(WORKER)
     want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt", "work")), "/tmp"}
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
-    check(trusted == want, f"{WORKER}: activation trusts $HOME, the declared dirs and ~/work, where a moved task resumes, only (got {sorted(trusted)})")
+    check(trusted == want, f"{WORKER}: activation trusts $HOME and the declared dirs only (got {sorted(trusted)})")
     check(got.get("hasSeenAutoDefaultNudge") is True, f"{WORKER}: activation dismisses the auto-mode default nudge")
     home, got = trusted_after_activation(COORDINATOR)
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
@@ -174,9 +175,16 @@ def main():
     # skills#28: the bare argv a Herdr restore types, through the worker's launcher, must also land in bypassPermissions
     # the three startups wait out their timeout, so they run side by side
     with ThreadPoolExecutor() as pool:
-        worker_screen, coordinator_screen, restored_screen = (f.result() for f in [
+        worker_screen, coordinator_screen, restored_screen, moved_screen, untrusted_screen = (f.result() for f in [
             pool.submit(startup_screen, WORKER, worker_extra), pool.submit(startup_screen, COORDINATOR),
-            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False)])
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo"),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo")])
+    check("trustthisfolder" in untrusted_screen,
+          f"{WORKER}: a task dir under no trusted dir stops at the folder-trust dialog (this check sees it): {untrusted_screen[-160:]}")
+    check("trustthisfolder" not in moved_screen and "bypasspermissionson" in moved_screen,
+          f"{WORKER}: `claude` in ~/work/<id>/repo, with only ~/work trusted, reaches its prompt with no folder-trust dialog"
+          f" (#1688 R2: a moved task resumes unattended): {moved_screen[-160:]}")
     print(f"{WORKER} restored-pane screen: {restored_screen[-160:]}")
     check("bypasspermissionson" in restored_screen and "Yes,Iaccept" not in restored_screen and "automodeon" not in restored_screen,
           f"{WORKER}: a bare `claude` in a Herdr pane (a session restore) reaches its prompt in bypassPermissions, no dialog, not auto mode")
