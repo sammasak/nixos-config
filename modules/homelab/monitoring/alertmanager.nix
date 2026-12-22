@@ -98,7 +98,7 @@ in
                 "repo"
                 "pr"
               ];
-              repeat_interval = "24h";
+              repeat_interval = "8760h";
             }
             {
               receiver = "ntfy";

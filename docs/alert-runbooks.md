@@ -138,13 +138,16 @@ Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, ev
 newest `Grade: N/10 (head <sha>)` verdict on its current head (an issue comment or a submitted, undismissed PR review; the last 100 of each) is 9 or more, and that verdict is over 15 min old. A push
 or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
-page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging, and
-repeats daily (repeat_interval 24h, so a repeat lands at the same daytime hour, never in the quiet hours). The
-shipping quiet hours (`shipping:notify_quiet`, from `notify` in shipping-policy.json, 19:00 to 07:30 UTC) are in the
-rule, not an Alertmanager mute: one that would start firing then waits until morning, but one already firing keeps
-firing through the night, so a merge at night still sends its [RESOLVED] (priority 1, silent). A merge clears it
-within one exporter run, one scrape and one group_interval (about 11 min). A Prometheus outage of more than 5 min at
-night ends a firing one early, with a [RESOLVED] that is not a merge.
+page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging, once:
+the route never repeats it (repeat_interval 8760h; a repeat drifts by a group_interval a day into the night). Past
+Alertmanager's notification log retention (120 h) a PR still ready pages again, at any hour. The shipping quiet hours
+(`notify` in shipping-policy.json, 19:00 to 07:30 UTC) are in the rule, not an Alertmanager mute: a new page starts
+only while `shipping:notify_open` is 1, which closes 5 min early (about 18:55) so the page is out before 19:00, and with no
+such series none starts. One already firing keeps firing through the night for its exact label set, so a merge at
+night still sends its [RESOLVED] (priority 1, silent); a PR whose task, harness or model label changes at night waits
+until morning. A merge clears it within one exporter run, one scrape and one group_interval (about 11 min). A failed
+scrape of lenovo's node-exporter or a Prometheus outage of more than 5 min at night ends a firing one early, with a
+[RESOLVED] that is not a merge, and it does not page again until 07:30.
 First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
 
 ## FactoryMergedNotLive

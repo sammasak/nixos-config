@@ -58,7 +58,7 @@ tests:
       - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",pr="2002",harness="claude",model="claude-opus-5-5"}'
         values: '_x1130 67800x764'
       - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",pr="2003",harness="claude",model="claude-opus-5-5"}'
-        values: '_x1120 67200x55 stale'
+        values: '_x1121 67260x54 stale'
       - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",pr="2004",harness="claude",model="claude-opus-5-5"}'
         values: '_x1118 67080x92 stale'
       - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="42",pr="2004",harness="claude",model="claude-opus-5-5"}'

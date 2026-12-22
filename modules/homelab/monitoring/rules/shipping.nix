@@ -58,17 +58,17 @@ in
       name = "shipping.notify";
       rules = [
         {
-          record = "shipping:notify_quiet";
+          record = "shipping:notify_open";
           expr =
             let
               at = "(hour() + minute() / 60)";
-              from = toString policy.notify.quietFromUtcHour.value;
+              from = toString (policy.notify.quietFromUtcHour.value - 5.0 / 60);
               until = toString policy.notify.quietUntilUtcHour.value;
             in
             if policy.notify.quietFromUtcHour.value > policy.notify.quietUntilUtcHour.value then
-              "(${at} >= bool ${from}) + (${at} < bool ${until})"
+              "(${at} < bool ${from}) * (${at} >= bool ${until})"
             else
-              "(${at} >= bool ${from}) * (${at} < bool ${until})";
+              "(${at} < bool ${from}) + (${at} >= bool ${until})";
         }
       ];
     }
