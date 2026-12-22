@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 module = (ROOT / "modules/core/systemd-verify.nix").read_text()
-m = re.search(r'\(pkgs\.runCommand "systemd-calendar" \{[^}]*\} \'\'\n(.*?)\n    \'\'\)', module, re.DOTALL)
+m = re.search(r'\(pkgs\.runCommandLocal "systemd-calendar" \{[^}]*\} \'\'\n(.*?)\n    \'\'\)', module, re.DOTALL)
 check(m is not None, "systemd-verify.nix has the systemd-calendar runCommand")
 if m is None:
     sys.exit(1)
