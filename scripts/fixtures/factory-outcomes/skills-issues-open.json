@@ -1,0 +1,189 @@
+{
+ "data": {
+  "repository": {
+   "issues": {
+    "pageInfo": {
+     "hasNextPage": true,
+     "endCursor": "i1"
+    },
+    "nodes": [
+     {
+      "number": 1,
+      "state": "OPEN",
+      "createdAt": "2026-12-21T00:00:00Z",
+      "closedAt": null,
+      "labels": {
+       "nodes": [
+        {
+         "name": "agent:pool-running"
+        }
+       ]
+      },
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T01:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T03:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T03:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T05:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T05:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "number": 4,
+      "state": "OPEN",
+      "createdAt": "2026-12-21T09:00:00Z",
+      "closedAt": null,
+      "labels": {
+       "nodes": [
+        {
+         "name": "enhancement"
+        }
+       ]
+      },
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T09:00:00Z",
+         "label": {
+          "name": "enhancement"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T09:00:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T10:00:00Z",
+         "label": {
+          "name": "bug"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "number": 5,
+      "state": "OPEN",
+      "createdAt": "2026-12-21T02:00:00Z",
+      "closedAt": null,
+      "labels": {
+       "nodes": [
+        {
+         "name": "agent:pool-hold"
+        },
+        {
+         "name": "tracking"
+        }
+       ]
+      },
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T03:00:00Z",
+         "label": {
+          "name": "agent:pool-hold"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T03:00:00Z",
+         "label": {
+          "name": "epic"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T04:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T07:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T08:00:00Z",
+         "label": {
+          "name": "epic"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T08:00:00Z",
+         "label": {
+          "name": "tracking"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ }
+}

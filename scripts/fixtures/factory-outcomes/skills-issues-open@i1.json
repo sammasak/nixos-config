@@ -1,0 +1,793 @@
+{
+ "data": {
+  "repository": {
+   "issues": {
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": "i2"
+    },
+    "nodes": [
+     {
+      "number": 3,
+      "state": "OPEN",
+      "createdAt": "2026-12-19T12:00:00Z",
+      "closedAt": null,
+      "labels": {
+       "nodes": [
+        {
+         "name": "agent:pool-running"
+        },
+        {
+         "name": "blocked"
+        }
+       ]
+      },
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-19T14:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-12-19T20:00:00Z"
+        },
+        {
+         "__typename": "ReopenedEvent",
+         "createdAt": "2026-12-20T20:00:00Z"
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "blocked"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "number": 6,
+      "state": "OPEN",
+      "createdAt": "2026-12-01T00:00:00Z",
+      "closedAt": null,
+      "labels": {
+       "nodes": [
+        {
+         "name": "agent:pool-ready"
+        }
+       ]
+      },
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": true
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:01:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:02:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:03:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:04:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:05:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:06:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:07:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:08:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:09:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:10:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:11:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:12:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:13:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:14:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:15:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:16:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:17:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:18:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:19:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:20:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:21:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:22:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:23:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:24:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:25:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:26:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:27:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:28:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:29:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:30:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:31:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:32:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:33:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:34:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:35:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:36:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:37:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:38:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:39:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:40:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:41:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:42:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:43:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:44:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:45:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:46:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:47:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:48:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:49:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:50:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:51:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:52:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:53:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:54:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:55:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:56:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:57:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:58:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:59:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:01:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:02:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:03:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:04:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:05:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:06:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:07:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:08:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:09:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:10:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:11:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:12:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:13:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:14:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:15:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:16:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:17:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:18:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:19:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:20:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:21:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:22:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:23:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:24:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:25:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:26:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:27:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:28:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:29:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:30:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:31:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:32:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:33:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:34:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:35:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:36:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:37:00Z",
+         "label": {
+          "name": "bug"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:38:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-01T00:39:00Z",
+         "label": {
+          "name": "bug"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ }
+}

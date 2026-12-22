@@ -40,8 +40,14 @@ import os, pathlib, sys
 args = sys.argv[1:]
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
 after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
+states = [a.split("=", 1)[1] for a in args if a.startswith("states[]=")]
+since = [a.split("=", 1)[1] for a in args if a.startswith("since=")]
+issues = any("issues(" in a for a in args)
+if issues:
+    name += "-issues-" + "".join(states).lower()
 f = pathlib.Path(os.environ["FIXTURE_DIR"], name + ("@" + after[0] if after else "") + ".json")
-if args[:2] != ["api", "graphql"] or not f.exists():
+window = since == (["2026-12-07T12:00:00Z"] if states == ["CLOSED"] else [])
+if args[:2] != ["api", "graphql"] or not f.exists() or (issues and not window):
     print(f"gh: no fixture for {args}", file=sys.stderr)
     sys.exit(1)
 sys.stdout.write(f.read_text())
@@ -266,6 +272,7 @@ def check_run(exe, tmp, src, shas):
           f"awaiting live only for a PR merged since --live-since: nixos-config's 102 on each scheduled host (not lenovo) while Prometheus does not answer, skills' 7 while it has no Live: marker; not 101 (marked), 104 or 110 (merged before), an open or closed one ({awaiting})")
     check(not any(k.startswith("factory_pr_verified_live_timestamp_seconds") for k in rows),
           f"a Prometheus that does not answer verifies nothing ({[k for k in rows if 'verified' in k]})")
+    check_issues(rows)
 
     record("acer-swift", c3, 1797850000)
     record("lenovo", c4, 1797860000)
@@ -300,6 +307,36 @@ def check_run(exe, tmp, src, shas):
           and any('pr="31"' in k for k in rows) and not any('pr="30"' in k for k in rows),
           f"a page reaching past the window's start ends the read: no next page is asked for and the page cap does not mark it"
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+
+
+def check_issues(rows):
+    """skills' issues (scripts/fixtures/factory-outcomes/skills-issues-*.json, NOW 2026-12-21T12:00Z): every open one on
+    two pages and the closed ones of the window; #1 ready, running, back to ready, running again; #2 closed at 10:00
+    after a needs-owner label was taken back; #3 closed for a day and reopened; #4 with no state label; #5 hold with ready
+    added over it for 3 h and epic taken back; #6 with more than 100 timeline items, left out."""
+    h = 3600
+    sk = {"repo": "skills"}
+    seconds = {(c, s): v * h for c, s, v in [
+        ("none", "unlabelled", 1 + 3), ("none", "ready", 2 + 1), ("none", "running", 2 + 6),
+        ("question", "unlabelled", 2), ("question", "hold", 8),
+        ("blocked", "unlabelled", 2), ("blocked", "ready", 6 + 10), ("blocked", "running", 6),
+        ("tracking", "unlabelled", 1), ("tracking", "hold", 1 + 5), ("tracking", "ready", 3)]}
+    want = {key("factory_issue_state_seconds", **sk, **{"class": c, "state": s}): v for (c, s), v in seconds.items()}
+    want |= {key("factory_issues", **sk, **{"class": c, "state": s}): 1
+             for c, s in [("none", "running"), ("blocked", "running"), ("none", "unlabelled"), ("tracking", "hold")]}
+    want |= {key("factory_issue_rework_rounds", **sk, **{"class": "none", "issue": "1"}): 1,
+             key("factory_issue_rework_rounds", **sk, **{"class": "blocked", "issue": "3"}): 0,
+             key("factory_triage_relabels_total", **sk): 2,
+             key("factory_outcomes_source_failed", source="skills-issues"): 0,
+             key("factory_outcomes_source_truncated", source="skills-issues"): 1,
+             key("factory_outcomes_source_failed", source="nixos-config-issues"): 1,
+             key("factory_outcomes_source_failed", source="herman-issues"): 1}
+    got = {k: v for k, v in rows.items() if k.startswith(("factory_issue", "factory_triage")) or "-issues" in k}
+    check(got == want, "issue states from the label timeline: seconds per (class, state) to close or now, none after a "
+          "close, the latest-added state label winning an overlap, unlabelled without one; open counts by current state; "
+          "rework after the first entry into running; class labels taken back; a failed issues query leaves its series "
+          f"out and is marked failed, a timeline past 100 items marks the source truncated and leaves its issue out "
+          f"(extra {sorted(set(got) - set(want))}, wrong { {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v} })")
 
 
 def check_host_git_config(exe, tmp, src):
