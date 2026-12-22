@@ -1,0 +1,154 @@
+{ config, lib, ... }:
+let
+  acer = config.flake.nixosConfigurations.acer-swift.config;
+  workers = acer.services.devEnvironments;
+  slots = lib.attrNames workers.instances;
+  unit = slot: acer.systemd.services."worker-snapshot-${slot}@" or null;
+  sc = slot: (unit slot).serviceConfig;
+  snapshots = "${workers.stateDir}/snapshots";
+  expect = name: ok: lib.assertMsg ok "worker-snapshot: ${name}";
+  every = f: slots != [ ] && lib.all f slots;
+  execStart = slot: lib.toList (sc slot).ExecStart;
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        worker-snapshot =
+          assert expect
+            "every slot on acer (${toString slots}) has a worker-snapshot-<slot>@<task id> template"
+            (every (s: unit s != null));
+          assert expect "a oneshot with no script: plain argv, no shell" (
+            every (
+              s:
+              (sc s).Type == "oneshot"
+              && (unit s).script or "" == ""
+              && !(lib.any (lib.hasInfix "sh -c") (execStart s))
+            )
+          );
+          assert expect
+            "a task id with no work/<id>/task.json fails the start before the freeze, so it never replaces the slot's snapshot with an empty tar"
+            (
+              every (
+                s: (unit s).unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json"
+              )
+            );
+          assert expect "ExecStartPre freezes the slot's container and ExecStopPost thaws it (#1688 PR 6)" (
+            every (
+              s:
+              lib.toList (sc s).ExecStartPre
+              == [ "+${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
+              &&
+                lib.toList (sc s).ExecStopPost
+                == [ "+${acer.systemd.package}/bin/systemctl thaw container@${s}.service" ]
+            )
+          );
+          assert expect
+            "the tar takes one task dir and its own Claude and Pi sessions, zstd, owned by the guest user, ignoring a missing path, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
+            (
+              every (
+                s:
+                let
+                  tar = lib.head (execStart s);
+                  part = "${snapshots}/${s}.tar.zst.part";
+                in
+                lib.length (execStart s) == 2
+                && lib.all (f: lib.hasInfix " ${f}" tar) [
+                  "--zstd"
+                  "--ignore-failed-read"
+                  "--numeric-owner"
+                  "--owner=${toString workers.uid}"
+                  "--group=${toString acer.users.groups.users.gid}"
+                  "--exclude=target"
+                  "--exclude=.devenv"
+                  "--exclude=.direnv"
+                  "--exclude=node_modules"
+                  "--exclude=result*"
+                  "-C ${workers.stateDir}/${s}/home"
+                ]
+                && lib.hasInfix " -cf ${part} " tar
+                && lib.hasSuffix " work/%i .claude/projects/-home-lukas-work-%i-repo .pi/agent/sessions/--home-lukas-work-%i-repo--" tar
+                && !(lib.hasInfix ".codex" tar)
+                && lib.last (execStart s) == "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${s}.tar.zst"
+              )
+            );
+          assert expect
+            "a root tar sees only the store, /bin/sh (tar runs zstd through it), the slot's home and the snapshots: no guest symlink leads out"
+            (
+              every (
+                s:
+                (sc s).TemporaryFileSystem == "/"
+                &&
+                  lib.sort lib.lessThan (sc s).BindReadOnlyPaths == [
+                    "/bin/sh"
+                    "/nix/store"
+                    "${workers.stateDir}/${s}/home"
+                  ]
+                && (sc s).PrivateDevices
+                && (sc s).BindPaths == [ snapshots ]
+              )
+            );
+          pkgs.runCommand "worker-snapshot"
+            {
+              nativeBuildInputs = [
+                pkgs.gnutar
+                (lib.getBin pkgs.zstd)
+              ];
+            }
+            ''
+              state=$TMPDIR/state
+              src=$state/dev1/home
+              mkdir -p $state/snapshots $src/work/t1/repo/.git $src/work/t1/repo/target $src/work/t1/repo/node_modules/m \
+                $src/work/t1/repo/sub/.direnv $src/work/t2 $src/.claude/projects/-home-lukas-work-t1-repo \
+                $src/.claude/projects/-home-lukas-work-t2-repo $src/.pi/agent/sessions/--home-lukas-work-t1-repo-- \
+                $src/.codex/sessions/2026
+              echo head > $src/work/t1/repo/.git/HEAD
+              echo tracked > $src/work/t1/repo/a.txt
+              echo untracked > $src/work/t1/repo/untracked.txt
+              echo '{"id":"t1"}' > $src/work/t1/task.json
+              echo '# t1' > $src/work/t1/HANDOFF.md
+              echo build > $src/work/t1/repo/target/big
+              echo dep > $src/work/t1/repo/node_modules/m/x
+              echo env > $src/work/t1/repo/sub/.direnv/e
+              ln -s /nix/store $src/work/t1/repo/result
+              echo other > $src/work/t2/other
+              echo claude > $src/.claude/projects/-home-lukas-work-t1-repo/s.jsonl
+              echo claude-other > $src/.claude/projects/-home-lukas-work-t2-repo/o.jsonl
+              echo pi > $src/.pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl
+              echo codex > $src/.codex/sessions/2026/c.jsonl
+              set -f
+              ${lib.concatMapStringsSep "\n" (
+                line: lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "t1" ] line
+              ) (execStart "dev1")}
+              set +f
+              test ! -e $state/snapshots/dev1.tar.zst.part
+              dst=$TMPDIR/dst
+              mkdir $dst
+              tar --zstd -x -C $dst < $state/snapshots/dev1.tar.zst
+              task=work/t1
+              want="$task/HANDOFF.md $task/repo/.git/HEAD $task/repo/a.txt $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
+              got=$(cd $dst && find . \( -type f -o -type l \) | sed 's|^\./||' | sort | tr '\n' ' ')
+              exp=$(printf '%s\n' $want | sort | tr '\n' ' ')
+              if [ "$got" != "$exp" ]; then
+                echo "worker-snapshot: extracted $got, want $exp (no build dirs, no other task, no codex)" >&2
+                exit 1
+              fi
+              for f in $want; do
+                cmp $src/$f $dst/$f || { echo "worker-snapshot: $f differs after the round trip" >&2; exit 1; }
+              done
+              tar --zstd -tvf $state/snapshots/dev1.tar.zst | awk '$2 != "${toString workers.uid}/${toString acer.users.groups.users.gid}" { print; bad = 1 } END { exit bad }' \
+                || { echo "worker-snapshot: an entry not owned by the guest user" >&2; exit 1; }
+              rm -r $src/.pi
+              set -f
+              ${lib.concatMapStringsSep "\n" (
+                line: lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "t1" ] line
+              ) (execStart "dev1")}
+              set +f
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -qx "$task/task.json" \
+                || { echo "worker-snapshot: a slot without Pi sessions gave no snapshot" >&2; exit 1; }
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, build dirs, task t2 and codex left out; again without a Pi session dir (R1: --ignore-failed-read)" | tee $out
+            '';
+      };
+    };
+}
