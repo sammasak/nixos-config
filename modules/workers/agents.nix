@@ -70,16 +70,86 @@ let
     }
   );
 
+  approvedChecks = lib.concatMapStrings (k: "[${lib.escapeShellArg k}]=1 ") (
+    lib.concatLists (
+      lib.mapAttrsToList (repo: checks: map (c: "${repo}\t${c}") (lib.attrNames checks)) cfg.ticketChecks
+    )
+  );
   agentRun = pkgs.writeShellApplication {
     name = "agent-run";
     runtimeInputs = [
       pkgs.systemd
       pkgs.util-linux
       pkgs.findutils
+      pkgs.coreutils
       pkgs.curl
       pkgs.jq
     ];
     text = ''
+      run=''${AGENT_RUN_DIR:-/run/agents}
+      state=''${AGENT_RUN_STATE:-${dev.stateDir}}
+      systemctl=''${AGENT_RUN_SYSTEMCTL:-systemctl}
+      spool=$run/spool
+      results=$run/results
+      inbox=$run/inbox
+      drain_one() {
+        local entry=$1 name f spec rc=2 out="" kind
+        name=''${entry##*/}
+        f=$inbox/$name
+        rm -rf -- "$f" "$f.spec"
+        if ! mv -T -- "$entry" "$f"; then
+          rm -rf -- "$entry"
+          return 0
+        fi
+        if [[ ! $name =~ ^[0-9]{1,20}-[0-9]{1,10}$ ]]; then
+          echo "agent-run: refused spool entry with a bad name" >&2
+          rm -rf -- "$f"
+          return 0
+        fi
+        spec=$f.spec
+        kind=$(stat -c "%F %h" -- "$f")
+        if [[ $kind != "regular file 1" && $kind != "regular empty file 1" ]] || ! head -c 262145 -- "$f" > "$spec" || (($(stat -c %s -- "$spec") > 262144)); then
+          out="agent-run: refused $name: not a single-link regular file under 256 KiB"
+        elif ! jq -e '(.argv | type == "array" and length == 12 and .[0] == "--local" and all(.[]; type == "string" and (contains("\u0000") | not))) and (.prompt | type == "string")' "$spec" > /dev/null 2>&1; then
+          out="agent-run: refused $name: the spec is not {argv: [--local and 11 strings], prompt: string}"
+        else
+          local -a argv
+          mapfile -d "" -t argv < <(jq -j '.argv[1:][] | . + "\u0000"' "$spec")
+          out=$(AGENT_RUN_DIRECT=1 "$0" --local "''${argv[@]}" < <(jq -j .prompt "$spec") 2>&1) && rc=0 || rc=$?
+        fi
+        rm -rf -- "$f" "$spec"
+        (umask 077 && jq -n --arg out "$out" --argjson rc "$rc" '{rc: $rc, out: $out}' > "$results/.$name")
+        chown -- "$owner" "$results/.$name"
+        mv -T -- "$results/.$name" "$results/$name"
+      }
+      if [[ ''${1-} == --spool ]]; then
+        owner=''${AGENT_RUN_SPOOL_USER:-${config.sam.profile.username}}
+        if [[ -L $spool/new || ! -d $spool/new || $(stat -c '%U %a' -- "$spool/new") != "$owner 700" ]]; then
+          echo "agent-run: refused $spool/new: not a 0700 directory of $owner" >&2
+          exit 1
+        fi
+        while IFS= read -r -d "" entry; do
+          drain_one "$entry" || echo "agent-run: could not drain ''${entry##*/}" >&2
+        done < <(find "$spool/new" -mindepth 1 -maxdepth 1 -print0)
+        exit 0
+      fi
+      if [[ ''${1-} == --local && -z ''${AGENT_RUN_DIRECT-} && $(id -u) != 0 ]]; then
+        name=$(date +%s)-$$
+        trap 'rm -f -- "$spool/new/$name"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        jq -n --rawfile prompt /dev/stdin '{argv: $ARGS.positional, prompt: $prompt}' --args -- "$@" > "$spool/tmp/$name"
+        mv -T -- "$spool/tmp/$name" "$spool/new/$name"
+        for _ in $(seq 170); do
+          if [[ -f $results/$name ]]; then
+            jq -j '.out + "\n"' "$results/$name"
+            exit "$(jq -r .rc "$results/$name")"
+          fi
+          sleep 1
+        done
+        echo "agent-run: no answer from agent-run-spool.service within 170 s; a request already taken may still start ticket1" >&2
+        exit 1
+      fi
       target=
       mode=normal
       model=
@@ -98,26 +168,29 @@ let
       fi
       [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $repo != *..* && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
       if [[ $mode == local ]]; then
-        [[ -z $target || ( $target =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $target =~ (^|/)\.(\.|git)?(/|$) ) ]] || exit 2
+        [[ -z $target || ( $target =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $target =~ (^|/)\.(\.|git)?(/|$) ) ]] || { echo "agent-run: bad target path" >&2; exit 2; }
         [[ $rounds =~ ^[1-3]$ && $check_timeout =~ ^([1-9]|[1-9][0-9]|[1-8][0-9]{2}|900)$ ]] || { echo "agent-run: bad local budget" >&2; exit 2; }
-        [[ $project =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $project =~ (^|/)\.\.(/|$) && -n $check ]] || { echo "agent-run: bad project or empty check" >&2; exit 2; }
+        [[ $project =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $project =~ (^|/)\.(\.|git)(/|$) ]] || { echo "agent-run: bad project path" >&2; exit 2; }
       fi
       allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
       [[ $allowed == *" $repo "* ]] || { echo "agent-run: $repo is not in sam.agents.repos:''${allowed% }" >&2; exit 2; }
-      exec 9> /run/agents/.lock
+      declare -A approved=(${approvedChecks})
+      [[ $mode != local || -n ''${approved["$repo"$'\t'"$check"]-} ]] || { echo "agent-run: the check is not in sam.agents.ticketChecks for $repo" >&2; exit 2; }
+      exec 9> "$run/.lock"
       flock 9
       slots=(${lib.escapeShellArgs agentNames})
       slot=
       if [[ $mode == local ]]; then
         slot=${ticketName}
-        [[ $(systemctl show -P ActiveState "container@$slot") == @(inactive|failed) ]] || { echo "agent-run: ticket1 is busy" >&2; exit 1; }
+        active=$("$systemctl" show -P ActiveState "container@$slot") || { echo "agent-run: cannot read the state of container@$slot" >&2; exit 1; }
+        [[ $active == @(inactive|failed) ]] || { echo "agent-run: ticket1 is busy" >&2; exit 1; }
       else
         for s in "''${slots[@]}"; do
-          [[ $(systemctl show -P ActiveState "container@$s") == @(inactive|failed) ]] && { slot=$s; break; }
+          [[ $("$systemctl" show -P ActiveState "container@$s") == @(inactive|failed) ]] && { slot=$s; break; }
         done
       fi
       [[ -n $slot ]] || { echo "agent-run: every slot is busy" >&2; exit 1; }
-      dir=/run/agents/$slot
+      dir=$run/$slot
       rm -f "$dir/prompt.md" "$dir/check"
       (umask 077 && cat > "$dir/prompt.md")
       if [[ $mode == local ]]; then
@@ -134,10 +207,10 @@ let
         fi
       fi
       printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\nTICKET=%s\nPROJECT=%s\nROUNDS=%s\nCHECK_TIMEOUT=%s\nTARGET=%s\n' "$repo" "$rev" "$id" "$model" "$([[ $mode == local ]] && echo 1 || echo 0)" "$project" "$rounds" "$check_timeout" "$target" > "$dir/spec.env"
-      home=${dev.stateDir}/$slot/home
-      find "$home" -mindepth 1 ! -path "$home/.cache" -delete
-      find "${dev.stateDir}/$slot/eval-cache" -mindepth 1 -delete
-      systemctl start "container@$slot"
+      home=$state/$slot/home
+      find "$home" -mindepth 1 ! -path "$home/.cache" ! -path "$home/.cache/*" -delete
+      find "$state/$slot/eval-cache" -mindepth 1 -delete
+      "$systemctl" start "container@$slot" || { rm -f "$dir/spec.env"; echo "agent-run: container@$slot did not start" >&2; exit 1; }
       echo "$slot (lane model $model): journalctl -M $slot -u agent"
     '';
   };
@@ -425,12 +498,21 @@ in
     };
 
     systemd = {
+      paths.agent-run-spool = {
+        wantedBy = [ "paths.target" ];
+        pathConfig.DirectoryNotEmpty = "/run/agents/spool/new";
+      };
       slices.${slice}.sliceConfig = {
         MemoryMax = memoryMax;
         MemorySwapMax = "1G";
       };
       tmpfiles.rules = [
         "d /run/agents 0755 root root -"
+        "d /run/agents/spool 0755 root root -"
+        "d /run/agents/spool/tmp 0700 ${config.sam.profile.username} root 1h"
+        "d /run/agents/spool/new 0700 ${config.sam.profile.username} root -"
+        "d /run/agents/inbox 0700 root root 1h"
+        "d /run/agents/results 0755 root root 1h"
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
       services =
@@ -444,6 +526,14 @@ in
           };
         })
         // {
+          agent-run-spool = {
+            description = "Start the local ticket guest for each spooled agent-run --local request";
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = "${lib.getExe agentRun} --spool";
+              TimeoutStartSec = "10min";
+            };
+          };
           agents-lane-key = {
             description = "Extract the agent project keys for the host egress proxy";
             requiredBy = [ "dev-env-egress.service" ];
