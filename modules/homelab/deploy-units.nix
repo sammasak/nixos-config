@@ -44,17 +44,20 @@ let
     if m == null then null else lib.head m;
   outsideWindow = lib.filterAttrs (
     h: hc:
-    let
-      power = fleet.hosts.${fleetName h}.power or null;
-      at = minutes hc.calendar;
-    in
-    power != null
-    && (
-      at == null
-      || days hc.calendar != days power.wake
-      || at < minutes power.wake
-      || at + timeout * 60 + 120 > minutes power.off
-    )
+    lib.any (
+      n:
+      let
+        power = fleet.hosts.${fleetName n}.power or null;
+        at = minutes hc.calendar;
+      in
+      power != null
+      && (
+        at == null
+        || days hc.calendar != days power.wake
+        || at < minutes power.wake
+        || at + timeout * 60 + 120 > minutes power.off
+      )
+    ) ([ h ] ++ hc.needs)
   ) cfg.hosts;
 in
 {
@@ -113,7 +116,7 @@ in
         assertion = outsideWindow == { };
         message = "homelab.deployUnits: ${
           lib.concatStringsSep ", " (lib.mapAttrsToList (h: hc: "${h} at ${hc.calendar}") outsideWindow)
-        } is not inside its power window with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+        } is not inside its power window, and that of each node it needs, with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
       }
     ];
 
@@ -145,7 +148,7 @@ in
               n:
               lib.optional (
                 fleetName n == fleet.builder && config.systemd.services ? nix-builder-window
-              ) "${config.systemd.package}/bin/systemctl is-active --quiet nix-builder-window.service"
+              ) "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet nix-builder-window.service"
               ++ [ "${due} --reachable ${target n}" ]
             ) hc.needs
             ++ [

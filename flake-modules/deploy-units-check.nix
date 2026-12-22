@@ -50,6 +50,7 @@ let
   c = bare [ ];
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
+  piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
   refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
   healthy =
@@ -116,6 +117,9 @@ in
                 conds "acer-swift"
               )
             )
+          );
+          assert expect "no builder-window gate where nix-builder-window does not exist" (
+            lib.all (h: !(lib.any (lib.hasInfix "nix-builder-window") (conds h))) (hosts ++ [ "lenovo" ])
           );
           assert expect "black-pi needs its builder msi reachable, msi only itself" (
             let
@@ -255,6 +259,11 @@ in
             && c.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 10:30"
           );
           pkgs.writeText "deploy-units" "ok";
+        deploy-units-seed-pi-before-builder =
+          assert expect "seeded: black-pi at Mon-Fri 07:00, before its builder msi wakes, passes" (
+            caught "black-pi at Mon-Fri 07:00 is not inside its power window" (failing piEarly)
+          );
+          pkgs.writeText "deploy-units-seed-pi-before-builder" "ok";
         deploy-units-seed-msi-late =
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (
             caught "msi-ms7758 at Mon-Fri 20:30 is not inside its power window" (failing late)
