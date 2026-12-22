@@ -1,21 +1,21 @@
 """worker-reset discards a slot's task dirs only when every one is pushed and clean or in the slot's snapshot.
 
-test-worker-reset.py PROGRAM: each case plants a slot's work/ (git repos with a bare remote, a PR 6 style
-snapshot, the container's cgroup.events) and runs PROGRAM WORK SNAPSHOT EVENTS; a refusal must exit 1 and
-leave every file in place.
+test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos with a bare remote, a snapshot made
+by TAR, the tar line of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events) and runs
+PROGRAM WORK SNAPSHOT EVENTS; a refusal must exit 1 and leave every file in place, byte for byte.
 """
 
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-PROGRAM = sys.argv[1]
-PRODUCER = sys.argv[2:]
+PROGRAM, TAR = sys.argv[1], shlex.split(sys.argv[2])
 failures = 0
 
 
@@ -45,14 +45,20 @@ def task(work: Path, remote: Path, tid: str, *, push: bool = True) -> Path:
     return repo
 
 
-def snapshot(home: Path, snap: Path, tid: str, *flags: str) -> None:
-    subprocess.run(["tar", "--zstd", *flags, "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
+def snapshot(home: Path, snap: Path, tid: str) -> None:
+    sessions = home / "sessions"
+    sessions.write_bytes(b"")
+    argv = [a.replace("%i", tid) for a in TAR]
+    for flag, value in (("-cf", snap), ("-C", home), ("-T", sessions)):
+        argv[argv.index(flag) + 1] = str(value)
+    subprocess.run(argv, check=True)
     later = time.time() + 5
     os.utime(snap, (later, later))
 
 
-def files(work: Path) -> list[str]:
-    return sorted(str(p.relative_to(work)) for p in work.rglob("*"))
+def files(work: Path) -> list[tuple[str, str]]:
+    return sorted((str(p.relative_to(work)), os.readlink(p) if p.is_symlink() else p.read_text(errors="replace")
+                   if p.is_file() else "dir") for p in work.rglob("*"))
 
 
 def run(home: Path, events: str | None = "populated 1\nfrozen 1\n") -> tuple[int, str, list[str], list[str]]:
@@ -348,78 +354,90 @@ def _(name, home, remotes):
     check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
 
 
-def edited(work: Path, remote: Path, tid: str, name: str) -> Path:
-    repo = task(work, remote, tid)
+def result_task(work: Path, remotes: Path) -> Path:
+    task(work, remotes / "a.git", "a")
+    repo = task(work, remotes / "b.git", "b")
     (repo / "src").mkdir()
-    (repo / "src" / name).write_text("value = 1\n")
-    git(repo, "add", "src")
-    git(repo, "commit", "-q", "-m", name)
-    git(repo, "push", "-q", "origin", f"pool/{tid}")
-    (repo / "src" / name).write_text("value = 42\n")
+    (repo / "src" / "result.py").write_text("value = 1\n")
+    git(repo, "add", "src/result.py")
+    git(repo, "commit", "-q", "-m", "result")
+    git(repo, "push", "-q", "origin", "pool/b")
     return repo
 
 
-@case("a snapshot the producer's exclusions cut short (a tracked edit to src/result.py) keeps both tasks")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "a")
-    repo = edited(home / "work", remotes / "b.git", "b", "result.py")
-    snapshot(home, home / "slot.tar.zst", "b", *PRODUCER)
-    rc, out, before, after = run(home)
-    edit = repo / "src" / "result.py"
-    kept = edit.exists() and edit.read_text() == "value = 42\n"
-    check(PRODUCER != [] and rc == 1 and before == after and kept and "work/b" in out, f"{name} ({rc}, {out!r})")
+def edit(repo: Path) -> None:
+    (repo / "src" / "result.py").write_text("value = 42\n")
 
 
-@case("a complete snapshot of a tracked edit lets both tasks go, and restores the edit")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "a")
-    edited(home / "work", remotes / "b.git", "b", "value.py")
-    snapshot(home, home / "slot.tar.zst", "b", *PRODUCER)
-    rc, out, before, after = run(home)
-    back = home / "restored"
-    back.mkdir()
-    subprocess.run(["tar", "--zstd", "-xf", str(home / "slot.tar.zst"), "-C", str(back)], check=True)
-    restored = (back / "work" / "b" / "repo" / "src" / "value.py").read_text()
-    check(rc == 0 and after == [] and restored == "value = 42\n", f"{name} ({rc}, {out!r}, {after}, {restored!r})")
+def stage(repo: Path) -> None:
+    edit(repo)
+    git(repo, "add", "src/result.py")
 
 
-@case("a snapshot the producer's exclusions cut short (an untracked result_parser.py) is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1", push=False)
-    (repo / "result_parser.py").write_text("print('only copy')\n")
-    snapshot(home, home / "slot.tar.zst", "t1", *PRODUCER)
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
+def untracked(path: str):
+    return lambda repo: (repo / path).write_text("value = 7\n")
 
 
-@case("a snapshot the producer's exclusions cut short (a local branch result-x under .git/refs) is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
+def unpushed_branch(repo: Path) -> None:
     git(repo, "switch", "-q", "-c", "result-x")
     (repo / "a.txt").write_text("on result-x\n")
     git(repo, "commit", "-q", "-am", "result-x")
-    snapshot(home, home / "slot.tar.zst", "t1", *PRODUCER)
+    git(repo, "switch", "-q", "pool/b")
+
+
+for what, change in (("a tracked edit in src/result.py", edit), ("a staged edit of src/result.py", stage),
+                     ("an untracked result.py", untracked("result.py")),
+                     ("an untracked src/result-x.py", untracked("src/result-x.py")),
+                     ("an unpushed commit on branch result-x", unpushed_branch)):
+    @case(f"{what}, left out by the snapshot's result* exclusion, keeps both tasks")
+    def _(name, home, remotes, change=change):
+        remotes.mkdir()
+        change(result_task(home / "work", remotes))
+        snapshot(home, home / "slot.tar.zst", "b")
+        rc, out, before, after = run(home)
+        check(rc == 1 and before == after and "work/b" in out and "work/a" not in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a complete snapshot of unpushed, staged, edited and untracked work, ignored build output left out, "
+      "is discarded and extracts to the same HEAD, index and bytes")
+def _(name, home, remotes):
+    remotes.mkdir()
+    work = home / "work"
+    task(work, remotes / "a.git", "a")
+    repo = task(work, remotes / "b.git", "b")
+    (repo / ".gitignore").write_text("result\ntarget\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "unpushed")
+    (repo / "staged.txt").write_text("staged\n")
+    git(repo, "add", "staged.txt")
+    (repo / "a.txt").write_text("edited\n")
+    (repo / "notes.txt").write_text("untracked\n")
+    (repo / "target").mkdir()
+    (repo / "target" / "out").write_text("build\n")
+    (repo / "result").symlink_to("/nix/store")
+    want = (git(repo, "rev-parse", "HEAD"), git(repo, "ls-files", "-s"), git(repo, "status", "--porcelain"),
+            [f for f in files(work) if f[0].split("/")[0] == "b" and "/target" not in f[0] and f[0] != "b/repo/result"])
+    snapshot(home, home / "slot.tar.zst", "b")
     rc, out, before, after = run(home)
-    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
+    dst = home / "dst"
+    dst.mkdir()
+    subprocess.run(["tar", "--zstd", "-xf", str(home / "slot.tar.zst"), "-C", str(dst)], check=True)
+    back = dst / "work" / "b" / "repo"
+    restored = files(dst / "work")
+    got = (git(back, "rev-parse", "HEAD"), git(back, "ls-files", "-s"), git(back, "status", "--porcelain"), restored)
+    diff = [g for g, w in zip(got[:3], want[:3]) if g != w] + sorted(set(restored) ^ set(want[3]))
+    check(rc == 0 and after == [] and got == want, f"{name} ({rc}, {out!r}, differs: {diff})")
 
 
-@case("a snapshot that leaves out only git-ignored build output still covers the task")
+@case("an untracked target dir git does not ignore, left out by the snapshot's target exclusion, is refused")
 def _(name, home, remotes):
     remotes.mkdir()
     repo = task(home / "work", remotes / "a.git", "t1", push=False)
-    (repo / ".gitignore").write_text("target/\nresult\n")
-    git(repo, "add", ".gitignore")
-    git(repo, "commit", "-q", "-m", "ignore")
-    (repo / "target" / "debug").mkdir(parents=True)
-    (repo / "target" / "debug" / "bin").write_text("build\n")
-    (repo / "result").symlink_to("/nix/store")
-    snapshot(home, home / "slot.tar.zst", "t1", *PRODUCER)
+    (repo / "target").mkdir()
+    (repo / "target" / "notes.md").write_text("only copy\n")
+    snapshot(home, home / "slot.tar.zst", "t1")
     rc, out, before, after = run(home)
-    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
 
 
 @case("a task changed after its snapshot is refused")
@@ -450,7 +468,7 @@ def _(name, home, remotes):
     task(home / "work", remotes / "a.git", "t1")
     task(home / "work", remotes / "b.git", "t2", push=False)
     rc, out, before, after = run(home)
-    check(rc == 1 and before == after and any(f.startswith("t1/") for f in after), f"{name} ({rc}, {out!r})")
+    check(rc == 1 and before == after and any(f.startswith("t1/") for f, _ in after), f"{name} ({rc}, {out!r})")
 
 
 @case("a running guest that is not frozen is refused")

@@ -5,10 +5,10 @@ worker-reset WORK SNAPSHOT EVENTS
     discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
     its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside
     origin's remote-tracking refs, its origin fetches and pushes to a forge URL, not a local path, and it holds
-    nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds every
-    path of work/ID that git does not ignore, and none changed (ctime) after it was written. EVENTS is the guest's
-    cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard
-    nothing.
+    nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds
+    every path under work/ID, at its size, save ones git ignores and does not track (its build-dir exclusions), and
+    nothing in the dir changed (ctime) after it was written. EVENTS is the guest's cgroup.events: the
+    guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard nothing.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -25,10 +26,11 @@ BESIDE_REPO = {"repo", "task.json", "HANDOFF.md"}
 FORGE = re.compile(r"(ssh|git|https?)://[^/]|(?!file:)[^/:]+:")
 
 
-def git(repo: Path, *args: str) -> str | None:
+def git(repo: Path, *args: str, stdin: str = "", ok: tuple[int, ...] = (0,)) -> str | None:
     safe = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
-    p = subprocess.run(["git", "-C", str(repo), *safe, *args], capture_output=True, text=True, check=False)
-    return p.stdout if p.returncode == 0 else None
+    p = subprocess.run(["git", "-C", str(repo), *safe, *args], input=stdin, capture_output=True, text=True,
+                       check=False)
+    return p.stdout if p.returncode in ok else None
 
 
 def guest_busy(events: Path) -> str | None:
@@ -41,29 +43,32 @@ def guest_busy(events: Path) -> str | None:
     return None if fields.get("populated") == "0" or fields.get("frozen") == "1" else "the guest runs unfrozen"
 
 
-def ignored(repo: Path) -> list[str] | None:
-    out = git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-    return None if out is None else [f"{repo}/{p}".rstrip("/") for p in out.split("\0") if p]
-
-
 def snapshotted(d: Path, snapshot: Path) -> bool:
     try:
         taken = snapshot.stat().st_mtime
         with tarfile.open(snapshot, "r:zst") as t:
-            held = {n.removeprefix("./").rstrip("/") for n in t.getnames()}
-        skip = ignored(d / "repo")
-        if f"work/{d.name}" not in held or skip is None:
-            return False
+            held = {m.name: m for m in t.getmembers()}
+        missing = []
         for root, dirs, files in os.walk(d, onerror=raise_error):
-            for n in [*dirs, *files]:
-                path = os.path.join(root, n)
-                if any(path == i or path.startswith(i + "/") for i in skip):
-                    continue
-                if os.lstat(path).st_ctime > taken or f"work/{os.path.relpath(path, d.parent)}" not in held:
+            for n in [".", *dirs, *files]:
+                path = os.path.normpath(os.path.join(root, n))
+                st = os.lstat(path)
+                m = held.get(f"work/{os.path.relpath(path, d.parent)}")
+                if st.st_ctime > taken:
                     return False
-        return os.lstat(d).st_ctime <= taken
+                if m is None:
+                    missing.append(os.path.relpath(path, d / "repo"))
+                elif (m.isdir(), m.issym()) != (stat.S_ISDIR(st.st_mode), stat.S_ISLNK(st.st_mode)) or (
+                        m.isfile() and m.size != st.st_size):
+                    return False
     except (OSError, tarfile.TarError):
         return False
+    if not missing:
+        return True
+    if any(p.split(os.sep)[0] in ("..", ".", ".git") for p in missing):
+        return False
+    ignored = git(d / "repo", "check-ignore", "-z", "--stdin", stdin="\0".join(missing) + "\0", ok=(0, 1))
+    return ignored is not None and set(missing) <= set(ignored.split("\0"))
 
 
 def raise_error(e: OSError) -> None:
