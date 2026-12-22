@@ -77,6 +77,8 @@ sys.stdout.write("\\n".join(blocks))
     (hostile / "copy" / "task.json").write_text(json.dumps({**TASK, "id": "surrogate"}))
     (state / "pi1" / "home").mkdir(parents=True)
     (state / "pi1" / "home" / "work").symlink_to(state / "dev1" / "home" / "work")
+    (state / "alias").mkdir()
+    (state / "alias" / "home").symlink_to(state / "dev1" / "home")
     (state / "broken" / "home" / "work" / "t").mkdir(parents=True)
     (state / "broken" / "home" / "work" / "t" / "task.json").write_text(json.dumps(TASK))
     (state / "snapshots").mkdir()
@@ -86,7 +88,7 @@ sys.stdout.write("\\n".join(blocks))
         os.utime(snap, (1797900000, 1797900000))
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake]
-    done = subprocess.run([*run, "dev1", "dev2", "pi1", "broken", "gone", "crowd"], check=True, capture_output=True, text=True,
+    done = subprocess.run([*run, "dev1", "dev2", "pi1", "broken", "gone", "crowd", "alias"], check=True, capture_output=True, text=True,
                           timeout=20)
     rows = {line.rsplit(" ", 1)[0]: line.rsplit(" ", 1)[1] for line in out.read_text().splitlines()
             if line and not line.startswith("#")}
@@ -112,6 +114,8 @@ sys.stdout.write("\\n".join(blocks))
           [k for k in rows if k.startswith('worker_task_info{slot="dev1"')],
           ['worker_task_info{slot="dev1",task="1688-row",repo="sammasak/nixos-config",issue="1688",pr="",'
            'harness="claude",session="8a543a8b-f394",state="running"}'])
+    check("a slot whose home or home/work is a symlink (to dev1's) reports no tasks: the collector follows no guest symlink",
+          [k for k in rows if k.startswith(('worker_task_info{slot="pi1"', 'worker_task_info{slot="alias"'))], [])
     check("a slot counts at most 32 task directories, the first by name",
           sorted(k for k in rows if k.startswith('worker_task_info{slot="crowd"'))[-1].split('task="')[1][:3], "t31")
     check("a guest's symlinks, FIFO, oversized or deeply nested file and non-plain names are skipped; labels are valid"
