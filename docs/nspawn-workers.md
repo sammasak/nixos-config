@@ -55,8 +55,10 @@ into `/run/worker-task-pane/<slot>.json`. Then, as `lukas`, it finds the pane wh
 (`report-metadata --source worker-task`, three minutes' TTL), which the sidebar's space and agent rows render. The session
 is the guest's own, never Herdr's `agent_session`, with `≠task` when task.json names another; two live tasks or two
 panes show as `conflict`, an unreadable task as `unknown`. Its `--seq` is the unix second, so after the clock steps back
-Herdr keeps the old values until the TTL lapses. The unit fails when Herdr's pane list is unreadable or every report
-failed. The `worker-task-pane` check runs it against a fake herdr.
+Herdr keeps the old values until the TTL lapses. A link under `work/`, or a name that is no task id, is skipped, and a
+task.json or HANDOFF header that breaks the task contract is `unknown`. A workspace holding two slot panes keeps its own
+tokens. No server on Herdr's socket is nothing to show (exit 0); the unit fails when the pane list is unreadable or
+every report failed. The `worker-task-pane` check runs it against a fake herdr.
 
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,

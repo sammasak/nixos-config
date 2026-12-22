@@ -4,12 +4,14 @@
 worker-task-pane collect STATE_DIR OUT_DIR GUEST_HOME SLOT...
     as root: read STATE_DIR/SLOT/home/work/ID/task.json and HANDOFF.md of every task not done, and the session
     the guest's harness last wrote for it (Claude's or Pi's transcript under GUEST_HOME's slug), without following
-    a link the guest planted, and write OUT_DIR/SLOT.json. A dir whose files are odd is listed as unknown.
-worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] SLOT...
+    a link the guest planted, and write OUT_DIR/SLOT.json. A link or a name that is no task id under work/ is skipped;
+    a task dir whose files break the task contract is listed as unknown.
+worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] [--socket PATH] SLOT...
     as the Herdr owner: find the pane whose foreground process is `machinectl shell USER@SLOT`, and put the slot's
     task (issue, branch, observed session, HANDOFF head) on it and on its workspace with `report-metadata --source
-    worker-task`. Two live tasks in a slot, or two panes for one slot, show as a conflict. Exits 1 when Herdr's
-    workspace or pane list is unreadable, or when every slot it tried to report failed.
+    worker-task`; a workspace holding two slot panes keeps its tokens. Two live tasks in a slot, or two panes for one
+    slot, show as a conflict. No server listening on --socket is nothing to show: exit 0. Exits 1 when Herdr's pane
+    list is unreadable, or when every slot it tried to report failed.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import argparse
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -28,13 +31,15 @@ FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 DIR_FLAGS = FLAGS | os.O_DIRECTORY
 LIMIT = 65536
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
-HEAD = re.compile(r"^Issue: \S+ +Branch: \S+ +Head: ([0-9a-f]{7,40}) +Pushed: (?:yes|no)\s*$")
+HEAD = re.compile(r"^Issue: \S+ +Branch: (\S+) +Head: ([0-9a-f]{7,40}) +Pushed: (?:yes|no)\s*$")
 UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 TRANSCRIPTS = {
     "claude": (".claude/projects/{slug}", re.compile(f"({UUID})\\.jsonl")),
     "pi": (".pi/agent/sessions/-{slug}--", re.compile(f"[^_]*_({UUID})\\.jsonl")),
 }
 LIVE = {"working", "paused", "moving"}
+REASONS = {"usage_limit", "power_window", "deploy", "operator"}
+HARNESSES = {"claude", "codex", "pi"}
 ODD = (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError)
 
 
@@ -61,18 +66,20 @@ def read_file(dir_fd: int, name: str) -> str | None:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"{name} is not a regular file")
-        return os.read(fd, LIMIT).decode()
+        return os.read(fd, LIMIT).decode(errors="replace")
     finally:
         os.close(fd)
 
 
-def head_of(text: str | None) -> str:
+def head_of(text: str | None, tid: str) -> str:
     if text is None:
         return "none"
     for line in text.splitlines()[:5]:
         m = HEAD.match(line)
         if m:
-            return m.group(1)[:7]
+            if m.group(1) != f"pool/{tid}":
+                raise ValueError("HANDOFF.md names another branch")
+            return m.group(2)[:7]
     return "unknown"
 
 
@@ -106,20 +113,27 @@ def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] |
         if text is None:
             return None
         task = json.loads(text)
-        issue, session = task.get("issue"), task.get("session")
+        issue, session, harness = task.get("issue"), task.get("session"), task.get("harness")
+        reason, paused = task.get("paused_reason"), task.get("state") == "paused"
         if (
-            type(issue) is not int
+            task.get("schema") != 1
+            or task.get("id") != tid
+            or type(issue) is not int
             or issue < 1
             or task.get("branch") != f"pool/{tid}"
             or task.get("state") not in LIVE | {"done"}
+            or not (reason in REASONS if paused else reason is None)
+            or harness not in HARNESSES
             or not (session is None or isinstance(session, str))
+            or harness == "claude"
+            and not (isinstance(session, str) and re.fullmatch(UUID, session))
         ):
             raise ValueError("task.json is not a task")
         if task["state"] == "done":
             return None
         return {"id": tid, "issue": issue, "branch": task["branch"], "session": session,
                 "observed": observed(home, guest_home, tid, task.get("harness")),
-                "head": head_of(read_file(fd, "HANDOFF.md"))}
+                "head": head_of(read_file(fd, "HANDOFF.md"), tid)}
     finally:
         os.close(fd)
 
@@ -137,7 +151,7 @@ def collect_slot(state_dir: str, guest_home: str, slot: str) -> dict[str, Any]:
             for tid in sorted(os.listdir(work)):
                 try:
                     mode = os.stat(tid, dir_fd=work, follow_symlinks=False).st_mode
-                    if not stat.S_ISLNK(mode) and not (stat.S_ISDIR(mode) and TASK_ID.fullmatch(tid)):
+                    if not (stat.S_ISDIR(mode) and TASK_ID.fullmatch(tid)):
                         continue
                     task = task_of(home, work, guest_home, tid)
                 except ODD:
@@ -234,16 +248,34 @@ def tokens_of(summary: dict[str, Any], panes: int) -> tuple[str, dict[str, str]]
                                               "session": session, "handoff": task["head"]}
 
 
-def put(herdr: Herdr, pane: dict[str, Any], title: str, tokens: dict[str, str], tail: list[str]) -> bool:
+def put(herdr: Herdr, pane: dict[str, Any], title: str, tokens: dict[str, str], tail: list[str], space: bool) -> bool:
     on_pane = ["pane", "report-metadata", pane["pane_id"], "--source", "worker-task", "--title", title]
     on_space = ["workspace", "report-metadata", pane["workspace_id"], "--source", "worker-task"]
     for name, value in tokens.items():
         on_pane += ["--token", f"{name}={value}"]
         on_space += ["--token", f"{'task' if name == 'branch' else name}={value}"]
-    return herdr.run(*on_pane, *tail) is not None and herdr.run(*on_space, *tail) is not None
+    if herdr.run(*on_pane, *tail) is None:
+        return False
+    if not space:
+        log(f"workspace {pane['workspace_id']} holds more than one slot pane, its tokens left alone")
+        return True
+    return herdr.run(*on_space, *tail) is not None
 
 
-def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int) -> int:
+def listening(path: str) -> bool:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5)
+        try:
+            s.connect(path)
+        except OSError as e:
+            log(f"no Herdr server at {path} ({e.strerror or e}), nothing to show")
+            return False
+    return True
+
+
+def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int, sock: str) -> int:
+    if not listening(sock):
+        return 0
     tail = ["--seq", str(int(time.time())), "--ttl-ms", str(ttl)]
     panes = herdr.panes()
     if panes is None:
@@ -254,6 +286,10 @@ def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int) ->
         slot = slot_of(herdr.foreground(pane["pane_id"]), user)
         if slot is not None:
             by_slot.setdefault(slot, []).append(pane)
+    spaces: dict[str, int] = {}
+    for found in by_slot.values():
+        for pane in found:
+            spaces[pane["workspace_id"]] = spaces.get(pane["workspace_id"], 0) + 1
     tried = failed = 0
     for slot in slots:
         try:
@@ -270,7 +306,8 @@ def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int) ->
         else:
             tried += 1
             title, tokens = tokens_of(summary, len(targets))
-            if [put(herdr, pane, title, tokens, tail) for pane in targets].count(False):
+            done = [put(herdr, p, title, tokens, tail, spaces[p["workspace_id"]] == 1) for p in targets]
+            if done.count(False):
                 log(f"{slot}: report failed")
                 failed += 1
     return 1 if tried and failed == tried else 0
@@ -290,10 +327,11 @@ def main() -> int:
     r.add_argument("slots", nargs="+")
     r.add_argument("--herdr", default="herdr")
     r.add_argument("--ttl-ms", type=int, default=180000)
+    r.add_argument("--socket", default=os.path.expanduser("~/.config/herdr/herdr.sock"))
     args = parser.parse_args()
     if args.step == "collect":
         return collect(args.state_dir, args.out_dir, args.guest_home, args.slots)
-    return report(args.out_dir, args.user, Herdr(args.herdr), args.slots, args.ttl_ms)
+    return report(args.out_dir, args.user, Herdr(args.herdr), args.slots, args.ttl_ms, args.socket)
 
 
 if __name__ == "__main__":
