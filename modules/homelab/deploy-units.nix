@@ -42,9 +42,18 @@ let
       m = builtins.match "(.*) [0-9]{2}:[0-9]{2}" spec;
     in
     if m == null then null else lib.head m;
-  outsideWindow = lib.filterAttrs (
+  opening =
+    h: n: power:
+    let
+      builderOpens = lib.toList (config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or [ ]);
+    in
+    if n != h && fleetName n == fleet.builder && builderOpens != [ ] then
+      minutes (lib.head builderOpens)
+    else
+      minutes power.wake;
+  outside =
     h: hc:
-    lib.any (
+    lib.filter (
       n:
       let
         power = fleet.hosts.${fleetName n}.power or null;
@@ -54,11 +63,11 @@ let
       && (
         at == null
         || days hc.calendar != days power.wake
-        || at < minutes power.wake
+        || at < opening h n power
         || at + timeout * 60 + 120 > minutes power.off
       )
-    ) ([ h ] ++ hc.needs)
-  ) cfg.hosts;
+    ) ([ h ] ++ hc.needs);
+  outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
 in
 {
   options.homelab.deployUnits = {
@@ -115,8 +124,12 @@ in
       {
         assertion = outsideWindow == { };
         message = "homelab.deployUnits: ${
-          lib.concatStringsSep ", " (lib.mapAttrsToList (h: hc: "${h} at ${hc.calendar}") outsideWindow)
-        } is not inside its power window, and that of each node it needs, with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+          lib.concatStringsSep ", " (
+            lib.mapAttrsToList (
+              h: hc: "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
+            ) outsideWindow
+          )
+        }: a deploy runs inside its host's power window and each needed node's, from the fleet builder's nix-builder-window opening, with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
       }
     ];
 

@@ -1,4 +1,4 @@
-{ inputs, lib, ... }:
+{ config, inputs, lib, ... }:
 let
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   caught = marker: lib.any (lib.hasInfix marker);
@@ -51,6 +51,11 @@ let
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
+  lenovo = config.flake.nixosConfigurations.lenovo;
+  beforeOpening =
+    (lenovo.extendModules {
+      modules = [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 08:35"; } ];
+    }).config;
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
   refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
   healthy =
@@ -123,10 +128,10 @@ in
           );
           assert expect "black-pi needs its builder msi reachable, msi only itself" (
             let
-              conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
               reach = h: lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h);
             in
-            lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758" (lib.elemAt (conds "black-pi") 1)
+            lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null (conds "black-pi")
+            == 1
             && lib.length (reach "black-pi") == 2
             && lib.length (reach "msi-ms7758") == 1
           );
@@ -261,12 +266,20 @@ in
           pkgs.writeText "deploy-units" "ok";
         deploy-units-seed-pi-before-builder =
           assert expect "seeded: black-pi at Mon-Fri 07:00, before its builder msi wakes, passes" (
-            caught "black-pi at Mon-Fri 07:00 is not inside its power window" (failing piEarly)
+            caught "black-pi at Mon-Fri 07:00 is not inside the window of msi-ms7758" (failing piEarly)
           );
           pkgs.writeText "deploy-units-seed-pi-before-builder" "ok";
+        deploy-units-seed-pi-before-builder-opens =
+          assert expect "lenovo's own black-pi at Mon-Fri 10:30 is inside msi's builder window" (
+            !(caught "homelab.deployUnits: " (failing lenovo.config))
+          );
+          assert expect "seeded: black-pi at Mon-Fri 08:35, after msi wakes but before nix-builder-window opens, passes" (
+            caught "black-pi at Mon-Fri 08:35 is not inside the window of msi-ms7758" (failing beforeOpening)
+          );
+          pkgs.writeText "deploy-units-seed-pi-before-builder-opens" "ok";
         deploy-units-seed-msi-late =
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (
-            caught "msi-ms7758 at Mon-Fri 20:30 is not inside its power window" (failing late)
+            caught "msi-ms7758 at Mon-Fri 20:30 is not inside the window of msi-ms7758" (failing late)
           );
           pkgs.writeText "deploy-units-seed-msi-late" "ok";
         deploy-units-seed-deployer-listed =

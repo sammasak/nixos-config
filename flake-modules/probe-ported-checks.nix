@@ -671,9 +671,14 @@ in
               gate = at "black-pi" (lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service");
               msi = at "black-pi" (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758");
               due = h: at h (lib.hasInfix "/bin/deploy-due --repo ");
+              gates = lib.concatMap (
+                u: lib.filter (lib.hasInfix "nix-builder-window") (lib.toList (u.serviceConfig.ExecCondition or [ ]))
+              ) (lib.attrValues (lib.filterAttrs (n: _: lib.hasPrefix "deploy-" n) lenovo.systemd.services));
               lastReach =
                 h: lib.foldl' lib.max (-1) (lib.imap0 (i: c: if lib.hasInfix "/bin/deploy-due --reachable " c then i else -1) (conds h));
             in
+            assert lib.assertMsg (lib.length gates == 1)
+              "deploy-units-lenovo: exactly one of lenovo's deploy units must carry the nix-builder-window gate, deploy-black-pi's; ${toString (lib.length gates)} do";
             assert lib.assertMsg (gate != null && msi == gate + 1)
               "deploy-units-lenovo: lenovo's deploy-black-pi.service must require nix-builder-window.service active right before it reaches msi-ms7758: lenovo builds black-pi's aarch64 derivations only through msi, which it offers as a builder only inside msi's window; the gate is at ${toString gate}, the msi check at ${toString msi}";
             assert lib.assertMsg
