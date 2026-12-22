@@ -75,7 +75,8 @@ def case(name: str):
 
 
 os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
-                  GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+                  GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_COUNT="1",
+                  GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
 
 
 @case("an unpushed head is refused and kept")
@@ -105,6 +106,56 @@ def _(name, home, remotes):
     git(repo, "commit", "-q", "-am", "detached")
     rc, out, before, after = run(home)
     check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("an unpushed commit held only by a tag is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "switch", "-q", "--detach")
+    (repo / "a.txt").write_text("tagged\n")
+    git(repo, "commit", "-q", "-am", "tagged")
+    git(repo, "tag", "keep")
+    git(repo, "switch", "-q", "pool/t1")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a linked worktree outside the task dir, with an unpushed commit on its detached HEAD, is refused")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    wt = home / "wt"
+    git(repo, "worktree", "add", "-q", "--detach", str(wt))
+    (wt / "a.txt").write_text("worktree\n")
+    git(wt, "commit", "-q", "-am", "worktree")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "linked worktree" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a clean linked worktree is refused: its own files would be orphaned")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    git(repo, "worktree", "add", "-q", "--detach", str(home / "wt"))
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "linked worktree" in out, f"{name} ({rc}, {out!r})")
+
+
+@case("a repo with a submodule is refused: its unpushed commits and stash are not checked")
+def _(name, home, remotes):
+    remotes.mkdir()
+    repo = task(home / "work", remotes / "a.git", "t1")
+    sub = remotes / "sub"
+    git(remotes, "init", "-q", "-b", "main", str(sub))
+    (sub / "s.txt").write_text("s\n")
+    git(sub, "add", "s.txt")
+    git(sub, "commit", "-q", "-m", "s")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+    git(repo, "commit", "-q", "-m", "sub")
+    git(repo, "push", "-q", "origin", "pool/t1")
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "a submodule" in out, f"{name} ({rc}, {out!r})")
 
 
 @case("an unpushed commit on a branch that is not checked out is refused")

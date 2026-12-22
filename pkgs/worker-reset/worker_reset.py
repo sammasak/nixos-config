@@ -3,10 +3,11 @@
 
 worker-reset WORK SNAPSHOT EVENTS
     discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
-    its repo is clean, has no stash and no commit outside the remote-tracking refs, and holds nothing beside
-    repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds work/ID and
-    nothing in the dir changed (ctime) after it was written. EVENTS is the guest's cgroup.events: the guest
-    must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard nothing.
+    its repo is clean, has no stash, linked worktree, submodule or commit outside the remote-tracking refs,
+    and holds nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive)
+    holds work/ID and nothing in the dir changed (ctime) after it was written. EVENTS is the guest's
+    cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and
+    discard nothing.
 """
 
 from __future__ import annotations
@@ -55,15 +56,21 @@ def blocker(d: Path, snapshot: Path) -> str | None:
     extra = sorted(p.name for p in d.iterdir() if p.name not in BESIDE_REPO)
     status = git(d / "repo", "status", "--porcelain", "--untracked-files=all")
     stash = git(d / "repo", "stash", "list")
-    ahead = git(d / "repo", "rev-list", "HEAD", "--branches", "--not", "--remotes")
+    ahead = git(d / "repo", "rev-list", "--all", "--not", "--remotes")
+    trees = git(d / "repo", "worktree", "list", "--porcelain")
+    subs = git(d / "repo", "submodule", "status", "--recursive")
     if extra:
         return f"{', '.join(extra)} beside repo"
-    if status is None or stash is None or ahead is None:
+    if status is None or stash is None or ahead is None or trees is None or subs is None:
         return "no readable git repo"
     if status:
         return "uncommitted changes"
     if stash:
         return "a stash"
+    if trees.count("worktree ") > 1:
+        return "a linked worktree"
+    if subs:
+        return "a submodule"
     return f"{len(ahead.split())} unpushed commit(s)" if ahead else None
 
 
