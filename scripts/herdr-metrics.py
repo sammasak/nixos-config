@@ -100,7 +100,7 @@ def since(panes: list[Pane], state: dict[str, dict[str, int]], now: int) -> dict
 
 
 def label(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return value.encode("utf-8", "replace").decode("utf-8").replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: int) -> str:

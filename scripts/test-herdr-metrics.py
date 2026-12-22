@@ -72,7 +72,8 @@ AGENTS = [
     {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7,
      "agent_session": {"agent": "claude", "kind": "id", "value": "8a543a8b-f394"}},
     {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2", "state_change_seq": 3},
-    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11},
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11,
+     "agent_session": {"agent": "claude", "kind": "name", "value": "dev2"}},
     {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2", "name": "rev", "state_change_seq": 4},
     {"agent": "claude", "agent_status": "blocked", "pane_id": "w3:p1", "name": "q", "state_change_seq": 2},
     {"agent": "pi", "agent_status": "blocked", "pane_id": "w3:p2", "state_change_seq": 5},
@@ -177,10 +178,11 @@ else:
     subprocess.run(run, check=True)
     check("end to end: the dialog pane is in the textfile",
           'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
-    check("end to end: a pane's info carries its agent session, and a pane without one an empty session",
+    check("end to end: a pane's info carries its agent session id, and a pane without one, or with another kind, an empty session",
           ('herdr_pane_info{pane="w1:p1",name="dev1",harness="claude",session="8a543a8b-f394"} 1' in out.read_text(),
-           'herdr_pane_info{pane="w1:p2",name="",harness="codex",session=""} 1' in out.read_text()),
-          (True, True))
+           'herdr_pane_info{pane="w1:p2",name="",harness="codex",session=""} 1' in out.read_text(),
+           'herdr_pane_info{pane="w2:p1",name="dev2",harness="claude",session=""} 1' in out.read_text()),
+          (True, True, True))
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"

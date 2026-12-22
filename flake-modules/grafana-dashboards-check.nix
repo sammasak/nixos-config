@@ -460,19 +460,22 @@ in
                         ];
                     promql_expr_test = [
                       {
-                        expr = "count by (task) (${f})";
+                        expr = ''count by (task, paned) (label_replace((${f}), "paned", "yes", "pane", ".+"))'';
                         eval_time = "2m";
-                        exp_samples =
-                          map
-                            (t: {
-                              labels = ''{task="${t}"}'';
-                              value = 1;
-                            })
-                            [
-                              "t1"
-                              "t2"
-                              "t3"
-                            ];
+                        exp_samples = [
+                          {
+                            labels = ''{task="t1",paned="yes"}'';
+                            value = 1;
+                          }
+                          {
+                            labels = ''{task="t2",paned="yes"}'';
+                            value = 1;
+                          }
+                          {
+                            labels = ''{task="t3"}'';
+                            value = 1;
+                          }
+                        ];
                       }
                       {
                         expr = ''(${f}) unless on (task) worker_task_info{task="t1"}'';
@@ -495,8 +498,7 @@ in
             );
           in
           pkgs.runCommand "grafana-workers-join" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
-            cp ${spec} workers-join.yaml
-            promtool test rules workers-join.yaml
+            promtool test rules ${spec}
             touch $out
           '';
         grafana-dashboards =

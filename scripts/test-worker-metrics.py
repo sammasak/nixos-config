@@ -56,7 +56,15 @@ sys.stdout.write("\\n".join(blocks))
     secret = root / "host-secret.json"
     secret.write_text(json.dumps({"id": "leak", "repo": "host-only"}))
     hostile = state / "dev2" / "home" / "work"
-    (hostile / "link").symlink_to(root)
+    (hostile / "link").symlink_to(state / "dev1" / "home" / "work" / "1688-row")
+    (hostile / "nested").mkdir()
+    (hostile / "nested" / "task.json").write_text("[" * 60000)
+    for bad in (b"a\xff", b"a\xfe", b"x" * 201):
+        os.mkdir(bytes(hostile) + b"/" + bad)
+        (Path(os.fsdecode(bytes(hostile) + b"/" + bad)) / "task.json").write_text(json.dumps(TASK))
+    for i in range(40):
+        (state / "crowd" / "home" / "work" / f"t{i:02}").mkdir(parents=True)
+        (state / "crowd" / "home" / "work" / f"t{i:02}" / "task.json").write_text("{}")
     (hostile / "linked-file").mkdir()
     (hostile / "linked-file" / "task.json").symlink_to(secret)
     (hostile / "fifo").mkdir()
@@ -78,7 +86,7 @@ sys.stdout.write("\\n".join(blocks))
         os.utime(snap, (1797900000, 1797900000))
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake]
-    done = subprocess.run([*run, "dev1", "dev2", "pi1", "broken", "gone"], check=True, capture_output=True, text=True,
+    done = subprocess.run([*run, "dev1", "dev2", "pi1", "broken", "gone", "crowd"], check=True, capture_output=True, text=True,
                           timeout=20)
     rows = {line.rsplit(" ", 1)[0]: line.rsplit(" ", 1)[1] for line in out.read_text().splitlines()
             if line and not line.startswith("#")}
@@ -104,12 +112,22 @@ sys.stdout.write("\\n".join(blocks))
           [k for k in rows if k.startswith('worker_task_info{slot="dev1"')],
           ['worker_task_info{slot="dev1",task="1688-row",repo="sammasak/nixos-config",issue="1688",pr="",'
            'harness="claude",session="8a543a8b-f394",state="running"}'])
-    check("a guest's symlinks, FIFO and oversized file are skipped; labels are valid UTF-8, keyed by directory",
-          sorted(k for k in rows if k.startswith("worker_task_info") and 'slot="dev1"' not in k),
+    check("a slot counts at most 32 task directories, the first by name",
+          sorted(k for k in rows if k.startswith('worker_task_info{slot="crowd"'))[-1].split('task="')[1][:3], "t31")
+    check("a guest's symlinks, FIFO, oversized or deeply nested file and non-plain names are skipped; labels are valid"
+          " UTF-8, keyed by directory",
+          sorted(k for k in rows if k.startswith('worker_task_info{slot="dev2"')),
           ['worker_task_info{slot="dev2",task="copy",repo="sammasak/nixos-config",issue="1688",pr="",'
            'harness="claude",session="8a543a8b-f394",state="running"}',
            'worker_task_info{slot="dev2",task="surrogate",repo="?",issue="",pr="",harness="",session="",state=""}'])
     text = out.read_text(encoding="utf-8")
+    drop = [sys.executable, HERE / "worker-metrics.py", "--drop-stale", out]
+    subprocess.run(drop, check=True, env={**os.environ, "SERVICE_RESULT": "success"}, timeout=20)
+    kept = out.exists()
+    subprocess.run(drop, check=True, env={**os.environ, "SERVICE_RESULT": "timeout"}, capture_output=True, timeout=20)
+    check("--drop-stale keeps worker.prom after a successful run and removes it after a killed one",
+          (kept, out.exists()), (True, False))
+    out.write_text(text)
     failed = subprocess.run([*run, "dev1", "fail"], capture_output=True, text=True, check=False, timeout=20)
     check("a failing systemctl exits 1, says why and leaves no worker.prom",
           (failed.returncode, "systemctl show: rc 1" in failed.stderr, out.exists()), (1, True, False))

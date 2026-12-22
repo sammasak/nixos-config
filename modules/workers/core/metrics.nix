@@ -7,9 +7,26 @@
 let
   cfg = config.services.devEnvironments;
   dir = "/var/lib/worker-metrics";
+  out = "${dir}/worker.prom";
+  collector = [
+    (lib.getExe pkgs.python3)
+    "-I"
+    "${../../../scripts/worker-metrics.py}"
+  ];
+  unit = config.systemd.services.worker-metrics.serviceConfig;
 in
 {
   config = lib.mkIf (cfg.instances != { }) {
+    assertions = [
+      {
+        assertion =
+          unit.ProtectSystem or false != "strict"
+          || lib.any (p: p == dirOf out || lib.hasPrefix "${p}/" (dirOf out)) (
+            lib.toList (unit.ReadWritePaths or [ ])
+          );
+        message = "worker-metrics.service runs with ProtectSystem=strict, so ${dirOf out}, where it writes ${baseNameOf out}, must be in its ReadWritePaths";
+      }
+    ];
     services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
     systemd = {
       tmpfiles.rules = [ "d ${dir} 0755 root root -" ];
@@ -27,13 +44,19 @@ in
           PrivateTmp = true;
           PrivateNetwork = true;
           RestrictAddressFamilies = [ "AF_UNIX" ];
+          ReadWritePaths = [ dir ];
+          ExecStopPost = lib.escapeShellArgs (
+            collector
+            ++ [
+              "--drop-stale"
+              out
+            ]
+          );
           ExecStart = lib.escapeShellArgs (
-            [
-              (lib.getExe pkgs.python3)
-              "-I"
-              "${../../../scripts/worker-metrics.py}"
+            collector
+            ++ [
               "--out"
-              "${dir}/worker.prom"
+              out
               "--state-dir"
               cfg.stateDir
               "--systemctl"

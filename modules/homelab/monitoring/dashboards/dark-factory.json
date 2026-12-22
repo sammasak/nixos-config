@@ -1178,7 +1178,7 @@
           }
         ]
       },
-      "description": "One row per slot from worker-metrics (worker_*) and one per task.json in it. A task's pane comes from herdr_pane_info joined on the agent session id; one pane is taken when a session shows in several. An unreadable slot has no row: unknown, not down. Snapshot age stays empty until a slot has a snapshot (#1713)."
+      "description": "One row per slot from worker-metrics (worker_*) and one per task.json in it. A task's pane comes from herdr_pane_info joined on the agent session id; when a session shows in several panes, one of them is shown, and which one can change between refreshes. An unreadable slot has no row: unknown, not down. Snapshot age stays empty until a slot has a snapshot (#1713)."
     }
   ]
 }
