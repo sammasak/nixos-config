@@ -34,6 +34,10 @@ states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
 if not states or sorted(states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]:
     print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
     sys.exit(1)
+selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{([^{}]*)\}", query)
+if not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submittedAt":
+    print("gh: a review's own createdAt is when its draft was started; the query must select exactly { body createdAt: submittedAt } so reviews sort with comments by submission", file=sys.stderr)
+    sys.exit(1)
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
 after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
 f = pathlib.Path(os.environ["FIXTURE_DIR"], name + ("@" + after[0] if after else "") + ".json")
