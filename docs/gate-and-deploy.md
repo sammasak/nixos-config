@@ -7,7 +7,9 @@ The detail behind CLAUDE.md's command list (Build & Deploy Commands). The schedu
 
 The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
 <check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
-a commit status each; a host's toplevel is `deploy-activate-<host>`.
+a commit status each; a host's toplevel is `deploy-activate-<host>`. It first copies the commit's flake inputs to the
+builder with `nix flake archive --to ssh-ng://deploy@<builder>`: the builder's deploy user has no GitHub key, so a
+private `git+ssh` input pinned to a rev no store has yet (paddock after #1724) could not be fetched there.
 
 ## Hooks
 
