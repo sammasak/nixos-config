@@ -337,6 +337,28 @@ in
               )
             );
           pkgs.writeText "deploy-units-seed-pi-before-builder-opens" "ok";
+        deploy-units-seed-pi-off-duty =
+          let
+            real = piAt "Mon-Fri 10:30" [ ];
+            justOpen = piAt "Mon-Fri 08:41" [ ];
+            conds = real.systemd.services.deploy-black-pi.serviceConfig.ExecCondition;
+            gate =
+              lib.lists.findFirstIndex
+                (lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service")
+                null
+                conds;
+            msi = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null conds;
+          in
+          assert expect
+            "off duty: black-pi at its real Mon-Fri 10:30 fails no assertion (${toString (failing real)})"
+            (failing real == [ ]);
+          assert expect
+            "off duty: black-pi at Mon-Fri 08:41, the minute after nix-builder-window opens, fails no assertion (${toString (failing justOpen)})"
+            (failing justOpen == [ ]);
+          assert expect
+            "off duty: deploy-black-pi requires nix-builder-window.service active right before it reaches msi-ms7758 (gate at ${toString gate}, msi at ${toString msi})"
+            (gate != null && msi == gate + 1);
+          pkgs.writeText "deploy-units-seed-pi-off-duty" "ok";
         deploy-units-seed-msi-late =
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (
             caught "msi-ms7758 at Mon-Fri 20:30 is not inside the window of msi-ms7758" (failing late)
