@@ -193,8 +193,8 @@ def check_run(exe, tmp, src, shas):
         key("factory_review_rounds", **sk7): 1,
         key("factory_outcomes_source_failed", source="herman"): 1,
         key("factory_pr_ready_timestamp_seconds", **pr105): 1797849000,
-        key("factory_review_first_grade", **pr112): 6,
-        key("factory_review_rounds", **pr112): 2,
+        key("factory_review_first_grade", **pr112): 4,
+        key("factory_review_rounds", **pr112): 3,
         key("factory_review_reached", **pr112): 1,
         key("factory_pr_ready_timestamp_seconds", **pr112): 1797849000,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102): 1797843600,
@@ -207,7 +207,7 @@ def check_run(exe, tmp, src, shas):
     }
     wrong = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
     check(not wrong, f"the fixture's series and values, the second page's PR 110, the closed PR 111 and PR 112's grade"
-          f" posted as a PR review, after an issue comment's 6, a pending review's 10 and a dismissed review's 2 not counted ({wrong})")
+          f" posted as a PR review, after a review's 4 and an issue comment's 6, in time order, a pending review's 10 and a dismissed review's 2 not counted ({wrong})")
     absent = [k for k in rows if 'repo="herman"' in k] + [k for k in rows if 'pr="50"' in k] \
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
