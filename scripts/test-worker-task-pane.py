@@ -228,7 +228,7 @@ with tempfile.TemporaryDirectory() as t:
     (fake / "herdr").chmod(0o755)
     panes = {
         "w1:p1": host_claude(), "w2:p1": [{"name": "fish", "argv": ["fish"]}], "w3:p1": guest("dev1"),
-        "w4:p1": host_claude(), "w5:p1": guest("dev2"), "w6:p1": guest("dev3"), "w7:p1": guest("dev4"),
+        "w4:p1": host_claude(), "w5:p1": guest("dev2"), "w3:p2": guest("dev3"), "w7:p1": guest("dev4"),
         "w8:p1": guest("dev5"), "w9:p1": guest("dev7"), "w10:p1": guest("dev7"), "w11:p1": guest("dev8"),
         "w12:p1": guest("dev9"), "w13:p1": guest("dev14"), "w13:p2": guest("dev15"), "w19:p1": guest("dev16"),
         "w20:p1": [{"name": "machinectl", "argv": ["machinectl", "status", "lukas@dev6"]}],
@@ -299,6 +299,27 @@ with tempfile.TemporaryDirectory() as t:
         r = run("report", str(out), "lukas", "--socket", str(path), *slots, env=env)
         check(r.returncode == 0 and not (fake / "calls.jsonl").exists() and "no Herdr server at" in r.stderr,
               f"{name} is nothing to show: exit 0, no herdr call ({r.returncode})")
+    stuck = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stuck.bind(str(root / "stuck.sock"))
+    stuck.listen(0)
+    queued = []
+    while True:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.setblocking(False)
+        try:
+            c.connect(str(root / "stuck.sock"))
+        except BlockingIOError:
+            c.close()
+            break
+        queued.append(c)
+    for name, change, rc in (("answers", {}, 0), ("fails its pane list", {"fail": [["pane", "list"]]}, 1)):
+        (fake / "calls.jsonl").unlink(missing_ok=True)
+        (fake / "canned.json").write_text(json.dumps({**canned, **change}))
+        r = run("report", str(out), "lukas", "--socket", str(root / "stuck.sock"), *slots, env=env)
+        asked = calls_of(fake) if (fake / "calls.jsonl").exists() else []
+        check(r.returncode == rc and asked[:1] == [["pane", "list"]] and "does not accept" in r.stderr,
+              f"a server that never accepts is still asked, and {name}: exit {rc} ({r.returncode})")
+    stuck.close()
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)

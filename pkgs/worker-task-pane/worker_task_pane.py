@@ -267,9 +267,11 @@ def listening(path: str) -> bool:
         s.settimeout(5)
         try:
             s.connect(path)
-        except OSError as e:
-            log(f"no Herdr server at {path} ({e.strerror or e}), nothing to show")
+        except (FileNotFoundError, ConnectionRefusedError) as e:
+            log(f"no Herdr server at {path} ({e.strerror}), nothing to show")
             return False
+        except OSError as e:
+            log(f"Herdr server at {path} does not accept ({e.strerror or e!r}), asking it anyway")
     return True
 
 
@@ -286,11 +288,7 @@ def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int, so
         slot = slot_of(herdr.foreground(pane["pane_id"]), user)
         if slot is not None:
             by_slot.setdefault(slot, []).append(pane)
-    spaces: dict[str, int] = {}
-    for found in by_slot.values():
-        for pane in found:
-            spaces[pane["workspace_id"]] = spaces.get(pane["workspace_id"], 0) + 1
-    tried = failed = 0
+    shown: list[tuple[str, dict[str, Any], list[dict[str, Any]]]] = []
     for slot in slots:
         try:
             with open(os.path.join(out_dir, f"{slot}.json"), encoding="utf-8") as f:
@@ -304,13 +302,19 @@ def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int, so
         elif not targets:
             log(f"{slot}: no pane runs machinectl shell {user}@{slot}, skipped")
         else:
-            tried += 1
-            title, tokens = tokens_of(summary, len(targets))
-            done = [put(herdr, p, title, tokens, tail, spaces[p["workspace_id"]] == 1) for p in targets]
-            if done.count(False):
-                log(f"{slot}: report failed")
-                failed += 1
-    return 1 if tried and failed == tried else 0
+            shown.append((slot, summary, targets))
+    spaces: dict[str, int] = {}
+    for _, _, targets in shown:
+        for pane in targets:
+            spaces[pane["workspace_id"]] = spaces.get(pane["workspace_id"], 0) + 1
+    failed = 0
+    for slot, summary, targets in shown:
+        title, tokens = tokens_of(summary, len(targets))
+        done = [put(herdr, p, title, tokens, tail, spaces[p["workspace_id"]] == 1) for p in targets]
+        if done.count(False):
+            log(f"{slot}: report failed")
+            failed += 1
+    return 1 if shown and failed == len(shown) else 0
 
 
 def main() -> int:
