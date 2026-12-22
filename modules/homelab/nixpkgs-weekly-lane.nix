@@ -12,15 +12,17 @@ let
   target = h: table.${h}.deploy.hostname or h;
   attrOf = name: lib.findFirst (h: (table.${h}.hostDir or h) == name) name (lib.attrNames table);
   due = lib.getExe (pkgs.callPackage ../../pkgs/deploy-due/package.nix { });
+  weekly = lib.getExe (pkgs.callPackage ../../pkgs/nixpkgs-weekly/package.nix { });
   update =
     toString
       config.home-manager.users.${user}.systemd.user.services.nixos-config-flake-update.Service.ExecStart;
   lane = lib.getExe (pkgs.callPackage ../../pkgs/nixpkgs-weekly-lane/package.nix { });
   timeout = 9;
+  clock = builtins.match "(.* )?([0-9]{2}):([0-9]{2})";
   minutes =
     spec:
     let
-      m = builtins.match "(.* )?([0-9]{2}):([0-9]{2})" spec;
+      m = clock spec;
     in
     if m == null then
       null
@@ -28,12 +30,13 @@ let
       lib.toIntBase10 (lib.elemAt m 1) * 60 + lib.toIntBase10 (lib.elemAt m 2);
   power = fleet.hosts.${fleet.builder}.power or null;
   hhmm = m: lib.fixedWidthNumber 2 (m / 60) + ":" + lib.fixedWidthNumber 2 (lib.mod m 60);
+  lastStart = "${toString (lib.head (clock power.off))}${hhmm (minutes power.off - timeout * 60)}";
   inputsCalendar = "Tue..Fri 11:00";
   inWindow =
     calendar:
     power == null
     || minutes calendar + timeout * 60 <= minutes power.off && minutes calendar >= minutes power.wake;
-  laneUnit = description: condition: extra: {
+  laneUnit = description: window: extra: {
     inherit description;
     path = [
       config.nix.package
@@ -50,12 +53,12 @@ let
       MemoryMax = "2G";
       MemorySwapMax = 0;
       TimeoutStartSec = "${toString timeout}h";
-      ExecCondition = lib.optionals condition (
-        map (h: "${due} --reachable ${target (attrOf h)}") [
+      ExecCondition =
+        window
+        ++ map (h: "${due} --reachable ${target (attrOf h)}") [
           fleet.builder
           cfg.puller
-        ]
-      );
+        ];
       ExecStart = lib.escapeShellArgs (
         [
           lane
@@ -95,7 +98,7 @@ in
     inputs = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[a-z0-9][a-z0-9-]*");
       default = [ ];
-      description = "App inputs pinned by rev in flake.nix (#1688). input-bump-lane.service, ${inputsCalendar}, bumps at most one of them per run: the first due pin from a daily rotation, through the same build, pull and PR from lane/<input>-<rev12>. It makes no call when started too late for the builder's power window.";
+      description = "App inputs pinned by rev in flake.nix (#1688). input-bump-lane.service, ${inputsCalendar}, bumps at most one of them per run: the first due pin from a daily rotation, through the same build, pull and PR from lane/<input>-<rev12>. Its first ExecCondition skips a run started too late for the builder's power window (nixpkgs-weekly window), then the nixpkgs lane's reachability ones.";
     };
   };
 
@@ -121,24 +124,23 @@ in
 
     systemd.services = {
       nixpkgs-weekly-lane =
-        laneUnit "The weekly nixpkgs lane: lock, build on ${fleet.builder}, pull on ${cfg.puller}, PR" true
+        laneUnit "The weekly nixpkgs lane: lock, build on ${fleet.builder}, pull on ${cfg.puller}, PR"
+          [ ]
           [ ];
     }
     // lib.optionalAttrs (cfg.inputs != [ ]) {
       input-bump-lane =
         laneUnit
           "One app pin bump per run: the first due pin, build on ${fleet.builder}, pull on ${cfg.puller}, PR"
-          false
-          (
-            [ "--inputs" ]
-            ++ cfg.inputs
-            ++ lib.optionals (power != null) [
-              "--start-window"
-              "${lib.head (lib.splitString " " power.wake)} ${hhmm (minutes power.wake)}-${
-                hhmm (minutes power.off - timeout * 60)
-              }"
+          (lib.optional (power != null) (
+            lib.escapeShellArgs [
+              weekly
+              "window"
+              power.wake
+              lastStart
             ]
-          )
+          ))
+          ([ "--inputs" ] ++ cfg.inputs)
         // {
           after = [ "nixpkgs-weekly-lane.service" ];
         };

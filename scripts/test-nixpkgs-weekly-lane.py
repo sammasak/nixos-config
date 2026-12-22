@@ -1,18 +1,17 @@
-"""pkgs/nixpkgs-weekly-lane on fake gh, git, ssh, nix and update command: no gh login runs nothing; a current lock
-(no branch) stops after the update; a run updates, builds on the builder, then pulls on the puller, in that order, and
-opens the PR from pool/nixpkgs-<ISO week> with a row per manifest host (full drvPath and outPath, cache, kernel and
-systemd old -> new, release, closure and its change, mode live or boot) and the watchlist; Routine for patch moves
-only, Review for a kernel minor, a NVIDIA major, a path the cache lacks or a host that does not answer; a failed build
-skips the pull and opens the PR with its journal tail, exit 1, and so does a failed pull; a build unit that exits 0
-with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced; the flake and its inputs are archived to the builder and the puller before
-either unit starts (msi has no GitHub key for the private inputs, 18 Dec), and a failed archive (its rc and output captured from a real one) starts no unit and opens
-the PR with its error, exit 1; a drvPath the puller evaluated otherwise than the builder fails the run as Review.
---inputs NAME..., app repos pinned by rev in flake.nix (#1688 PR 10), bump at most one pin per run. The pin's ref
-(HEAD without one) is read by `git ls-remote`; a current pin is skipped. The update gets flake.nix with only that
-input's line moved: paddock-serve, at paddock's rev, keeps it. Then the same build, pull and PR. An input with no rev
-pin, or an update that pushes no branch, exits 1. Started outside --start-window, the run makes no call at all; with
-the builder down it exits 0 before the bump. Two due pins: today's rotation picks one, and an already-pushed bump
-branch is not due.
+"""pkgs/nixpkgs-weekly-lane on fake gh, ssh, nix and update command and a fake git that answers from one state: origin's
+branches, its commits (parents and files) and the PRs (number, state, head, body), seeded from each world. The fake
+update commits the lane's flake.nix and a lock with only that input moved, on the base it is given, unless the branch
+exists; a world may tamper with that commit. The fake gh honours --state and --json and records a PR at the branch's
+real tip, which follows the branch while the PR is open.
+No gh login runs nothing; a current lock pushes no branch and stops; a run updates, builds on the builder, then pulls
+on the puller and opens the PR from lane/nixpkgs-<ISO week> with a row per manifest host and the watchlist, Routine
+for patch moves only, else Review. A failed archive (tried 3 times), build or pull names the step, its exit code and
+the journalctl command in the PR and puts nix's stderr and journal lines in the lane's stderr only. --inputs bumps at
+most one pin per run, from lane/NAME-<rev12>, with flake.nix moved on that input's line only. A head that is not one
+commit on main moving only the lock (and the pin's line) is refused before any archive. A closed or merged PR, or an
+open one without the failure line or failed 3 times, is handled; an open failed one is due again and edited by
+number. A branch that moves while it builds gets no PR; one that moves just after its PR opens gets that PR marked
+Review, exit 1.
 Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE ARCHIVE_FAIL (a real failed nix flake archive's rc and output)"""
 
 import datetime
@@ -170,8 +169,6 @@ if name == "git":
     sys.exit(0)
 if name == "ssh":
     target, cmd = args[-2].split("@")[1], args[-1]
-    if cmd == "true":
-        sys.exit(255 if target in w.get("down", []) else 0)
     if cmd.startswith("sudo systemctl start --wait "):
         if w.get("move", {}).get("at") == "build" and cmd.split()[-1].startswith("nixpkgs-weekly@"):
             move(w["move"]["sha"])
@@ -459,12 +456,6 @@ def main():
         check(rc == 1 and not any(c[0] in ("update", "ssh") for c in calls),
               f"ls-remote answers only another ref ending the same way: not taken for the pin's, exit 1 ({rc}, {err!r})")
 
-        day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(datetime.date.today().weekday() + 1) % 7]
-        rc, err, calls, pr, text = run(world(upstream={"HEAD": NEW}), "--inputs", "herman",
-                                       "--start-window", f"{day}-{day} 00:00-23:59")
-        check(rc == 0 and calls == [] and "no call made" in err,
-              f"started on a day outside the window: exit 0 and no call at all ({rc}, {calls})")
-
         for fault, name in (({"no_manifest": True}, "a build unit that wrote no manifest"),
                             ({"pr_create_rc": 1}, "a failed gh pr create")):
             w = world(upstream={"HEAD": NEW})
@@ -516,16 +507,6 @@ def main():
         rc, err, calls, pr, text = run(w, "--inputs", "herman")
         check(rc == 1 and not any(c[0] == "update" or c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls),
               f"the PR lookup for a pushed bump branch fails: exit 1, nothing built ({rc}, {err!r})")
-
-        late = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%H:%M")
-        rc, err, calls, pr, text = run(world(upstream={"HEAD": NEW}), "--inputs", "herman",
-                                       "--start-window", f"{late}-{late}")
-        check(rc == 0 and calls == [] and "no call made" in err,
-              f"started outside its start window: exit 0 and no call at all, not even gh or ssh ({rc}, {calls})")
-
-        rc, err, calls, pr, text = run(world(upstream={"HEAD": NEW}, down=["msi.lan"]), "--inputs", "herman")
-        check(rc == 0 and pr is None and not any(c[0] == "update" for c in calls) and "msi.lan down or asleep" in err,
-              f"the builder does not answer: exit 0 before the bump ({rc}, {err!r})")
 
         both = {"HEAD": NEW, ref: NEW}
         first = ["herman", "paddock"][datetime.date.today().toordinal() % 2]

@@ -1,34 +1,35 @@
 #!/usr/bin/env python3
-"""The weekly nixpkgs lane on the deployer (#1195 slice 3): one run from lock to PR, no hand step.
+"""The weekly nixpkgs lane on the deployer (#1195 slice 3) and the app pins' bump lane (#1688): lock to PR.
 
 nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARGET --puller TARGET --cache URL
-                    --targets JSON [--inputs NAME... --start-window "[Ddd-Ddd ]HH:MM-HH:MM"]
-1. `gh auth status`, before anything is pushed: no login, no run.
-2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
-   branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
-   With --inputs (app repos pinned by `rev=` in origin/main's flake.nix, #1688) the run bumps at most one pin. Started
-   outside --start-window it exits 0 before any call. Otherwise it walks the inputs from today's ordinal modulo their
-   count and takes the first due pin: its ref (HEAD without one) has moved by `git ls-remote`, and pool/NAME-<rev12>
-   has no PR at its head. A branch with no PR (a run failed after its push) is resumed at its tip, with no new push,
-   once that tip pins NAME at the new rev; any other tip is refused, exit 1. Then it checks with `ssh true` that the
-   builder and the puller answer (no answer: exit 0).
-   It writes flake.nix with only that input's line moved and runs `CMD NAME BASE FILE BRANCH`, which locks, commits
-   and pushes that branch at origin/main's BASE. No branch after that: exit 1. Steps 3 to 5 then run unchanged.
-3. `nix flake archive --to ssh-ng://deploy@TARGET github:OWNER/NAME/SHA` here, to the builder then the puller, so
-   each has the flake's private git+ssh inputs (llm-gateway, skills, factum...) by narHash without a GitHub credential
-   of its own; a failed archive starts nothing. Then `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder
-   (slice 1) over ssh deploy@TARGET, then nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the
-   pull. A build unit that exits 0 with no manifest (its power-window condition skipped it) ends the run: exit 1, no
-   pull, no PR. The puller's manifest must name the builder's drvPath for every host, else the run failed.
-4. The builder's manifest, and per host from the builder's store (the new toplevel) and the host's (its running one,
+                    --targets JSON [--inputs NAME...]
+1. `gh auth status`: no login, exit 1 before anything is pushed. BASE is origin/main's head.
+2. The branch: lane/nixpkgs-<ISO week>; with --inputs (app repos pinned by `rev=` in BASE's flake.nix) the first due
+   pin from today's ordinal modulo their count, lane/NAME-<rev12>, whose ref (HEAD without one) moved by `git
+   ls-remote`. A branch is handled, and skipped, when a PR on it is closed or merged, or open without the line
+   `Lane run failed: attempt N of 3` or with N at 3; nothing due: exit 0. `CMD NAME BASE FILE BRANCH` (FILE: BASE's
+   flake.nix with only NAME's rev moved, empty for nixpkgs) locks, commits and pushes BRANCH at BASE, and pushes
+   nothing when BRANCH exists. No branch then: exit 0 for nixpkgs (the lock is current), else exit 1.
+3. The branch head SHA, read once, is refused (exit 1, nothing archived, built or opened) unless it is one commit
+   whose parent is on origin/main, changing only flake.lock, and for an input flake.nix equal to its parent's with
+   only NAME's rev moved, with every other root input's lock node unchanged and NAME's locked at the new rev.
+4. `nix flake archive --to ssh-ng://deploy@TARGET github:OWNER/NAME/SHA` here, to the builder then the puller (3
+   tries each), so each has the flake's private git+ssh inputs by narHash without a GitHub credential of its own; a
+   failed archive starts nothing. Then `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder over ssh
+   deploy@TARGET, then nixpkgs-weekly-pull@SHA on the puller; a failed build skips the pull. A build unit that exits 0
+   with no manifest (its power-window condition skipped it) ends the run: exit 1, no pull, no PR. The puller's
+   manifest must name the builder's drvPath for every host, else the run failed.
+5. The builder's manifest, and per host from the builder's store (the new toplevel) and the host's (its running one,
    when it answers): the kernel and systemd the toplevel references, closure size and its change, NixOS release,
    NVIDIA, grub, lego and postgresql in the closure, the predicted deploy mode (live, or boot when the kernel differs
    from /run/booted-system/kernel's or systemd from /run/current-system/systemd's), and presence on CACHE.
-5. The PR from the branch, or its body replaced when it exists. Class Routine only when the build and pull passed,
-   every toplevel answers on CACHE, kernel and systemd moved at patch level at most and no release, NVIDIA,
-   postgresql or grub major changed; else Review. Eval warnings are not recorded (the manifest has none), so a
-   Routine PR still needs its reviewer.
-Exit 1 when a step fails or the PR cannot be opened; the PR, when it opens, says which step failed."""
+6. The branch head is read again: off SHA, exit 1 and no PR. Then the PR is opened, or the open one edited by number,
+   and its head read by number: off SHA, its body says Review, names both shas, exit 1. Class Routine only when the
+   build and pull passed, every toplevel answers on CACHE, kernel and systemd moved at patch level at most and no
+   release, NVIDIA, postgresql or grub major changed; else Review. A failed step is named with its exit code and the
+   `journalctl -u` command that reads it; nix's stderr and journal lines go to this lane's stderr only, never the
+   public body. Eval warnings are not recorded, so a Routine PR still needs its reviewer.
+Exit 1 when a step fails, a head is refused or moved, or the PR cannot be opened."""
 
 from __future__ import annotations
 
@@ -205,7 +206,7 @@ def lookup(a: argparse.Namespace, branch: str) -> tuple[str | None, int] | None:
         return None
     if not prs:
         return None, 0
-    m = re.search(rf"^{FAILED} (\d+) of {TRIES}$", prs[0]["body"], re.M)
+    m = re.search(rf"^{FAILED} (\d+) of {TRIES}$", prs[0]["body"], re.MULTILINE)
     if not m:
         say(f"{branch}: PR #{prs[0]['number']} is open at {prs[0]['headRefOid'][:12]}: handled")
         return None
@@ -267,17 +268,6 @@ def refusal(repo_dir: str, base: str, sha: str, input_name: str, new: str) -> st
     return None
 
 
-DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-
-
-def in_window(window: str) -> bool:
-    days, _, hours = window.rpartition(" ")
-    first, _, last = (days or "Mon-Sun").partition("-")
-    lo, hi = (datetime.time.fromisoformat(t) for t in hours.split("-"))
-    now = datetime.datetime.now()
-    return DAYS.index(first) <= now.weekday() <= DAYS.index(last or first) and lo <= now.time() <= hi
-
-
 def lock_date(repo_dir: str, rev: str) -> str:
     out = sh("git", "-C", repo_dir, "show", f"{rev}:flake.lock", check=False)
     try:
@@ -293,12 +283,8 @@ def main(argv: list[str]) -> int:
     for arg in ("--repo-dir", "--repo", "--update", "--builder", "--puller", "--cache", "--targets"):
         p.add_argument(arg, required=True)
     p.add_argument("--inputs", nargs="+")
-    p.add_argument("--start-window", default="00:00-23:59")
     a = p.parse_args(argv)
     targets: dict[str, str] = json.loads(a.targets)
-    if a.inputs and not in_window(a.start_window):
-        say(f"started outside {a.start_window}, too late for the builder's power window: no call made")
-        return 0
     auth = sh("gh", "auth", "status", "--hostname", "github.com", check=False)
     if auth.returncode != 0:
         say(f"gh is not signed in for this user: {auth.stderr.strip()[-300:]}; nothing pushed")
@@ -320,10 +306,6 @@ def main(argv: list[str]) -> int:
             say("every pin is current or handled, nothing to build")
             return 0
         input_name, upstream_ref, old, new, line, got = picked
-        for target in (a.builder, a.puller):
-            if remote(target, "true", check=False).returncode != 0:
-                say(f"{target} down or asleep: skipped before the {input_name} bump")
-                return 0
         branch = f"lane/{input_name}-{new[:12]}"
         with tempfile.NamedTemporaryFile("w", suffix="-flake.nix") as f:
             f.write(moved(text, line, old, new))
@@ -331,7 +313,7 @@ def main(argv: list[str]) -> int:
             sh(a.update, input_name, base, f.name, branch)
     sha = tip(a.repo_dir, "origin", f"refs/heads/{branch}")
     if sha is None:
-        say(f"the update pushed no {branch}" if a.inputs else f"no {branch}: the nixpkgs lock is current, nothing to build")
+        say(f"the update pushed no {branch}" if a.inputs else f"no {branch}: the lock is current, nothing to build")
         return 1 if a.inputs else 0
     sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main", f"refs/heads/{branch}")
     why = refusal(a.repo_dir, base, sha, input_name, new)
