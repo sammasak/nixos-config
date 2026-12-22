@@ -84,7 +84,8 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str], worksp
         elif not reason:
             reason = "other"
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
-                          workspace=workspaces.get(str(agent.get("workspace_id") or ""), unlisted),
+                          workspace=workspaces.get(str(agent["workspace_id"]), unlisted)
+                          if agent.get("workspace_id") else "",
                           harness=harness if harness in HARNESSES else "other", status=status,
                           seq=seq if isinstance(seq, int) else -1, reason=reason))
     return panes
