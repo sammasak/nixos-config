@@ -13,9 +13,6 @@ in
     noSuspend.enable = true;
     hangWatchdog.enable = true;
 
-    # The relay and environments' telemetry only: host sessions keep their Claude settings (docs/native-otel-canary.md).
-    claude.telemetry.enable = false;
-
     # lenovo's native ntfy on its LAN port, not the public name: pages must not need acer's Caddy.
     workers.ntfyUrl = lib.mkDefault config.sam.fleet.pageUrl;
   };
