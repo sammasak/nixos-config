@@ -142,11 +142,24 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 ## FactoryMergedNotLive
 
-Fires: `factory_pr_awaiting_live_timestamp_seconds` says a PR merged since the exporter's `--live-since` carries no
-`Live: PASS|FAIL (<sha>) <host> <command>` comment 2 h after its merge, deployed or not. Any Live: marker, a FAIL too,
-clears it: a FAIL is a recorded outcome, not a missing one.
-First: whether the merge is deployed (`factory_pr_deployed_timestamp_seconds{pr=...}`, or `just deploy HOST`), then its
-live acceptance (verify-service) and the marker on the PR. A text-only PR gets `Live: PASS (<sha>) none text-only`.
+Fires: `factory_pr_awaiting_live_timestamp_seconds` without a `host` label says a PR of a repository other than
+nixos-config, merged since the exporter's `--live-since`, carries no `Live: PASS|FAIL (<sha>) <host> <command>` comment
+2 h after its merge. Any Live: marker, a FAIL too, clears it: a FAIL is a recorded outcome, not a missing one. A
+nixos-config merge is followed to its hosts instead (FactoryNotLiveOnHost).
+First: the merge's live acceptance (verify-service) and the marker on the PR.
+
+## FactoryNotLiveOnHost
+
+Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
+inside-names probes: acer-swift, black-pi), either deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h
+ago, or merged over 3 days ago and still not in that host's deploy record. factory-outcomes calls a merge live on a host
+only when `/var/lib/deploy/<host>.sha` contains it, no `<host>.boot` reboot is pending and every inside-names probe of
+the host passed in a sample later than both the record and the host's boot; it stamps
+`factory_pr_verified_live_timestamp_seconds` then, and the alert resolves. A skipped deploy writes no record, so the
+merge stays outstanding. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` marker settles it by hand; a PASS
+marker naming a host does not.
+First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
+`probe_success{job="inside-names"}` series in Prometheus.
 
 ## FactoryOutcomesStale
 

@@ -12,15 +12,28 @@ groups:
           query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
       - alert: FactoryMergedNotLive
-        expr: time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter"} > 2 * 3600
+        expr: time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""} > 2 * 3600
         labels:
           severity: warning
           team: shipping
         annotations:
           summary: "{{ $labels.repo }}#{{ $labels.pr }} merged with no Live marker"
           description: "{{ $labels.repo }}#{{ $labels.pr }} was merged {{ $value | humanizeDuration }} ago and carries no Live: marker. Deploy it if it is not deployed, run its live acceptance (verify-service) and post Live: PASS|FAIL (<sha>) <host> <command> on the PR."
-          query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter"}'
+          query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergednotlive"
+      - alert: FactoryNotLiveOnHost
+        expr: |
+          (time() - factory_pr_deployed_timestamp_seconds{job="node-exporter"} > 2 * 3600)
+            and on (job, instance, node, repo, pr, host) factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""}
+          or time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} > 3 * 86400
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }}#{{ $labels.pr }} is not live on {{ $labels.host }}"
+          description: "{{ $labels.repo }}#{{ $labels.pr }} has not been found live on {{ $labels.host }} for {{ $value | humanizeDuration }}: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or not in its deploy record 3 days after the merge (its scheduled deploy skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+          query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
       - alert: FactoryOutcomesStale
         expr: time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"} > 20 * 60
         labels:

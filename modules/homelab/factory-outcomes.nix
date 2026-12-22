@@ -8,6 +8,19 @@ let
   dir = "/var/lib/factory-outcomes";
   user = config.sam.profile.username;
   exporter = pkgs.callPackage ../../pkgs/factory-outcomes/package.nix { };
+  inherit (config.sam.fleet) listeners;
+  table = (import ../../flake-modules/hosts.nix).configurations.nixos;
+  fleetName = h: table.${h}.hostDir or h;
+  probed = (import ../../lib/firewall.nix lib).insideNames config.sam.fleet listeners.prometheus.host;
+  deployed = lib.attrNames config.homelab.deployUnits.hosts;
+  targets = lib.filterAttrs (_: t: t.probes != [ ]) (
+    lib.genAttrs (lib.filter (h: table ? ${h}) (lib.attrNames table)) (h: {
+      node = fleetName h;
+      probes = lib.attrNames (lib.filterAttrs (_: e: e.host == fleetName h) probed);
+      scheduled = lib.elem h deployed;
+    })
+  );
+  probes = pkgs.writeText "factory-outcomes-probes.json" (builtins.toJSON targets);
   repos = [
     "nixos-config"
     "skills"
@@ -56,6 +69,10 @@ in
         "nixos-config"
         "--live-since"
         "2026-12-21T16:06:46Z"
+        "--prometheus"
+        listeners.prometheus.url
+        "--probes"
+        probes
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
