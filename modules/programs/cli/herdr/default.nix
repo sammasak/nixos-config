@@ -104,8 +104,11 @@ in
     [ui.toast]
     delivery = "${toastDelivery}"
 
+    [ui.sidebar.spaces]
+    rows = [["state_icon", "workspace"], ["branch", "git_status"], ["$issue", "$handoff"], ["$task"], ["$session"]]
+
     [ui.sidebar.agents]
-    rows = [["state_icon", "machine", "workspace", "tab"], ["agent"], ["$issue", "$branch"], ["$session", "$handoff"]]
+    rows = [["state_icon", "machine", "workspace", "tab"], ["agent"], ["$issue", "$handoff"], ["$branch"], ["$session"]]
 
     [session]
     resume_agents_on_restore = true

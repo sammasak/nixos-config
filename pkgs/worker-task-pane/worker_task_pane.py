@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Show each worker slot's task on its Herdr pane (#1688, one task per slot).
+"""Show each worker slot's task on its Herdr pane and workspace (#1688, one task per slot).
 
-worker-task-pane collect STATE_DIR OUT_DIR SLOT...
-    as root: read STATE_DIR/SLOT/home/work/ID/task.json and HANDOFF.md of every task not done, without following
+worker-task-pane collect STATE_DIR OUT_DIR GUEST_HOME SLOT...
+    as root: read STATE_DIR/SLOT/home/work/ID/task.json and HANDOFF.md of every task not done, and the session
+    the guest's harness last wrote for it (Claude's or Pi's transcript under GUEST_HOME's slug), without following
     a link the guest planted, and write OUT_DIR/SLOT.json. A dir whose files are odd is listed as unknown.
-worker-task-pane report OUT_DIR [--herdr BIN] [--ttl-ms N] SLOT...
-    as the Herdr owner: put each slot's task (issue, branch, session, HANDOFF head) on the agent pane of the
-    workspace labelled SLOT with `herdr pane report-metadata --source worker-task`. Two live tasks in one slot
-    show as a conflict. A slot without a task, a workspace or an agent pane is skipped and logged.
+worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] SLOT...
+    as the Herdr owner: find the pane whose foreground process is `machinectl shell USER@SLOT`, and put the slot's
+    task (issue, branch, observed session, HANDOFF head) on it and on its workspace with `report-metadata --source
+    worker-task`. Two live tasks in a slot, or two panes for one slot, show as a conflict. Exits 1 when Herdr's
+    workspace or pane list is unreadable, or when every slot it tried to report failed.
 """
 
 from __future__ import annotations
@@ -27,11 +29,28 @@ DIR_FLAGS = FLAGS | os.O_DIRECTORY
 LIMIT = 65536
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 HEAD = re.compile(r"^Issue: \S+ +Branch: \S+ +Head: ([0-9a-f]{7,40}) +Pushed: (?:yes|no)\s*$")
+UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+TRANSCRIPTS = {
+    "claude": (".claude/projects/{slug}", re.compile(f"({UUID})\\.jsonl")),
+    "pi": (".pi/agent/sessions/-{slug}--", re.compile(f"[^_]*_({UUID})\\.jsonl")),
+}
 LIVE = {"working", "paused", "moving"}
+ODD = (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError)
 
 
 def log(message: str) -> None:
     print(f"worker-task-pane: {message}", file=sys.stderr)
+
+
+def open_dir(dir_fd: int, path: str) -> int:
+    fd = os.dup(dir_fd)
+    for part in path.split("/"):
+        try:
+            nxt = os.open(part, DIR_FLAGS, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = nxt
+    return fd
 
 
 def read_file(dir_fd: int, name: str) -> str | None:
@@ -57,16 +76,40 @@ def head_of(text: str | None) -> str:
     return "unknown"
 
 
-def task_of(work_fd: int, tid: str) -> dict[str, Any] | None:
-    fd = os.open(tid, DIR_FLAGS, dir_fd=work_fd)
+def observed(home: int, guest_home: str, tid: str, harness: object) -> str | None:
+    if harness not in TRANSCRIPTS:
+        return None
+    path, name = TRANSCRIPTS[str(harness)]
+    slug = f"{guest_home}/work/{tid}/repo".replace("/", "-")
+    try:
+        fd = open_dir(home, path.format(slug=slug))
+    except OSError:
+        return None
+    try:
+        newest: tuple[float, str] | None = None
+        for entry in os.listdir(fd):
+            m = name.fullmatch(entry)
+            if not m:
+                continue
+            st = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) and (newest is None or (st.st_mtime, m.group(1)) > newest):
+                newest = (st.st_mtime, m.group(1))
+        return newest[1] if newest else None
+    finally:
+        os.close(fd)
+
+
+def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] | None:
+    fd = os.open(tid, DIR_FLAGS, dir_fd=work)
     try:
         text = read_file(fd, "task.json")
         if text is None:
             return None
         task = json.loads(text)
-        session = task.get("session")
+        issue, session = task.get("issue"), task.get("session")
         if (
-            not isinstance(task.get("issue"), int)
+            type(issue) is not int
+            or issue < 1
             or task.get("branch") != f"pool/{tid}"
             or task.get("state") not in LIVE | {"done"}
             or not (session is None or isinstance(session, str))
@@ -74,13 +117,14 @@ def task_of(work_fd: int, tid: str) -> dict[str, Any] | None:
             raise ValueError("task.json is not a task")
         if task["state"] == "done":
             return None
-        return {"id": tid, "issue": task["issue"], "branch": task["branch"], "session": session,
+        return {"id": tid, "issue": issue, "branch": task["branch"], "session": session,
+                "observed": observed(home, guest_home, tid, task.get("harness")),
                 "head": head_of(read_file(fd, "HANDOFF.md"))}
     finally:
         os.close(fd)
 
 
-def collect_slot(state_dir: str, slot: str) -> dict[str, Any]:
+def collect_slot(state_dir: str, guest_home: str, slot: str) -> dict[str, Any]:
     tasks: list[dict[str, Any]] = []
     unknown: list[str] = []
     home = os.open(os.path.join(state_dir, slot, "home"), DIR_FLAGS)
@@ -89,16 +133,14 @@ def collect_slot(state_dir: str, slot: str) -> dict[str, Any]:
             work = os.open("work", DIR_FLAGS, dir_fd=home)
         except FileNotFoundError:
             return {"slot": slot, "tasks": tasks, "unknown": unknown}
-        except OSError:
-            return {"slot": slot, "tasks": tasks, "unknown": ["work"]}
         try:
             for tid in sorted(os.listdir(work)):
                 try:
                     mode = os.stat(tid, dir_fd=work, follow_symlinks=False).st_mode
                     if not stat.S_ISLNK(mode) and not (stat.S_ISDIR(mode) and TASK_ID.fullmatch(tid)):
                         continue
-                    task = task_of(work, tid)
-                except (OSError, ValueError, AttributeError):
+                    task = task_of(home, work, guest_home, tid)
+                except ODD:
                     unknown.append(tid)
                     continue
                 if task is not None:
@@ -110,11 +152,11 @@ def collect_slot(state_dir: str, slot: str) -> dict[str, Any]:
     return {"slot": slot, "tasks": tasks, "unknown": unknown}
 
 
-def collect(state_dir: str, out_dir: str, slots: list[str]) -> int:
+def collect(state_dir: str, out_dir: str, guest_home: str, slots: list[str]) -> int:
     for slot in slots:
         try:
-            summary = collect_slot(state_dir, slot)
-        except OSError as e:
+            summary = collect_slot(state_dir, guest_home, slot)
+        except ODD as e:
             log(f"{slot}: {e}")
             summary = {"slot": slot, "tasks": [], "unknown": ["home"]}
         tmp = os.path.join(out_dir, f".{slot}.json")
@@ -133,32 +175,52 @@ class Herdr:
         try:
             done = subprocess.run([self.binary, *args], capture_output=True, text=True, timeout=10, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
-            log(f"herdr {args[0]} {args[1]}: {e}")
+            log(f"herdr {' '.join(args[:3])}: {e}")
             return None
         if done.returncode != 0:
-            log(f"herdr {args[0]} {args[1]} exited {done.returncode}: {done.stderr.strip()[:200]}")
+            log(f"herdr {' '.join(args[:3])} exited {done.returncode}: {done.stderr.strip()[:200]}")
             return None
         return done.stdout
 
-    def items(self, key: str, *args: str) -> list[dict[str, Any]] | None:
+    def result(self, *args: str) -> dict[str, Any] | None:
         try:
-            items = json.loads(self.run(*args) or "")["result"][key]
+            result = json.loads(self.run(*args) or "")["result"]
         except (ValueError, KeyError, TypeError):
             return None
-        return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else None
+        return result if isinstance(result, dict) else None
+
+    def panes(self) -> list[dict[str, Any]] | None:
+        result = self.result("pane", "list")
+        panes = result.get("panes") if result else None
+        if not isinstance(panes, list):
+            return None
+        return [p for p in panes if isinstance(p, dict) and isinstance(p.get("pane_id"), str)
+                and isinstance(p.get("workspace_id"), str)]
+
+    def foreground(self, pane: str) -> list[dict[str, Any]]:
+        result = self.result("pane", "process-info", "--pane", pane)
+        procs = ((result or {}).get("process_info") or {}).get("foreground_processes")
+        if not isinstance(procs, list):
+            log(f"process-info of {pane} unreadable")
+            return []
+        return [p for p in procs if isinstance(p, dict)]
 
 
-def session_of(pane: dict[str, Any]) -> str | None:
-    value = (pane.get("agent_session") or {}).get("value")
-    return value if isinstance(value, str) and value else None
+def slot_of(procs: list[dict[str, Any]], user: str) -> str | None:
+    for proc in procs:
+        argv = proc.get("argv")
+        if proc.get("name") == "machinectl" and isinstance(argv, list) and "shell" in argv:
+            for arg in argv:
+                if isinstance(arg, str) and arg.startswith(f"{user}@"):
+                    return arg.removeprefix(f"{user}@")
+    return None
 
 
-def pick(panes: list[dict[str, Any]], session: str | None) -> dict[str, Any]:
-    return next((p for p in panes if session and session_of(p) == session), panes[-1])
-
-
-def metadata(summary: dict[str, Any], pane: dict[str, Any]) -> tuple[str, dict[str, str]]:
-    tasks, unknown = summary["tasks"], summary["unknown"]
+def tokens_of(summary: dict[str, Any], panes: int) -> tuple[str, dict[str, str]]:
+    tasks, unknown, slot = summary["tasks"], summary["unknown"], summary["slot"]
+    if panes > 1:
+        return f"conflict {slot} on {panes} panes", {"issue": "conflict", "branch": f"{panes}-panes",
+                                                      "session": "?", "handoff": "?"}
     if len(tasks) + len(unknown) > 1:
         ids = [t["id"] for t in tasks] + unknown
         return f"conflict {' '.join(ids)}", {"issue": "conflict", "branch": ",".join(ids)[:32],
@@ -166,45 +228,33 @@ def metadata(summary: dict[str, Any], pane: dict[str, Any]) -> tuple[str, dict[s
     if unknown:
         return f"{unknown[0]} unknown", {"issue": "unknown", "branch": "unknown", "session": "?", "handoff": "?"}
     task = tasks[0]
-    want, have = task["session"], session_of(pane)
-    session = (want or have or "none")[:8]
-    if want and have != want:
-        session = f"{(have or 'none')[:8]}≠task"
+    want, seen = task["session"], task["observed"]
+    session = (seen or "none")[:8] + ("≠task" if want and seen != want else "")
     return f"{task['id']} #{task['issue']}", {"issue": f"#{task['issue']}", "branch": task["branch"],
                                               "session": session, "handoff": task["head"]}
 
 
-def report_slot(herdr: Herdr, workspaces: list[dict[str, Any]], summary: dict[str, Any], seq: int, ttl: int) -> None:
-    slot = summary["slot"]
-    if not summary["tasks"] and not summary["unknown"]:
-        log(f"{slot}: no live task, skipped")
-        return
-    panes: list[dict[str, Any]] = []
-    for ws in workspaces:
-        if ws.get("label") == slot:
-            listed = herdr.items("panes", "pane", "list", "--workspace", str(ws.get("workspace_id")))
-            if listed is None:
-                log(f"{slot}: panes of workspace {ws.get('workspace_id')} unreadable")
-            panes += [p for p in listed or [] if p.get("agent") and p.get("pane_id")]
-    if not panes:
-        log(f"{slot}: no workspace labelled {slot} with an agent pane, skipped")
-        return
-    session = summary["tasks"][0]["session"] if len(summary["tasks"]) == 1 else None
-    pane = pick(panes, session)
-    title, tokens = metadata(summary, pane)
-    args = ["pane", "report-metadata", str(pane["pane_id"]), "--source", "worker-task", "--title", title]
+def put(herdr: Herdr, pane: dict[str, Any], title: str, tokens: dict[str, str], tail: list[str]) -> bool:
+    on_pane = ["pane", "report-metadata", pane["pane_id"], "--source", "worker-task", "--title", title]
+    on_space = ["workspace", "report-metadata", pane["workspace_id"], "--source", "worker-task"]
     for name, value in tokens.items():
-        args += ["--token", f"{name}={value}"]
-    if herdr.run(*args, "--seq", str(seq), "--ttl-ms", str(ttl)) is None:
-        log(f"{slot}: report to {pane['pane_id']} failed")
+        on_pane += ["--token", f"{name}={value}"]
+        on_space += ["--token", f"{'task' if name == 'branch' else name}={value}"]
+    return herdr.run(*on_pane, *tail) is not None and herdr.run(*on_space, *tail) is not None
 
 
-def report(out_dir: str, herdr: Herdr, slots: list[str], ttl: int) -> int:
-    seq = int(time.time())
-    workspaces = herdr.items("workspaces", "workspace", "list")
-    if workspaces is None:
-        log("herdr workspace list unreadable, nothing reported")
-        return 0
+def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int) -> int:
+    tail = ["--seq", str(int(time.time())), "--ttl-ms", str(ttl)]
+    panes = herdr.panes()
+    if panes is None:
+        log("herdr pane list unreadable, nothing reported")
+        return 1
+    by_slot: dict[str, list[dict[str, Any]]] = {}
+    for pane in panes:
+        slot = slot_of(herdr.foreground(pane["pane_id"]), user)
+        if slot is not None:
+            by_slot.setdefault(slot, []).append(pane)
+    tried = failed = 0
     for slot in slots:
         try:
             with open(os.path.join(out_dir, f"{slot}.json"), encoding="utf-8") as f:
@@ -212,8 +262,18 @@ def report(out_dir: str, herdr: Herdr, slots: list[str], ttl: int) -> int:
         except (OSError, ValueError) as e:
             log(f"{slot}: no summary: {e}")
             continue
-        report_slot(herdr, workspaces, summary, seq, ttl)
-    return 0
+        targets = by_slot.get(slot, [])
+        if not summary["tasks"] and not summary["unknown"]:
+            log(f"{slot}: no live task, skipped")
+        elif not targets:
+            log(f"{slot}: no pane runs machinectl shell {user}@{slot}, skipped")
+        else:
+            tried += 1
+            title, tokens = tokens_of(summary, len(targets))
+            if [put(herdr, pane, title, tokens, tail) for pane in targets].count(False):
+                log(f"{slot}: report failed")
+                failed += 1
+    return 1 if tried and failed == tried else 0
 
 
 def main() -> int:
@@ -222,16 +282,18 @@ def main() -> int:
     c = sub.add_parser("collect")
     c.add_argument("state_dir")
     c.add_argument("out_dir")
+    c.add_argument("guest_home")
     c.add_argument("slots", nargs="+")
     r = sub.add_parser("report")
     r.add_argument("out_dir")
+    r.add_argument("user")
     r.add_argument("slots", nargs="+")
     r.add_argument("--herdr", default="herdr")
     r.add_argument("--ttl-ms", type=int, default=180000)
     args = parser.parse_args()
     if args.step == "collect":
-        return collect(args.state_dir, args.out_dir, args.slots)
-    return report(args.out_dir, Herdr(args.herdr), args.slots, args.ttl_ms)
+        return collect(args.state_dir, args.out_dir, args.guest_home, args.slots)
+    return report(args.out_dir, args.user, Herdr(args.herdr), args.slots, args.ttl_ms)
 
 
 if __name__ == "__main__":
