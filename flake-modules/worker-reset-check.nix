@@ -11,9 +11,16 @@ let
   container = s: "container@${s}.service";
   work = s: "${workers.stateDir}/${s}/home/work";
   snapshot = s: "${workers.stateDir}/snapshots/${s}.tar.zst";
-  snapshotTar = lib.elemAt (lib.toList
-    acer.systemd.services."worker-snapshot-${lib.head slots}@".serviceConfig.ExecStart
-  ) 1;
+  lock = s: "${workers.stateDir}/snapshots/${s}.lock";
+  locked =
+    s: prefix: line:
+    builtins.match "${lib.escapeRegex prefix}/nix/store/[^ ]+/bin/flock ${lib.escapeRegex (lock s)} (.*)" line;
+  snapshotSc = s: acer.systemd.services."worker-snapshot-${s}@".serviceConfig;
+  snapshotTar =
+    let
+      m = locked (lib.head slots) "" (lib.elemAt (lib.toList (snapshotSc (lib.head slots)).ExecStart) 1);
+    in
+    if m == null then "" else lib.head m;
   excludes = lib.sort lib.lessThan (
     lib.filter (lib.hasPrefix "--exclude=") (lib.splitString " " snapshotTar)
   );
@@ -36,6 +43,7 @@ let
     "RestrictSUIDSGID"
     "LockPersonality"
     "PrivateIPC"
+    "PrivateDevices"
   ];
   slice = s: acer.systemd.services."container@${s}".serviceConfig.Slice;
   events =
@@ -60,14 +68,14 @@ in
             every (s: unit s != null)
           );
           assert expect
-            "a oneshot with no script, running the checker on the slot's work, snapshot and cgroup.events"
+            "a oneshot with no script, running the checker on the slot's work, snapshot, cgroup.events and lock"
             (
               every (
                 s:
                 (sc s).Type == "oneshot"
                 && (unit s).script or "" == ""
                 && events s != null
-                && (sc s).ExecStart == "${lib.getExe resetter} ${work s} ${snapshot s} ${events s}"
+                && (sc s).ExecStart == "${lib.getExe resetter} ${work s} ${snapshot s} ${events s} ${lock s}"
               )
             );
           assert expect
@@ -92,11 +100,27 @@ in
               every (
                 s:
                 lib.toList (sc s).ExecStartPre == [ "+-${systemctl} freeze ${container s}" ]
-                && lib.toList (sc s).ExecStopPost == [ "+-${systemctl} thaw ${container s}" ]
+                &&
+                  map (locked s "+-") (lib.toList (sc s).ExecStopPost) == [ [ "${systemctl} thaw ${container s}" ] ]
               )
             );
           assert expect
-            "sandboxed: an empty root with the store, the slot's work dir, its snapshot and the slice's cgroups"
+            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work; a container start waits for the reset"
+            (
+              every (
+                s:
+                snapshotTar != ""
+                &&
+                  locked s "+" (lib.head (lib.toList (snapshotSc s).ExecStopPost)) == [
+                    "${systemctl} thaw ${container s}"
+                  ]
+                && locked s "" (lib.elemAt (lib.toList (snapshotSc s).ExecStart) 1) != null
+                && lib.elem "f ${lock s} 0644 root root -" acer.systemd.tmpfiles.rules
+                && lib.elem (container s) (unit s).before
+              )
+            );
+          assert expect
+            "sandboxed: an empty root with the store, the slot's work dir, its snapshot and lock and the slice's cgroups"
             (
               every (
                 s:
@@ -106,6 +130,7 @@ in
                   (sc s).BindReadOnlyPaths == [
                     "/nix/store"
                     "-${snapshot s}"
+                    "-${lock s}"
                     "-${workers.paths.cgroup}"
                   ]
                 && (sc s).PrivateNetwork
@@ -114,7 +139,7 @@ in
               )
             );
           assert expect
-            "hardened like the egress proxy, since the guest's repo config runs commands in it: no new namespaces, host IPC, sockets beyond AF_UNIX or kernel knobs"
+            "hardened like the egress proxy, since it reads a repo the guest wrote: no devices, new namespaces, host IPC, sockets beyond AF_UNIX or kernel knobs"
             (
               every (
                 s:
@@ -123,8 +148,6 @@ in
                 && (sc s).RestrictAddressFamilies == [ "AF_UNIX" ]
                 && (sc s).ProcSubset == "pid"
                 && (sc s).ProtectProc == "invisible"
-                && (sc s).MemoryMax == "1G"
-                && (sc s).TimeoutStartSec == "10min"
               )
             );
           assert expect

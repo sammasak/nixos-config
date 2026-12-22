@@ -16,6 +16,7 @@ let
     name:
     let
       part = "${snapshots}/${name}.tar.zst.part";
+      flock = "${lib.getExe' pkgs.util-linux "flock"} ${snapshots}/${name}.lock";
       home = "${cfg.stateDir}/${name}/home";
       sessions = "/tmp/sessions";
     in
@@ -36,6 +37,7 @@ let
             "-o -prune"
           ])
           (lib.concatStringsSep " " [
+            flock
             "${pkgs.gnutar}/bin/tar"
             "--zstd"
             "--numeric-owner"
@@ -45,7 +47,6 @@ let
             "--exclude=.devenv"
             "--exclude=.direnv"
             "--exclude=node_modules"
-            "--exclude=result*"
             "-cf"
             part
             "-C"
@@ -58,7 +59,7 @@ let
           "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];
         ExecStopPost = [
-          "+${systemctl} thaw container@${name}.service"
+          "+${flock} ${systemctl} thaw container@${name}.service"
           "${pkgs.coreutils}/bin/rm -f ${part}"
         ];
         TimeoutStartSec = "5min";
@@ -78,7 +79,10 @@ let
 in
 {
   config = lib.mkIf (cfg.instances != { }) {
-    systemd.tmpfiles.rules = [ "d ${snapshots} 0700 root root -" ];
+    systemd.tmpfiles.rules = [
+      "d ${snapshots} 0700 root root -"
+    ]
+    ++ lib.mapAttrsToList (name: _: "f ${snapshots}/${name}.lock 0644 root root -") cfg.instances;
     systemd.services = lib.mapAttrs' (
       name: _: lib.nameValuePair "worker-snapshot-${name}@" (snapshot name)
     ) cfg.instances;

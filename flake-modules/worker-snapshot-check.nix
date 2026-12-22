@@ -9,6 +9,7 @@ let
   expect = name: ok: lib.assertMsg ok "worker-snapshot: ${name}";
   every = f: slots != [ ] && lib.all f slots;
   execStart = slot: lib.toList (sc slot).ExecStart;
+  flock = slot: "/bin/flock ${snapshots}/${slot}.lock ";
 in
 {
   perSystem =
@@ -35,21 +36,25 @@ in
               )
             );
           assert expect
-            "ExecStartPre freezes the slot's container and ExecStopPost thaws it (#1688 PR 6) and drops a failed run's .part"
+            "ExecStartPre freezes the slot's container and ExecStopPost thaws it under the slot's lock (#1688 PR 6) and drops a failed run's .part"
             (
               every (
                 s:
+                let
+                  post = lib.toList (sc s).ExecStopPost;
+                in
                 lib.toList (sc s).ExecStartPre
                 == [ "+${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
-                &&
-                  lib.toList (sc s).ExecStopPost == [
-                    "+${acer.systemd.package}/bin/systemctl thaw container@${s}.service"
-                    "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.tar.zst.part"
-                  ]
+                && lib.length post == 2
+                && lib.hasInfix (flock s) (lib.head post)
+                && lib.hasSuffix " ${acer.systemd.package}/bin/systemctl thaw container@${s}.service" (
+                  lib.head post
+                )
+                && lib.last post == "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.tar.zst.part"
               )
             );
           assert expect
-            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar takes one task dir and those, zstd, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
+            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, under the slot's lock, takes one task dir and those, zstd, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
             (
               every (
                 s:
@@ -63,7 +68,9 @@ in
                 &&
                   lib.head (execStart s)
                   == "${pkgs.findutils}/bin/find . -mindepth 1 -maxdepth 4 ( -path ./.claude/projects/-home-lukas-work-%i-repo -o -path ./.pi/agent/sessions/--home-lukas-work-%i-repo-- ) -fprint0 /tmp/sessions -prune -o ( -path ./.claude -o -path ./.claude/projects -o -path ./.pi -o -path ./.pi/agent -o -path ./.pi/agent/sessions ) -o -prune"
+                && lib.hasInfix (flock s) tar
                 && !(lib.hasInfix "ignore-failed-read" tar)
+                && !(lib.hasInfix "result" tar)
                 && lib.all (f: lib.hasInfix " ${f}" tar) [
                   "--zstd"
                   "--numeric-owner"
@@ -73,7 +80,6 @@ in
                   "--exclude=.devenv"
                   "--exclude=.direnv"
                   "--exclude=node_modules"
-                  "--exclude=result*"
                   "-C ${workers.stateDir}/${s}/home"
                 ]
                 && lib.hasInfix " -cf ${part} " tar
@@ -154,7 +160,7 @@ in
               mkdir $dst
               tar --zstd -x -C $dst < $state/snapshots/dev1.tar.zst
               task=work/t1
-              want="$task/HANDOFF.md $task/repo/.git/HEAD $task/repo/a.txt $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
+              want="$task/HANDOFF.md $task/repo/.git/HEAD $task/repo/a.txt $task/repo/result $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
               got=$(cd $dst && find . \( -type f -o -type l \) | sed 's|^\./||' | sort | tr '\n' ' ')
               exp=$(printf '%s\n' $want | sort | tr '\n' ' ')
               if [ "$got" != "$exp" ]; then
@@ -162,7 +168,11 @@ in
                 exit 1
               fi
               for f in $want; do
-                cmp $src/$f $dst/$f || { echo "worker-snapshot: $f differs after the round trip" >&2; exit 1; }
+                if [ -L $src/$f ]; then
+                  [ "$(readlink $src/$f)" = "$(readlink $dst/$f)" ]
+                else
+                  cmp $src/$f $dst/$f
+                fi || { echo "worker-snapshot: $f differs after the round trip" >&2; exit 1; }
               done
               tar --zstd -tvf $state/snapshots/dev1.tar.zst | awk '$2 != "${toString workers.uid}/${toString acer.users.groups.users.gid}" { print; bad = 1 } END { exit bad }' \
                 || { echo "worker-snapshot: an entry not owned by the guest user" >&2; exit 1; }
@@ -193,7 +203,7 @@ in
               run
               tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -q '\.claude' \
                 && { echo "worker-snapshot: a slot without sessions archived a .claude entry" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir fails the start, keeps the last good snapshot and leaves no .part" | tee $out
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir fails the start, keeps the last good snapshot and leaves no .part" | tee $out
             '';
       };
     };

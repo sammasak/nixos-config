@@ -52,6 +52,7 @@ let
       o = owner w;
       work = "${cfg.stateDir}/${w.name}/home/work";
       snapshot = "${cfg.stateDir}/snapshots/${w.name}.tar.zst";
+      lock = "${cfg.stateDir}/snapshots/${w.name}.lock";
       container = "container@${w.name}.service";
       systemctl = "${config.systemd.package}/bin/systemctl";
       parts = lib.splitString "-" (
@@ -62,7 +63,8 @@ let
       );
     in
     {
-      description = "Fresh task scratch for worker slot ${w.name}: its work dirs go only when pushed and clean or snapshotted";
+      description = "Fresh task scratch for worker slot ${w.name}: its work dirs go only when its snapshot holds every byte";
+      before = [ container ];
       path = [ pkgs.git ];
       environment = {
         GIT_CONFIG_NOSYSTEM = "1";
@@ -74,14 +76,15 @@ let
         User = o.u;
         Group = o.g;
         ExecStartPre = "+-${systemctl} freeze ${container}";
-        ExecStart = "${resetter} ${work} ${snapshot} /sys/fs/cgroup/${sliceDir}/${container}/cgroup.events";
-        ExecStopPost = "+-${systemctl} thaw ${container}";
+        ExecStart = "${resetter} ${work} ${snapshot} /sys/fs/cgroup/${sliceDir}/${container}/cgroup.events ${lock}";
+        ExecStopPost = "+-${lib.getExe' pkgs.util-linux "flock"} ${lock} ${systemctl} thaw ${container}";
         TimeoutStartSec = "10min";
         MemoryMax = "1G";
         TemporaryFileSystem = "/";
         BindReadOnlyPaths = [
           "/nix/store"
           "-${snapshot}"
+          "-${lock}"
           "-${cfg.paths.cgroup}"
         ];
         BindPaths = [ "-${work}" ];
