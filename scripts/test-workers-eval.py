@@ -247,6 +247,12 @@ in {
     freeJson = acer.environment.etc."pi-ticket/free.json".text or null;
     sudoRules = acer.security.sudo.extraRules;
     keys = acer.systemd.services.agents-lane-key.script;
+    userns = lib.mapAttrs (n: c: { inherit (c) privateUsers extraFlags; }) (lib.getAttrs [ "ticket1" "agent1" ] acer.containers);
+    spoolPath = acer.systemd.paths.agent-run-spool.pathConfig;
+    spoolWanted = acer.systemd.paths.agent-run-spool.wantedBy;
+    spoolService = acer.systemd.services.agent-run-spool.serviceConfig;
+    tmpfiles = acer.systemd.tmpfiles.rules;
+    user = acer.sam.profile.username;
   };
 }
 """
@@ -346,6 +352,20 @@ def check_push_filter():
           and "slots=(agent1)" in ticket.get("run", "") and 'slot=ticket1' in ticket.get("run", "")
           and not any("agent-run" in command.get("command", "") for command in sudo),
           f"ticket1 is an ephemeral guest with no headless agent; ordinary dispatch lists agent1 alone and no sudo rule grants agent-run (an owner gate) ({ticket.get('ephemeral')}, {ticket.get('headless')}, {sudo})")
+    userns = ticket.get("userns", {})
+    check(set(userns) == {"ticket1", "agent1"} and all(
+              type(u["privateUsers"]) is int and u["privateUsers"] >= 65536 and u["privateUsers"] % 65536 == 0
+              and "--private-users-ownership=auto" in u["extraFlags"] for u in userns.values())
+          and len({u["privateUsers"] for u in userns.values()}) == 2,
+          f"ticket1 and agent1 run in their own user namespace: uid 0 inside is an unprivileged host range base, never 0 ({userns})")
+    service, user = ticket.get("spoolService", {}), ticket.get("user", "")
+    rules = ticket.get("tmpfiles", [])
+    check(ticket.get("spoolPath") == {"DirectoryNotEmpty": "/run/agents/spool/new"} and ticket.get("spoolWanted") == ["paths.target"]
+          and service.get("Type") == "oneshot" and service.get("ExecStart", "").endswith("/bin/agent-run --spool")
+          and "User" not in service and "DynamicUser" not in service
+          and f"d /run/agents/spool/new 0700 {user} root -" in rules and f"d /run/agents/spool/tmp 0700 {user} root 1h" in rules
+          and "d /run/agents/inbox 0700 root root 1h" in rules and "d /run/agents/spool 0755 root root -" in rules and "d /run/agents/results 0755 root root 1h" in rules,
+          f"--local dispatch is a spool: {user} writes only spool/tmp and spool/new under a root-owned spool, a path unit starts the root agent-run-spool.service, which drains into a root-only inbox ({ticket.get('spoolPath')}, {service}, {[r for r in rules if '/run/agents/' in r]})")
     local = json.loads(ticket.get("localJson", "{}"))
     host_site = sites.get("ticket-free-host", "")
     check(ticket.get("freeJson") is None and not host_site and "127.0.0.1:4114" not in acer.get("caddy", "")
