@@ -197,6 +197,13 @@ read only when it is a regular file of at most 64 KiB, so a FIFO or a link the g
 than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
 `checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
 
+`worker-assign <slot> --list` reads the same way with no lock and no stdin, printing one JSON line per entry of
+`work/` (an invalid `task.json` is `unreadable`). `worker-tasks-metrics.service` (`modules/workers/core/task-metrics.nix`,
+#1688 assignment 7) runs it for each slot once a minute as root, with `systemctl show container@<slot>` and the
+snapshot's mtime, and writes `/var/lib/worker-tasks-metrics/workers.prom` for node-exporter: `worker_task_info` per task
+not done, `worker_slot_up`, `_memory_bytes`, `_frozen`, `_active_since_seconds` and `_snapshot_timestamp_seconds`. The
+Workers row of the `dark-factory` dashboard joins them per task; `checks.x86_64-linux.worker-tasks-metrics` tests it.
+
 ## Alerts
 
 `container@<name>`, `dev-env-egress` and `exec-pool-push-filter` call `dev-env-alert@` on failure, which posts to

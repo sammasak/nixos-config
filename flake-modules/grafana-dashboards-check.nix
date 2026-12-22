@@ -681,6 +681,7 @@ in
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
               python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
+              python3 -I ${../scripts/worker-tasks-metrics.py} --list > workers.prom
               ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
@@ -691,7 +692,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=factory.prom node-exporter=push-filter.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=workers.prom node-exporter=factory.prom node-exporter=push-filter.prom
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

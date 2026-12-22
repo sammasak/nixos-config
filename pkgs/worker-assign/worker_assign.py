@@ -14,6 +14,12 @@ worker-assign SLOT [--wait SECONDS] [--config PATH] < task.json
     as the slot's uid, relative to that home (the slot's own directory is root's 0700), never through a symlink,
     and a task.json is read only when it is a regular file of at most 64 KiB: a FIFO, a device or a link the
     guest planted reads as "unreadable", which holds the slot.
+
+worker-assign SLOT --list [--config PATH]
+    prints one JSON object per entry of the slot's work/, sorted: its id and state, plus repo, issue, branch,
+    harness and session when its task.json is a valid task of SLOT named for its directory, else state
+    "unreadable"; an entry with no task.json is skipped. Read-only: the same home checks and uid drop, no lock and
+    no stdin, for the worker-tasks-metrics collector.
 """
 
 from __future__ import annotations
@@ -40,6 +46,8 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 TEMPFAIL = 75
 MAX_TASK = 64 * 1024
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+UNREADABLE = ("unreadable", None)
+LISTED = ("repo", "issue", "branch", "harness", "session")
 
 
 def count(v: Any) -> bool:
@@ -78,37 +86,57 @@ def invalid(task: Any, slot: str) -> str | None:
     return next((why for ok, why in checks if not ok), None)
 
 
-def state_of(work: int, name: str) -> str | None:
+def task_at(work: int, name: str) -> tuple[str, Any] | None:
     try:
         try:
             mode = os.stat(name, dir_fd=work, follow_symlinks=False).st_mode
         except FileNotFoundError:
             return None
         if stat.S_ISLNK(mode):
-            return "unreadable"
+            return UNREADABLE
         if not stat.S_ISDIR(mode):
             return None
         d = os.open(name, DIR, dir_fd=work)
     except OSError:
-        return "unreadable"
+        return UNREADABLE
     try:
         f = os.open("task.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
     except FileNotFoundError:
         return None
     except OSError:
-        return "unreadable"
+        return UNREADABLE
     finally:
         os.close(d)
     try:
         if not stat.S_ISREG(os.fstat(f).st_mode):
-            return "unreadable"
+            return UNREADABLE
         raw = os.read(f, MAX_TASK + 1)
-        state = json.loads(raw).get("state") if len(raw) <= MAX_TASK else None
-        return state if isinstance(state, str) and state in STATES else "unreadable"
-    except (OSError, ValueError, AttributeError, RecursionError):
-        return "unreadable"
+        task = json.loads(raw) if len(raw) <= MAX_TASK else None
+        state = task.get("state") if isinstance(task, dict) else None
+        return (state, task) if isinstance(state, str) and state in STATES else UNREADABLE
+    except (OSError, ValueError, RecursionError):
+        return UNREADABLE
     finally:
         os.close(f)
+
+
+def state_of(work: int, name: str) -> str | None:
+    found = task_at(work, name)
+    return found[0] if found else None
+
+
+def listing(work: int, slot: str) -> list[dict[str, Any]]:
+    rows = []
+    for name in sorted(os.listdir(work)):
+        found = task_at(work, name)
+        if found is None:
+            continue
+        state, task = found
+        if state != "unreadable" and (invalid(task, slot) is not None or task["id"] != name):
+            state = "unreadable"
+        rows.append({"id": name, "state": state} if state == "unreadable" else
+                    {"id": name, "state": state, **{k: task[k] for k in LISTED}})
+    return rows
 
 
 def holders(work: int, tid: str) -> list[str]:
@@ -170,7 +198,9 @@ def main() -> int:
     ap.add_argument("slot")
     ap.add_argument("--wait", type=seconds, default=600)
     ap.add_argument("--config", type=Path, default=Path("/etc/worker-assign.json"))
+    ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
+    unwritten = "" if args.list else ": nothing written"
     try:
         config = json.loads(args.config.read_text())
         slots, home, locks = config["slots"], Path(config["stateDir"], args.slot, "home"), Path(config["lockDir"])
@@ -179,34 +209,49 @@ def main() -> int:
         return fail(f"{args.config} is not a readable worker-assign config: {e}")
     if not known:
         return fail(f"{args.slot} is not a slot here ({', '.join(map(str, slots))})")
-    body = sys.stdin.buffer.read(MAX_TASK + 1)
-    if len(body) > MAX_TASK:
-        return fail(f"task.json is over {MAX_TASK} bytes: nothing written")
-    try:
-        task = json.loads(body)
-    except ValueError as e:
-        return fail(f"task.json is not JSON: {e}")
-    why = invalid(task, args.slot)
-    if why:
-        return fail(f"task.json {why}: nothing written")
+    if not args.list:
+        body = sys.stdin.buffer.read(MAX_TASK + 1)
+        if len(body) > MAX_TASK:
+            return fail(f"task.json is over {MAX_TASK} bytes: nothing written")
+        try:
+            task = json.loads(body)
+        except ValueError as e:
+            return fail(f"task.json is not JSON: {e}")
+        why = invalid(task, args.slot)
+        if why:
+            return fail(f"task.json {why}: nothing written")
     try:
         homefd = os.open(home, DIR)
     except OSError as e:
         return fail(f"{home}: {e.strerror}")
     owner = os.fstat(homefd)
     if owner.st_uid == 0:
-        return fail(f"{home} is root's, not a slot uid's: nothing written")
-    try:
-        locks.mkdir(mode=0o700, exist_ok=True)
-        lock = os.open(locks / f"{args.slot}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    except OSError as e:
-        return fail(f"{locks}/{args.slot}.lock: {e.strerror}: nothing written")
+        return fail(f"{home} is root's, not a slot uid's{unwritten}")
+    if not args.list:
+        try:
+            locks.mkdir(mode=0o700, exist_ok=True)
+            lock = os.open(locks / f"{args.slot}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError as e:
+            return fail(f"{locks}/{args.slot}.lock: {e.strerror}: nothing written")
     if os.geteuid() == 0:
         os.setgroups([])
         os.setresgid(owner.st_gid, owner.st_gid, owner.st_gid)
         os.setresuid(owner.st_uid, owner.st_uid, owner.st_uid)
     elif os.geteuid() != owner.st_uid:
         return fail(f"run as root or as {home}'s owner")
+    if args.list:
+        try:
+            work = os.open("work", DIR, dir_fd=homefd)
+        except FileNotFoundError:
+            return 0
+        except OSError as e:
+            return fail(f"{home}/work is not a directory of the slot's: {e.strerror}")
+        try:
+            rows = listing(work, args.slot)
+        except OSError as e:
+            return fail(f"{home}/work not listed as uid {owner.st_uid}: {e.strerror}")
+        print("".join(json.dumps(row) + "\n" for row in rows), end="")
+        return 0
     try:
         os.mkdir("work", 0o755, dir_fd=homefd)
     except FileExistsError:

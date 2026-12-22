@@ -939,6 +939,200 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "Workers",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "panels": []
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "Worker tasks by slot",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "One row per task in a worker slot that is not done, from worker-tasks-metrics on each host with slots (nixos-config#1688): the slot's memory, whether it is frozen, how long its container has been up and the age of its last snapshot. A blank cell: the slot has no such reading (not running, no snapshot). unreadable: the task.json is not a valid task of the slot.",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (node, slot, task, repo, issue, branch, harness, session, state) (worker_task_info{node=~\"$node\"})",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (node, slot, task, repo, issue, branch, harness, session, state) (worker_task_info{node=~\"$node\"} * on (node, slot) group_left () (worker_slot_memory_bytes{node=~\"$node\"}))",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (node, slot, task, repo, issue, branch, harness, session, state) (worker_task_info{node=~\"$node\"} * on (node, slot) group_left () (worker_slot_frozen{node=~\"$node\"}))",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "max by (node, slot, task, repo, issue, branch, harness, session, state) (worker_task_info{node=~\"$node\"} * on (node, slot) group_left () (time() - worker_slot_active_since_seconds{node=~\"$node\"}))",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "E",
+          "expr": "max by (node, slot, task, repo, issue, branch, harness, session, state) (worker_task_info{node=~\"$node\"} * on (node, slot) group_left () (time() - worker_slot_snapshot_timestamp_seconds{node=~\"$node\"}))",
+          "format": "table",
+          "instant": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Memory"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Frozen"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "no",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "frozen",
+                        "color": "blue",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uptime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Snapshot age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #A": true
+            },
+            "indexByName": {
+              "node": 0,
+              "slot": 1,
+              "task": 2,
+              "state": 3,
+              "repo": 4,
+              "issue": 5,
+              "branch": 6,
+              "harness": 7,
+              "session": 8,
+              "Value #B": 9,
+              "Value #C": 10,
+              "Value #D": 11,
+              "Value #E": 12
+            },
+            "renameByName": {
+              "node": "Host",
+              "slot": "Slot",
+              "task": "Task",
+              "state": "State",
+              "repo": "Repo",
+              "issue": "Issue",
+              "branch": "Branch",
+              "harness": "Harness",
+              "session": "Session",
+              "Value #B": "Memory",
+              "Value #C": "Frozen",
+              "Value #D": "Uptime",
+              "Value #E": "Snapshot age"
+            }
+          }
+        }
+      ]
     }
   ]
 }

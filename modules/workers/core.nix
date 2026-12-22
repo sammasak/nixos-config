@@ -301,6 +301,7 @@ in
 {
   imports = [
     ./core/assign.nix
+    ./core/task-metrics.nix
     ./core/firewall.nix
     ./core/snapshot.nix
   ];
