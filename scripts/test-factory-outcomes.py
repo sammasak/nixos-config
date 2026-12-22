@@ -170,6 +170,7 @@ def check_run(exe, tmp, src, shas):
     pr104 = {**nc, "task": "none", "pr": "104", "harness": "claude", "model": "claude-opus-5-5"}
     pr105 = {**nc, "task": "none", "pr": "105", "harness": "claude", "model": "claude-opus-5-5"}
     pr110 = {**nc, "task": "none", "pr": "110", "harness": "unknown", "model": "unknown"}
+    pr112 = {**nc, "task": "none", "pr": "112", "harness": "claude", "model": "claude-opus-5-5"}
     pr111 = {**nc, "task": "none", "pr": "111", "harness": "codex", "model": "unknown"}
     sk7 = {"repo": "skills", "task": "3", "pr": "7", "harness": "pi", "model": "homelab/local"}
     want = {
@@ -192,6 +193,10 @@ def check_run(exe, tmp, src, shas):
         key("factory_review_rounds", **sk7): 1,
         key("factory_outcomes_source_failed", source="herman"): 1,
         key("factory_pr_ready_timestamp_seconds", **pr105): 1797849000,
+        key("factory_review_first_grade", **pr112): 6,
+        key("factory_review_rounds", **pr112): 2,
+        key("factory_review_reached", **pr112): 1,
+        key("factory_pr_ready_timestamp_seconds", **pr112): 1797849000,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102): 1797843600,
         key("factory_pr_awaiting_live_timestamp_seconds", **sk7): 1797836400,
         key("factory_outcomes_source_failed", source="nixos-config"): 0,
@@ -201,7 +206,8 @@ def check_run(exe, tmp, src, shas):
         key("factory_outcomes_deploy_unknown", host="acer-swift"): 0,
     }
     wrong = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
-    check(not wrong, f"the fixture's series and values, the second page's PR 110 and the closed PR 111 included ({wrong})")
+    check(not wrong, f"the fixture's series and values, the second page's PR 110, the closed PR 111 and PR 112's grade"
+          f" posted as a PR review, after an issue comment's 6, a pending review's 10 not counted ({wrong})")
     absent = [k for k in rows if 'repo="herman"' in k] + [k for k in rows if 'pr="50"' in k] \
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
@@ -209,8 +215,8 @@ def check_run(exe, tmp, src, shas):
         + [k for k in rows if k.startswith("factory_pr_closed_timestamp_seconds") and 'pr="111"' not in k]
     check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, or a merged PR's close ({absent})")
     ready = sorted(k for k in rows if k.startswith("factory_pr_ready_timestamp_seconds{"))
-    check(ready == [key("factory_pr_ready_timestamp_seconds", **pr105)],
-          f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more: not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
+    check(ready == sorted([key("factory_pr_ready_timestamp_seconds", **pr105), key("factory_pr_ready_timestamp_seconds", **pr112)]),
+          f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more, from a comment or a PR review (112): not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
     awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102), key("factory_pr_awaiting_live_timestamp_seconds", **sk7)]),
           f"awaiting live only for a PR merged since --live-since with no Live: marker, deployed or not: not 101 (marked), 104 or 110 (merged before), an open or closed one ({awaiting})")
