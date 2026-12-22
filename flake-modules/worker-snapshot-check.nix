@@ -27,6 +27,13 @@ in
               && !(lib.any (lib.hasInfix "sh -c") (execStart s))
             )
           );
+          assert expect
+            "a task id with no work/<id>/task.json fails the start before the freeze, so it never replaces the slot's snapshot with an empty tar"
+            (
+              every (
+                s: (unit s).unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json"
+              )
+            );
           assert expect "ExecStartPre freezes the slot's container and ExecStopPost thaws it (#1688 PR 6)" (
             every (
               s:

@@ -110,7 +110,9 @@ It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a
 median, 250M largest on dev1, #1688 R1); a missing session directory is skipped. tar runs as root but sees only the
 store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
 guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
-hanging (#1688 R3).
+hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
+a typo never replaces the slot's snapshot with an empty archive. The thaw is unconditional: snapshotting a slot that
+was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
 
 The move extracts inside the destination guest as its own user, which maps the owners and never writes under a guest
 root from the host. The guest's transient unit has no `tar` or `zstd` on its PATH, hence the absolute path and the
