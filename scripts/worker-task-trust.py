@@ -1,9 +1,8 @@
 """Trust a restored task's repository for Claude Code before a session resumes in it (nixos-config#1688 R2).
 
 Claude Code asks for folder trust in a git checkout unless that checkout's root is trusted itself; a trusted parent
-such as ~/work does not cover it. Run in the guest after the restore and before `claude --resume`: it reads
-~/work/<id>/task.json, requires its id to be <id> and ~/work/<id>/repo to be the root of a git worktree, no symlink,
-marks that exact root trusted in ~/.claude.json and prints it. Anything else changes nothing and exits 1.
+such as ~/work does not cover it. Run in the guest after the restore and before `claude --resume`: it requires
+~/work/<id>/repo to be the root of a git worktree, no symlink, marks that exact root trusted in ~/.claude.json and prints it. Anything else changes nothing and exits 1.
 
 Usage: worker-task-trust ID   (the resume recipe in docs/nspawn-workers.md launches only when it succeeds)
 """
@@ -33,12 +32,6 @@ def main(argv: list[str]) -> int:
     task_id = argv[1]
     home = pathlib.Path.home()
     task_dir = home / "work" / task_id
-    try:
-        task = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        return fail(f"{task_dir}/task.json unreadable: {e}")
-    if not isinstance(task, dict) or task.get("id") != task_id:
-        return fail(f"{task_dir}/task.json is not task {task_id}")
     root = task_dir / "repo"
     try:
         top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True,

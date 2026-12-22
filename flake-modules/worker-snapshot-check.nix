@@ -28,10 +28,12 @@ in
             )
           );
           assert expect
-            "a task id with no work/<id>/task.json fails the start before the freeze, so it never replaces the slot's snapshot with an empty tar"
+            "a task id with no work/<id>/repo checkout fails the start before the freeze, so it never replaces the slot's snapshot with an empty tar"
             (
               every (
-                s: (unit s).unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json"
+                s:
+                (unit s).unitConfig.AssertPathExists or null
+                == "${workers.stateDir}/${s}/home/work/%i/repo/.git/HEAD"
               )
             );
           assert expect
@@ -137,7 +139,6 @@ in
               echo head > $src/work/t1/repo/.git/HEAD
               echo tracked > $src/work/t1/repo/a.txt
               echo untracked > $src/work/t1/repo/untracked.txt
-              echo '{"id":"t1"}' > $src/work/t1/task.json
               echo build > $src/work/t1/repo/target/big
               echo dep > $src/work/t1/repo/node_modules/m/x
               echo env > $src/work/t1/repo/sub/.direnv/e
@@ -153,7 +154,7 @@ in
               mkdir $dst
               tar --zstd -x -C $dst < $state/snapshots/dev1.tar.zst
               task=work/t1
-              want="$task/repo/.git/HEAD $task/repo/a.txt $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
+              want="$task/repo/.git/HEAD $task/repo/a.txt $task/repo/untracked.txt .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
               got=$(cd $dst && find . \( -type f -o -type l \) | sed 's|^\./||' | sort | tr '\n' ' ')
               exp=$(printf '%s\n' $want | sort | tr '\n' ' ')
               if [ "$got" != "$exp" ]; then
@@ -167,7 +168,7 @@ in
                 || { echo "worker-snapshot: an entry not owned by the guest user" >&2; exit 1; }
               rm -r $src/.pi
               run
-              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -qx "$task/task.json" \
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -qx "$task/repo/.git/HEAD" \
                 || { echo "worker-snapshot: a slot without Pi sessions gave no snapshot" >&2; exit 1; }
               cp $state/snapshots/dev1.tar.zst $TMPDIR/good.tar.zst
               chmod 000 $src/work/t1/repo/a.txt

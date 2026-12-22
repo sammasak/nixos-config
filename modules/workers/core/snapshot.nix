@@ -21,7 +21,7 @@ let
     in
     {
       description = "Snapshot of task %i in worker slot ${name}, frozen while tar reads it";
-      unitConfig.AssertPathExists = "${home}/work/%i/task.json";
+      unitConfig.AssertPathExists = "${home}/work/%i/repo/.git/HEAD";
       serviceConfig = {
         Type = "oneshot";
         ExecStartPre = "+${systemctl} freeze container@${name}.service";
