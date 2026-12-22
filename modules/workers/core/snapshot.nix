@@ -118,7 +118,6 @@ let
         ExecStart = "${resetter} ${home name}/work ${snapshot} ${events name} ${lock name}";
         ExecStopPost = "+-${flock name} ${systemctl} thaw ${container name}";
         TimeoutStartSec = "10min";
-        MemoryMax = "1G";
         TemporaryFileSystem = "/";
         BindReadOnlyPaths = [
           "/nix/store"
