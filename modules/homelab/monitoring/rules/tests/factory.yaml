@@ -1,4 +1,4 @@
-rule_files: [../factory.yaml]
+rule_files: [../factory.yaml, ../shipping.yaml]
 evaluation_interval: 1m
 tests:
   - interval: 1m
@@ -50,6 +50,59 @@ tests:
       - eval_time: 25m
         alertname: FactoryPrReadyToMerge
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",pr="2001",harness="claude",model="claude-opus-5-5"}'
+        values: '_x1110 66600x69 stale'
+      - series: 'factory_pr_ready_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",pr="2002",harness="claude",model="claude-opus-5-5"}'
+        values: '_x1130 67800x764'
+    alert_rule_test:
+      - eval_time: 18h44m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts: []
+      - eval_time: 18h46m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: none, pr: "2001", harness: claude, model: claude-opus-5-5}
+            exp_annotations:
+              summary: "nixos-config#2001 is ready to merge"
+              description: "nixos-config#2001 has had a 9/10 or better verdict on its head for 16m 0s and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+              query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - eval_time: 19h06m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: none, pr: "2001", harness: claude, model: claude-opus-5-5}
+            exp_annotations:
+              summary: "nixos-config#2001 is ready to merge"
+              description: "nixos-config#2001 has had a 9/10 or better verdict on its head for 36m 0s and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+              query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - eval_time: 19h30m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: none, pr: "2001", harness: claude, model: claude-opus-5-5}
+            exp_annotations:
+              summary: "nixos-config#2001 is ready to merge"
+              description: "nixos-config#2001 has had a 9/10 or better verdict on its head for 1h 0m 0s and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+              query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - eval_time: 19h42m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts: []
+      - eval_time: 31h29m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts: []
+      - eval_time: 31h31m
+        alertname: FactoryPrReadyToMerge
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: none, pr: "2002", harness: claude, model: claude-opus-5-5}
+            exp_annotations:
+              summary: "nixos-config#2002 is ready to merge"
+              description: "nixos-config#2002 has had a 9/10 or better verdict on its head for 12h 41m 0s and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+              query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
 
   - interval: 1m
     input_series:

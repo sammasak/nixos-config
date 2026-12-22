@@ -101,6 +101,14 @@ let
   );
   plannedByDay = h: !(homelabRules.windowed ? ${h});
   paddockArms = import ../modules/homelab/paddock-arms.nix;
+  shippingRules = builtins.toFile "shipping.yaml" (
+    builtins.toJSON (
+      import ../modules/homelab/monitoring/rules/shipping.nix {
+        inherit lib;
+        policy = lib.importJSON ../modules/homelab/monitoring/shipping-policy.json;
+      }
+    )
+  );
   paddockRules = import ../modules/homelab/monitoring/rules/paddock.nix {
     inherit lib;
     inherit (seeded.sam) fleet;
@@ -465,8 +473,8 @@ in
               }
               jq -e '[.route.routes[] | select(.matchers == ["alertname = \"FactoryPrReadyToMerge\""])]
                 | length == 1 and (.[0].group_by | index("repo") != null and index("pr") != null)
-                and .[0].mute_time_intervals == ["night"]' "$configPath" > /dev/null || {
-                echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night" >&2
+                and .[0].mute_time_intervals == null' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the ready route is not one group per repo and pr, unmuted (its rule keeps the night)" >&2
                 exit 1
               }
               # seeded: without the label the same alert would notify
@@ -516,6 +524,7 @@ in
               cd rules
               cp ${homelabRules.file} homelab.yaml
               cp ${paddockRules.file} paddock.yaml
+              cp ${shippingRules} shipping.yaml
               cd tests
               substituteInPlace paddock.yaml --replace-fail @STABLE_ARM@ ${paddockArms.stem paddockArms.stable}
               for t in *.yaml; do promtool test rules "$t"; done
