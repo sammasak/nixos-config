@@ -28,74 +28,105 @@ tests:
               description: "The claude pane w1:p1 (dev1) on acer-swift has been blocked for 13m 0s (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read w1:p1 --source recent-unwrapped --lines 40 shows the pane before any key is sent."
   - interval: 1m
     input_series:
-      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w1:p1",name="dev1",harness="claude",status="idle",job="node-exporter"}'
-        values: '0+60x30'
-      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w3:p1",name="dev3",harness="codex",status="done",job="node-exporter"}'
-        values: '600+60x30'
-      - series: 'herdr_pane_idle_seconds{node="lenovo-21CB001PMX",pane="w2:p1",name="dev2",harness="claude",status="idle",job="node-exporter"}'
-        values: '0+60x10 0+60x20'
+      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w1:p1",name="",harness="claude",status="idle",workspace="dev1",job="node-exporter"}'
+        values: '0+60x120'
+      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w3:p1",name="",harness="codex",status="done",workspace="rev1",job="node-exporter"}'
+        values: '600+60x120'
+      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w12A:p7",name="",harness="pi",status="idle",workspace="pi-view",job="node-exporter"}'
+        values: '3000+60x120'
+      - series: 'herdr_pane_idle_seconds{node="lenovo-21CB001PMX",pane="w2:p1",name="",harness="claude",status="idle",workspace="dev2",job="node-exporter"}'
+        values: '0+60x50 0+60x70'
       - series: 'shipping_queue_issue_age_days{repo="sammasak/nixos-config",issue="1704",label="approved",node="lenovo-21CB001PMX",job="node-exporter"}'
-        values: '2x30'
+        values: '2x120'
       - series: 'shipping_queue_issue_age_days{repo="sammasak/nixos-config",issue="1600",label="blocked",node="lenovo-21CB001PMX",job="node-exporter"}'
-        values: '9x30'
+        values: '9x120'
     alert_rule_test:
       - alertname: HerdrPaneIdle
-        eval_time: 6m
+        eval_time: 45m
         exp_alerts: []
       - alertname: HerdrPaneIdle
-        eval_time: 8m
+        eval_time: 52m
         exp_alerts:
           - exp_labels:
               severity: warning
               team: shipping
               node: acer-swift
               pane: "w3:p1"
-              name: dev3
               harness: codex
               status: done
+              workspace: rev1
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done over 1 hour while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
-              description: "The codex pane w3:p1 (dev3) on acer-swift has been done for 18m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+              description: "The codex pane w3:p1 (workspace rev1) on acer-swift has been done for 1h 2m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
       - alertname: HerdrPaneIdle
-        eval_time: 17m
+        eval_time: 62m
         exp_alerts:
           - exp_labels:
               severity: warning
               team: shipping
               node: acer-swift
               pane: "w1:p1"
-              name: dev1
               harness: claude
               status: idle
+              workspace: dev1
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done over 1 hour while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
-              description: "The claude pane w1:p1 (dev1) on acer-swift has been idle for 17m 0s while approved issues wait in the queue. On that host, herdr agent read w1:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+              description: "The claude pane w1:p1 (workspace dev1) on acer-swift has been idle for 1h 2m 0s while approved issues wait in the queue. On that host, herdr agent read w1:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
           - exp_labels:
               severity: warning
               team: shipping
               node: acer-swift
               pane: "w3:p1"
-              name: dev3
               harness: codex
               status: done
+              workspace: rev1
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done over 1 hour while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
-              description: "The codex pane w3:p1 (dev3) on acer-swift has been done for 27m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+              description: "The codex pane w3:p1 (workspace rev1) on acer-swift has been done for 1h 12m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+      - alertname: HerdrPaneIdle
+        eval_time: 110m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: shipping
+              node: acer-swift
+              pane: "w1:p1"
+              harness: claude
+              status: idle
+              workspace: dev1
+            exp_annotations:
+              summary: "A Herdr agent pane has sat idle or done over 1 hour while approved work waits"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
+              query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
+              description: "The claude pane w1:p1 (workspace dev1) on acer-swift has been idle for 1h 50m 0s while approved issues wait in the queue. On that host, herdr agent read w1:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+          - exp_labels:
+              severity: warning
+              team: shipping
+              node: acer-swift
+              pane: "w3:p1"
+              harness: codex
+              status: done
+              workspace: rev1
+            exp_annotations:
+              summary: "A Herdr agent pane has sat idle or done over 1 hour while approved work waits"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
+              query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
+              description: "The codex pane w3:p1 (workspace rev1) on acer-swift has been done for 2h 0m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
   - interval: 1m
     input_series:
-      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w1:p1",name="dev1",harness="claude",status="idle",job="node-exporter"}'
-        values: '0+60x60'
+      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w1:p1",name="",harness="claude",status="idle",workspace="dev1",job="node-exporter"}'
+        values: '0+60x120'
       - series: 'shipping_queue_issue_age_days{repo="sammasak/nixos-config",issue="1600",label="blocked",node="lenovo-21CB001PMX",job="node-exporter"}'
-        values: '9x60'
+        values: '9x120'
     alert_rule_test:
       - alertname: HerdrPaneIdle
-        eval_time: 50m
+        eval_time: 100m
         exp_alerts: []
   - interval: 1m
     input_series:
