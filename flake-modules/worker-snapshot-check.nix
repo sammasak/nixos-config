@@ -45,18 +45,23 @@ in
             )
           );
           assert expect
-            "the tar takes one task dir and its own Claude and Pi sessions, zstd, owned by the guest user, ignoring a missing path, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
+            "find lists the task's own Claude and Pi session dirs that exist; the tar takes one task dir and those, zstd, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file moved into the slot's one snapshot"
             (
               every (
                 s:
                 let
-                  tar = lib.head (execStart s);
+                  tar = lib.elemAt (execStart s) 1;
                   part = "${snapshots}/${s}.tar.zst.part";
                 in
-                lib.length (execStart s) == 2
+                lib.length (execStart s) == 3
+                && (sc s).PrivateTmp
+                && (sc s).WorkingDirectory == "${workers.stateDir}/${s}/home"
+                &&
+                  lib.head (execStart s)
+                  == "-${pkgs.findutils}/bin/find .claude/projects/-home-lukas-work-%i-repo .pi/agent/sessions/--home-lukas-work-%i-repo-- -maxdepth 0 -fprint0 /tmp/sessions"
+                && !(lib.hasInfix "ignore-failed-read" tar)
                 && lib.all (f: lib.hasInfix " ${f}" tar) [
                   "--zstd"
-                  "--ignore-failed-read"
                   "--numeric-owner"
                   "--owner=${toString workers.uid}"
                   "--group=${toString acer.users.groups.users.gid}"
@@ -68,7 +73,7 @@ in
                   "-C ${workers.stateDir}/${s}/home"
                 ]
                 && lib.hasInfix " -cf ${part} " tar
-                && lib.hasSuffix " work/%i .claude/projects/-home-lukas-work-%i-repo .pi/agent/sessions/--home-lukas-work-%i-repo--" tar
+                && lib.hasSuffix " work/%i --null -T /tmp/sessions" tar
                 && !(lib.hasInfix ".codex" tar)
                 && lib.last (execStart s) == "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${s}.tar.zst"
               )
@@ -98,6 +103,23 @@ in
             }
             ''
               state=$TMPDIR/state
+              run() {
+                set -f
+                ( cd $src
+              ${lib.concatMapStringsSep "\n" (
+                line:
+                let
+                  argv =
+                    lib.replaceStrings [ workers.stateDir "%i" " /tmp/sessions" ] [ "$state" "t1" " $TMPDIR/sessions" ]
+                      line;
+                in
+                if lib.hasPrefix "-" argv then "  ${lib.removePrefix "-" argv} || true" else "  ${argv} || exit 1"
+              ) (execStart "dev1")}
+                )
+                local rc=$?
+                set +f
+                return $rc
+              }
               src=$state/dev1/home
               mkdir -p $state/snapshots $src/work/t1/repo/.git $src/work/t1/repo/target $src/work/t1/repo/node_modules/m \
                 $src/work/t1/repo/sub/.direnv $src/work/t2 $src/.claude/projects/-home-lukas-work-t1-repo \
@@ -117,11 +139,7 @@ in
               echo claude-other > $src/.claude/projects/-home-lukas-work-t2-repo/o.jsonl
               echo pi > $src/.pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl
               echo codex > $src/.codex/sessions/2026/c.jsonl
-              set -f
-              ${lib.concatMapStringsSep "\n" (
-                line: lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "t1" ] line
-              ) (execStart "dev1")}
-              set +f
+              run
               test ! -e $state/snapshots/dev1.tar.zst.part
               dst=$TMPDIR/dst
               mkdir $dst
@@ -140,14 +158,23 @@ in
               tar --zstd -tvf $state/snapshots/dev1.tar.zst | awk '$2 != "${toString workers.uid}/${toString acer.users.groups.users.gid}" { print; bad = 1 } END { exit bad }' \
                 || { echo "worker-snapshot: an entry not owned by the guest user" >&2; exit 1; }
               rm -r $src/.pi
-              set -f
-              ${lib.concatMapStringsSep "\n" (
-                line: lib.replaceStrings [ workers.stateDir "%i" ] [ "$state" "t1" ] line
-              ) (execStart "dev1")}
-              set +f
+              run
               tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -qx "$task/task.json" \
                 || { echo "worker-snapshot: a slot without Pi sessions gave no snapshot" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, build dirs, task t2 and codex left out; again without a Pi session dir (R1: --ignore-failed-read)" | tee $out
+              cp $state/snapshots/dev1.tar.zst $TMPDIR/good.tar.zst
+              chmod 000 $src/work/t1/repo/a.txt
+              if run; then
+                echo "worker-snapshot: an unreadable file still gave a snapshot" >&2
+                exit 1
+              fi
+              chmod 644 $src/work/t1/repo/a.txt
+              cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
+                || { echo "worker-snapshot: a failed tar replaced the last good snapshot" >&2; exit 1; }
+              rm -r $src/.claude
+              run
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -q '^\.claude' \
+                && { echo "worker-snapshot: a slot without sessions archived a .claude entry" >&2; exit 1; }
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file fails the start and keeps the last good snapshot" | tee $out
             '';
       };
     };

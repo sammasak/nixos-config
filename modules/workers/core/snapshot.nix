@@ -17,6 +17,7 @@ let
     let
       part = "${snapshots}/${name}.tar.zst.part";
       home = "${cfg.stateDir}/${name}/home";
+      sessions = "/tmp/sessions";
     in
     {
       description = "Snapshot of task %i in worker slot ${name}, frozen while tar reads it";
@@ -24,11 +25,20 @@ let
       serviceConfig = {
         Type = "oneshot";
         ExecStartPre = "+${systemctl} freeze container@${name}.service";
+        WorkingDirectory = home;
+        PrivateTmp = true;
         ExecStart = [
+          (lib.concatStringsSep " " [
+            "-${pkgs.findutils}/bin/find"
+            ".claude/projects/${cwdSlug}"
+            ".pi/agent/sessions/-${cwdSlug}--"
+            "-maxdepth 0"
+            "-fprint0"
+            sessions
+          ])
           (lib.concatStringsSep " " [
             "${pkgs.gnutar}/bin/tar"
             "--zstd"
-            "--ignore-failed-read"
             "--numeric-owner"
             "--owner=${toString cfg.uid}"
             "--group=${toString gid}"
@@ -42,8 +52,9 @@ let
             "-C"
             home
             "work/%i"
-            ".claude/projects/${cwdSlug}"
-            ".pi/agent/sessions/-${cwdSlug}--"
+            "--null"
+            "-T"
+            sessions
           ])
           "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];

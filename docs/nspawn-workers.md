@@ -119,7 +119,9 @@ build in an environment spikes to 4 to 5G.
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
 and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
 It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
-median, 250M largest on dev1, #1688 R1); a missing session directory is skipped. tar runs as root but sees only the
+median, 250M largest on dev1, #1688 R1); a missing session directory is skipped (`find` lists the ones that
+exist), but a file tar cannot read fails the start before the `mv`, so the slot's last good snapshot stays. tar
+runs as root but sees only the
 store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
 guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
