@@ -392,6 +392,7 @@ in
   imports = [
     ../core/work-locks.nix
     ./core.nix
+    ./task-pane.nix
   ];
 
   options.services.devEnvironments.instances = mkOption {
