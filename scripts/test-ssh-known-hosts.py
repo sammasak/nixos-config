@@ -90,15 +90,15 @@ def key_group_recipients(groups, age_of):
 
 
 def sops_keys(path):
-    """(recipients, readable) from an encrypted file's `sops:` metadata parsed as YAML, None for a file that is not one;
-    no value is decrypted. Unreadable recipients are an empty set and readable False."""
+    """(recipients, readable) from an encrypted file's `sops:` metadata parsed as YAML; no value is decrypted. A file
+    that does not parse, has no `sops:` mapping or has a recipient list this cannot read is an empty set, unreadable."""
     try:
         doc = yaml.safe_load(path.read_text())
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return None
+        return set(), False
     meta = doc.get("sops") if isinstance(doc, dict) else None
     if not isinstance(meta, dict):
-        return None
+        return set(), False
     entry = lambda e: e["recipient"] if isinstance(e, dict) and AGE.fullmatch(str(e.get("recipient"))) else None
     top = key_group_recipients([meta], lambda g: age_list(g.get("age"), entry))
     groups = key_group_recipients(meta.get("key_groups") or [], lambda g: age_list(g.get("age"), entry))
@@ -107,9 +107,8 @@ def sops_keys(path):
 
 
 def sops_recipients(path):
-    """The age recipients sops_keys reads from an encrypted file; none for an unreadable or non-sops file."""
-    keys = sops_keys(path)
-    return keys[0] if keys else set()
+    """The age recipients sops_keys reads from an encrypted file; none for an unreadable one."""
+    return sops_keys(path)[0]
 
 
 def unreadable(files, root=ROOT):
@@ -143,9 +142,10 @@ def missing_keys(keys, files, paths_of):
 
 
 def encrypted_files(root=ROOT):
-    """Every sops file under root, root-relative: the ones no host declares are checked too."""
+    """Every file under root's secrets/ but dot files (.sops.yaml, .gitkeep), root-relative: each must be a readable
+    sops file, and the ones no host declares are checked too."""
     return sorted(str(p.relative_to(root)) for p in (root / "secrets").rglob("*")
-                  if p.is_file() and p.name != ".sops.yaml" and sops_keys(p) is not None)
+                  if p.is_file() and not p.name.startswith("."))
 
 
 def undecryptable(files, host, recipients_of):
