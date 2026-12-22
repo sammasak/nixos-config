@@ -89,6 +89,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
 | `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
+| `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
 | `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
 No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`

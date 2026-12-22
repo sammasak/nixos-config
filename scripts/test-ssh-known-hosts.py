@@ -42,7 +42,9 @@ KEPT_RECIPIENTS = {
 }
 DROPPED_RECIPIENT = "age1986mr8r3ve6n2ez26djdn8ql039y6kmgqc55qnak2zquy5y963jqj6z83s"
 # files encrypted ahead of the module that will declare them: the host that will, and what lands it
-AWAITING: dict[str, tuple[str, str]] = {}
+AWAITING: dict[str, tuple[tuple[str, ...], str]] = {
+    "secrets/github/bot.yaml": (("acer-swift", "lenovo-21CB001PMX"), "the GitHub bot token's consumer module lands (#1524)"),
+}
 LOOPBACK = ["localhost", "127.0.0.1", "::1"]
 
 
@@ -174,8 +176,8 @@ def sops_checks(S, nodes):
     for f in files:
         extra = needless(f, declared.get(f, set()), recipients_of)
         if f in AWAITING:
-            host, why = AWAITING[f]
-            check(extra == [host], f"{f}: {host} is its only undeclared recipient until {why}; once it declares, drop the entry ({extra})")
+            hosts, why = AWAITING[f]
+            check(extra == sorted(hosts), f"{f}: {', '.join(hosts)} are its only undeclared recipients until {why}; once they declare, drop the entry ({extra})")
             continue
         check(not extra, f"{f}: encrypted only to fleet hosts that declare one of its secrets (also: {extra})")
     added = lambda f: recipients_of(f) | {SOPS_RECIPIENTS["msi-ms7758"]}
@@ -376,7 +378,7 @@ def sops_rules(text):
 def secrets_table_drift(sops_text, claude_text, hosts):
     """Rows of CLAUDE.md's secrets table that .sops.yaml does not bear out, and rules it leaves out. Recipients by name:
     a host by its key (SOPS_RECIPIENTS), the key every rule lists as Personal, any other key by its .sops.yaml comment
-    ("acer-swift lukas", which the table writes acer `lukas`)."""
+    ("naked-pi")."""
     rules, repeated = sops_rules(sops_text)
     if not rules:
         return ["secrets/.sops.yaml: no creation rule read"]
@@ -571,7 +573,7 @@ def main():
     sops = (ROOT / "secrets/.sops.yaml").read_text()
     drift = secrets_table_drift(sops, docs["CLAUDE.md"], SOPS_RECIPIENTS)
     check(drift == [], f"CLAUDE.md's secrets table is secrets/.sops.yaml's rules and recipients: {drift}")
-    cut = docs["CLAUDE.md"].replace("acer `lukas`, black-pi, naked-pi (msi is wired)", "acer `lukas`, naked-pi (msi is wired)")
+    cut = docs["CLAUDE.md"].replace("acer-swift, black-pi, naked-pi (msi is wired)", "acer-swift, naked-pi (msi is wired)")
     check(any("homelab/wifi.yaml" in d and "black-pi" in d for d in secrets_table_drift(sops, cut, SOPS_RECIPIENTS)),
           "seeded: a table row leaving out a recipient .sops.yaml lists fails")
     extra = sops.replace("  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n",
