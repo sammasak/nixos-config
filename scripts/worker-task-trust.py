@@ -2,10 +2,10 @@
 
 Claude Code asks for folder trust in a git checkout unless that checkout's root is trusted itself; a trusted parent
 such as ~/work does not cover it. Run in the guest after the restore and before `claude --resume`: it reads
-~/work/<id>/task.json, requires its id to be <id> and ~/work/<id>/repo to be a git checkout that is no symlink,
+~/work/<id>/task.json, requires its id to be <id> and ~/work/<id>/repo to be the root of a git worktree, no symlink,
 marks that exact root trusted in ~/.claude.json and prints it. Anything else changes nothing and exits 1.
 
-Usage: worker-task-trust ID   (then: cd (worker-task-trust $ID); and claude --resume $SID)
+Usage: worker-task-trust ID   (the resume recipe in docs/nspawn-workers.md launches only when it succeeds)
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -39,7 +40,12 @@ def main(argv: list[str]) -> int:
     if not isinstance(task, dict) or task.get("id") != task_id:
         return fail(f"{task_dir}/task.json is not task {task_id}")
     root = task_dir / "repo"
-    if root.resolve() != root or not (root / ".git").exists():
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                             check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return fail(f"git rev-parse in {root}: {e}")
+    if root.resolve() != root or top.returncode != 0 or top.stdout.strip() != str(root):
         return fail(f"{root} is not a git checkout at its own path")
     state = home / ".claude.json"
     try:

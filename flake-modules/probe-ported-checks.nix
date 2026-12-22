@@ -632,6 +632,7 @@ in
                   pkgs.util-linux
                   pkgs.bash
                   pkgs.git
+                  pkgs.fish
                 ];
                 facts = builtins.toJSON sections.worker-permissions;
                 passAsFile = [ "facts" ];

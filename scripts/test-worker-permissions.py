@@ -77,7 +77,16 @@ def task_trust(home, task_id, task=None, env_extra=None):
                           capture_output=True, text=True, check=False, timeout=30)
 
 
-def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work", git=False, prepare=None):
+MODE_DIALOGS = ("Yes,Iaccept", "setautomode", "automodeon")
+
+
+def activate(host, home):
+    """The host's own accept-claude-startup-dialogs over HOME's ~/.claude.json, as its Home Manager activation runs it."""
+    script = re.search(r"/nix/store/[^ ]+-accept-claude-startup-dialogs", P[host]["activation"]).group(0)
+    subprocess.run([script], check=True, env={**os.environ, "HOME": str(home)})
+
+
+def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work", git=False, prepare=None, activated=False):
     """What `coord:spawn`'s argv shows at startup under the host's rendered settings.json and its pinned Claude Code,
     in a throwaway HOME prepared like a provisioned host (onboarding done, cwd trusted, a dummy API key approved).
 
@@ -95,6 +104,8 @@ def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work", git=Fa
         pathlib.Path(home, ".claude.json").write_text(json.dumps({
             "hasCompletedOnboarding": True, "projects": {str(pathlib.Path(home, trusted)): {"hasTrustDialogAccepted": True}},
             "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []}}))
+        if activated:
+            activate(host, pathlib.Path(home))
         if git:
             git_checkout(work)
         if prepare:
@@ -187,11 +198,13 @@ def main():
         (home / "work/t3/repo").symlink_to(repo)
         (home / "work/t4/repo").mkdir(parents=True)
         (home / "work/t4/task.json").write_text(json.dumps({"id": "t4"}))
+        (home / "work/t6/repo/.git").mkdir(parents=True)
+        (home / "work/t6/task.json").write_text(json.dumps({"id": "t6"}))
         (home / "work/t5").mkdir()
         (home / "work/t5/task.json").write_text(json.dumps({"id": "other"}))
         state = home / ".claude.json"
         for task_id, why in (("t3", "a repo that is a symlink"), ("t4", "a repo that is no git checkout"),
-                             ("t5", "a task.json naming another task"), ("t9", "no task.json"), ("..", "an id that is a path")):
+                             ("t5", "a task.json naming another task"), ("t6", "a repo whose .git is an empty directory"), ("t9", "no task.json"), ("..", "an id that is a path")):
             state.write_text('{"projects": {}}')
             r = task_trust(home, task_id)
             check(r.returncode != 0 and json.loads(state.read_text()) == {"projects": {}},
@@ -207,6 +220,32 @@ def main():
                                                                        str(repo): {"hasTrustDialogAccepted": True}}}
               and sorted(p.name for p in home.iterdir()) == [".claude.json", "work"],
               f"worker-task-trust adds the root's trust and keeps the rest of ~/.claude.json, leaving no temp file ({got})")
+
+    doc = pathlib.Path("docs/nspawn-workers.md").read_text()
+    recipe = re.search(r"```fish\n(set -l root \(worker-task-trust .*?)```", doc, re.S).group(1)
+    with tempfile.TemporaryDirectory() as d:
+        home, bin_dir = pathlib.Path(d, "home"), pathlib.Path(d, "bin")
+        bin_dir.mkdir()
+        repo = home / "work/t7/repo"
+        repo.mkdir(parents=True)
+        git_checkout(repo)
+        (home / "work/t7/task.json").write_text(json.dumps({"id": "t7"}))
+        (home / "work/t8/repo").mkdir(parents=True)
+        (home / "work/t8/task.json").write_text(json.dumps({"id": "t8"}))
+        (home / ".claude.json").write_text('{"projects": {}}')
+        log = pathlib.Path(d, "launched")
+        (bin_dir / "claude").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$PWD\" \"$*\" >> {log}\n")
+        (bin_dir / "claude").chmod(0o755)
+        (bin_dir / "worker-task-trust").symlink_to(P[WORKER]["taskTrust"])
+        for task_id, launches in (("t9", None), ("t8", None), ("t7", f"{repo} --resume sid-{'t7'}")):
+            log.unlink(missing_ok=True)
+            r = subprocess.run(["fish", "--no-config", "-c", recipe], cwd=home, capture_output=True, text=True, timeout=60,
+                               env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), "ID": task_id,
+                                    "SID": f"sid-{task_id}"})
+            got = log.read_text().strip() if log.exists() else None
+            check(got == launches and (r.returncode == 0) == (launches is not None),
+                  f"the documented fish resume recipe for {task_id} {'launches claude in the repo root' if launches else 'refuses and never launches claude'}"
+                  f" (rc {r.returncode}, launched {got!r})")
 
     home, got = trusted_after_activation(WORKER)
     want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt", "work")), "/tmp"}
@@ -235,10 +274,11 @@ def main():
             pool.submit(startup_screen, WORKER, worker_extra), pool.submit(startup_screen, COORDINATOR),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
-                        git=True, prepare=restored),
+                        git=True, prepare=restored, activated=True),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
-                        git=True),
-            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo", git=True)])
+                        git=True, activated=True),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo", git=True,
+                        activated=True)])
     check("trustthisfolder" in untrusted_screen,
           f"{WORKER}: a git checkout under no trusted dir stops at the folder-trust dialog (this check sees it): {untrusted_screen[-160:]}")
     check("trustthisfolder" in parent_screen,
@@ -246,10 +286,11 @@ def main():
           f" resume must trust the exact root: {parent_screen[-160:]}")
     check(trusted_roots and trusted_roots[0][0] == 0 and trusted_roots[0][1] == trusted_roots[0][2],
           f"{WORKER}: worker-task-trust t1 after the restore trusts and prints the task's repo root ({trusted_roots})")
-    check("trustthisfolder" not in moved_screen and "Yes,Iaccept" not in moved_screen and "automodeon" not in moved_screen
+    check("trustthisfolder" not in moved_screen and not any(d in moved_screen for d in MODE_DIALOGS)
           and "bypasspermissionson" in moved_screen,
           f"{WORKER}: `claude` in the restored git checkout ~/work/t1/repo, after worker-task-trust t1 and with nothing else"
-          f" trusted, reaches its prompt in bypassPermissions with no trust or mode dialog (#1688 R2): {moved_screen[-160:]}")
+          f" trusted beyond the guest's activation state, reaches its prompt in bypassPermissions with no trust dialog and no mode"
+          f" dialog ({', '.join(MODE_DIALOGS)}) (#1688 R2): {moved_screen[-160:]}")
     print(f"{WORKER} restored-pane screen: {restored_screen[-160:]}")
     check("bypasspermissionson" in restored_screen and "Yes,Iaccept" not in restored_screen and "automodeon" not in restored_screen,
           f"{WORKER}: a bare `claude` in a Herdr pane (a session restore) reaches its prompt in bypassPermissions, no dialog, not auto mode")
