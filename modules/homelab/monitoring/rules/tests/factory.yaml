@@ -70,6 +70,10 @@ tests:
         values: '0x60'
       - series: 'factory_outcomes_source_failed{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",source="skills"}'
         values: '0x60'
+      - series: 'factory_outcomes_source_truncated{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",source="skills"}'
+        values: '0x60'
+      - series: 'factory_outcomes_source_failed{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",source="paddock"}'
+        values: '0x60'
       - series: 'factory_outcomes_source_truncated{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",source="paddock"}'
         values: '1x60'
     alert_rule_test:
@@ -80,7 +84,7 @@ tests:
             exp_annotations:
               summary: "factory-outcomes does not read paddock in full"
               description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read paddock, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
-              query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"} or factory_outcomes_source_truncated{job="node-exporter"})'
+              query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
       - eval_time: 45m
         alertname: FactoryOutcomesIncomplete
@@ -89,11 +93,11 @@ tests:
             exp_annotations:
               summary: "factory-outcomes does not read nixos-config in full"
               description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read nixos-config, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
-              query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"} or factory_outcomes_source_truncated{job="node-exporter"})'
+              query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, source: paddock}
             exp_annotations:
               summary: "factory-outcomes does not read paddock in full"
               description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read paddock, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
-              query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"} or factory_outcomes_source_truncated{job="node-exporter"})'
+              query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"

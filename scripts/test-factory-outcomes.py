@@ -91,6 +91,12 @@ def check_parsers(fo):
     r = fo.review([fo.Grade(7, "6" * 40, "a"), fo.Grade(8, "7" * 40, "b")])
     check((r.first, r.rounds, r.reached) == (7, 2, False), f"never 9: rounds so far, not reached ({r})")
     check(fo.review([]) is None, "no verdict, no review")
+    pr = ["abcdef1" + "0" * 33]
+    one = [{"body": "Grade: 9/10 (head 1234567)", "createdAt": "a"}, {"body": "Grade: 9/10 (head abcdef1)", "createdAt": "b"}]
+    check([(g.grade, g.at) for g in fo.grades(one, pr)] == [(9, "b")],
+          f"a grade naming a head that is none of the PR's commits is not a verdict ({fo.grades(one, pr)})")
+    two = [{"body": "First Grade: 5/10 (head abcdef1), then\n  Grade: 9/10 (head abcdef1)", "createdAt": "a"}]
+    check([g.grade for g in fo.grades(two, pr)] == [9], f"a comment's last grade is its verdict ({fo.grades(two, pr)})")
     real = json.loads((FIXTURES / "real-comments.json").read_text())
     got = {}
     for n, pr in real.items():
@@ -233,6 +239,15 @@ def check_run(exe, tmp, src, shas):
     check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="nixos-config")) == 1
           and not any('pr="110"' in k for k in rows),
           f"a page cap that stops before the window's end marks the repository truncated ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
+
+    window = tmp / "out" / "window.prom"
+    r = run(exe, tmp, deploy, clone, tmp / "state", window, "pi-harness", "--max-pages", "1")
+    rows = series(window.read_text() if window.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="pi-harness")) == 0
+          and rows.get(key("factory_outcomes_source_truncated", source="pi-harness")) == 0
+          and any('pr="31"' in k for k in rows) and not any('pr="30"' in k for k in rows),
+          f"a page reaching past the window's start ends the read: no next page is asked for and the page cap does not mark it"
+          f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
 
 
 def main():
