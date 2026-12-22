@@ -171,11 +171,11 @@ let
         [[ -z $target || ( $target =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $target =~ (^|/)\.(\.|git)?(/|$) ) ]] || { echo "agent-run: bad target path" >&2; exit 2; }
         [[ $rounds =~ ^[1-3]$ && $check_timeout =~ ^([1-9]|[1-9][0-9]|[1-8][0-9]{2}|900)$ ]] || { echo "agent-run: bad local budget" >&2; exit 2; }
         [[ $project =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $project =~ (^|/)\.(\.|git)(/|$) && -n $check ]] || { echo "agent-run: bad project or empty check" >&2; exit 2; }
-        approved=${lib.escapeShellArg approvedChecks}
-        [[ $approved == *$'\n'"$repo"$'\t'"$check"$'\n'* ]] || { echo "agent-run: the check is not in sam.agents.ticketChecks for $repo" >&2; exit 2; }
       fi
       allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
       [[ $allowed == *" $repo "* ]] || { echo "agent-run: $repo is not in sam.agents.repos:''${allowed% }" >&2; exit 2; }
+      approved=${lib.escapeShellArg approvedChecks}
+      [[ $mode != local || $approved == *$'\n'"$repo"$'\t'"$check"$'\n'* ]] || { echo "agent-run: the check is not in sam.agents.ticketChecks for $repo" >&2; exit 2; }
       exec 9> "$run/.lock"
       flock 9
       slots=(${lib.escapeShellArgs agentNames})
