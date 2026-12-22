@@ -13,7 +13,8 @@ PR body, else unknown), and host where one applies. A repository whose query fai
 failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
-       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601] [--max-pages N]"""
+       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601] [--max-pages N]
+       factory-outcomes --list   (the metric names it can write, one per line)"""
 
 from __future__ import annotations
 
@@ -309,6 +310,9 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
+    if (sys.argv[1:] if argv is None else argv) == ["--list"]:
+        print("\n".join(METRICS))
+        return 0
     p = argparse.ArgumentParser()
     for opt in ("--out", "--state", "--deploy-dir", "--clone", "--owner", "--repos", "--deploy-repo", "--live-since"):
         p.add_argument(opt, required=True)
