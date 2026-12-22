@@ -6,8 +6,9 @@ A push into a repository not on that slot's `repos` is refused unread; otherwise
 a branch under `refs/heads/pool/` that git's ref-name rules accept, never delete one. A pull request is opened only
 from a `pool/` branch of the same repository. No issue or pull request write may name an AUTHORIZING label
 (nixos-config#1224): every agent writes as the owner's one account, so the label is all that tells the owner's
-decision apart. GraphQL, which Caddy refuses first, and anything else or unreadable, is a 403 before a byte reaches
-GitHub; a broken upstream is a 502, never retried.
+decision apart. A guest never edits an issue: only the host's picker swaps agent:* labels or closes one. GraphQL,
+which Caddy refuses first, and anything else or unreadable, is a 403 before a byte reaches GitHub; a broken upstream
+is a 502, never retried.
 
 With TEXTFILE, passed and refused requests are counted per slot for node-exporter.
 
@@ -34,7 +35,7 @@ PUSH = re.compile(rf"/{OWNER_REPO}(?:\.git)?/git-receive-pack")
 PULLS = re.compile(rf"/repos/{OWNER_REPO}/pulls(?P<number>/[1-9][0-9]{{0,8}})?/?", re.I)
 ISSUES = re.compile(rf"/repos/{OWNER_REPO}/issues"
                     r"(?P<number>/[1-9][0-9]{0,8}(?P<sub>/labels|/comments|/assignees)?)?/?", re.I)
-ISSUE_WRITES = {("POST", ""), ("PATCH", "n"), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
+ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
 AUTHORIZING = frozenset({"approved", "needs-live"})
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
 UPDATE = re.compile(rf"(?:shallow {OID}|{OID} (?P<new>{OID}) (?P<ref>refs/heads/pool/[A-Za-z0-9_./-]+))")
@@ -163,7 +164,7 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any) -> None:
     else:
         sub = "" if m["number"] is None else (m["sub"] or "n").lower()
         if (method, sub) not in ISSUE_WRITES:
-            raise Refused(f"{method} of {m.group()}: a guest opens, edits, labels, comments on or assigns an issue")
+            raise Refused(f"{method} of {m.group()}: a guest opens, labels, comments on or assigns an issue")
         if sub == "/labels":
             labels = req["labels"] if isinstance(req, dict) and set(req) == {"labels"} else req
         elif not isinstance(req, dict) or sub == "/comments" and not isinstance(req.get("body"), str):
