@@ -92,6 +92,16 @@ in
             }
             {
               receiver = "ntfy";
+              matchers = [ ''alertname = "FactoryPrReadyToMerge"'' ];
+              group_by = [
+                "alertname"
+                "repo"
+                "pr"
+              ];
+              mute_time_intervals = [ "night" ];
+            }
+            {
+              receiver = "ntfy";
               matchers = [ ''team = "shipping"'' ];
               mute_time_intervals = [ "night" ];
             }

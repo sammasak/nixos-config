@@ -300,7 +300,9 @@ let
 in
 {
   imports = [
+    ./core/assign.nix
     ./core/firewall.nix
+    ./core/snapshot.nix
     ./core/metrics.nix
   ];
 
