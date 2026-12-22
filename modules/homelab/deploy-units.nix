@@ -141,7 +141,13 @@ in
             ExecCondition = [
               "${due} --reachable ${target h}"
             ]
-            ++ map (n: "${due} --reachable ${target n}") hc.needs
+            ++ lib.concatMap (
+              n:
+              lib.optional (
+                fleetName n == fleet.builder && config.systemd.services ? nix-builder-window
+              ) "${config.systemd.package}/bin/systemctl is-active --quiet nix-builder-window.service"
+              ++ [ "${due} --reachable ${target n}" ]
+            ) hc.needs
             ++ [
               "${due} --repo ${remote} ${h}"
               "${due} --healthy ${target h}"
