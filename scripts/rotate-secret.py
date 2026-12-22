@@ -82,7 +82,7 @@ def page(url: str, name: str, r: Rotation) -> bool:
                                      headers={"Title": f"Rotate {name}", "Click": r.url, "Tags": "key"})
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
-            return 200 <= response.status < 300
+            return bool(200 <= response.status < 300)
     except OSError:
         return False
 
