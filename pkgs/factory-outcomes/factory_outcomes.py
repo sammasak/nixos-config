@@ -189,7 +189,8 @@ def refresh(clone: pathlib.Path, remote: str) -> bool:
     else:
         part = clone.with_name(f"{clone.name}.part")
         shutil.rmtree(part, ignore_errors=True)
-        op, r = "clone", git(clone.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part), timeout=150)
+        op, r = "clone", git(clone.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part),
+                             timeout=150)
         if r.returncode == 0:
             part.rename(clone)
     if r.returncode != 0:
