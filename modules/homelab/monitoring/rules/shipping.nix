@@ -58,17 +58,15 @@ in
       name = "shipping.notify";
       rules = [
         {
-          record = "shipping:notify_open";
+          record = "shipping:notify_open_from_minute";
+          expr = "vector(${toString (builtins.floor (policy.notify.quietUntilUtcHour.value * 60))})";
+        }
+        {
+          record = "shipping:notify_open_until_minute";
           expr =
-            let
-              at = "(hour() + minute() / 60)";
-              from = toString (policy.notify.quietFromUtcHour.value - 5.0 / 60);
-              until = toString policy.notify.quietUntilUtcHour.value;
-            in
-            if policy.notify.quietFromUtcHour.value > policy.notify.quietUntilUtcHour.value then
-              "(${at} < bool ${from}) * (${at} >= bool ${until})"
-            else
-              "(${at} < bool ${from}) + (${at} >= bool ${until})";
+            assert lib.assertMsg (policy.notify.quietFromUtcHour.value > policy.notify.quietUntilUtcHour.value)
+              "shipping-policy.json: notify's quiet hours must span midnight; shipping:notify_open_*_minute bound the day between them";
+            "vector(${toString (builtins.floor (policy.notify.quietFromUtcHour.value * 60) - 5)})";
         }
       ];
     }

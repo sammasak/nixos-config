@@ -3,8 +3,10 @@ groups:
     rules:
       - alert: FactoryPrReadyToMerge
         expr: |
-          (time() - factory_pr_ready_timestamp_seconds{job="node-exporter"} > 15 * 60 and on () shipping:notify_open == 1)
-          or (time() - factory_pr_ready_timestamp_seconds{job="node-exporter"} > 15 * 60
+          (time() - factory_pr_ready_timestamp_seconds{job="node-exporter"} > 15 * 60
+            and on () (hour() * 60 + minute() >= on () shipping:notify_open_from_minute)
+            and on () (hour() * 60 + minute() < on () shipping:notify_open_until_minute))
+          or (time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}
             and ignoring (alertname, alertstate, severity, team) ALERTS{alertname="FactoryPrReadyToMerge", alertstate="firing"})
         labels:
           severity: warning
