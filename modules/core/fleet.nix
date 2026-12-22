@@ -184,7 +184,7 @@ in
                 alwaysOnUntilOwnerSays = mkOption {
                   type = types.nullOr (types.strMatching "[0-9]{4}-[0-9]{2}-[0-9]{2}");
                   default = null;
-                  description = "The date (YYYY-MM-DD) from which the owner keeps this sleeping host on around the clock, until the owner says otherwise: it does not power itself off (modules/core/power-schedule.nix) and the alerts never expect it off (modules/homelab/monitoring/rules/homelab.nix); its builder window, deploys and weekly lane keep its power window. null: its power window holds.";
+                  description = "The date (YYYY-MM-DD) from which the owner keeps this sleeping host on around the clock, until the owner says otherwise: it does not power itself off (modules/core/power-schedule.nix) and the alerts never expect it off (modules/homelab/monitoring/rules/homelab.nix); if it is sam.fleet.builder, its builder window stays open around the clock while it answers (modules/core/remote-builds.nix); its deploys and weekly lane keep its power window. null: its power window holds.";
                 };
                 power = mkOption {
                   default = null;
