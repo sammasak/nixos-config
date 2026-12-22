@@ -173,9 +173,12 @@ def load(path: str) -> tuple[dict[str, dict[str, int]], dict[str, str]]:
         return {}, {}
     if not isinstance(state, dict):
         return {}, {}
-    if "clocks" not in state:
-        return state, {}
-    return state["clocks"], state.get("workspaces", {})
+    clocks, workspaces = (state, {}) if "clocks" not in state else (state["clocks"], state.get("workspaces"))
+    if not isinstance(clocks, dict) or not isinstance(workspaces, dict):
+        return {}, {}
+    return ({pane: clock for pane, clock in clocks.items()
+             if isinstance(clock, dict) and all(isinstance(v, int) for v in clock.values())},
+            {ws: label for ws, label in workspaces.items() if isinstance(label, str)})
 
 
 def write(path: str, text: str) -> None:
@@ -202,7 +205,8 @@ def main() -> int:
     agents = reader.agents()
     listed = reader.workspaces() if agents is not None else None
     old, cached = load(args.state)
-    named = cached if listed is None else listed
+    seen = {str(a["workspace_id"]): "" for a in agents or [] if a.get("workspace_id")}
+    named = cached if listed is None else {**seen, **listed}
     panes = panes_of(agents or [], reader, named, None if listed is None else "")
     clocks = since(panes, old, now)
     if agents is not None:
