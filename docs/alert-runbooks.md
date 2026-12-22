@@ -413,9 +413,11 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
 `modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. A pane in the
-`pi-agents` or `pi-view` workspace never fires (see HerdrPaneIdle): pi-offload leaves a run's viewer pane there. The
-cost: a pi run there stuck on a prompt or a question never pages either; `herdr_panes{harness="pi",status="blocked"}`
-still counts it, and pi-offload reports its own attention events (the pi-agents dashboard).
+`pi-agents` or `pi-view` workspace never fires (see HerdrPaneIdle). That workspace holds only pi-offload's viewer panes,
+not its runs: pi-offload reports a viewer pane `blocked` ("needs attention") when its run ended without a pass, shows a
+Herdr notification at the same time and leaves the pane open until closed by hand, so a page on it repeats that
+notification for hours. Such runs stay visible as `herdr_panes{harness="pi",status="blocked"}` and as pi-offload's
+attention events on the pi-agents dashboard; no alert reads those events.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
 

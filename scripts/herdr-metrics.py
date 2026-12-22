@@ -173,7 +173,7 @@ def load(path: str) -> tuple[dict[str, dict[str, int]], dict[str, str]]:
         return {}, {}
     if not isinstance(state, dict):
         return {}, {}
-    clocks, workspaces = (state, {}) if "clocks" not in state else (state["clocks"], state.get("workspaces"))
+    clocks, workspaces = (state, {}) if "clocks" not in state else (state["clocks"], state.get("workspaces", {}))
     if not isinstance(clocks, dict) or not isinstance(workspaces, dict):
         return {}, {}
     return ({pane: clock for pane, clock in clocks.items()
