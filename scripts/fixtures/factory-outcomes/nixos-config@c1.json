@@ -1,0 +1,66 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "number": 110,
+            "body": "",
+            "isDraft": false,
+            "headRefOid": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+            "state": "MERGED",
+            "createdAt": "2026-12-15T08:00:00Z",
+            "updatedAt": "2026-12-15T10:00:00Z",
+            "closedAt": "2026-12-15T10:00:00Z",
+            "mergedAt": "2026-12-15T10:00:00Z",
+            "mergeCommit": {
+              "oid": "@C1@"
+            },
+            "closingIssuesReferences": {
+              "nodes": []
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+                  }
+                }
+              ]
+            },
+            "comments": {
+              "nodes": []
+            }
+          },
+          {
+            "number": 50,
+            "body": "Harness: codex\n",
+            "isDraft": false,
+            "headRefOid": "0000000000000000000000000000000000000000",
+            "state": "MERGED",
+            "createdAt": "2026-11-01T08:00:00Z",
+            "updatedAt": "2026-11-02T08:00:00Z",
+            "closedAt": "2026-11-02T08:00:00Z",
+            "mergedAt": "2026-11-02T08:00:00Z",
+            "mergeCommit": {
+              "oid": "@C1@"
+            },
+            "closingIssuesReferences": {
+              "nodes": []
+            },
+            "commits": {
+              "nodes": []
+            },
+            "comments": {
+              "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+}
