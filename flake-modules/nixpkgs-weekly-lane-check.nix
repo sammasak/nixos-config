@@ -39,7 +39,7 @@ in
               lib.hasInfix " --update ${discard (toString hm.services.nixos-config-flake-update.Service.ExecStart)} " (
                 discard unit.ExecStart
               )
-              && lib.hasInfix "branch=''\${4:-pool/nixpkgs-$(date +%G-W%V)}" script
+              && lib.hasInfix "branch=''\${4:-lane/nixpkgs-$(date +%G-W%V)}" script
               && lib.hasInfix ''origin "HEAD:refs/heads/$branch"'' script
               && lib.hasInfix ''nix flake update --flake "$tree" nixpkgs'' script
               && !(hm.timers ? nixos-config-flake-update)
