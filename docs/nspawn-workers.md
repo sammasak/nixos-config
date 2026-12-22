@@ -45,22 +45,6 @@ enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
 from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
-`worker-task-pane.timer` (`modules/workers/task-pane.nix`, every devTools host with a `shell = true` instance) shows
-each interactive slot's task on its pane once a minute. As root, with only `CAP_DAC_READ_SEARCH` and never following a
-link the guest planted, it reads every `work/<id>/task.json` not `done`, the `Head:` of its `HANDOFF.md` and the session
-the guest's harness last wrote (the newest `.claude/projects` or `.pi/agent/sessions` transcript of `~/work/<id>/repo`)
-into `/run/worker-task-pane/<slot>.json`. Then, as `lukas`, it finds the pane whose foreground process is
-`machinectl shell lukas@<slot>` (`herdr pane process-info`; never the label, since host panes share it) and reports
-`issue`, `branch`, `session` and `handoff` on that pane and, as `task` for the branch, on its workspace
-(`report-metadata --source worker-task`, three minutes' TTL), which the sidebar's space and agent rows render. The session
-is the guest's own, never Herdr's `agent_session`, with `≠task` when task.json names another; two live tasks or two
-panes show as `conflict`, an unreadable task as `unknown`. Its `--seq` is the unix second, so after the clock steps back
-Herdr keeps the old values until the TTL lapses. A link under `work/`, or a name that is no task id, is skipped, and a
-task.json or HANDOFF header that breaks the task contract is `unknown`. A workspace holding two slot panes keeps its own
-tokens. No server on Herdr's socket (absent, or refusing) is nothing to show (exit 0); a server that does not accept is
-still asked, and the unit fails when the pane list is unreadable or every report failed. Only reported panes count
-towards a shared workspace. The `worker-task-pane` check runs it against a fake herdr.
-
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
 the local compaction override, the spill and subagent extensions); its homelab provider calls
@@ -88,6 +72,46 @@ the reserves only protect the containers against each other (reclaim inside the 
 and systemd-oomd kills inside the slice under sustained memory pressure (ADR 0019, #1195). The `agent<n>` containers run in
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
+
+### Each slot's task on its Herdr pane
+
+`worker-task-pane.timer` (`modules/workers/task-pane.nix`, every devTools host with a `shell = true` instance) runs
+once a minute in two steps:
+
+- **collect**, as root with only `CAP_DAC_READ_SEARCH`, reads each interactive slot's `~/work/<id>/task.json`, the
+  `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects` or
+  `.pi/agent/sessions` transcript of `~/work/<id>/repo`), and writes `/run/worker-task-pane/<slot>.json` (dir 2750,
+  files 0640, readable by the owner's group only).
+- **report**, as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
+  (`herdr pane process-info`; never the label, since host panes share it). It reports `issue`, `branch`, `session` and
+  `handoff` on that pane and, with `task` for the branch, on its workspace (`report-metadata --source worker-task`,
+  three minutes' TTL). The sidebar's space and agent rows render them.
+
+The task contract is [skills#257](https://github.com/sammasak/skills/pull/257). collect checks only these fields:
+`schema` 1, `id` equal to the dir name, `issue` a positive integer, `branch` `pool/<id>`, `state` (`working`,
+`paused`, `moving` or `done`), `paused_reason` set only when paused, `harness` (`claude`, `codex` or `pi`) and
+`session` (a UUID for Claude). It does not check `repo`, `base`, `pr`, `check`, `host` or `slot`.
+
+What the pane shows:
+
+- `session` is the transcript the guest wrote, not Herdr's `agent_session`: Herdr sees only the host's `machinectl`.
+  `≠task` follows it when task.json names another session; only Claude and Pi transcripts are read, so a codex task
+  shows `none` without it.
+- `conflict` when a slot has more than one live or unknown task, or two panes run the same slot.
+- `unknown` when a task dir cannot be read or its task.json or HANDOFF header breaks the contract; collect logs why.
+  A symlinked task.json or HANDOFF.md is never followed and makes the task `unknown`; a symlinked transcript dir is
+  not followed either and observes no session.
+- Nothing for a link under `work/`, a name that is no task id, a `done` task, or a slot with no home yet.
+- A workspace holding two slot panes keeps its own tokens; only reported panes count towards it.
+- `--seq` is the unix second, so after the clock steps back Herdr keeps the old values until the TTL lapses.
+
+Exit codes and Herdr's socket:
+
+- A missing socket, or one that refuses the connection (ECONNREFUSED): no server, nothing to show, exit 0, no log.
+- Any other connect error (a server that never accepts): herdr is still called and its pane list decides.
+- Exit 1 when the pane list is unreadable, every slot's report failed, or collect could not write a summary.
+
+The `worker-task-pane` check runs both steps against a fake herdr.
 
 ## Run a task
 

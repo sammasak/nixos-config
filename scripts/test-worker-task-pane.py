@@ -7,13 +7,16 @@ on PATH that records its argv, and asserts the exact report-metadata calls, the 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 PROGRAM = sys.argv[1]
@@ -72,11 +75,11 @@ def task(work: Path, tid: str, issue: object, **change: object) -> Path:
     return d
 
 
-def handoff(d: Path, tid: str, issue: int, head: str, before: int = 1, branch: str = "", body: str = "") -> None:
+def handoff(d: Path, tid: str, issue: int, head: str, before: int = 1, branch: str = "") -> None:
     pad = "".join(f"line {i}\n" for i in range(before - 1))
     (d / "HANDOFF.md").write_text(
         f"# {tid}\n{pad}Issue: sammasak/nixos-config#{issue}  Branch: {branch or 'pool/' + tid}  Head: {head}"
-        f"  Pushed: yes\n## Done\n{body}")
+        f"  Pushed: yes\n## Done\n")
 
 
 def transcript(home: Path, tid: str, name: str, age: int, harness: str = "claude") -> Path:
@@ -90,7 +93,7 @@ def transcript(home: Path, tid: str, name: str, age: int, harness: str = "claude
 
 
 def guest(slot: str, user: str = "lukas") -> list[dict[str, object]]:
-    argv = ["claude", "shell", f"{user}@{slot}", "/run/current-system/sw/bin/fish", "-l", "-c", "claude"]
+    argv = ["machinectl", "shell", f"{user}@{slot}", "/run/current-system/sw/bin/fish", "-l", "-c", "claude"]
     return [{"name": "machinectl", "argv": argv, "cmdline": " ".join(argv), "pid": 100}]
 
 
@@ -124,7 +127,7 @@ with tempfile.TemporaryDirectory() as t:
     state, out, fake = root / "workers", root / "run", root / "fake"
     out.mkdir()
     fake.mkdir()
-    slots = [f"dev{i}" for i in range(1, 21)]
+    slots = [f"dev{i}" for i in range(1, 24)]
     homes = {s: state / s / "home" for s in slots}
     w = {s: h / "work" for s, h in homes.items()}
     for d in w.values():
@@ -188,15 +191,20 @@ with tempfile.TemporaryDirectory() as t:
     real = transcript(root / "elsewhere" / "p", "t20", f"2026-11-15T12-11-04-094Z_{P14}.jsonl", 0, "pi").parent
     (homes["dev20"] / ".pi/agent/sessions").mkdir(parents=True)
     (homes["dev20"] / ".pi/agent/sessions" / real.name).symlink_to(real)
+    task(w["dev21"], "t21", 21, session=S1)
+    task(w["dev22"], "t22", 22).chmod(0)
+    shutil.rmtree(state / "dev23")
 
     env = {**os.environ, "PATH": f"{fake}:{os.environ.get('PATH', '')}", "FAKE_HERDR": str(fake)}
     c = run("collect", str(state), str(out), GUEST_HOME, *slots, env=env)
     os.close(writer)
+    (w["dev22"] / "t22").chmod(0o755)
     check(c.returncode == 0, f"collect exits 0 ({c.returncode}: {c.stderr.strip()[-300:]})")
     summary = {s: json.loads((out / f"{s}.json").read_text()) for s in slots}
-    check(all((out / f"{s}.json").stat().st_mode & 0o777 == 0o644 for s in slots), "summaries are 0644")
+    check(all((out / f"{s}.json").stat().st_mode & 0o777 == 0o640 for s in slots), "summaries are 0640")
     check(summary["dev1"] == {"slot": "dev1", "unknown": [], "tasks": [
-        {"id": "t1", "issue": 1688, "branch": "pool/t1", "session": S1, "observed": S1, "head": "0123456"}]},
+        {"id": "t1", "issue": 1688, "branch": "pool/t1", "session": S1, "harness": "claude", "observed": S1,
+         "head": "0123456"}]},
         f"one task, its newest regular transcript and its HANDOFF head: {summary['dev1']}")
     check([x["id"] for x in summary["dev2"]["tasks"]] == ["t2a", "t2b"], "both live tasks of dev2 are listed")
     check(summary["dev3"]["tasks"] == [] and summary["dev3"]["unknown"] == [], "a done task is not live")
@@ -223,6 +231,40 @@ with tempfile.TemporaryDirectory() as t:
     check(summary["dev6"]["tasks"][0]["head"] == "unknown", "a Head line below the header is not the header")
     check(summary["dev14"]["tasks"][0]["observed"] == P14, "Pi's newest session file names the session")
     check(summary["dev15"]["tasks"][0]["observed"] is None, "no transcript observes no session")
+    check(summary["dev22"]["unknown"] == ["t22"] and "worker-task-pane: dev22: t22 unknown: PermissionError" in c.stderr,
+          f"an unreadable task dir is unknown and says why: {summary['dev22']} {c.stderr.strip()[-300:]}")
+    check(summary["dev23"] == {"slot": "dev23", "tasks": [], "unknown": []}, f"a slot with no home yet: {summary['dev23']}")
+    (out / "dev24.json").write_text("[]")
+
+    loader = SourceFileLoader("wtp", PROGRAM)
+    spec = importlib.util.spec_from_loader("wtp", loader)
+    assert spec is not None
+    wtp = importlib.util.module_from_spec(spec)
+    loader.exec_module(wtp)
+    race = root / "race"
+    task(race / "dev" / "home" / "work", "t1", 1, harness="claude", session=S1)
+    transcript(race / "dev" / "home", "t1", f"{S1}.jsonl", 60)
+    gone = transcript(race / "dev" / "home", "t1", f"{OLD}.jsonl", 0).name
+    bad = "--x\x1b]0;pwned\x07"
+    (race / "dev" / "home" / "work" / bad).mkdir()
+    real_stat = os.stat
+
+    def racy(path: object, *a: object, **k: object) -> os.stat_result:
+        if path in (bad, gone):
+            raise FileNotFoundError(2, "unlinked by the guest", path)
+        return real_stat(path, *a, **k)  # type: ignore[arg-type]
+
+    os.stat = racy  # type: ignore[assignment]
+    try:
+        got = wtp.collect_slot(str(race), GUEST_HOME, "dev")
+    finally:
+        os.stat = real_stat
+    check(got["unknown"] == [] and [(x["id"], x["observed"]) for x in got["tasks"]] == [("t1", S1)],
+          f"entries unlinked between listdir and stat: a bad name stays out, a valid task stays valid: {got}")
+    out2 = root / "out2"
+    (out2 / "dev1.json").mkdir(parents=True)
+    rc = wtp.collect(str(state), str(out2), GUEST_HOME, ["dev1", "dev2"])
+    check(rc == 1 and (out2 / "dev2.json").is_file(), f"a failed summary write fails collect, later slots written ({rc})")
 
     (fake / "herdr").write_text(FAKE.format(python=sys.executable))
     (fake / "herdr").chmod(0o755)
@@ -234,6 +276,7 @@ with tempfile.TemporaryDirectory() as t:
         "w20:p1": [{"name": "machinectl", "argv": ["machinectl", "status", "lukas@dev6"]}],
         "w21:p1": [{"name": "machinectl", "argv": ["machinectl", "login", "lukas@dev6"]}],
         "w16:p1": guest("dev2", user="root"),
+        "w22:p1": guest("dev21"), "w23:p1": guest("dev23"),
         "w17:p1": [{"name": "ssh", "argv": ["ssh", "shell", "lukas@dev2"]}],
     }
     canned = {
@@ -249,7 +292,7 @@ with tempfile.TemporaryDirectory() as t:
     server.bind(sock_path)
     server.listen(64)
     sock = ["--socket", sock_path]
-    r = run("report", str(out), "lukas", *sock, *slots, "dev0", env=env)
+    r = run("report", str(out), "lukas", *sock, *slots, "dev0", "dev24", env=env)
     after = int(time.time())
     check(r.returncode == 0, f"report exits 0 when only some slots fail ({r.returncode}: {r.stderr.strip()[-300:]})")
     calls = calls_of(fake)
@@ -270,16 +313,18 @@ with tempfile.TemporaryDirectory() as t:
         + meta("w13:p1", "t14 #14", tail, issue="#14", branch="pool/t14", session="01a1df1e", handoff="none")[:1]
         + meta("w13:p2", "t15 #15", tail, issue="#15", branch="pool/t15", session="none≠task", handoff="none")[:1]
         + meta("w19:p1", "t16 #16", tail, issue="#16", branch="pool/t16", session="none", handoff="none")
+        + meta("w22:p1", "t21 #21", tail, issue="#21", branch="pool/t21", session="none", handoff="none")
     )
     check(not any("\x1b" in arg for c in calls for arg in c), "no escape character reaches Herdr")
     check(reports == want, "the exact report-metadata calls:\n  " + "\n  ".join(map(" ".join, reports)))
     asked = [c[3] for c in calls if c[:2] == ["pane", "process-info"]]
     check(sorted(asked) == sorted([*panes, "w15:p1"]), f"process-info only for listed pane ids: {asked}")
-    for line in ("process-info of w15:p1 unreadable", "dev3: no live task, skipped",
+    for line in ("process-info of w15:p1 unreadable",
                  "dev6: no pane runs machinectl shell lukas@dev6, skipped", "dev8: report failed",
                  "workspace w13 holds more than one slot pane, its tokens left alone",
-                 "dev0: no summary"):
+                 "dev0: no summary", "dev24: no summary"):
         check(f"worker-task-pane: {line}" in r.stderr, f"logged: {line}")
+    check("dev3" not in r.stderr, "a slot with no live task is skipped without a journal line")
 
     for name, change in (("a pane list that fails on a listening server", {"fail": [["pane", "list"]]}),
                          ("a renamed pane list field", {"panes_key": "items"}),
@@ -297,8 +342,8 @@ with tempfile.TemporaryDirectory() as t:
     for name, path in (("no socket", root / "absent.sock"), ("a socket that refuses", root / "refused.sock")):
         (fake / "calls.jsonl").unlink(missing_ok=True)
         r = run("report", str(out), "lukas", "--socket", str(path), *slots, env=env)
-        check(r.returncode == 0 and not (fake / "calls.jsonl").exists() and "no Herdr server at" in r.stderr,
-              f"{name} is nothing to show: exit 0, no herdr call ({r.returncode})")
+        check(r.returncode == 0 and not (fake / "calls.jsonl").exists() and r.stderr == "",
+              f"{name} is nothing to show: exit 0, no herdr call, no journal line ({r.returncode} {r.stderr!r})")
     stuck = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     stuck.bind(str(root / "stuck.sock"))
     stuck.listen(0)

@@ -14,7 +14,7 @@ in
 {
   config = lib.mkIf (slots != [ ] && config.sam.profile.devTools) {
     systemd = {
-      tmpfiles.rules = [ "d ${dir} 0755 root root -" ];
+      tmpfiles.rules = [ "d ${dir} 2750 root ${config.users.users.${cfg.user}.group} -" ];
       services.worker-task-pane = {
         description = "Each interactive worker slot's task on its pane in the owner's Herdr server";
         environment.HOME = cfg.paths.home;

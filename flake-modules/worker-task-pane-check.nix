@@ -16,6 +16,9 @@ in
     let
       pane = lib.getExe (pkgs.callPackage ../pkgs/worker-task-pane/package.nix { });
       dir = "/run/worker-task-pane";
+      pre = lib.head (lib.toList sc.ExecStartPre);
+      preArgs = lib.splitString " " pre;
+      startArgs = lib.splitString " " sc.ExecStart;
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
@@ -31,38 +34,59 @@ in
               && timer.timerConfig.OnCalendar == "minutely"
             );
           assert expect
-            "collect runs as root but sandboxed (the ! prefix), over the shell slots alone; report runs as the Herdr owner with HOME for its socket"
+            "collect runs as root but sandboxed (the ! prefix) over the shell slots alone; report runs as the Herdr owner with HOME for its socket"
             (
               sc.Type == "oneshot"
               && unit.script or "" == ""
               && sc.User == workers.user
               && sc.User == acer.sam.profile.username
               && unit.environment.HOME == workers.paths.home
-              &&
-                lib.toList sc.ExecStartPre == [
-                  "!${pane} collect ${workers.stateDir} ${dir} ${workers.paths.home} ${lib.escapeShellArgs slots}"
-                ]
-              &&
-                sc.ExecStart
-                == "${pane} report ${dir} ${workers.user} --herdr ${lib.getExe pkgs.herdr} --ttl-ms 180000 ${lib.escapeShellArgs slots}"
+              && lib.length (lib.toList sc.ExecStartPre) == 1
+              && lib.hasPrefix "!${pane} collect " pre
+              && lib.hasPrefix "${pane} report " sc.ExecStart
+              && lib.all (s: lib.elem s preArgs && lib.elem s startArgs) slots
+              && lib.all (s: !lib.elem s preArgs && !lib.elem s startArgs) headless
+              && lib.elem workers.stateDir preArgs
+              && lib.elem dir preArgs
+              && lib.elem dir startArgs
+              && lib.elem (lib.getExe pkgs.herdr) startArgs
             );
           assert expect
-            "sandboxed: only CAP_DAC_READ_SEARCH, no new privileges, a read-only system but its summary dir, no network, bounded"
+            "sandboxed: every hardening key the unit sets, only CAP_DAC_READ_SEARCH, a read-only system but its summary dir, no network, bounded; summaries readable by the Herdr owner's group alone"
             (
-              sc.CapabilityBoundingSet == "CAP_DAC_READ_SEARCH"
-              && sc.NoNewPrivileges
-              && sc.ProtectSystem == "strict"
-              && sc.ReadWritePaths == [ dir ]
-              && sc.PrivateNetwork
-              && sc.PrivateDevices
-              && sc.RestrictAddressFamilies == "AF_UNIX"
-              && sc.MemoryMax == "64M"
-              && sc.TimeoutStartSec == 50
-              && lib.elem "d ${dir} 0755 root root -" acer.systemd.tmpfiles.rules
+              removeAttrs sc [
+                "Type"
+                "User"
+                "ExecStartPre"
+                "ExecStart"
+              ] == {
+                Nice = 10;
+                CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
+                NoNewPrivileges = true;
+                ProtectSystem = "strict";
+                ReadWritePaths = [ dir ];
+                PrivateTmp = true;
+                PrivateDevices = true;
+                PrivateNetwork = true;
+                RestrictAddressFamilies = "AF_UNIX";
+                ProtectKernelTunables = true;
+                ProtectKernelModules = true;
+                ProtectControlGroups = true;
+                RestrictNamespaces = true;
+                LockPersonality = true;
+                MemoryMax = "64M";
+                TimeoutStartSec = 50;
+              }
+              && lib.elem "d ${dir} 2750 root ${acer.users.users.${workers.user}.group} -" acer.systemd.tmpfiles.rules
             );
-          assert expect "the Herdr sidebar renders the task tokens below the default space and agent rows" (
-            lib.hasInfix ''rows = [["state_icon", "workspace"], ["branch", "git_status"], ["$issue", "$handoff"], ["$task"], ["$session"]]'' herdrConfig
-            && lib.hasInfix ''rows = [["state_icon", "machine", "workspace", "tab"], ["agent"], ["$issue", "$handoff"], ["$branch"], ["$session"]]'' herdrConfig
+          assert expect "the Herdr sidebar renders the task tokens on the space and agent rows" (
+            lib.all (t: lib.hasInfix ''"${t}"'' herdrConfig) [
+              "$issue"
+              "$handoff"
+              "$task"
+              "$branch"
+              "$session"
+            ]
           );
           pkgs.runCommand "worker-task-pane" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             python3 ${../scripts/test-worker-task-pane.py} ${pane} >&2

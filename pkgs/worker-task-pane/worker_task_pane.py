@@ -5,7 +5,7 @@ worker-task-pane collect STATE_DIR OUT_DIR GUEST_HOME SLOT...
     as root: read STATE_DIR/SLOT/home/work/ID/task.json and HANDOFF.md of every task not done, and the session
     the guest's harness last wrote for it (Claude's or Pi's transcript under GUEST_HOME's slug), without following
     a link the guest planted, and write OUT_DIR/SLOT.json. A link or a name that is no task id under work/ is skipped;
-    a task dir whose files break the task contract is listed as unknown.
+    a task dir whose files break the task contract is listed as unknown. Exits 1 when a summary was not written.
 worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] [--socket PATH] SLOT...
     as the Herdr owner: find the pane whose foreground process is `machinectl shell USER@SLOT`, and put the slot's
     task (issue, branch, observed session, HANDOFF head) on it and on its workspace with `report-metadata --source
@@ -40,7 +40,7 @@ TRANSCRIPTS = {
 LIVE = {"working", "paused", "moving"}
 REASONS = {"usage_limit", "power_window", "deploy", "operator"}
 HARNESSES = {"claude", "codex", "pi"}
-ODD = (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError)
+ODD = (OSError, ValueError, RecursionError)
 
 
 def log(message: str) -> None:
@@ -98,12 +98,32 @@ def observed(home: int, guest_home: str, tid: str, harness: object) -> str | Non
             m = name.fullmatch(entry)
             if not m:
                 continue
-            st = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+            try:
+                st = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
             if stat.S_ISREG(st.st_mode) and (newest is None or (st.st_mtime, m.group(1)) > newest):
                 newest = (st.st_mtime, m.group(1))
         return newest[1] if newest else None
     finally:
         os.close(fd)
+
+
+def is_task(task: object, tid: str) -> bool:
+    if not isinstance(task, dict):
+        return False
+    state, reason, harness, session = (task.get(k) for k in ("state", "paused_reason", "harness", "session"))
+    return all((
+        type(task.get("schema")) is int and task["schema"] == 1,
+        task.get("id") == tid,
+        type(task.get("issue")) is int and task["issue"] >= 1,
+        task.get("branch") == f"pool/{tid}",
+        isinstance(state, str) and state in LIVE | {"done"},
+        (isinstance(reason, str) and reason in REASONS) if state == "paused" else reason is None,
+        isinstance(harness, str) and harness in HARNESSES,
+        session is None or isinstance(session, str),
+        harness != "claude" or (isinstance(session, str) and re.fullmatch(UUID, session) is not None),
+    ))
 
 
 def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] | None:
@@ -113,26 +133,13 @@ def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] |
         if text is None:
             return None
         task = json.loads(text)
-        issue, session, harness = task.get("issue"), task.get("session"), task.get("harness")
-        reason, paused = task.get("paused_reason"), task.get("state") == "paused"
-        if (
-            task.get("schema") != 1
-            or task.get("id") != tid
-            or type(issue) is not int
-            or issue < 1
-            or task.get("branch") != f"pool/{tid}"
-            or task.get("state") not in LIVE | {"done"}
-            or not (reason in REASONS if paused else reason is None)
-            or harness not in HARNESSES
-            or not (session is None or isinstance(session, str))
-            or harness == "claude"
-            and not (isinstance(session, str) and re.fullmatch(UUID, session))
-        ):
+        if not is_task(task, tid):
             raise ValueError("task.json is not a task")
         if task["state"] == "done":
             return None
-        return {"id": tid, "issue": issue, "branch": task["branch"], "session": session,
-                "observed": observed(home, guest_home, tid, task.get("harness")),
+        harness = task["harness"]
+        return {"id": tid, "issue": task["issue"], "branch": task["branch"], "session": task["session"],
+                "harness": harness, "observed": observed(home, guest_home, tid, harness),
                 "head": head_of(read_file(fd, "HANDOFF.md"), tid)}
     finally:
         os.close(fd)
@@ -141,7 +148,10 @@ def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] |
 def collect_slot(state_dir: str, guest_home: str, slot: str) -> dict[str, Any]:
     tasks: list[dict[str, Any]] = []
     unknown: list[str] = []
-    home = os.open(os.path.join(state_dir, slot, "home"), DIR_FLAGS)
+    try:
+        home = os.open(os.path.join(state_dir, slot, "home"), DIR_FLAGS)
+    except FileNotFoundError:
+        return {"slot": slot, "tasks": tasks, "unknown": unknown}
     try:
         try:
             work = os.open("work", DIR_FLAGS, dir_fd=home)
@@ -149,12 +159,14 @@ def collect_slot(state_dir: str, guest_home: str, slot: str) -> dict[str, Any]:
             return {"slot": slot, "tasks": tasks, "unknown": unknown}
         try:
             for tid in sorted(os.listdir(work)):
+                if not TASK_ID.fullmatch(tid):
+                    continue
                 try:
-                    mode = os.stat(tid, dir_fd=work, follow_symlinks=False).st_mode
-                    if not (stat.S_ISDIR(mode) and TASK_ID.fullmatch(tid)):
+                    if not stat.S_ISDIR(os.stat(tid, dir_fd=work, follow_symlinks=False).st_mode):
                         continue
                     task = task_of(home, work, guest_home, tid)
-                except ODD:
+                except ODD as e:
+                    log(f"{slot}: {tid} unknown: {e!r}")
                     unknown.append(tid)
                     continue
                 if task is not None:
@@ -167,18 +179,23 @@ def collect_slot(state_dir: str, guest_home: str, slot: str) -> dict[str, Any]:
 
 
 def collect(state_dir: str, out_dir: str, guest_home: str, slots: list[str]) -> int:
+    failed = 0
     for slot in slots:
         try:
             summary = collect_slot(state_dir, guest_home, slot)
         except ODD as e:
-            log(f"{slot}: {e}")
+            log(f"{slot}: home unreadable: {e!r}")
             summary = {"slot": slot, "tasks": [], "unknown": ["home"]}
         tmp = os.path.join(out_dir, f".{slot}.json")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(summary, f)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, os.path.join(out_dir, f"{slot}.json"))
-    return 0
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(summary, f)
+            os.chmod(tmp, 0o640)
+            os.replace(tmp, os.path.join(out_dir, f"{slot}.json"))
+        except OSError as e:
+            log(f"{slot}: summary not written: {e!r}")
+            failed += 1
+    return 1 if failed else 0
 
 
 class Herdr:
@@ -243,7 +260,7 @@ def tokens_of(summary: dict[str, Any], panes: int) -> tuple[str, dict[str, str]]
         return f"{unknown[0]} unknown", {"issue": "unknown", "branch": "unknown", "session": "?", "handoff": "?"}
     task = tasks[0]
     want, seen = task["session"], task["observed"]
-    session = (seen or "none")[:8] + ("≠task" if want and seen != want else "")
+    session = (seen or "none")[:8] + ("≠task" if want and task["harness"] in TRANSCRIPTS and seen != want else "")
     return f"{task['id']} #{task['issue']}", {"issue": f"#{task['issue']}", "branch": task["branch"],
                                               "session": session, "handoff": task["head"]}
 
@@ -267,8 +284,7 @@ def listening(path: str) -> bool:
         s.settimeout(5)
         try:
             s.connect(path)
-        except (FileNotFoundError, ConnectionRefusedError) as e:
-            log(f"no Herdr server at {path} ({e.strerror}), nothing to show")
+        except (FileNotFoundError, ConnectionRefusedError):
             return False
         except OSError as e:
             log(f"Herdr server at {path} does not accept ({e.strerror or e!r}), asking it anyway")
@@ -293,13 +309,16 @@ def report(out_dir: str, user: str, herdr: Herdr, slots: list[str], ttl: int, so
         try:
             with open(os.path.join(out_dir, f"{slot}.json"), encoding="utf-8") as f:
                 summary = json.load(f)
+            if not (isinstance(summary, dict) and isinstance(summary.get("tasks"), list)
+                    and isinstance(summary.get("unknown"), list)):
+                raise ValueError("not a summary")
         except (OSError, ValueError) as e:
             log(f"{slot}: no summary: {e}")
             continue
         targets = by_slot.get(slot, [])
         if not summary["tasks"] and not summary["unknown"]:
-            log(f"{slot}: no live task, skipped")
-        elif not targets:
+            continue
+        if not targets:
             log(f"{slot}: no pane runs machinectl shell {user}@{slot}, skipped")
         else:
             shown.append((slot, summary, targets))
