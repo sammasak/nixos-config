@@ -101,7 +101,7 @@ How much looking around an agent does in this repo before it changes something: 
 `nav-metrics.service` on every devTools host with node-exporter (lenovo, acer-swift, msi-ms7758, asus-b460m;
 `modules/homelab/nav-metrics.nix`, hourly, no network) runs `scripts/nav-metrics.py` as the owner over the main-session
 transcripts `~/.claude/projects/*/*.jsonl` and writes `/var/lib/nav-metrics/nav.prom`: counts only, labelled `role`
-(`coordinator` when the session's name, from `claude --name` or `/rename`, has at most 32 characters and the word "coordinator", else `worker`), never a prompt, command, path or file
+(`coordinator` when the session's name, from `claude --name` or `/rename`, is exactly "coordinator", else `worker`), never a prompt, command, path or file
 content. The classification is the retro's `navcost.py`, trimmed:
 
 - **Navigation call**: Read, Grep, Glob, or a Bash command running grep/rg/find/fd/ls/tree/cat/head/tail/`sed -n`/

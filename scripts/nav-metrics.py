@@ -62,7 +62,6 @@ LINE_MAX = 2 * 1024 * 1024  # a line is decoded and parsed whole: this keeps the
 # the longest Bash command was 23 KB. At these caps a run stays far below the guest unit's MemoryMax.
 STATE_MAX = 10000
 ID_MAX = 128
-COORDINATOR_NAME = re.compile(r"(?=.{0,32}$).*\bcoordinator\b.*", re.S)
 RESPONSES_MAX = 50000
 CMD_MAX = 64 * 1024
 SKIPS = ("refused", "too_large", "too_many", "too_much_state")
@@ -468,7 +467,7 @@ def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
             # the session's name as `claude --name` (agentName) or /rename (customTitle) set it
             name = next((rec[k] for k in ("agentName", "customTitle") if isinstance(rec.get(k), str)), None)
             if name is not None:
-                role = "coordinator" if COORDINATOR_NAME.fullmatch(name) else "worker"
+                role = "coordinator" if name == "coordinator" else "worker"
             if rec.get("isSidechain"):
                 continue
             ts_ = stamp(rec)

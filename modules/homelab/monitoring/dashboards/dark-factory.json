@@ -1137,7 +1137,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(agent_nav_turns{job=\"node-exporter\",role=\"coordinator\",worker=\"\"}) / count(count by (repo, pr) (factory_pr_live_timestamp_seconds{result=\"pass\"} > time() - 86400))",
+          "expr": "sum(agent_nav_turns{job=\"node-exporter\",role=\"coordinator\",worker=\"\"} > 0) / count(count by (repo, pr) (factory_pr_live_timestamp_seconds{result=\"pass\"} > time() - 86400))",
           "legendFormat": "Coordinator turns per live outcome (24 h)",
           "datasource": {
             "type": "prometheus",
@@ -1174,7 +1174,7 @@
             ]
           },
           "decimals": 1,
-          "noValue": "no live outcome in 24 h"
+          "noValue": "no coordinator reading, or no live outcome in 24 h"
         },
         "overrides": []
       }

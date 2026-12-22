@@ -204,7 +204,7 @@ with tempfile.TemporaryDirectory() as tmp:
     w.prompt("PROMPT-SECRET-now", hours_ago=0)
     w.write(projects / "-home-nixos-config/worker.jsonl")
 
-    c = Session(str(home), name="coordinator-test")
+    c = Session(str(home), name="coordinator")
     c.prompt(PROMPTS[2])
     bash(c, "ls ~/nixos-config/modules", result="core")
     bash(c, "git -C ~/nixos-config log --oneline -3", result="abc fix")
@@ -213,13 +213,13 @@ with tempfile.TemporaryDirectory() as tmp:
     c.api("msg_coord", 200000)
     c.write(projects / "-home/coordinator.jsonl")
     renamed = Session(str(home))
-    renamed.raw(json.dumps({"type": "custom-title", "customTitle": "lenovo coordinator", "sessionId": "r"}))
+    renamed.raw(json.dumps({"type": "custom-title", "customTitle": "coordinator", "sessionId": "r"}))
     renamed.prompt("PROMPT-SECRET-renamed")
     renamed.api("msg_renamed", 1000)
     renamed.write(projects / "-home/renamed.jsonl")
     titled = Session(str(home))
     titled.raw(json.dumps({"type": "custom-title", "sessionId": "t",
-                           "customTitle": "PROMPT-SECRET-title: review the PR; merges stay with the coordinator."}))
+                           "customTitle": "pool/coordinator-cost-r2"}))
     titled.api("msg_titled", 70)
     titled.write(projects / "-home/titled.jsonl")
     # a subagent transcript, one level deeper, is not read
@@ -259,8 +259,8 @@ with tempfile.TemporaryDirectory() as tmp:
           "prompt, a task notification, a scheduled prompt, two queued notifications, a meta and a compaction line; not "
           "one before the window or in the current hour")
     check(m.get(f"agent_nav_api_calls{{{W}}}") == 68 and m.get(f"agent_nav_cache_read_tokens{{{W}}}") == 1570,
-          "API calls and cache reads: 62 tool calls and 5 responses, one in a session whose long title only mentions the "
-          "coordinator, a split one once, one without usage or with a "
+          "API calls and cache reads: 62 tool calls and 5 responses, one in a session titled "
+          "pool/coordinator-cost-r2, a split one once, one without usage or with a "
           "negative count as 0; not before the window, in the current hour, a subagent's or one whose id is over "
           "ID_MAX")
     check(m.get(f"agent_nav_api_calls{{{C}}}") == 6 and m.get(f"agent_nav_cache_read_tokens{{{C}}}") == 201000,
@@ -461,7 +461,7 @@ with tempfile.TemporaryDirectory() as tmp:
     grammar = re.compile(r'# (HELP|TYPE) agent_nav_[a-z_]+ .*|agent_nav_[a-z_]+\{[a-z_]+="[a-z0-9._-]+"(,[a-z_]+="[a-z0-9._-]+")*\} '
                          r'-?[0-9.e+-]+')
     check(not bad and all(grammar.fullmatch(l) for l in gtext.splitlines()) and calls("inject") == 60
-          and 'agent_nav_repo_nav_calls{role="coordinator",worker="inject"} 60' in gtext and "lenovo" not in gtext
+          and 'agent_nav_repo_nav_calls{role="worker",worker="inject"} 60' in gtext and "lenovo" not in gtext
           and "admin" not in gtext,
           f"label-like text in a session's name, cwd, prompt or paths changes no label: every value is a declared "
           f"name or a fixed one, every line a plain sample ({bad[:4]})")
