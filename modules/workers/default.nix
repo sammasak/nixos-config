@@ -13,7 +13,20 @@ let
   user = profile.username;
   inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
-  refsHeld = lib.filter onGithub (lib.attrValues dev.instances);
+  signed = cfg.ghHostsFile != null;
+  ghFleet = config.sam.fleet.listeners.github-egress;
+  hostName = config.networking.hostName;
+  forwarded = !signed && lib.elem hostName ghFleet.from;
+  servesFleet = signed && ghFleet.host == hostName;
+  fleetAddresses =
+    h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses;
+  fleetSlots = map (h: {
+    name = h;
+    egress.github = { inherit (cfg) repos; };
+  }) (lib.optionals servesFleet ghFleet.from);
+  refsHeld = lib.optionals signed (lib.filter onGithub (lib.attrValues dev.instances) ++ fleetSlots);
+  slotNames = map (n: "dev${toString n}") (lib.range 1 cfg.slots);
+  shells = lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
@@ -126,7 +139,14 @@ let
       }
       handle @adminRepo {
         respond 403
-      }${filterRoute i}
+      }
+      ${lib.optionalString (i.egress.github.gitOnly or false) ''
+        @rest path_regexp (?i)^/repos/
+        handle @rest {
+          respond 403
+        }
+      ''}
+      ${filterRoute i}
       @git {
         path_regexp ^/${repos}(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$
         method GET POST
@@ -165,6 +185,37 @@ let
         respond 403
       }
     '';
+  forwardSite = _: ''
+    ${oddMatcher}
+    handle @odd {
+      respond 403
+    }
+    handle {
+      reverse_proxy ${ghFleet.url} {
+        header_up -Authorization
+        header_up -Cookie
+        flush_interval -1
+      }
+    }
+  '';
+  fleetSite = ''
+    http://:${toString ghFleet.port} {
+      log github-fleet
+      map {remote_host} {pool_slot} {
+        ${lib.concatMapStrings (
+          h: lib.concatMapStrings (a: "${a} ${h}\n") (fleetAddresses h)
+        ) ghFleet.from}
+      }
+      @outside not remote_ip ${toString (lib.concatMap fleetAddresses ghFleet.from)}
+      handle @outside {
+        respond 403
+      }
+      ${githubSite {
+        name = "{pool_slot}";
+        egress.github = { inherit (cfg) repos; };
+      }}
+    }
+  '';
   refuseOddPath = ''
     @odd vars_regexp {http.request.orig_uri} ^[^?]*(%|//|\\|/\.\.?(/|\?|$))
     handle @odd {
@@ -321,12 +372,18 @@ let
   instanceModule = {
     options = {
       egress.github = {
+        gitOnly = lib.mkEnableOption "Git transport only, denying GitHub REST access for this guest";
         repos = mkOption {
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];
           example = [ "sammasak/nixos-config" ];
-          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter).";
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST, signed with the token of sam.workers.ghHostsFile; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter). Any other repository is a git fetch alone, unsigned, so only a public one answers. On a host without ghHostsFile that calls sam.fleet.listeners.github-egress the list is unused: every call goes to that listener, whose host holds it to its own sam.workers.repos and push filter, as a slot named after the calling host.";
         };
+      };
+      shell = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Whether the host user may `machinectl shell` into the instance as that user (polkit), as a Herdr pane does.";
       };
     };
   };
@@ -342,6 +399,28 @@ in
   };
 
   options.sam.workers = {
+    slots = mkOption {
+      type = types.ints.unsigned;
+      default = 0;
+      description = "How many interactive claude instances dev1..devN the host declares, each with a 2G reserve, egress.github.repos from sam.workers.repos and a shell for the host user.";
+    };
+    repos = mkOption {
+      type = types.listOf types.str;
+      default = map (r: "sammasak/${r}") [
+        "nixos-config"
+        "skills"
+        "alert-bridge"
+        "factum"
+        "nix-audit"
+        "llm-gateway"
+        "rf-proto"
+        "herman"
+        "devenv-platform"
+        "paddock"
+        "pi-harness"
+      ];
+      description = "The fleet's GitHub repositories, OWNER/REPO, a worker fetches from and pushes its pool/<id> branch to.";
+    };
     ghHostsFile = mkOption {
       type = types.nullOr types.externalPath;
       default = null;
@@ -365,6 +444,12 @@ in
     _module.args.hostsTable = lib.mkDefault (import ../../flake-modules/hosts.nix);
     services.devEnvironments = {
       inherit user;
+      instances = lib.genAttrs slotNames (_: {
+        headlessAgents = [ "claude" ];
+        egress.github = { inherit (cfg) repos; };
+        memory.reserved = "2G";
+        shell = true;
+      });
       hostEgress = lib.mkIf config.sam.profile.devTools [ "ntfy" ];
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       stateDir = "/var/lib/workers";
@@ -376,47 +461,49 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
         ''
       );
-      egressSites = lib.optionalString (refsHeld != [ ]) ''
-        http:// {
-          bind unix/${pushSocket}
-          log github-push
-          ${oddMatcher}
-          @push {
-            path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
-            method POST
+      egressSites =
+        lib.optionalString (refsHeld != [ ]) ''
+          http:// {
+            bind unix/${pushSocket}
+            log github-push
+            ${oddMatcher}
+            @push {
+              path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
+              method POST
+            }
+            @pulls {
+              path_regexp ^/repos/${heldRepos}/pulls/?$
+              method POST
+            }
+            @pullEdit {
+              path_regexp (?i)${pullPath heldRepos}
+              method PATCH
+            }
+            @issues {
+              path_regexp (?i)${issuesPath heldRepos}
+              method POST PATCH
+            }
+            handle @odd {
+              respond 403
+            }
+            handle @push {
+              ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
+            }
+            handle @pulls {
+              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+            }
+            handle @pullEdit {
+              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+            }
+            handle @issues {
+              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+            }
+            handle {
+              respond 403
+            }
           }
-          @pulls {
-            path_regexp ^/repos/${heldRepos}/pulls/?$
-            method POST
-          }
-          @pullEdit {
-            path_regexp (?i)${pullPath heldRepos}
-            method PATCH
-          }
-          @issues {
-            path_regexp (?i)${issuesPath heldRepos}
-            method POST PATCH
-          }
-          handle @odd {
-            respond 403
-          }
-          handle @push {
-            ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
-          }
-          handle @pulls {
-            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle @pullEdit {
-            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle @issues {
-            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle {
-            respond 403
-          }
-        }
-      '';
+        ''
+        + lib.optionalString servesFleet fleetSite;
       egress = {
         anthropic = {
           for = headless "claude";
@@ -514,11 +601,11 @@ in
         };
         github = {
           for = onGithub;
-          site = githubSite;
+          site = if signed then githubSite else forwardSite;
           port = 4102;
-          secrets."gh-hosts.yml" = cfg.ghHostsFile;
-          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set.";
-          prepare = [ (lib.getExe githubTokenFromHosts) ];
+          secrets = lib.optionalAttrs (!forwarded) { "gh-hosts.yml" = cfg.ghHostsFile; };
+          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set, and the host does not call sam.fleet.listeners.github-egress.";
+          prepare = lib.optional signed (lib.getExe githubTokenFromHosts);
           guest.env = {
             GH_TOKEN = "held-by-the-host";
             GH_CONFIG_DIR = "${home}/.config/gh";
@@ -550,6 +637,16 @@ in
         };
       };
     };
+
+    security.polkit.extraConfig = lib.mkIf (shells != [ ]) ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.machine1.shell" && subject.user == "${user}"
+            && ${builtins.toJSON shells}.indexOf(action.lookup("machine")) >= 0
+            && action.lookup("user") == "${user}") {
+          return polkit.Result.YES;
+        }
+      });
+    '';
 
     services.prometheus.exporters.node.extraFlags = lib.mkIf (refsHeld != [ ]) [
       "--collector.textfile.directory=${filterMetrics}"
@@ -610,7 +707,7 @@ in
           };
         };
       })
-      (lib.mkIf (lib.any onGithub (lib.attrValues dev.instances)) {
+      (lib.mkIf (refsHeld != [ ]) {
         services.dev-env-egress-gh = {
           serviceConfig.Type = "oneshot";
           enableStrictShellChecks = true;
