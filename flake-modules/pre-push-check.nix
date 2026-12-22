@@ -8,19 +8,28 @@
       ...
     }:
     let
-      formatted = config.formatter.check;
+      formatCheck = config.formatter.check;
+      devenvLock = lib.importJSON "${self}/devenv.lock";
+      hookNixpkgs = devenvLock.nodes.${devenvLock.nodes.root.inputs.nixpkgs};
+      hookPkgs = import (builtins.fetchTree hookNixpkgs.locked) { inherit system; };
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         pre-push = pkgs.linkFarmFromDrvs "pre-push" [
-          (formatted self.outPath)
+          (formatCheck (
+            lib.cleanSourceWith {
+              src = self;
+              filter = path: _: baseNameOf path != ".gitignore";
+            }
+          ))
           (pkgs.runCommand "pre-push-lints"
             {
               nativeBuildInputs = [
-                pkgs.statix
-                pkgs.deadnix
-                pkgs.shellcheck
+                hookPkgs.statix
+                hookPkgs.deadnix
+                hookPkgs.shellcheck
               ];
+              LC_ALL = "C.UTF-8";
             }
             ''
               cd ${self}
@@ -31,8 +40,9 @@
             ''
           )
           (pkgs.testers.testBuildFailure' {
-            drv = formatted (pkgs.writeTextDir "seed.nix" "{a=1;}\n");
-            expectedBuilderLogEntries = [ "seed.nix" ];
+            name = "pre-push-seed-unformatted";
+            drv = formatCheck (pkgs.writeTextDir "unformatted.nix" "{a=1;}\n");
+            expectedBuilderLogEntries = [ "unformatted.nix" ];
           })
         ];
       };
