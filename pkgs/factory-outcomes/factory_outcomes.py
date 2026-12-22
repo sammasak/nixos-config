@@ -3,7 +3,8 @@
 
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
 repository: opened, merged, or closed without a merge, its closing issue's open time, the first `Grade: N/10 (head
-<sha>)` verdict (a comment's last one naming one of the PR's commits, indented or relayed inline, never quoted), the
+<sha>)` verdict (the last one in an issue comment or a submitted PR review, in time order, naming one of the PR's
+commits, indented or relayed inline, never quoted), the
 rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
 the newest `Live: PASS|FAIL (<sha>) <host>` marker, the merge time of a PR merged since --live-since with no marker
 (awaiting live), and for the deploy repository the time a host's deploy record first contained its merge commit (`git
@@ -47,6 +48,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
         closingIssuesReferences(first: 1) { nodes { number createdAt } }
         commits(last: 100) { nodes { commit { oid } } }
         comments(last: 100) { nodes { body createdAt } }
+        reviews(last: 100) { nodes { body submittedAt } }
       }
     }
   }
@@ -261,7 +263,9 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_pr_closed_timestamp_seconds", epoch(pr["closedAt"]), **lab)
     if issues:
         out.add("factory_task_opened_timestamp_seconds", epoch(issues[0]["createdAt"]), **lab)
-    comments = (pr.get("comments") or {}).get("nodes") or []
+    reviews = [{"body": r.get("body"), "createdAt": r["submittedAt"]}
+               for r in (pr.get("reviews") or {}).get("nodes") or [] if r.get("submittedAt")]
+    comments = sorted(((pr.get("comments") or {}).get("nodes") or []) + reviews, key=lambda c: c.get("createdAt") or "")
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
     verdicts = grades(comments, commits)
     r = review(verdicts)
