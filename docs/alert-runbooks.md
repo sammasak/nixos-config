@@ -387,9 +387,11 @@ key. A usage limit clears at its reset time: send nothing.
 
 ## HerdrPaneIdle
 
-Fires: a Herdr agent pane has been idle or done for over 15 minutes while at least one actionable issue carries the
+Fires: a Herdr agent pane has been idle or done for over 1 hour while at least one actionable issue carries the
 `approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
-lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30).
+lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane in the
+owner's `pi-view` workspace (the `workspace` label, Herdr's workspace label) never fires: it is idle by design. The hour
+lets a reviewer parked between rounds wait for its next head without paging; 15 minutes paged on every parked pane.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 
