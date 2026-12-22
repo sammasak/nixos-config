@@ -331,7 +331,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 33
       },
@@ -351,6 +351,50 @@
           "refId": "B",
           "expr": "nvidia_smi_enforced_power_limit_watts{job=\"nvidia-gpu\"} and on (node) up{job=\"paddock\"}",
           "legendFormat": "limit {{node}}"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Queue wait and prefill p50 / p95 by arm",
+      "description": "Paddock's engine-measured paddock_request_queue_seconds (submit to slot admission) and paddock_request_prefill_seconds (admission to prompt prefilled) on successful requests, per served model.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 33
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (gen_ai_request_model, le) (rate(paddock_request_queue_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "queue p50 {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (gen_ai_request_model, le) (rate(paddock_request_queue_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "queue p95 {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.5, sum by (gen_ai_request_model, le) (rate(paddock_request_prefill_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "prefill p50 {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.95, sum by (gen_ai_request_model, le) (rate(paddock_request_prefill_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "prefill p95 {{gen_ai_request_model}}"
         }
       ]
     },
