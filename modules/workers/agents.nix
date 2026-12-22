@@ -333,7 +333,7 @@ let
           if [[ -n $TARGET ]]; then
             export PICODE_EP=${lane}
             export PICODE_GATE_TIMEOUT_MS=20000
-            export PI_OFFLOAD_HARNESS=${../home/pi-harness/ticket.bundle.mjs}
+            export PI_OFFLOAD_HARNESS=${pkgs.piHarness}/ticket.mjs
             export PI_OFFLOAD_TARGET="$TARGET"
             export PATH=${lib.makeBinPath [ pkgs.nodejs ]}:$PATH
           fi

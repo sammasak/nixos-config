@@ -173,10 +173,9 @@ in that pane describes the outcome. Omit `--on acer-swift` when already there. A
   take an exclusive lock. The default, local and free hosted routes share five starts per UTC day.
   A busy worker returns 75. The existing exec-pool path has separate limits.
 - The local adapter checks the gateway policy and the stable Qwen4 model served by Paddock on ASUS.
-  For a new file, `modules/home/pi-harness/ticket.bundle.mjs` classifies the task and can generate a candidate in
+  For a new file, `ticket.mjs` from `pkgs/pi-harness` classifies the task and can generate a candidate in
   one pass. Pi handles edits and bounded repairs. `pi_tokens` includes the classifier and generator.
-  Regenerate the bundle from [pi-harness](https://github.com/sammasak/pi-harness) at `1f08200` with
-  `npm ci && npm run bundle` and copy `dist/ticket.mjs` to that path.
+  The bundles build from the `pi-harness` flake input (`npm run bundle`); update them by moving its `rev` in `flake.nix`.
 - The free hosted route is off: `sam.agents.freeHosted.enable` (default false, unset on acer) adds its
   4114 signer, extracted key and `/etc/pi-ticket/free.json`. The gateway keeps the `pi-ticket-free` project, since
   its key is in the project-keys secret, but without the signer only the gateway holds that key.
