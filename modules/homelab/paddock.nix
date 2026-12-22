@@ -88,7 +88,7 @@ let
     moe_offload = {
       enabled = true;
       slot_cache = true;
-      vram_gb = 0.65;
+      vram_gb = 0.85;
     };
     # K/V pool in pinned host RAM, 2.18 GiB at max_ctx 131072; the runner refuses it past MemoryMax less 3 GiB
     kv_offload = {
