@@ -158,7 +158,8 @@ else:
           'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done",workspace=""} 0' in good, True)
     check("end to end: a good workspace list is workspaces up 1", "herdr_workspaces_up 1" in good, True)
     saved = json.loads(state.read_text())
-    check("end to end: the state file caches the workspace labels", saved["workspaces"], WORKSPACE_LABELS)
+    check("end to end: the state file caches the workspace labels, an unlisted workspace of a pane as \"\"",
+          saved["workspaces"], {**WORKSPACE_LABELS, "w5": ""})
     check("end to end: the state file holds the clocks of the six blocked and two idle or done panes",
           sorted(saved["clocks"]), ["w12A:p7", "w1:p1", "w1:p2", "w2:p1", "w2:p2", "w3:p1", "w4:p2", "w5:p1"])
 
@@ -172,12 +173,13 @@ else:
     check("server down: no panes", any(line.startswith("herdr_panes{") for line in lines), False)
     check("server down: the state file is left as it was", state.read_text(), kept)
 
-    cached = [line for line in series(good) if 'pane="w5:p1"' not in line]
+    cached = series(good)
     for mode in ("fail", "bad-json", "bad-shape"):
         lines = collect(WORKSPACES=mode)
         check(f"workspace list {mode}: server up 1 from agent list", "herdr_server_up 1" in lines, True)
         check(f"workspace list {mode}: workspaces up 0", "herdr_workspaces_up 0" in lines, True)
-        check(f"workspace list {mode}: the idle and blocked series are written with the cached labels",
+        check(f"workspace list {mode}: the idle and blocked series are written with the cached labels, the unlisted"
+              f" workspace's pane w5:p1 still with an empty one",
               series(lines), cached)
         check(f"workspace list {mode}: the state file keeps the cached workspaces and the clocks",
               json.loads(state.read_text()), saved)
@@ -195,7 +197,18 @@ else:
           (clocks["w9:p1"]["seq"], "blocked" in clocks["w9:p1"], clocks["w9:p2"]["seq"], "idle" in clocks["w9:p2"]),
           (1, True, 2, True))
     check("workspace list down: the state file still caches the workspaces",
-          json.loads(state.read_text())["workspaces"], WORKSPACE_LABELS)
+          json.loads(state.read_text())["workspaces"], {**WORKSPACE_LABELS, "w5": ""})
+
+    for bad in ([1, 2], {"clocks": [1], "workspaces": 3}, {"clocks": {"w4:p2": "x", "w1:p1": {"seq": "1"}},
+                                                           "workspaces": {"w1": 2}}):
+        state.write_text(json.dumps(bad))
+        check(f"a malformed state file {json.dumps(bad)} loads as no clocks and no workspaces", hm.load(str(state)),
+              ({}, {}))
+        lines = collect()
+        healed = json.loads(state.read_text())
+        check(f"a malformed state file {json.dumps(bad)} is rewritten whole on the next good run",
+              ("herdr_server_up 1" in lines, sorted(healed["clocks"]) == sorted(saved["clocks"]),
+               healed["workspaces"]), (True, True, {**WORKSPACE_LABELS, "w5": ""}))
 
     state.write_text(json.dumps({"w4:p2": {"seq": 1, "idle": 1000}}))
     check("an old flat state file loads as clocks with no workspaces",
