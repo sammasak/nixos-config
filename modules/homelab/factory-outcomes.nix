@@ -56,6 +56,8 @@ in
         "nixos-config"
         "--live-since"
         "2026-12-21T16:06:46Z"
+        "--loki"
+        config.sam.fleet.listeners.loki.url
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";

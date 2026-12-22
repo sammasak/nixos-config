@@ -63,6 +63,8 @@ METRICS = {
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since with no Live: marker.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
+    "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki, by type.",
+    "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
@@ -291,6 +293,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
+    import pr_tokens
+
     if (sys.argv[1:] if argv is None else argv) == ["--list"]:
         print("\n".join(METRICS))
         return 0
@@ -298,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     for opt in ("--out", "--state", "--deploy-dir", "--clone", "--owner", "--repos", "--deploy-repo", "--live-since"):
         p.add_argument(opt, required=True)
     p.add_argument("--remote")
+    p.add_argument("--loki")
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
     p.add_argument("--max-pages", type=int, default=20)
@@ -309,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
     git_ok = refresh(clone, a.remote or f"https://github.com/{a.owner}/{a.deploy_repo}.git")
     out.add("factory_outcomes_source_failed", 0 if git_ok else 1, source="git")
     deploys = records(pathlib.Path(a.deploy_dir))
+    merged: list[tuple[str, str, list[str]]] = []
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     for repo in a.repos.split(","):
@@ -322,6 +328,15 @@ def main(argv: list[str] | None = None) -> int:
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
         for pr in nodes:
             emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state, epoch(a.live_since))
+            if pr.get("mergedAt"):
+                merged.append((repo, str(pr["number"]), pr_tokens.sessions(pr.get("body"))))
+    if a.loki:
+        try:
+            pr_tokens.export(out.add, a.loki, merged, a.days, now.timestamp())
+            out.add("factory_outcomes_source_failed", 0, source="loki")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"factory-outcomes: loki: {e}", file=sys.stderr)
+            out.add("factory_outcomes_source_failed", 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
