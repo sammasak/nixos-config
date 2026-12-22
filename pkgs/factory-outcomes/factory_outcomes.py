@@ -22,6 +22,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,38 +160,41 @@ def labels(body: str | None) -> tuple[str, str]:
 
 
 GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+SHA = re.compile(r"[0-9a-f]{7,40}")
 
 
-def git(*argv: str, timeout: int = 60) -> subprocess.CompletedProcess[str] | None:
+def git(cwd: pathlib.Path, *argv: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    cmd = ["git", "-C", str(cwd), *argv]
     try:
-        return subprocess.run(["git", *argv], capture_output=True, text=True, check=False, timeout=timeout,
+        return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout,
                               env={**os.environ, **GIT_ENV})
     except (subprocess.TimeoutExpired, OSError) as e:
-        print(f"factory-outcomes: git {argv[2] if argv[0] == '-C' else argv[0]}: {e}", file=sys.stderr)
-        return None
+        return subprocess.CompletedProcess(cmd, -1, "", str(e))
 
 
 def has(clone: pathlib.Path, sha: str) -> bool:
-    r = git("-C", str(clone), "cat-file", "-e", f"{sha}^{{commit}}")
-    return r is not None and r.returncode == 0
+    return SHA.fullmatch(sha) is not None and git(clone, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
 def contained(clone: pathlib.Path, merge: str, deployed: str) -> bool | None:
     """Whether `deployed` has `merge`; None when the clone lacks either commit or git fails."""
     if not (has(clone, merge) and has(clone, deployed)):
         return None
-    r = git("-C", str(clone), "merge-base", "--is-ancestor", merge, deployed)
-    return None if r is None else {0: True, 1: False}.get(r.returncode)
+    return {0: True, 1: False}.get(git(clone, "merge-base", "--is-ancestor", merge, deployed).returncode)
 
 
 def refresh(clone: pathlib.Path, remote: str) -> bool:
-    if not clone.exists():
-        op, r = "clone", git("clone", "--quiet", "--bare", "--filter=tree:0", remote, str(clone), timeout=150)
+    if clone.exists():
+        op, r = "fetch", git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main")
     else:
-        op, r = "fetch", git("-C", str(clone), "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main")
-    if r is not None and r.returncode != 0:
+        part = clone.with_name(f"{clone.name}.part")
+        shutil.rmtree(part, ignore_errors=True)
+        op, r = "clone", git(clone.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part), timeout=150)
+        if r.returncode == 0:
+            part.rename(clone)
+    if r.returncode != 0:
         print(f"factory-outcomes: git {op}: rc {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
-    return r is not None and r.returncode == 0
+    return r.returncode == 0
 
 
 def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dict[str, Any]], bool]:

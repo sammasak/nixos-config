@@ -126,10 +126,8 @@ def check_containment(fo, d, shas):
 
 
 def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None):
-    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", **GIT_ENV}
-    if home:
-        env = {k: v for k, v in env.items() if k not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
-        env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
+    env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
     return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
                            "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
                            "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra], capture_output=True, text=True, env=env, timeout=60)
@@ -273,25 +271,29 @@ def check_host_git_config(exe, tmp, src):
             "--remote", "file:///nonexistent/repo")
     rows = series(out.read_text() if out.exists() else "")
     check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="git")) == 1
-          and "factory-outcomes: git clone: rc " in r.stderr,
-          f"an unreachable remote marks the git source failed and names the op and rc in the journal ({r.stderr[-300:]})")
+          and "factory-outcomes: git clone: rc " in r.stderr and not (tmp / "unreachable.git").exists()
+          and not (tmp / "unreachable.git.part").exists(),
+          f"an unreachable remote marks the git source failed, names the op and rc and leaves no clone ({r.stderr[-300:]})")
 
 
 def check_git_hangs(fo, tmp):
     real = fo.subprocess.run
     for exc in (fo.subprocess.TimeoutExpired(["git"], 150), FileNotFoundError("git")):
-        def raising(*a, exc=exc, **k):
+        def raising(cmd, *a, exc=exc, **k):
+            if "clone" in cmd:
+                pathlib.Path(cmd[-1]).mkdir(exist_ok=True)
             raise exc
         fo.subprocess.run = raising
         try:
-            got = (fo.refresh(tmp / "hang.git", "file:///x"), fo.has(tmp / "hang.git", "0" * 40),
-                   fo.contained(tmp / "hang.git", "0" * 40, "1" * 40))
+            got = (fo.refresh(tmp / "hang.git", "file:///x"), fo.refresh(tmp, "file:///x"),
+                   fo.has(tmp / "hang.git", "0" * 40), fo.contained(tmp / "hang.git", "0" * 40, "1" * 40),
+                   (tmp / "hang.git").exists())
         except Exception as e:
             got = e
         finally:
             fo.subprocess.run = real
-        check(got == (False, False, None),
-              f"git raising {type(exc).__name__} is a failed source, not a crashed run ({got!r})")
+        check(got == (False, False, False, None, False),
+              f"git raising {type(exc).__name__} is a failed source, not a crashed run or a half clone ({got!r})")
 
 
 def main():
