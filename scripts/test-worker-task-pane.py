@@ -1,8 +1,8 @@
 """worker-task-pane puts each slot's one live task on the pane that runs its guest, and nothing it cannot read safely.
 
 test-worker-task-pane.py PROGRAM: seeds slot homes (one task, two live tasks, a done task only, odd task.json files,
-a missing HANDOFF, Claude and Pi transcripts), runs PROGRAM collect on them, then PROGRAM report against a fake herdr
-on PATH that records its argv, and asserts the exact report-metadata calls, the logged skips and the exit codes.
+Claude and Pi transcripts), runs PROGRAM collect on them, then PROGRAM report against a fake herdr on PATH that records
+its argv, and asserts the exact report-metadata calls, the logged skips and the exit codes.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ S5 = "dddddddd-5555-4555-8555-555555555555"
 X5 = "eeeeeeee-5555-4555-8555-555555555555"
 P14 = "01a1df1e-401c-77b1-97e1-61d7d62b50db"
 OLD = "bbbbbbbb-2222-4222-8222-222222222222"
-HEAD1 = "0123456789abcdef0123456789abcdef01234567"
 
 FAKE = """#!{python}
 import json, os, sys
@@ -76,13 +75,6 @@ def task(work: Path, tid: str, issue: object, **change: object) -> Path:
     return d
 
 
-def handoff(d: Path, tid: str, issue: int, head: str, before: int = 1, branch: str = "") -> None:
-    pad = "".join(f"line {i}\n" for i in range(before - 1))
-    (d / "HANDOFF.md").write_text(
-        f"# {tid}\n{pad}Issue: sammasak/nixos-config#{issue}  Branch: {branch or 'pool/' + tid}  Head: {head}"
-        f"  Pushed: yes\n## Done\n")
-
-
 def transcript(home: Path, tid: str, name: str, age: int, harness: str = "claude") -> Path:
     slug = f"{GUEST_HOME}/work/{tid}/repo".replace("/", "-")
     d = home / (f".claude/projects/{slug}" if harness == "claude" else f".pi/agent/sessions/-{slug}--")
@@ -113,7 +105,7 @@ def run(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
 def meta(pane: str, title: str, tail: list[str], **tokens: str) -> list[list[str]]:
     on_pane = ["pane", "report-metadata", pane, "--source", "worker-task", "--title", title]
     on_space = ["workspace", "report-metadata", pane.split(":")[0], "--source", "worker-task"]
-    for name in ("issue", "branch", "session", "handoff"):
+    for name in ("issue", "branch", "session"):
         on_pane += ["--token", f"{name}={tokens[name]}"]
         on_space += ["--token", f"{'task' if name == 'branch' else name}={tokens[name]}"]
     return [on_pane + tail, on_space + tail]
@@ -134,7 +126,7 @@ with tempfile.TemporaryDirectory() as t:
     for d in w.values():
         d.mkdir(parents=True)
 
-    handoff(task(w["dev1"], "t1", 1688, session=S1, harness="claude"), "t1", 1688, HEAD1)
+    task(w["dev1"], "t1", 1688, session=S1, harness="claude")
     (w["dev1"] / "notes.txt").write_text("not a task\n")
     transcript(homes["dev1"], "t1", f"{S1}.jsonl", 60)
     transcript(homes["dev1"], "t1", f"{OLD}.jsonl", 600)
@@ -152,7 +144,7 @@ with tempfile.TemporaryDirectory() as t:
     task(w["dev5"], "t5", 5, session=S5, harness="claude")
     transcript(homes["dev5"], "t5", f"{S5}.jsonl", 600)
     transcript(homes["dev5"], "t5", f"{X5}.jsonl", 60)
-    handoff(task(w["dev6"], "t6", 6), "t6", 6, HEAD1, before=6)
+    task(w["dev6"], "t6", 6)
     task(w["dev7"], "t7", 7)
     (w["dev8"] / "t8").mkdir()
     (w["dev8"] / "t8" / "task.json").write_text("[" * 60000)
@@ -175,15 +167,11 @@ with tempfile.TemporaryDirectory() as t:
     (w["dev16"] / "latest").symlink_to("t16")
     (w["dev16"] / "Bad\x1bName").mkdir()
     (w["dev16"] / "Bad\x1bName" / "task.json").write_text("{}")
-    d17 = task(w["dev17"], "t17", 17)
-    head = f"# t17\nIssue: sammasak/nixos-config#17  Branch: pool/t17  Head: {HEAD1}  Pushed: no\n".encode()
-    (d17 / "HANDOFF.md").write_bytes(head + b"x" * (65535 - len(head)) + "é tail\n".encode())
     for tid, change in (("t18a", {"id": "t18z"}), ("t18b", {"schema": 2}), ("t18c", {"state": "paused"}),
                         ("t18d", {"harness": "claude", "session": "not-a-uuid"}), ("t18f", {"state": "bogus"}),
                         ("t18g", {"paused_reason": "operator"}), ("t18h", {"harness": "claude"}),
                         ("t18i", {"harness": "bogus"})):
         task(w["dev18"], tid, 18, **change)
-    handoff(task(w["dev18"], "t18e", 18), "t18e", 18, HEAD1, branch="pool/other")
     (task(w["dev18"], "t18j", 18) / "task.json").write_text(json.dumps(
         {k: v for k, v in doc("t18j", 18).items() if k != "session"}))
     task(w["dev19"], "t19", 19, harness="claude", session=S1)
@@ -206,9 +194,8 @@ with tempfile.TemporaryDirectory() as t:
     summary = {s: json.loads((out / f"{s}.json").read_text()) for s in slots}
     check(all((out / f"{s}.json").stat().st_mode & 0o777 == 0o640 for s in slots), "summaries are 0640")
     check(summary["dev1"] == {"slot": "dev1", "unknown": [], "tasks": [
-        {"id": "t1", "issue": 1688, "branch": "pool/t1", "session": S1, "harness": "claude", "observed": S1,
-         "head": "0123456"}]},
-        f"one task, its newest regular transcript and its HANDOFF head: {summary['dev1']}")
+        {"id": "t1", "issue": 1688, "branch": "pool/t1", "session": S1, "harness": "claude", "observed": S1}]},
+        f"one task and its newest regular transcript: {summary['dev1']}")
     check([x["id"] for x in summary["dev2"]["tasks"]] == ["t2a", "t2b"], "both live tasks of dev2 are listed")
     check(summary["dev3"]["tasks"] == [] and summary["dev3"]["unknown"] == [], "a done task is not live")
     for s, tid, why in (("dev4", "t4", "a symlinked task.json, never followed"),
@@ -222,17 +209,13 @@ with tempfile.TemporaryDirectory() as t:
           f"a symlinked task dir is skipped: {summary['dev9']}")
     check(summary["dev16"]["unknown"] == [] and [x["id"] for x in summary["dev16"]["tasks"]] == ["t16"],
           f"links and names that are no task id are skipped: {summary['dev16']}")
-    check([x["head"] for x in summary["dev17"]["tasks"]] == ["0123456"] and summary["dev17"]["unknown"] == [],
-          f"a multibyte character cut at the read limit keeps the task: {summary['dev17']}")
     check(summary["dev18"] == {"slot": "dev18", "tasks": [], "unknown": [
-        "t18a", "t18b", "t18c", "t18d", "t18e", "t18f", "t18g", "t18h", "t18i", "t18j"]},
-        f"unknown: id, schema, paused without a reason, Claude UUID, HANDOFF branch, state, reason when not paused,"
+        "t18a", "t18b", "t18c", "t18d", "t18f", "t18g", "t18h", "t18i", "t18j"]},
+        f"unknown: id, schema, paused without a reason, Claude UUID, state, reason when not paused,"
         f" Claude without a session, harness, no session key: {summary['dev18']}")
     check(summary["dev19"]["tasks"][0]["observed"] is None, "a symlinked Claude project dir is not followed")
     check(summary["dev20"]["tasks"][0]["observed"] is None, "a symlinked Pi session dir is not followed")
-    check(summary["dev5"]["tasks"][0]["head"] == "none", "a missing HANDOFF is none")
     check(summary["dev5"]["tasks"][0]["observed"] == X5, "the newest transcript is the observed session")
-    check(summary["dev6"]["tasks"][0]["head"] == "unknown", "a Head line below the header is not the header")
     check(summary["dev14"]["tasks"][0]["observed"] == P14, "Pi's newest session file names the session")
     check(summary["dev15"]["tasks"][0]["observed"] is None, "no transcript observes no session")
     check(summary["dev22"]["unknown"] == ["t22"] and "worker-task-pane: dev22: t22 unknown: PermissionError" in c.stderr,
@@ -308,20 +291,20 @@ with tempfile.TemporaryDirectory() as t:
     seqs = {c[c.index("--seq") + 1] for c in reports}
     check(len(seqs) == 1 and before <= int(next(iter(seqs), "0")) <= after, f"--seq is the run's unix seconds: {seqs}")
     tail = ["--seq", next(iter(seqs), "0"), "--ttl-ms", "180000"]
-    two = {"issue": "conflict", "branch": "2-panes", "session": "?", "handoff": "?"}
+    two = {"issue": "conflict", "branch": "2-panes", "session": "?"}
     want = (
-        meta("w3:p1", "t1 #1688", tail, issue="#1688", branch="pool/t1", session="aaaaaaaa", handoff="0123456")
-        + meta("w5:p1", "conflict t2a t2b", tail, issue="conflict", branch="t2a,t2b", session="?", handoff="?")
-        + meta("w7:p1", "t4 unknown", tail, issue="unknown", branch="unknown", session="?", handoff="?")
-        + meta("w8:p1", "t5 #5", tail, issue="#5", branch="pool/t5", session="eeeeeeee≠task", handoff="none")
+        meta("w3:p1", "t1 #1688", tail, issue="#1688", branch="pool/t1", session="aaaaaaaa")
+        + meta("w5:p1", "conflict t2a t2b", tail, issue="conflict", branch="t2a,t2b", session="?")
+        + meta("w7:p1", "t4 unknown", tail, issue="unknown", branch="unknown", session="?")
+        + meta("w8:p1", "t5 #5", tail, issue="#5", branch="pool/t5", session="eeeeeeee≠task")
         + meta("w9:p1", "conflict dev7 on 2 panes", tail, **two)
         + meta("w10:p1", "conflict dev7 on 2 panes", tail, **two)
-        + meta("w11:p1", "t8 unknown", tail, issue="unknown", branch="unknown", session="?", handoff="?")[:1]
-        + meta("w12:p1", "t9a #9", tail, issue="#9", branch="pool/t9a", session="none", handoff="none")
-        + meta("w13:p1", "t14 #14", tail, issue="#14", branch="pool/t14", session="01a1df1e", handoff="none")[:1]
-        + meta("w13:p2", "t15 #15", tail, issue="#15", branch="pool/t15", session="none≠task", handoff="none")[:1]
-        + meta("w19:p1", "t16 #16", tail, issue="#16", branch="pool/t16", session="none", handoff="none")
-        + meta("w22:p1", "t21 #21", tail, issue="#21", branch="pool/t21", session="none", handoff="none")
+        + meta("w11:p1", "t8 unknown", tail, issue="unknown", branch="unknown", session="?")[:1]
+        + meta("w12:p1", "t9a #9", tail, issue="#9", branch="pool/t9a", session="none")
+        + meta("w13:p1", "t14 #14", tail, issue="#14", branch="pool/t14", session="01a1df1e")[:1]
+        + meta("w13:p2", "t15 #15", tail, issue="#15", branch="pool/t15", session="none≠task")[:1]
+        + meta("w19:p1", "t16 #16", tail, issue="#16", branch="pool/t16", session="none")
+        + meta("w22:p1", "t21 #21", tail, issue="#21", branch="pool/t21", session="none")
     )
     check(not any("\x1b" in arg for c in calls for arg in c), "no escape character reaches Herdr")
     check(reports == want, "the exact report-metadata calls:\n  " + "\n  ".join(map(" ".join, reports)))

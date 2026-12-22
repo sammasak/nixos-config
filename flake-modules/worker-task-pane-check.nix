@@ -98,20 +98,18 @@ in
               && lib.elem "d ${dir} 2750 root ${acer.users.users.${workers.user}.group} -" acer.systemd.tmpfiles.rules
             );
           assert expect
-            "the Herdr sidebar's space rows show $issue $handoff $task $session and its agent rows $issue $handoff $branch $session"
+            "the Herdr sidebar's space rows show $issue $task $session and its agent rows $issue $branch $session"
             (
               let
                 has = table: lib.all (t: lib.elem t (lib.flatten sidebar.${table}.rows));
               in
               has "spaces" [
                 "$issue"
-                "$handoff"
                 "$task"
                 "$session"
               ]
               && has "agents" [
                 "$issue"
-                "$handoff"
                 "$branch"
                 "$session"
               ]

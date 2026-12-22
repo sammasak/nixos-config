@@ -138,7 +138,6 @@ in
               echo tracked > $src/work/t1/repo/a.txt
               echo untracked > $src/work/t1/repo/untracked.txt
               echo '{"id":"t1"}' > $src/work/t1/task.json
-              echo '# t1' > $src/work/t1/HANDOFF.md
               echo build > $src/work/t1/repo/target/big
               echo dep > $src/work/t1/repo/node_modules/m/x
               echo env > $src/work/t1/repo/sub/.direnv/e
@@ -154,7 +153,7 @@ in
               mkdir $dst
               tar --zstd -x -C $dst < $state/snapshots/dev1.tar.zst
               task=work/t1
-              want="$task/HANDOFF.md $task/repo/.git/HEAD $task/repo/a.txt $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
+              want="$task/repo/.git/HEAD $task/repo/a.txt $task/repo/untracked.txt $task/task.json .claude/projects/-home-lukas-work-t1-repo/s.jsonl .pi/agent/sessions/--home-lukas-work-t1-repo--/p.jsonl"
               got=$(cd $dst && find . \( -type f -o -type l \) | sed 's|^\./||' | sort | tr '\n' ' ')
               exp=$(printf '%s\n' $want | sort | tr '\n' ' ')
               if [ "$got" != "$exp" ]; then

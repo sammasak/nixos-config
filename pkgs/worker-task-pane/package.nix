@@ -32,7 +32,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   meta = {
-    description = "Show each worker slot's task (issue, branch, session, HANDOFF head) on its Herdr pane";
+    description = "Show each worker slot's task (issue, branch, session) on its Herdr pane";
     mainProgram = "worker-task-pane";
   };
 }

@@ -2,13 +2,13 @@
 """Show each worker slot's task on its Herdr pane and workspace (#1688, one task per slot).
 
 worker-task-pane collect STATE_DIR OUT_DIR GUEST_HOME SLOT...
-    as root: read STATE_DIR/SLOT/home/work/ID/task.json and HANDOFF.md of every task not done, and the session
-    the guest's harness last wrote for it (Claude's or Pi's transcript under GUEST_HOME's slug), without following
+    as root: read STATE_DIR/SLOT/home/work/ID/task.json of every task not done, and the session the guest's
+    harness last wrote for it (Claude's or Pi's transcript under GUEST_HOME's slug), without following
     a link the guest planted, and write OUT_DIR/SLOT.json. A link or a name that is no task id under work/ is skipped;
     a task dir whose files break the task contract is listed as unknown. Exits 1 when a summary was not written.
 worker-task-pane report OUT_DIR USER [--herdr BIN] [--ttl-ms N] [--socket PATH] SLOT...
     as the Herdr owner: find the pane whose foreground process is `machinectl shell USER@SLOT`, and put the slot's
-    task (issue, branch, observed session, HANDOFF head) on it and on its workspace with `report-metadata --source
+    task (issue, branch, observed session) on it and on its workspace with `report-metadata --source
     worker-task`; a workspace holding two slot panes keeps its tokens. Two live tasks in a slot, or two panes for one
     slot, show as a conflict. No server listening on --socket is nothing to show: exit 0. Exits 1 when Herdr's pane
     list is unreadable, or when every slot it tried to report failed.
@@ -32,7 +32,6 @@ FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 DIR_FLAGS = FLAGS | os.O_DIRECTORY
 LIMIT = 65536
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
-HEAD = re.compile(r"^Issue: \S+ +Branch: (\S+) +Head: ([0-9a-f]{7,40}) +Pushed: (?:yes|no)\s*$")
 UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 TRANSCRIPTS = {
     "claude": (".claude/projects/{slug}", re.compile(f"({UUID})\\.jsonl")),
@@ -70,18 +69,6 @@ def read_file(dir_fd: int, name: str) -> str | None:
         return os.read(fd, LIMIT).decode(errors="replace")
     finally:
         os.close(fd)
-
-
-def head_of(text: str | None, tid: str) -> str:
-    if text is None:
-        return "none"
-    for line in text.splitlines()[:5]:
-        m = HEAD.match(line)
-        if m:
-            if m.group(1) != f"pool/{tid}":
-                raise ValueError("HANDOFF.md names another branch")
-            return m.group(2)[:7]
-    return "unknown"
 
 
 def observed(home: int, guest_home: str, tid: str, harness: str) -> str | None:
@@ -140,8 +127,7 @@ def task_of(home: int, work: int, guest_home: str, tid: str) -> dict[str, Any] |
             return None
         harness = task["harness"]
         return {"id": tid, "issue": task["issue"], "branch": task["branch"], "session": task["session"],
-                "harness": harness, "observed": observed(home, guest_home, tid, harness),
-                "head": head_of(read_file(fd, "HANDOFF.md"), tid)}
+                "harness": harness, "observed": observed(home, guest_home, tid, harness)}
     finally:
         os.close(fd)
 
@@ -257,18 +243,18 @@ def tokens_of(slot: str, summary: dict[str, Any], panes: int) -> tuple[str, dict
     tasks, unknown = summary["tasks"], summary["unknown"]
     if panes > 1:
         return f"conflict {slot} on {panes} panes", {"issue": "conflict", "branch": f"{panes}-panes",
-                                                      "session": "?", "handoff": "?"}
+                                                      "session": "?"}
     if len(tasks) + len(unknown) > 1:
         ids = [t["id"] for t in tasks] + unknown
         return f"conflict {' '.join(ids)}", {"issue": "conflict", "branch": ",".join(ids)[:32],
-                                             "session": "?", "handoff": "?"}
+                                             "session": "?"}
     if unknown:
-        return f"{unknown[0]} unknown", {"issue": "unknown", "branch": "unknown", "session": "?", "handoff": "?"}
+        return f"{unknown[0]} unknown", {"issue": "unknown", "branch": "unknown", "session": "?"}
     task = tasks[0]
     want, seen = task["session"], task["observed"]
     session = (seen or "none")[:8] + ("≠task" if want and task["harness"] in TRANSCRIPTS and seen != want else "")
     return f"{task['id']} #{task['issue']}", {"issue": f"#{task['issue']}", "branch": task["branch"],
-                                              "session": session, "handoff": task["head"]}
+                                              "session": session}
 
 
 def put(herdr: Herdr, pane: dict[str, Any], title: str, tokens: dict[str, str], tail: list[str], space: bool) -> bool:

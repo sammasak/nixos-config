@@ -79,13 +79,13 @@ Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits a
 `shell = true` instance. It reads only those slots; headless ones (`agent<n>`, `ticket1`) are left out. It has two
 steps:
 
-- **collect** (`ExecStartPre`), as root with only `CAP_DAC_READ_SEARCH`, reads each slot's `~/work/<id>/task.json`,
-  the `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects`
-  or `.pi/agent/sessions` transcript of `~/work/<id>/repo`). It writes `/run/worker-task-pane/<slot>.json`: the
+- **collect** (`ExecStartPre`), as root with only `CAP_DAC_READ_SEARCH`, reads each slot's `~/work/<id>/task.json` and
+  the session the guest's harness last wrote (the newest `.claude/projects` or `.pi/agent/sessions` transcript of
+  `~/work/<id>/repo`). It writes `/run/worker-task-pane/<slot>.json`: the
   directory is 2750 root and the files 0640, so root and `lukas`'s primary group (`users`) can read them.
 - **report** (`ExecStart`), as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
   (`herdr pane process-info`; never the label, since host panes share it). It sets that pane's title to
-  `<id> #<issue>` and four tokens, `issue`, `branch`, `session` and `handoff`, and sets the same tokens on its
+  `<id> #<issue>` and three tokens, `issue`, `branch` and `session`, and sets the same tokens on its
   workspace, with `branch` named `task` there (`report-metadata --source worker-task`, three minutes' TTL). The
   sidebar's workspace rows and pane (agent) rows show them (`modules/programs/cli/herdr/default.nix`).
 
@@ -100,13 +100,10 @@ What the pane shows:
 - `session` is the first eight characters of the transcript the guest wrote, or `none`. It is not Herdr's
   `agent_session`, because Herdr sees only the host's `machinectl`. If task.json names a different session, the
   value ends in `≠task`. Codex transcripts are not read, so a codex task always shows `none`, never `≠task`.
-- `handoff` is the seven-character `Head:` of the `HANDOFF.md` header, `none` without a `HANDOFF.md`, or `unknown`
-  when no header line is in its first five lines.
 - `conflict` (title `conflict <ids>`) when a slot has more than one task that is not `done` or is `unknown`, or
   (title `conflict <slot> on <n> panes`) when two panes run the same slot.
-- `unknown` (title `<id> unknown`) when a task dir cannot be read, its task.json breaks the contract, or its
-  `HANDOFF.md` header names another branch. collect logs why. A symlinked task.json or `HANDOFF.md` is never followed
-  and makes the task `unknown`; a symlinked transcript dir is not followed either and observes no session. An
+- `unknown` (title `<id> unknown`) when a task dir cannot be read or its task.json breaks the contract. collect
+  logs why. A symlinked task.json is never followed and makes the task `unknown`; a symlinked transcript dir is not followed either and observes no session. An
   unreadable home or `work/` shows as `home unknown`.
 - Nothing for a link in `work/` itself, a name that is no task id, a dir without task.json, a `done` task, a slot
   with no home yet, or a slot no pane runs (logged and skipped).
@@ -212,8 +209,8 @@ build in an environment spikes to 4 to 5G.
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
-`.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
-and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
+`.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from
+`task.json`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
 It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
 median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
 parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
