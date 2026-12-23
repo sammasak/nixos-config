@@ -74,6 +74,8 @@ in
           "/var/lib/factory-outcomes/factory.prom"
           "--night"
           "${night.start}-${night.end}"
+          "--prometheus"
+          config.sam.fleet.listeners.prometheus.url
         ];
       };
     };

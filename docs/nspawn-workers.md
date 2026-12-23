@@ -84,10 +84,13 @@ Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits a
 
 `factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
 `pkgs/factory-pick/factory_pick.py` every five minutes: one pass, no daemon and no state of its own. Each pass reads
-the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak`, and each slot
-host's Herdr panes. A slot is busy while a pane on its host runs `machinectl shell lukas@<slot>`; a host whose herdr
+the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak` (an item or
+comment with a null or login-less author is dropped), each slot host's Herdr panes, and `worker_work_entries` from
+Prometheus (`--prometheus`). A slot is busy while a pane on its host runs `machinectl shell lukas@<slot>`; a host whose herdr
 fails or answers garbage has its slots skipped, and the pass exits 1. Only always-on hosts get slots (`power` null or
-`alwaysOnUntilOwnerSays` set in `modules/core/fleet.nix`), so a power-windowed host is never contacted.
+`alwaysOnUntilOwnerSays` set in `modules/core/fleet.nix`), so a power-windowed host is never contacted. A slot
+takes a new job only after its work dir is emptied, by worker-reset: its `worker_work_entries{node="<host>",slot="<slot>"}`
+must be 0, and a missing series or a failed query skips the slot and makes the pass exit 1.
 
 - **Link.** A PR is linked to issue N of its repository by a `Closes`, `Fixes`, `Resolves` or `Refs #N` in its body
   or by its head `pool/<repo>-<N>`. A PR with no link to an open sammasak issue is never a job.
@@ -96,12 +99,17 @@ fails or answers garbage has its slots skipped, and the pass exits 1. Only alway
 - **In flight.** An item is in flight while the latest `Slot: <host>-<slot>` claim on it, or on its linked issue or
   PR, names a busy slot. A failed launch or an exited worker frees it on the next pass.
 - **Jobs**, oldest first (then repository, then number): `triage` an issue with no `agent:pool-*` label;
-  `implement` an `agent:pool-ready` issue; `review` a linked PR with no sammasak `Grade: N/10 (head <sha>)` on its
-  head, never by a slot holding an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9
-  on its head after fewer than three grades. At three grades, the last under 9, the PR is labelled
+  `implement` an `agent:pool-ready` issue; `review` a linked PR with no grade on its head, never by a slot holding
+  an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9 on its head after fewer than
+  three grades. A grade is a `Grade: N/10 (head <sha>)` line only inside a review job: after a `Job: review` claim
+  on the PR by such a slot, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
   the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+- **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
+  in flight, or when it is an implement claim closed with `Next: none`. At three fruitless claims on an item since
+  its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
+  `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
 - **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix) with the prompt `work on OWNER/REPO#M`; then, for
@@ -120,7 +128,7 @@ fails or answers garbage has its slots skipped, and the pass exits 1. Only alway
     `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
     add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
     reason label, and `Next: none` on an implement issue with no linked PR leaves it with no pool label, so the next
-    tick triages it again.
+    tick triages it again, until the bound holds it.
 
   Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
   comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs

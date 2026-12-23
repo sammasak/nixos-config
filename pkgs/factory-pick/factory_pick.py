@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -25,6 +26,7 @@ STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", 
 LIMITED = {"implement", "fix"}
 SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
+BOUND = 3
 FRESH = 20 * 60
 DEADLINE = 150
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
@@ -104,13 +106,18 @@ def gh_list(path: str) -> list[dict[str, Any]]:
     return got
 
 
+def author(raw: Any) -> Any:
+    user = raw.get("user") if isinstance(raw, dict) else None
+    return user.get("login") if isinstance(user, dict) else None
+
+
 def read(repo: str) -> list[Item]:
     raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
     items = []
     try:
         for r in raw:
-            if r["user"]["login"] == AUTHOR:
+            if author(r) == AUTHOR:
                 head = r.get("head") or {}
                 items.append(Item(repo, int(r["number"]), str(r["created_at"]), {str(lb["name"]) for lb in r["labels"]},
                                   "pr" in r, str(head.get("ref") or ""), str(head.get("sha") or ""),
@@ -118,7 +125,7 @@ def read(repo: str) -> list[Item]:
         for it in items:
             it.comments = [(int(c["id"]), str(c.get("body") or ""))
                            for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100")
-                           if (c.get("user") or {}).get("login") == AUTHOR]
+                           if author(c) == AUTHOR]
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: an item or comment without its fields ({e})") from e
     return items
@@ -145,6 +152,19 @@ def read_host(host: str) -> Host:
                             out.runs.setdefault(a.removeprefix(f"{USER}@"), []).append(pane)
     except (KeyError, TypeError, AttributeError) as e:
         raise Failed(f"herdr {host}: output without its fields ({e!r})") from e
+    return out
+
+
+def work_entries(url: str) -> dict[tuple[str, str], float]:
+    query = urllib.parse.urlencode({"query": "worker_work_entries"})
+    out: dict[tuple[str, str], float] = {}
+    try:
+        with urllib.request.urlopen(f"{url}/api/v1/query?{query}", timeout=20) as r:
+            for sample in json.loads(r.read())["data"]["result"]:
+                key, value = (str(sample["metric"]["node"]), str(sample["metric"]["slot"])), float(sample["value"][1])
+                out[key] = max(out[key], value) if key in out else value
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+        raise Failed(f"prometheus {url}: worker_work_entries ({e!r})") from e
     return out
 
 
@@ -175,9 +195,9 @@ def is_night(now: datetime, night: str) -> bool:
 Step = dict[str, Any]
 
 
-def close(c: Claim) -> tuple[list[str], list[str]] | None:
+def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str] | None:
     prefix = "Triage:" if c.job == "triage" else "Done:"
-    body = next((b for i, b in reversed(c.item.comments) if i > c.id and b.startswith(prefix)), None)
+    body = next((b for i, b in reversed(c.item.comments) if c.id < i < until and b.startswith(prefix)), None)
     if body is None:
         return None
     lines = [line.rstrip() for line in body.split("\n")] + [""]
@@ -186,14 +206,16 @@ def close(c: Claim) -> tuple[list[str], list[str]] | None:
         if m is None:
             raise Failed(f"{c.item.key}: closing comment {lines[0]!r} names no triage class")
         cls = m.group(1)
-        return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], []
+        return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], [], cls
     m = NEXT.fullmatch(lines[1])
     if lines[0] != f"Done: {c.slot}" or m is None:
         raise Failed(f"{c.item.key}: closing comment {lines[:2]} is not Done: {c.slot} with a known Next:")
-    return {"hold": [HOLD], "parked": [PARKED]}.get(m.group(1), []), [RUNNING] if c.job == "implement" else []
+    nxt = m.group(1)
+    return {"hold": [HOLD], "parked": [PARKED]}.get(nxt, []), [RUNNING] if c.job == "implement" else [], nxt
 
 
-def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool) -> tuple[list[list[Step]], int]:
+def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
+         work: dict[tuple[str, str], float] | None) -> tuple[list[list[Step]], int]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -216,6 +238,31 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     def latest(it: Item) -> Claim | None:
         return max((c for c in claims if c.item is it), key=lambda c: c.id, default=None)
 
+    def own(it: Item) -> set[str]:
+        return {c.slot for c in claims if c.job in LIMITED and any(c.item is x for x in group(it))}
+
+    def grades(pr: Item) -> list[tuple[int, str]]:
+        out: list[tuple[int, str]] = []
+        for c in (c for c in claims if c.item is pr and c.job == "review" and c.slot not in own(pr)):
+            end = next((i for i, b in pr.comments if i > c.id and (b.startswith("Done:") or CLAIM.fullmatch(b))),
+                       math.inf)
+            out += [(int(g), head) for i, b in pr.comments if c.id < i < end for g, head in GRADE.findall(b)]
+        return out
+
+    def fruitless(it: Item) -> list[Claim]:
+        held = max((i for i, b in it.comments if b.startswith("Held: ")), default=0)
+        mine = [c for c in claims if c.item is it and c.id > held]
+        out = []
+        for k, c in enumerate(mine):
+            last = k + 1 == len(mine)
+            try:
+                got = close(c, math.inf if last else mine[k + 1].id)
+            except Failed:
+                got = None
+            if (got is None and not (last and c.slot in busy)) or (got and c.job == "implement" and got[2] == "none"):
+                out.append(c)
+        return out
+
     def job(it: Item) -> str | None:
         if any(x.labels & STOP for x in group(it)) or any((c := latest(x)) and c.slot in busy for x in group(it)):
             return None
@@ -229,13 +276,13 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             return "implement" if READY in it.labels else None
         if it.key not in linked:
             return None
-        grades = [(int(g), head) for _, body in it.comments for g, head in GRADE.findall(body)]
-        on_head = [g for g, head in grades if it.sha.startswith(head)]
+        graded = grades(it)
+        on_head = [g for g, head in graded if it.sha.startswith(head)]
         if not on_head:
             return "review"
         if on_head[-1] >= 9:
             return None
-        return "park" if len(grades) >= ROUNDS else "fix"
+        return "park" if len(graded) >= ROUNDS else "fix"
 
     groups: list[list[Step]] = []
     bad: set[str] = set()
@@ -248,6 +295,14 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             log(f"{e}; nothing applied, not reaped")
             bad.add(it.key)
             continue
+        dead = fruitless(it)
+        if len(dead) >= BOUND and not it.labels & STOP:
+            log(f"{it.key}: {len(dead)} claims ended with no result, held")
+            it.labels.add(HOLD)
+            ctx = {"slot": "", "job": "hold", "item": it.key}
+            groups.append([{**ctx, "do": "label", "label": HOLD},
+                           {**ctx, "do": "comment", "body": f"Held: {len(dead)} claims ended with no result\n"
+                                                            f"Slots: {', '.join(d.slot for d in dead)}"}])
         if c is None or got is None:
             continue
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
@@ -271,13 +326,22 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
     taken: set[str] = set()
+    missing = 0
     for s in sorted(slots, key=lambda s: len(s["kinds"])):
         sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
-        if h is None or sid in busy:
+        if h is None or sid in busy or work is None:
+            continue
+        entries = work.get((s["host"], s["slot"]))
+        if entries is None:
+            log(f"{sid}: no worker_work_entries series for node {s['host']}, slot {s['slot']}: unknown, skipped")
+            missing += 1
+            continue
+        if entries != 0:
+            log(f"{sid}: {entries:g} entries in its work dir, no job until worker-reset empties it")
             continue
         kinds = set(s["kinds"]) - (LIMITED if limited else set())
         pick = next(((k, it) for k, it in pool if k in kinds and it.key not in taken and not (
-            k == "review" and any(c.slot == sid and c.job in LIMITED for c in claims if c.item in group(it)))), None)
+            k == "review" and sid in own(it))), None)
         if pick is None:
             continue
         pane = h.roots.get(s["slot"])
@@ -296,7 +360,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
                        *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
                          if kind == "implement" else [])])
-    return groups, len(bad)
+    return groups, len(bad) + missing
 
 
 def apply(step: dict[str, Any]) -> None:
@@ -342,6 +406,7 @@ def main() -> int:
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
+    p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
     a = p.parse_args()
     now = a.now or datetime.now().astimezone()
@@ -365,7 +430,12 @@ def main() -> int:
     limited = count is None or count >= limit
     if limited:
         log(f"WIP {'unknown' if count is None else count} of {limit}: implement and fix skipped this tick")
-    groups, bad = plan(slots, hosts, items, limited)
+    try:
+        work: dict[tuple[str, str], float] | None = work_entries(a.prometheus)
+    except Failed as e:
+        log(f"{e}; every slot skipped")
+        work, rc = None, 1
+    groups, bad = plan(slots, hosts, items, limited, work)
     rc = rc or int(bad > 0)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:

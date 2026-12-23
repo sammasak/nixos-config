@@ -14,6 +14,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from gate_probe import check, finish
 
@@ -99,6 +101,33 @@ def claim(i, sid, job):
     return comment(i, f"Slot: acer-swift-{sid}\nJob: {job}")
 
 
+def reviewed(c, sid="pi2"):
+    i = c["id"] * 10
+    return [claim(i, sid, "review"), {**c, "id": i + 1}, comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
+
+
+class Prometheus(BaseHTTPRequestHandler):
+    world = None
+
+    def do_GET(self):
+        work = json.loads(pathlib.Path(type(self).world).read_text()).get("work", {})
+        if work == "down":
+            self.send_response(500)
+            self.end_headers()
+            return
+        result = [{"metric": {"__name__": "worker_work_entries", "instance": k.split("/")[0], "job": "node",
+                              "node": k.split("/")[0], "slot": k.split("/")[1]}, "value": [1797940800.5, str(v)]}
+                  for k, v in work.items()] if isinstance(work, dict) else []
+        body = b"garbage" if work == "garbage" else json.dumps(
+            {"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
 SHELL = [{"argv": ["fish"], "name": "fish", "pid": 2}]
 
 
@@ -144,7 +173,7 @@ class Run:
                 or (c[0] == "herdr" and ("run" in c or "create" in c))]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment"]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] != "hold"]
 
     def ghwrites(self):
         out = []
@@ -164,10 +193,13 @@ class Run:
 def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=None):
     w, log = tmp / "world.json", tmp / "calls.jsonl"
     world.setdefault("herdr", {"acer-swift": herdr()})
+    slots = slots if slots is not None else [slot("dev1"), slot("pi1")]
+    if "work" not in world:
+        world = {**world, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     w.write_text(json.dumps(world))
     log.write_text("")
     sf = tmp / "slots.json"
-    sf.write_text(json.dumps(slots if slots is not None else [slot("dev1"), slot("pi1")]))
+    sf.write_text(json.dumps(slots))
     wf = tmp / "factory.prom"
     if wip is False:
         wf.unlink(missing_ok=True)
@@ -176,7 +208,7 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
     env = {**os.environ, "FP_WORLD": str(w), "FP_LOG": str(log), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
            "TZ": "UTC"}
     argv = argv or [sys.executable, EXE, "--slots", str(sf), "--wip-file", str(wf), "--night", NIGHT, "--now", now,
-                    *args]
+                    "--prometheus", PROM, *args]
     r = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
     calls = [json.loads(line) for line in log.read_text().splitlines() if line]
     return Run(r.returncode, r.stdout, r.stderr, calls)
@@ -222,7 +254,7 @@ def check_claims(tmp):
           f"implement: comment, launch with worker-start, then add agent:pool-running before removing agent:pool-ready "
           f"and nothing else ({r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
-             "comments": {"o/r#21": [comment(1, f"Grade: 6/10 (head {HEAD[:7]})")]}}
+             "comments": {"o/r#21": reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})"))}}
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments",
                                           "body=Slot: acer-swift-dev1\nJob: fix")]
@@ -317,7 +349,7 @@ def check_links(tmp):
               f"a PR on {ref} with body {body!r} is linked and reviewed ({r.claims()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-ready"), issue(25, 1)]},
              "pulls": {"o/r": [pull(21, 3, ref="feature/y", body="Closes #20"), pull(26, 4, ref="pool/r-25")]},
-             "comments": {"o/r#21": [comment(1, f"Grade: 9/10 (head {HEAD})")]}}
+             "comments": {"o/r#21": reviewed(comment(1, f"Grade: 9/10 (head {HEAD})"))}}
     r = run(tmp, world, slots=[slot("dev1")])
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#26", "review")],
           f"an issue with a linked open PR is no triage or implement job ({r.claims()}, {r.err[-300:]})")
@@ -344,7 +376,7 @@ def check_two_ticks(tmp):
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#21", "review")],
           f"tick 4: the PR is reviewed by another slot, and #20 is not triaged or implemented again ({r.claims()})")
-    world["comments"]["o/r#21"] = [comment(2, f"Grade: 9/10 (head {HEAD})")]
+    world["comments"]["o/r#21"] = reviewed(comment(2, f"Grade: 9/10 (head {HEAD})"))
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [], f"tick 5: graded 9 on its head, nothing is planned ({r.claims()})")
 
@@ -365,7 +397,7 @@ def check_own_pr(tmp):
 def check_grades(tmp):
     def one(comments, slots=None):
         return run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
-                         "comments": {"o/r#21": comments}}, slots=slots or [slot("dev1")])
+                         "comments": {"o/r#21": [x for c in comments for x in reviewed(c)]}}, slots=slots or [slot("dev1")])
     for comments, want, what in [
             ([comment(1, f"Grade: 9/10 (head {HEAD[:7]})")], [], "9/10 on the head is no job"),
             ([comment(1, f"Grade: 10/10 (head {HEAD})")], [], "10/10 on the head is no job"),
@@ -386,13 +418,102 @@ def check_grades(tmp):
         r = one(comments)
         check(r.rc == 0 and r.claims() == want and not [p for p in r.plan if p["do"] == "label"],
               f"{what} ({r.claims()}, {r.err[-300:]})")
-    three = [comment(1, f"Grade: 5/10 (head {OLD_HEAD[:8]})"), comment(2, f"Grade: 6/10 (head {OLD_HEAD[:8]})"),
-             comment(3, f"Grade: 7/10 (head {HEAD[:7]})")]
+    three = [x for c in [comment(1, f"Grade: 5/10 (head {OLD_HEAD[:8]})"), comment(2, f"Grade: 6/10 (head {OLD_HEAD[:8]})"),
+                         comment(3, f"Grade: 7/10 (head {HEAD[:7]})")] for x in reviewed(c)]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": three}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [("POST", "repos/o/r/issues/21/labels", "labels[]=agent:pool-parked")]
           and not r.herdrwrites() and "o/r#21" in r.err,
           f"round 3 under 9 parks the PR, logged, with no claim and no fix again ({r.ghwrites()}, {r.err[-200:]})")
+
+
+def check_grade_authors(tmp):
+    def world(issue_comments, pr_comments):
+        return {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
+                "comments": {"o/r#20": issue_comments, "o/r#21": pr_comments}}
+    done = "Done: acer-swift-dev1\nNext: review"
+    for what, w, want in [
+            ("the implementer's own grade on the head, outside any review claim, is ignored",
+             world([claim(1, "dev1", "implement"), comment(2, "Done: acer-swift-dev1\nNext: review")],
+                   [comment(3, f"Grade: 9/10 (head {HEAD})")]), "review"),
+            ("a grade inside a review claim of the slot that implemented it is ignored",
+             world([claim(1, "dev1", "implement"), comment(2, "Done: acer-swift-dev1\nNext: review")],
+                   [claim(3, "dev1", "review"), comment(4, f"Grade: 9/10 (head {HEAD})"), comment(5, done)]), "review"),
+            ("a grade after the review claim's Done: is ignored",
+             world([], [claim(3, "pi2", "review"), comment(4, "Done: acer-swift-pi2\nNext: review"),
+                        comment(5, f"Grade: 9/10 (head {HEAD})")]), "review"),
+            ("a grade after the next claim is ignored",
+             world([], [claim(3, "pi2", "review"), claim(4, "pi1", "triage"), comment(5, f"Grade: 9/10 (head {HEAD})")]), "review"),
+            ("a grade before any claim is ignored", world([], [comment(3, f"Grade: 9/10 (head {HEAD})")]), "review"),
+            ("a review job's grade of 8 dispatches a fix",
+             world([claim(1, "dev1", "implement"), comment(2, "Done: acer-swift-dev1\nNext: review")],
+                   [claim(3, "pi2", "review"), comment(4, f"Grade: 8/10 (head {HEAD})"), comment(5, "Done: acer-swift-pi2\nNext: review")]),
+             "fix")]:
+        r = run(tmp, w, slots=[slot("dev2")])
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", want)], f"{what}: {want} ({r.claims()}, {r.err[-200:]})")
+
+
+def check_bound(tmp):
+    def held(n, slots):
+        return [("POST", f"repos/o/r/issues/{n}/labels", "labels[]=agent:pool-hold"),
+                ("POST", f"repos/o/r/issues/{n}/comments", f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}")]
+    dead = [claim(1, "dev1", "triage"), claim(2, "dev2", "triage"), claim(3, "pi1", "triage")]
+    names = ["acer-swift-dev1", "acer-swift-dev2", "acer-swift-pi1"]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, names) and not r.herdrwrites(),
+          f"three dead triage claims hold the issue: agent:pool-hold, then one Held: comment, no claim ({r.ghwrites()}, {r.err[-200:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
+                  "comments": {"o/r#21": [claim(1, "dev1", "review"), claim(2, "dev2", "review"), claim(3, "pi1", "review")]}},
+            slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names),
+          f"three dead review claims hold the PR ({r.ghwrites()}, {r.err[-200:]})")
+    loop = []
+    for k in range(3):
+        b = 10 * k
+        loop += [claim(b + 1, "pi1", "triage"), comment(b + 2, "Triage: ready"), claim(b + 3, "dev1", "implement"),
+                 comment(b + 4, "Done: acer-swift-dev1\nNext: none")]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, ["acer-swift-dev1"] * 3),
+          f"triage ready, implement, Next: none, three times, holds the issue ({r.ghwrites()}, {r.err[-200:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead[:2]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")], f"two fruitless claims still claim ({r.claims()})")
+    after = [*dead, comment(4, "Held: 3 claims ended with no result\nSlots: x")]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": after}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")],
+          f"with the hold removed after a Held: comment, counting restarts and the issue is claimed ({r.claims()}, {r.err[-200:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-hold")]}, "comments": {"o/r#20": after}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.plan == [] and not r.mutations(), f"a second tick after the hold makes no writes ({r.plan})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": [*dead[:2], claim(3, "dev1", "triage")]},
+                  "herdr": {"acer-swift": herdr(dev1="w1:p1")}}, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    check(r.rc == 0 and r.plan == [] and not r.mutations(), f"a third claim still in flight is not fruitless: no hold ({r.plan})")
+    good = [claim(1, "dev1", "triage"), comment(2, "Triage: ready"), claim(3, "dev1", "implement"),
+            comment(4, "Done: acer-swift-dev1\nNext: review"), claim(5, "dev2", "triage")]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": good}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")],
+          f"claims closed with a result are not fruitless ({r.claims()}, {r.err[-200:]})")
+
+
+def check_null_author(tmp):
+    world = {"issues": {"o/r": [{**issue(5, 1), "user": None}, {**issue(6, 1), "user": {}}, {**issue(4, 1), "user": "x"},
+                                issue(7, 2)]},
+             "comments": {"o/r#7": [{**claim(1, "dev1", "triage"), "user": None}, {**claim(2, "dev1", "triage"), "user": {}}]},
+             "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r = run(tmp, world)
+    check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#7", "triage")],
+          f"items and comments with a null, empty or odd user are dropped silently; the pass claims the rest, rc 0 "
+          f"({r.rc}, {r.claims()}, {r.err[-300:]})")
+
+
+def check_work(tmp):
+    world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
+    for what, work, rc, want in [
+            ("a non-empty work dir on dev1", {"acer-swift/dev1": 2, "acer-swift/pi1": 0}, 0, [("acer-swift-pi1", "o/r#7", "triage")]),
+            ("no series for dev1", {"acer-swift/pi1": 0}, 1, [("acer-swift-pi1", "o/r#7", "triage")]),
+            ("dev1's series on another node", {"msi-ms7758/dev1": 0, "acer-swift/pi1": 0}, 1, [("acer-swift-pi1", "o/r#7", "triage")]),
+            ("a failing query", "down", 1, []), ("an unparsable answer", "garbage", 1, [])]:
+        r = run(tmp, {**world, "work": work})
+        check(r.rc == rc and r.claims() == want and (rc == 0 or "dev1" in r.err or "prometheus" in r.err.lower()),
+              f"{what}: {want} with rc {rc} ({r.rc}, {r.claims()}, {r.err[-200:]})")
 
 
 def check_third_party(tmp):
@@ -583,9 +704,9 @@ def check_failures(tmp):
     for kind, world2, item, prior in [
             ("implement", {"issues": {"o/r": [issue(7, 1, "agent:pool-ready")]}}, "o/r#7", [claim(1, "dev1", "implement")]),
             ("review", pr, "o/r#21", [claim(1, "dev1", "review")]),
-            ("fix", pr, "o/r#21", [comment(1, f"Grade: 5/10 (head {HEAD[:7]})"), claim(2, "dev1", "fix")])]:
+            ("fix", pr, "o/r#21", [*reviewed(comment(1, f"Grade: 5/10 (head {HEAD[:7]})")), claim(20, "dev1", "fix")])]:
         if kind == "fix":
-            world2 = {**pr, "comments": {"o/r#21": prior[:1]}}
+            world2 = {**pr, "comments": {"o/r#21": prior[:3]}}
         r = run(tmp, {**world2, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1")], args=APPLY)
         check(r.rc == 1 and r.claims() == [("acer-swift-dev1", item, kind)] and [c[0] for c in r.mutations()] == ["gh", "herdr"],
               f"a failed {kind} launch stops its claim after the comment: no label write ({r.mutations()}, {r.err[-200:]})")
@@ -609,13 +730,16 @@ def check_unit(tmp, path):
     check(kinds == {("pi", tuple(PI)), ("dev", tuple(ALL))} and {s["host"] for s in slots} >= {"acer-swift"},
           f"the unit's slots: pi takes triage and review, dev all four ({slots})")
     hosts = {s["host"]: herdr() for s in slots}
-    r = run(tmp, {"issues": {argv[argv.index("--repo") + 1]: [issue(5, 1)]}, "herdr": hosts}, argv=argv)
+    check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
+    argv[argv.index("--prometheus") + 1] = PROM
+    r = run(tmp, {"issues": {argv[argv.index("--repo") + 1]: [issue(5, 1)]}, "herdr": hosts,
+                  "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}, argv=argv)
     check(r.rc == 0 and r.claims() and not r.mutations(),
           f"the unit's own command plans a claim and writes nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
 
 
 def main():
-    global EXE
+    global EXE, PROM
     p = argparse.ArgumentParser()
     p.add_argument("exe")
     p.add_argument("--unit", help="a file holding lenovo's factory-pick ExecStart")
@@ -625,12 +749,16 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
         (tmp / "bin").mkdir()
+        Prometheus.world = str(tmp / "world.json")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        PROM = f"http://127.0.0.1:{server.server_port}"
         for tool in ("gh", "herdr"):
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_grades, check_third_party, check_busy, check_close, check_wip, check_failures):
+                     check_own_pr, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)

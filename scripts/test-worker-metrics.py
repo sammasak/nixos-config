@@ -244,11 +244,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (state / "alias").mkdir()
     (state / "alias" / "home").symlink_to(state / "dev1" / "home")
     head(state / "broken" / "home" / "work", "t", b"ref: refs/heads/pool/broken-1\n")
+    (state / "empty" / "home" / "work").mkdir(parents=True)
+    (state / "nowork" / "home").mkdir(parents=True)
     head(state / "gone" / "home" / "work", "t", b"ref: refs/heads/pool/gone-1\n")
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake,
            "--cgroup-root", cg, "--proc", "/proc"]
-    done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias", "pids", "cgroups", "deep"])
+    done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias", "pids", "cgroups", "deep",
+                    "empty", "nowork"])
     os.close(fifo)
     check("a run over hostile slots exits 0 and writes worker.prom", (done.returncode, done.stderr[-400:], "written" if out.exists() else "missing"),
           (0, done.stderr[-400:], "written"))
@@ -256,6 +259,11 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(1)
     rows = dict(line.rpartition(" ")[::2] for line in out.read_text().splitlines() if line and not line.startswith("#"))
 
+    check("worker_work_entries counts the entries directly in home/work, busy or not, running or stopped; no home/work"
+          " is 0; a home or home/work that is a symlink, or a slot systemctl cannot read, gives no series (unknown)",
+          {s: rows.get(f'worker_work_entries{{slot="{s}"}}') for s in ("dev1", "dev4", "empty", "nowork", "pi1", "alias", "broken")},
+          {"dev1": str(len(os.listdir(work1))), "dev4": "1", "empty": "0", "nowork": "0", "pi1": None, "alias": None,
+           "broken": None})
     check("a running slot: up, not frozen, its memory and start time",
           [rows.get(f'{m}{{slot="dev1"}}') for m in ("worker_up", "worker_frozen", "worker_memory_bytes",
                                                      "worker_started_timestamp_seconds")],

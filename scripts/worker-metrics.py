@@ -32,6 +32,7 @@ METRICS = {
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
     "worker_memory_bytes": "MemoryCurrent of the slot's container@ unit, while it runs.",
     "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
+    "worker_work_entries": "The number of entries directly in the slot's home/work (0 when it has none), running or not.",
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp", "ControlGroup")
@@ -156,6 +157,28 @@ def read_head(work: int, name: str) -> tuple[Ident, bytes]:
     return idents[0], data
 
 
+def work_entries(home: pathlib.Path) -> int | None:
+    try:
+        h = os.open(home, OPEN | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        work = os.open("work", OPEN | os.O_DIRECTORY, dir_fd=h)
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    finally:
+        os.close(h)
+    try:
+        with os.scandir(work) as entries:
+            return sum(1 for _ in itertools.islice(entries, MAX_SCAN))
+    except OSError:
+        return None
+    finally:
+        os.close(work)
+
+
 def tasks(home: pathlib.Path, cgroup: str, proc: str) -> list[dict[str, str]]:
     try:
         h = os.open(home, OPEN | os.O_DIRECTORY)
@@ -199,6 +222,9 @@ def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_
     started = props.get("ActiveEnterTimestamp", "").removeprefix("@")
     if active and started.isdigit():
         rows.append(("worker_started_timestamp_seconds", started, {}))
+    entries = work_entries(state_dir / slot / "home")
+    if entries is not None:
+        rows.append(("worker_work_entries", entries, {}))
     if not active or not props.get("ControlGroup", "").startswith("/"):
         return rows
     return rows + [("worker_task_info", 1, t) for t in tasks(state_dir / slot / "home", cgroup_root + props["ControlGroup"], proc)]
