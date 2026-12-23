@@ -103,6 +103,7 @@ def read_dashboard(path: str, prometheus_url: str, loki_url: str, observed_at: s
     fleet = cast(list[Any], query(prometheus_url, "/api/v1/query", "count by (node) (up)", observed_at).get("result", []))
     nodes = "|".join(sorted(series["metric"]["node"] for series in fleet if "node" in series.get("metric", {})))
     failed = False
+    read = 0
     for panel in panels(dashboard["panels"]):
         description = str(panel.get("description", ""))
         marked = any(line.startswith("Expected empty:") for line in description.splitlines())
@@ -113,7 +114,8 @@ def read_dashboard(path: str, prometheus_url: str, loki_url: str, observed_at: s
                 result = query(loki_url, "/loki/api/v1/query", expression, observed_at)
             else:
                 result = query(prometheus_url, "/api/v1/query", expression, observed_at)
-            if result["status"] != "success":
+            read += 1
+            if result["status"] != "success" or (not nodes and "${node:pipe}" in target["expr"]):
                 word = "error"
             elif result["result"]:
                 word = "data"
@@ -121,7 +123,9 @@ def read_dashboard(path: str, prometheus_url: str, loki_url: str, observed_at: s
                 word = "expected-empty" if marked else "empty"
             failed |= word in ("empty", "error")
             print(f"{panel.get('id')} {target.get('refId')} {panel.get('title')}: {word}")
-    return int(failed)
+    if not read:
+        print("no panel targets")
+    return int(failed or not read)
 
 
 def main() -> int:
