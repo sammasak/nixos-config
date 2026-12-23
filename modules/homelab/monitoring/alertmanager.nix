@@ -99,6 +99,7 @@ in
                 "pr"
               ];
               repeat_interval = "8760h";
+              mute_time_intervals = [ "night" ];
             }
             {
               receiver = "ntfy";

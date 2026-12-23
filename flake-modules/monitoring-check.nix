@@ -473,8 +473,8 @@ in
               }
               jq -e '[.route.routes[] | select(.matchers == ["alertname = \"FactoryPrReadyToMerge\""])]
                 | length == 1 and (.[0].group_by | index("repo") != null and index("pr") != null)
-                and .[0].mute_time_intervals == null and .[0].repeat_interval == "8760h"' "$configPath" > /dev/null || {
-                echo "monitoring-alert-routes: the ready route is not one group per repo and pr, unmuted (its rule keeps the night) and not repeated (a repeat drifts with group_interval and lands at night)" >&2
+                and .[0].mute_time_intervals == ["night"] and .[0].repeat_interval == "8760h"' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night (no ready page ever goes out at night) and not repeated" >&2
                 exit 1
               }
               # seeded: without the label the same alert would notify
