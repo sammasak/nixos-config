@@ -52,7 +52,7 @@ in
                 export HOME=$TMPDIR/${dir} PI_CODING_AGENT_DIR=$TMPDIR/${dir}/agent PI_OFFLINE=1 PICODE_EP=http://127.0.0.1:$port
                 [ ${dir} != control ] || unset PICODE_MAX_TASK_CHARS
                 mkdir -p $PI_CODING_AGENT_DIR/extensions $TMPDIR/${dir}/task
-                ln -s ${../modules/home/pi-harness/pi-harness.bundle.mjs} $PI_CODING_AGENT_DIR/extensions/pi-harness.ts
+                ln -s ${pkgs.piHarness}/pi-harness.bundle.mjs $PI_CODING_AGENT_DIR/extensions/pi-harness.ts
                 echo '{"providers":{"homelab":{"baseUrl":"http://127.0.0.1:'"$port"'/v1","apiKey":"none","api":"openai-completions","models":[{"id":"local","name":"local","contextWindow":32768,"maxTokens":4096}]}}}' > $PI_CODING_AGENT_DIR/models.json
                 cd $TMPDIR/${dir}/task && timeout 120 pi --model homelab/local -p ${prompt} < /dev/null
               )
