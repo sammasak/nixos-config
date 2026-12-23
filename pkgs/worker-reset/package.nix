@@ -22,7 +22,6 @@ stdenvNoCC.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    ruff check --no-cache --line-length 120 worker_reset.py
     ruff check --no-cache --line-length 120 --select E,F,W,I,UP,B worker_reset.py
     MYPY_CACHE_DIR=$TMPDIR/mypy mypy --strict --python-executable ${lib.getExe python3} worker_reset.py
     runHook postCheck
@@ -33,7 +32,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   meta = {
-    description = "Discard a worker slot's task dirs only when each is pushed and clean or in its snapshot";
+    description = "Discard a worker slot's task dirs only when its snapshot holds each by content";
     mainProgram = "worker-reset";
   };
 }

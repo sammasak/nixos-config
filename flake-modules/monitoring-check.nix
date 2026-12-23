@@ -438,7 +438,10 @@ in
         monitoring-alert-routes =
           pkgs.runCommand "monitoring-alert-routes"
             {
-              nativeBuildInputs = [ pkgs.prometheus-alertmanager ];
+              nativeBuildInputs = [
+                pkgs.prometheus-alertmanager
+                pkgs.jq
+              ];
               config = builtins.toJSON black-pi.config.services.prometheus.alertmanager.configuration;
               passAsFile = [ "config" ];
             }
@@ -454,6 +457,18 @@ in
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
+              ready="alertname=FactoryPrReadyToMerge severity=warning team=shipping repo=nixos-config pr=1713"
+              route ntfy $ready
+              amtool config routes test --config.file="$configPath" --tree $ready | grep -qF '{alertname="FactoryPrReadyToMerge"}' || {
+                echo "monitoring-alert-routes: a ready PR joins the shipping group, so a second one waits group_interval" >&2
+                exit 1
+              }
+              jq -e '[.route.routes[] | select(.matchers == ["alertname = \"FactoryPrReadyToMerge\""])]
+                | length == 1 and (.[0].group_by | index("repo") != null and index("pr") != null)
+                and .[0].mute_time_intervals == ["night"]' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night" >&2
+                exit 1
+              }
               # seeded: without the label the same alert would notify
               if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
                 echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2

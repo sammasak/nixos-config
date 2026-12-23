@@ -45,51 +45,6 @@ let
     u = toString (baseOf w + cfg.uid);
     g = toString (baseOf w + gid);
   };
-  resetter = lib.getExe (pkgs.callPackage ../../pkgs/worker-reset/package.nix { });
-  reset =
-    w:
-    let
-      o = owner w;
-      work = "${cfg.stateDir}/${w.name}/home/work";
-      snapshot = "${cfg.stateDir}/snapshots/${w.name}.tar.zst";
-      container = "container@${w.name}.service";
-      systemctl = "${config.systemd.package}/bin/systemctl";
-      parts = lib.splitString "-" (
-        lib.removeSuffix ".slice" config.systemd.services."container@${w.name}".serviceConfig.Slice
-      );
-      sliceDir = lib.concatMapStringsSep "/" (i: "${lib.concatStringsSep "-" (lib.take i parts)}.slice") (
-        lib.range 1 (lib.length parts)
-      );
-    in
-    {
-      description = "Fresh task scratch for worker slot ${w.name}: its work dirs go only when pushed and clean or snapshotted";
-      path = [ pkgs.git ];
-      environment = {
-        GIT_CONFIG_NOSYSTEM = "1";
-        GIT_CONFIG_GLOBAL = "/dev/null";
-        HOME = "/";
-      };
-      serviceConfig = {
-        Type = "oneshot";
-        User = o.u;
-        Group = o.g;
-        ExecStartPre = "+-${systemctl} freeze ${container}";
-        ExecStart = "${resetter} ${work} ${snapshot} /sys/fs/cgroup/${sliceDir}/${container}/cgroup.events";
-        ExecStopPost = "+-${systemctl} thaw ${container}";
-        TimeoutStartSec = "5min";
-        TemporaryFileSystem = "/";
-        BindReadOnlyPaths = [
-          "/nix/store"
-          "-${snapshot}"
-          "-${cfg.paths.cgroup}"
-        ];
-        BindPaths = [ "-${work}" ];
-        PrivateDevices = true;
-        PrivateNetwork = true;
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = "";
-      };
-    };
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -345,6 +300,7 @@ let
 in
 {
   imports = [
+    ./core/assign.nix
     ./core/firewall.nix
     ./core/snapshot.nix
   ];
@@ -600,8 +556,7 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        map (w: lib.nameValuePair "worker-reset@${w.name}" (reset w)) instances
-        ++ map (
+        map (
           w:
           lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;

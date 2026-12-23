@@ -1,21 +1,44 @@
-"""worker-reset discards a slot's task dirs only when every one is pushed and clean or in the slot's snapshot.
+"""worker-reset discards a slot's task dirs only when the slot's snapshot holds every byte of each.
 
-test-worker-reset.py PROGRAM: each case plants a slot's work/ (git repos with a bare remote, a PR 6 style
-snapshot, the container's cgroup.events) and runs PROGRAM WORK SNAPSHOT EVENTS; a refusal must exit 1 and
-leave every file in place.
+test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos, a snapshot made by TAR, the tar line
+of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock) and runs
+PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 1 and leave every file in place, byte for byte.
 """
 
 from __future__ import annotations
 
+import fcntl
+import json
+import mmap
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
-PROGRAM = sys.argv[1]
+PROGRAM, TAR = sys.argv[1], shlex.split(sys.argv[2])
+FROZEN, THAWED = "populated 1\nfrozen 1\n", "populated 1\nfrozen 0\n"
+BUILD = {"target", "node_modules", ".direnv", ".devenv"}
 failures = 0
+
+
+def settable() -> bool:
+    with tempfile.NamedTemporaryFile() as f:
+        try:
+            os.setxattr(f.name, "user.probe", b"1")
+        except OSError:
+            return False
+    return True
+
+
+XATTRS = settable()
+if not XATTRS:
+    print("SKIP: setxattr is refused here (the Nix sandbox's seccomp filter), so the cases that set a user xattr on "
+          "disk are left out; the snapshot-side xattr case still runs")
 
 
 def check(ok: bool, what: str) -> None:
@@ -28,41 +51,98 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
 
-def task(work: Path, remote: Path, tid: str, *, push: bool = True) -> Path:
-    d = work / tid
-    git(remote.parent, "init", "-q", "--bare", "-b", "main", str(remote))
-    git(d.parent, "clone", "-q", f"ssh://forge.invalid{remote}", str(d / "repo"))
-    repo = d / "repo"
-    git(repo, "switch", "-q", "-c", f"pool/{tid}")
+def commit(repo: Path, *paths: str) -> None:
+    git(repo, "add", "-f", *paths)
+    git(repo, "commit", "-q", "-m", "c")
+
+
+def task(work: Path, tid: str = "t1") -> Path:
+    repo = work / tid / "repo"
+    git(work, "init", "-q", "-b", "main", str(repo))
     (repo / "a.txt").write_text("one\n")
-    git(repo, "add", "a.txt")
-    git(repo, "commit", "-q", "-m", "one")
-    if push:
-        git(repo, "push", "-q", "origin", f"pool/{tid}")
-    (d / "task.json").write_text(f'{{"id": "{tid}"}}\n')
-    (d / "HANDOFF.md").write_text("# Handoff\n")
+    commit(repo, "a.txt")
+    (work / tid / "task.json").write_text(json.dumps({"id": tid}) + "\n")
+    (work / tid / "HANDOFF.md").write_text("# Handoff\n")
     return repo
 
 
-def snapshot(home: Path, snap: Path, tid: str, *exclude: str) -> None:
-    flags = [f"--exclude={e}" for e in exclude]
-    subprocess.run(["tar", "--zstd", *flags, "-cf", str(snap), "-C", str(home), f"work/{tid}"], check=True)
-    later = time.time() + 5
-    os.utime(snap, (later, later))
+def ignore(repo: Path, patterns: str) -> None:
+    (repo / ".gitignore").write_text(patterns)
+    commit(repo, ".gitignore")
 
 
-def files(work: Path) -> list[str]:
-    return sorted(str(p.relative_to(work)) for p in work.rglob("*"))
+def nested(repo: Path, where: str) -> Path:
+    dep = repo / where
+    git(repo, "init", "-q", "-b", "main", str(dep))
+    (dep / "d.txt").write_text("local only\n")
+    commit(dep, "d.txt")
+    return dep
 
 
-def run(home: Path, events: str | None = "populated 1\nfrozen 1\n") -> tuple[int, str, list[str], list[str]]:
+def bare(repo: Path, at: Path, *keep: str) -> Path:
+    git(repo, "init", "-q", "--bare", str(at))
+    git(repo, "push", "-q", str(at), "HEAD:refs/heads/only")
+    git(at, "pack-refs", "--all")
+    for p in at.iterdir():
+        if p.name not in keep:
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    return at
+
+
+def snapshot(home: Path, *tids: str, later: float = 0, wrap: tuple[str, ...] = (), extra: tuple[str, ...] = ()) -> None:
+    sessions = home / "sessions"
+    sessions.write_bytes(b"")
+    argv = [a.replace("%i", tids[0]) for a in TAR]
+    argv[1:1] = extra
+    for flag, value in (("-cf", home / "slot.tar.zst"), ("-C", home), ("-T", sessions)):
+        argv[argv.index(flag) + 1] = str(value)
+    subprocess.run([*wrap, *argv, *(f"work/{t}" for t in tids[1:])], check=True)
+    if later:
+        os.utime(home / "slot.tar.zst", (time.time() + later,) * 2)
+
+
+def held(home: Path) -> str:
+    return subprocess.run(["tar", "--zstd", "-tf", str(home / "slot.tar.zst")], capture_output=True, text=True).stdout
+
+
+def content(p: Path) -> str:
+    try:
+        return os.readlink(p) if p.is_symlink() else p.read_text(errors="replace") if p.is_file() else "dir"
+    except OSError:
+        return "unreadable"
+
+
+def files(work: Path) -> list[tuple[str, str]]:
+    return sorted((str(p.relative_to(work)), content(p)) for p in work.rglob("*"))
+
+
+def run(home: Path, events: str | None = FROZEN, wrap: tuple[str, ...] = (), env: dict[str, str] | None = None
+        ) -> tuple[int, str, list[tuple[str, str]], list[tuple[str, str]]]:
     ev = home / "cgroup.events"
     if events is not None:
         ev.write_text(events)
     work = home / "work"
     before = files(work)
-    p = subprocess.run([PROGRAM, str(work), str(home / "slot.tar.zst"), str(ev)], capture_output=True, text=True)
-    return p.returncode, p.stdout + p.stderr, before, files(work)
+    p = subprocess.run([*wrap, PROGRAM, str(work), str(home / "slot.tar.zst"), str(ev), str(home / "slot.lock")],
+                       capture_output=True, text=True, errors="replace", timeout=120, env=env)
+    return p.returncode, (p.stdout + p.stderr).replace(str(home), "HOME"), before, files(work)
+
+
+def kept(name: str, home: Path, *needles: str, events: str | None = FROZEN, wrap: tuple[str, ...] = (),
+         env: dict[str, str] | None = None) -> None:
+    rc, out, before, after = run(home, events, wrap, env)
+    check(rc == 1 and before == after and all(n in out for n in needles), f"{name} ({rc}, {out!r})")
+
+
+def gone(name: str, home: Path, events: str | None = FROZEN) -> None:
+    rc, out, before, after = run(home, events)
+    check(rc == 0 and after == [] and (home / "work").is_dir(), f"{name} ({rc}, {out!r}, {after})")
+
+
+def write_at(p: Path, offset: int, data: bytes) -> None:
+    with open(p, "r+b") as f:
+        f.seek(offset)
+        f.write(data)
 
 
 def case(name: str):
@@ -70,383 +150,685 @@ def case(name: str):
         with tempfile.TemporaryDirectory() as t:
             home = Path(t)
             (home / "work").mkdir()
-            fn(name, home, home / "remotes")
+            (home / "slot.lock").touch()
+            fn(name, home)
         return fn
     return wrap
 
 
 os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_COUNT="1",
+                  GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z",
                   GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
-FAKE_SSH = Path(tempfile.mkdtemp()) / "ssh"
-FAKE_SSH.write_text('#!/bin/sh\nexec sh -c "$2"\n')
-FAKE_SSH.chmod(0o755)
-os.environ.update(GIT_SSH_COMMAND=str(FAKE_SSH), GIT_SSH_VARIANT="simple")
 
 
-@case("an unpushed head is refused and kept")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1", push=False)
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "work/t1" in out and "unpushed" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a commit beyond the pushed head is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    (repo / "a.txt").write_text("two\n")
-    git(repo, "commit", "-q", "-am", "two")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "unpushed" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("an unpushed commit on a detached HEAD (mid-rebase, a checked-out sha) is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "switch", "-q", "--detach")
-    (repo / "a.txt").write_text("detached\n")
-    git(repo, "commit", "-q", "-am", "detached")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("an unpushed commit held only by a tag is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "switch", "-q", "--detach")
-    (repo / "a.txt").write_text("tagged\n")
-    git(repo, "commit", "-q", "-am", "tagged")
-    git(repo, "tag", "keep")
-    git(repo, "switch", "-q", "pool/t1")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a linked worktree outside the task dir, with an unpushed commit on its detached HEAD, is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    wt = home / "wt"
-    git(repo, "worktree", "add", "-q", "--detach", str(wt))
-    (wt / "a.txt").write_text("worktree\n")
-    git(wt, "commit", "-q", "-am", "worktree")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "linked worktree" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a clean linked worktree is refused: its own files would be orphaned")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "worktree", "add", "-q", "--detach", str(home / "wt"))
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "linked worktree" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a repo with a submodule is refused: its unpushed commits and stash are not checked")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    sub = remotes / "sub"
-    git(remotes, "init", "-q", "-b", "main", str(sub))
-    (sub / "s.txt").write_text("s\n")
-    git(sub, "add", "s.txt")
-    git(sub, "commit", "-q", "-m", "s")
-    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
-    git(repo, "commit", "-q", "-m", "sub")
-    git(repo, "push", "-q", "origin", "pool/t1")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "a submodule" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a nested repo in an ignored path, with a local-only commit, is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    (repo / ".gitignore").write_text("vendor/\n")
-    git(repo, "add", ".gitignore")
-    git(repo, "commit", "-q", "-m", "ignore")
-    git(repo, "push", "-q", "origin", "pool/t1")
-    dep = repo / "vendor" / "dep"
-    git(repo, "init", "-q", "-b", "main", str(dep))
-    (dep / "d.txt").write_text("d\n")
-    git(dep, "add", "d.txt")
-    git(dep, "commit", "-q", "-m", "local only")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "a nested git repo" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a removed submodule's repo left in .git/modules is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    sub = remotes / "sub"
-    git(remotes, "init", "-q", "-b", "main", str(sub))
-    (sub / "s.txt").write_text("s\n")
-    git(sub, "add", "s.txt")
-    git(sub, "commit", "-q", "-m", "s")
-    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
-    git(repo, "commit", "-q", "-m", "sub")
-    git(repo, "submodule", "deinit", "-q", "-f", "sub")
-    git(repo, "rm", "-q", "-f", "sub")
-    git(repo, "commit", "-q", "-m", "drop sub")
-    git(repo, "push", "-q", "origin", "pool/t1")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and ".git/modules" in out, f"{name} ({rc}, {out!r})")
-
-
-for flag in ("--assume-unchanged", "--skip-worktree"):
-    @case(f"an edit hidden from git status by {flag} is refused")
-    def _(name, home, remotes, flag=flag):
-        remotes.mkdir()
-        repo = task(home / "work", remotes / "a.git", "t1")
-        git(repo, "update-index", flag, "a.txt")
-        (repo / "a.txt").write_text("hidden edit\n")
-        rc, out, before, after = run(home)
-        check(rc == 1 and before == after and "hidden from git status" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("the guest repo's core.fsmonitor command never runs in the checker")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    ran = home / "fsmonitor-ran"
-    hook = home / "fsmonitor"
-    hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
-    hook.chmod(0o755)
-    git(repo, "config", "core.fsmonitor", str(hook))
-    rc, out, before, after = run(home)
-    check(rc == 0 and not ran.exists(), f"{name} ({rc}, {out!r}, ran={ran.exists()})")
-
-
-@case("an unreadable dir inside repo is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    (repo / ".gitignore").write_text("cache/\n")
-    git(repo, "add", ".gitignore")
-    git(repo, "commit", "-q", "-m", "ignore")
-    git(repo, "push", "-q", "origin", "pool/t1")
-    (repo / "cache" / "x").mkdir(parents=True)
-    (repo / "cache").chmod(0)
-    rc, out, before, after = run(home)
-    (repo / "cache").chmod(0o755)
-    check(rc == 1 and "unreadable dir" in out and (repo / "cache" / "x").is_dir(), f"{name} ({rc}, {out!r})")
-
-
-@case("a push to a bare remote stored inside the task dir does not count as pushed")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1", push=False)
-    bk = repo / ".git" / "bk.git"
-    git(repo, "init", "-q", "--bare", str(bk))
-    git(repo, "remote", "add", "bk", str(bk))
-    git(repo, "push", "-q", "bk", "pool/t1")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("an origin that is a local path is refused, though its refs/remotes hold every commit")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "remote", "set-url", "origin", str(remotes / "a.git"))
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "local path" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("an origin whose push URL is a local path is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "remote", "set-url", "--push", "origin", f"file://{remotes / 'a.git'}")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "local path" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a repo with no origin remote is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "remote", "rename", "origin", "upstream")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "no origin" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("an unpushed commit on a branch that is not checked out is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "switch", "-q", "-c", "side")
-    (repo / "a.txt").write_text("side\n")
-    git(repo, "commit", "-q", "-am", "side")
-    git(repo, "switch", "-q", "pool/t1")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "1 unpushed" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a dirty tree is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    (repo / "new.txt").write_text("x\n")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "uncommitted" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a stash is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    (repo / "a.txt").write_text("stashed\n")
-    git(repo, "stash", "-q")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "stash" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a file beside repo other than task.json and HANDOFF.md is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1")
-    (home / "work" / "t1" / "notes.md").write_text("x\n")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "notes.md" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a task dir without a repo is refused")
-def _(name, home, remotes):
-    (home / "work" / "t1").mkdir()
-    (home / "work" / "t1" / "task.json").write_text("{}\n")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "work/t1" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a pushed and clean task is discarded, ignored build output with it")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    (repo / ".gitignore").write_text("target\n")
-    git(repo, "add", ".gitignore")
-    git(repo, "commit", "-q", "-m", "ignore")
-    git(repo, "push", "-q", "origin", "pool/t1")
-    (repo / "target").mkdir()
-    (repo / "target" / "out").write_text("x\n")
-    rc, out, before, after = run(home)
-    check(rc == 0 and after == [] and (home / "work").is_dir(), f"{name} ({rc}, {out!r}, {after})")
-
-
-@case("an unpushed task in the slot's snapshot is discarded")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1", push=False)
-    snapshot(home, home / "slot.tar.zst", "t1")
-    rc, out, before, after = run(home)
-    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
-
-
-@case("a snapshot that left out an untracked source file matching result* is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1", push=False)
-    (repo / "result_parser.py").write_text("print('only copy')\n")
-    snapshot(home, home / "slot.tar.zst", "t1", "result*", "target")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "work/t1" in out, f"{name} ({rc}, {out!r})")
-
-
-@case("a snapshot that left out a local branch named result-* is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1")
-    git(repo, "switch", "-q", "-c", "result-x")
-    (repo / "a.txt").write_text("on result-x\n")
-    git(repo, "commit", "-q", "-am", "result-x")
-    snapshot(home, home / "slot.tar.zst", "t1", "result*")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
-
-
-@case("a snapshot that left out only git-ignored build output is enough")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1", push=False)
-    (repo / ".gitignore").write_text("target/\nresult\n")
-    git(repo, "add", ".gitignore")
-    git(repo, "commit", "-q", "-m", "ignore")
-    (repo / "target" / "debug").mkdir(parents=True)
-    (repo / "target" / "debug" / "bin").write_text("build\n")
+@case("a complete snapshot of staged, edited and untracked work, a user xattr, an executable, results.md and a "
+      "result link and a dangling link, build output left out, is discarded and extracts to the same HEAD, index and bytes")
+def _(name, home):
+    work = home / "work"
+    repo = task(work)
+    ignore(repo, "result*\ntarget/\nnode_modules/\n.direnv/\n.devenv/\n")
+    (repo / "staged.txt").write_text("staged\n")
+    git(repo, "add", "staged.txt")
+    (repo / "a.txt").write_text("edited\n")
+    (repo / "notes.txt").write_text("untracked\n")
+    os.link(repo / "notes.txt", repo / "same.txt")
+    if XATTRS:
+        os.setxattr(repo / "notes.txt", "user.note", b"held \xff")
+    (repo / "run.sh").write_text("#!/bin/sh\n")
+    (repo / "run.sh").chmod(0o755)
+    (repo / "results.md").write_text("bench\n")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "results-2026-12.md").write_text("bench\n")
     (repo / "result").symlink_to("/nix/store")
-    snapshot(home, home / "slot.tar.zst", "t1", "result*", "target")
+    (repo / "stale").symlink_to("gone/x")
+    for out in ("target/out", "node_modules/m/x", ".direnv/e", ".devenv/state/db"):
+        (repo / out).parent.mkdir(parents=True, exist_ok=True)
+        (repo / out).write_text("build\n")
+    want = (git(repo, "rev-parse", "HEAD"), git(repo, "ls-files", "-s"), git(repo, "--no-optional-locks", "status", "--porcelain"),
+            [f for f in files(work) if not BUILD & set(f[0].split("/"))])
+    snapshot(home, "t1")
     rc, out, before, after = run(home)
-    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+    dst = home / "dst"
+    dst.mkdir()
+    subprocess.run(["tar", "--zstd", "-xf", str(home / "slot.tar.zst"), "-C", str(dst)], check=True)
+    back = dst / "work" / "t1" / "repo"
+    got = (git(back, "rev-parse", "HEAD"), git(back, "ls-files", "-s"), git(back, "--no-optional-locks", "status", "--porcelain"),
+           files(dst / "work"))
+    check(rc == 0 and after == [] and got == want, f"{name} ({rc}, {out!r}, {set(got[3]) ^ set(want[3])})")
 
 
-@case("a snapshot that left out an untracked target dir git does not ignore is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1", push=False)
+@case("an ignored nested repo the snapshot holds in full lets the task go")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "vendor/\n")
+    (nested(repo, "vendor/dep") / "d.txt").write_text("edited, held by the snapshot\n")
+    snapshot(home, "t1")
+    gone(name, home)
+
+
+@case("a read-only dir and file in a snapshotted task are discarded")
+def _(name, home):
+    repo = task(home / "work")
+    (repo / "ro").mkdir()
+    (repo / "ro" / "f").write_text("x\n")
+    (repo / "ro" / "f").chmod(0o444)
+    (repo / "ro").chmod(0o555)
+    snapshot(home, "t1")
+    gone(name, home)
+
+
+@case("a stopped guest needs no freeze")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    gone(name, home, None)
+
+
+@case("an empty work dir is already reset, with no snapshot")
+def _(name, home):
+    gone(name, home, "populated 0\nfrozen 0\n")
+
+
+@case("a non-UTF-8 name in build output the snapshot left out does not stop the discard")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
     (repo / "target").mkdir()
-    (repo / "target" / "notes.md").write_text("only copy\n")
-    snapshot(home, home / "slot.tar.zst", "t1", "target")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after, f"{name} ({rc}, {out!r})")
+    os.close(os.open(os.fsencode(repo / "target") + b"/\xff", os.O_CREAT | os.O_WRONLY))
+    snapshot(home, "t1")
+    gone(name, home)
 
 
-@case("a task changed after its snapshot is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    repo = task(home / "work", remotes / "a.git", "t1", push=False)
-    snapshot(home, home / "slot.tar.zst", "t1")
-    old = time.time() - 60
-    os.utime(home / "slot.tar.zst", (old, old))
-    (repo / "a.txt").write_text("after\n")
-    rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "snapshot" in out, f"{name} ({rc}, {out!r})")
+@case("a task with no snapshot is kept")
+def _(name, home):
+    task(home / "work")
+    kept(name, home, "work/t1: no snapshot: refused")
 
 
-@case("a snapshot of another task does not cover this one")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1", push=False)
-    task(home / "work", remotes / "b.git", "t2")
-    snapshot(home, home / "slot.tar.zst", "t2")
+@case("a snapshot of one task does not cover another, and the one keeps both")
+def _(name, home):
+    task(home / "work", "t1")
+    task(home / "work", "t2")
+    snapshot(home, "t2")
     rc, out, before, after = run(home)
     check(rc == 1 and before == after and "work/t1" in out and "work/t2" not in out, f"{name} ({rc}, {out!r})")
 
 
-@case("one blocked task keeps every task")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1")
-    task(home / "work", remotes / "b.git", "t2", push=False)
+def replace_file_with_link(repo: Path) -> None:
+    (repo / "n").unlink()
+    (repo / "n").symlink_to("wxyz")
+
+
+def replace_dir_with_file(repo: Path) -> None:
+    shutil.rmtree(repo / "d")
+    (repo / "d").write_text("x\n")
+
+
+def retarget(repo: Path) -> None:
+    (repo / "l").unlink()
+    (repo / "l").symlink_to("n")
+
+
+for what, change, later in (
+        ("a same-size edit", lambda repo: (repo / "a.txt").write_text("two\n"), 0),
+        ("a same-size edit, though the snapshot's mtime is a day later", lambda repo: (repo / "a.txt").write_text(
+            "two\n"), 86400),
+        ("an edit to results.md", lambda repo: (repo / "results.md").write_text("bench 2\n"), 0),
+        ("a resized file", lambda repo: (repo / "a.txt").write_text("three\n"), 0),
+        ("a file replaced by a symlink of the same size", replace_file_with_link, 0),
+        ("a dir replaced by a file", replace_dir_with_file, 0),
+        ("a retargeted symlink", retarget, 0),
+        ("a new notes.md", lambda repo: (repo / "notes.md").write_text("only copy\n"), 0),
+        ("a new file under an ignored dir", lambda repo: (repo / "cache" / "notes.md").write_text("only copy\n"), 0),
+        ("a same-size write past the first MiB of a 3 MiB file", lambda repo: write_at(repo / "big.bin", 3 << 19,
+                                                                                         b"ONLY COPY"), 0),
+        ("an uncommitted chmod +x", lambda repo: (repo / "a.txt").chmod(0o755), 0),
+        *((("a new user xattr", lambda repo: os.setxattr(repo / "a.txt", "user.draft", b"only copy"), 0),
+           ("a changed user xattr", lambda repo: os.setxattr(repo / "n", "user.note", b"two"), 0)) if XATTRS else ()),
+        ("a dir's mode changed", lambda repo: (repo / "d").chmod(0o751), 0),
+        ("the task dir's mode changed", lambda repo: repo.parent.chmod(0o751), 0)):
+    @case(f"{what} after the snapshot keeps the task")
+    def _(name, home, change=change, later=later):
+        repo = task(home / "work")
+        ignore(repo, "result*\ncache/\n")
+        (repo / "results.md").write_text("bench\n")
+        (repo / "n").write_text("abcd")
+        if XATTRS:
+            os.setxattr(repo / "n", "user.note", b"one")
+        (repo / "big.bin").write_bytes(bytes(3 << 20))
+        (repo / "d").mkdir()
+        (repo / "d" / "x").write_text("x\n")
+        (repo / "l").symlink_to("a.txt")
+        (repo / "cache").mkdir()
+        snapshot(home, "t1", later=later)
+        change(repo)
+        kept(name, home, "the snapshot")
+
+
+@case("a user xattr the snapshot holds and the disk lacks keeps the task")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1", extra=("--pax-option=SCHILY.xattr.user.note:=held",))
+    kept(name, home, "differs from the snapshot")
+
+
+@case("a write through a shared mmap after the snapshot, which need not move ctime or mtime, keeps the task")
+def _(name, home):
+    db = task(home / "work") / "data.db"
+    db.write_bytes(bytes(4096))
+    with open(db, "r+b") as f, mmap.mmap(f.fileno(), 4096) as m:
+        m[:6] = b"first "
+        snapshot(home, "t1")
+        st = os.stat(db)
+        m[:6] = b"SECOND"
+        moved = os.stat(db).st_ctime_ns != st.st_ctime_ns
+        rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "repo/data.db differs" in out and db.read_bytes()[:6] == b"SECOND",
+          f"{name} (ctime moved: {moved}; {rc}, {out!r})")
+
+
+@case("a tracked file under target/, edited after the snapshot left it out, keeps the task")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
+    (repo / "target").mkdir()
+    (repo / "target" / "keep.txt").write_text("tracked\n")
+    commit(repo, "target/keep.txt")
+    snapshot(home, "t1")
+    (repo / "target" / "keep.txt").write_text("edited\n")
+    kept(name, home, "repo/target/keep.txt is tracked or not ignored")
+
+
+@case("build output beside repo, which the snapshot left out, keeps the task")
+def _(name, home):
+    task(home / "work")
+    (home / "work" / "t1" / "target").mkdir()
+    (home / "work" / "t1" / "target" / "x").write_text("only copy\n")
+    snapshot(home, "t1")
+    kept(name, home, "work/t1: target is not in the snapshot")
+
+
+def loose_objects(repo: Path, target: Path) -> None:
+    objects = bare(repo, target / "bk.git", "HEAD", "objects") / "objects"
+    for d in ("pack", "info"):
+        shutil.rmtree(objects / d)
+
+
+def commondir(repo: Path, target: Path) -> None:
+    store = bare(repo, target / "gd" / "store", "HEAD", "objects", "refs", "config")
+    (store / "HEAD").rename(target / "gd" / "HEAD")
+    (target / "gd" / "commondir").write_text("store\n")
+
+
+for what, plant in (
+        ("a nested repo", lambda repo, target: nested(repo, "target/dep")),
+        ("a .GIT dir", lambda repo, target: (target / "x" / ".GIT" / "objects").mkdir(parents=True)),
+        ("a .git file", lambda repo, target: (target / "x").mkdir() or (target / "x" / ".git").write_text(
+            "gitdir: ../../g\n")),
+        ("a bare repo of HEAD, objects and refs only", lambda repo, target: bare(repo, target / "m.git", "HEAD",
+                                                                                 "objects", "refs")),
+        ("a git dir of HEAD and refs only", lambda repo, target: bare(repo, target / "m.git", "HEAD", "refs")),
+        ("a git dir of HEAD and a commondir file", commondir),
+        ("a dir with a gitdir file", lambda repo, target: (target / "wt").mkdir() or (target / "wt" / "gitdir").write_text(
+            "/x/.git\n")),
+        ("a bare repo with its HEAD removed, objects and packed-refs left", lambda repo, target: bare(
+            repo, target / "bk.git", "objects", "packed-refs")),
+        ("a refs dir with no HEAD", lambda repo, target: bare(repo, target / "bk.git", "refs")),
+        ("a packed-refs file alone", lambda repo, target: bare(repo, target / "bk.git", "packed-refs")),
+        ("a git dir of HEAD and loose objects only", loose_objects)):
+    @case(f"{what} under target/, which the snapshot left out, keeps the task")
+    def _(name, home, plant=plant):
+        repo = task(home / "work")
+        ignore(repo, "target/\n")
+        (repo / "target").mkdir()
+        plant(repo, repo / "target")
+        snapshot(home, "t1")
+        kept(name, home, "lies in a git dir")
+
+
+@case("build output inside a nested repo outside the build dirs keeps the task")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "vendor/\n")
+    (nested(repo, "vendor/dep") / "target").mkdir()
+    (repo / "vendor" / "dep" / "target" / "out").write_text("build\n")
+    snapshot(home, "t1")
+    kept(name, home, "repo/vendor/dep/target is not in the snapshot and lies in a git dir")
+
+
+@case("an unpushed commit on branch target, its ref left out by the target exclusion, keeps the task")
+def _(name, home):
+    repo = task(home / "work")
+    git(repo, "switch", "-q", "-c", "target")
+    (repo / "a.txt").write_text("on target\n")
+    commit(repo, "a.txt")
+    git(repo, "switch", "-q", "main")
+    snapshot(home, "t1")
+    check("work/t1/repo/.git/refs/heads/target" not in held(home), f"{name}: the ref is left out")
+    kept(name, home, "repo/.git/logs/refs/heads/target is not in the snapshot")
+
+
+@case("a repo with no .git, inside a repo at the task dir, its target/ left out, keeps the task")
+def _(name, home):
+    d = home / "work" / "t1"
+    git(home, "init", "-q", str(d))
+    (d / "repo" / "target").mkdir(parents=True)
+    (d / "repo" / "target" / "notes.md").write_text("only copy\n")
+    snapshot(home, "t1")
+    kept(name, home, "no readable git repo (git ls-files")
+
+
+@case("a tracked file under a target/ whose path reads as pathspec magic keeps the task")
+def _(name, home):
+    repo = task(home / "work")
+    keep = repo / ":(attr:x)foo" / "target" / "keep.txt"
+    keep.parent.mkdir(parents=True)
+    keep.write_text("tracked\n")
+    commit(repo, ":(literal):(attr:x)foo/target/keep.txt")
+    snapshot(home, "t1")
+    kept(name, home, "keep.txt is tracked or not ignored")
+
+
+@case("the guest repo's core.fsmonitor command never runs in the checker")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
+    (repo / "target").mkdir()
+    (repo / "target" / "out").write_text("build\n")
+    ran, hook = home / "fsmonitor-ran", home / "fsmonitor"
+    hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+    hook.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", str(hook))
+    snapshot(home, "t1")
     rc, out, before, after = run(home)
-    check(rc == 1 and before == after and any(f.startswith("t1/") for f in after), f"{name} ({rc}, {out!r})")
+    check(rc == 0 and not ran.exists(), f"{name} ({rc}, {out!r}, ran={ran.exists()})")
+
+
+for what, damage in (("truncated", lambda b: b[:len(b) // 2]),
+                     ("corrupted", lambda b: b[:len(b) // 2] + bytes(x ^ 0xFF for x in b[len(b) // 2:]))):
+    @case(f"a {what} snapshot covers nothing")
+    def _(name, home, damage=damage):
+        repo = task(home / "work")
+        (repo / "blob.bin").write_bytes(os.urandom(1 << 18))
+        snapshot(home, "t1")
+        snap = home / "slot.tar.zst"
+        snap.write_bytes(damage(snap.read_bytes()))
+        kept(name, home, "the snapshot is unreadable")
+
+
+for what, path, first in (("file", "repo/secret", False), ("dir, held as unreadable,", "repo/notes", True),
+                          ("task dir", ".", False)):
+    @case(f"an unreadable {what} in a snapshotted task is refused by path and errno")
+    def _(name, home, path=path, first=first):
+        repo = task(home / "work")
+        (repo / "secret").write_text("x\n")
+        (repo / "notes").mkdir()
+        (repo / "notes" / "n.md").write_text("x\n")
+        if first:
+            (home / "work" / "t1" / path).chmod(0)
+        snapshot(home, "t1", extra=("--ignore-failed-read",) if first else ())
+        (home / "work" / "t1" / path).chmod(0)
+        kept(name, home, f"work/t1: {path} is unreadable (Permission denied)")
+        (home / "work" / "t1" / path).chmod(0o755)
+
+
+@case("an unreadable work dir is refused")
+def _(name, home):
+    task(home / "work")
+    (home / "work").chmod(0)
+    kept(name, home, "HOME/work is unreadable (Permission denied)")
+    (home / "work").chmod(0o755)
+
+
+@case("a stray file and a symlinked task dir under work/ are refused as not task dirs")
+def _(name, home):
+    task(home / "work")
+    task(home, "t2")
+    (home / "work" / "notes.md").write_text("x\n")
+    (home / "work" / "t3").symlink_to(home / "t2")
+    snapshot(home, "t1")
+    kept(name, home, "work/notes.md: not a task dir", "work/t3: not a task dir")
 
 
 @case("a running guest that is not frozen is refused")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1")
-    rc, out, before, after = run(home, "populated 1\nfrozen 0\n")
-    check(rc == 1 and before == after and "frozen" in out, f"{name} ({rc}, {out!r})")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    kept(name, home, "the guest runs unfrozen: refused, nothing discarded", events=THAWED)
 
 
-@case("a stopped guest needs no freeze")
-def _(name, home, remotes):
-    remotes.mkdir()
-    task(home / "work", remotes / "a.git", "t1")
+@case("an unreadable cgroup.events is refused")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    kept(name, home, "cgroup.events is unreadable", events="garbage\n")
+
+
+def events_fifo(home: Path, *texts: str, hook=None) -> None:
+    ev = home / "cgroup.events"
+    os.mkfifo(ev)
+
+    def feed() -> None:
+        for i, text in enumerate(texts):
+            try:
+                with open(ev, "w") as f:
+                    if hook and i == 1:
+                        hook()
+                    f.write(text)
+            except OSError:
+                return
+            time.sleep(0.3)
+    threading.Thread(target=feed, daemon=True).start()
+
+
+for what, texts, left in (("thawed while the checker scans", (FROZEN, THAWED), {"t1", "t2"}),
+                          ("running unfrozen at the scan, though frozen by the discard", (THAWED, FROZEN),
+                           {"t1", "t2"}),
+                          ("thawed after the first discard", (FROZEN, FROZEN, THAWED), {"t2"})):
+    @case(f"a guest {what} keeps every task not yet discarded")
+    def _(name, home, texts=texts, left=left):
+        task(home / "work", "t1")
+        task(home / "work", "t2")
+        snapshot(home, "t1", "t2")
+        events_fifo(home, *texts)
+        rc, out, before, after = run(home, None)
+        check(rc == 1 and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out, f"{name} ({rc}, {out!r})")
+
+
+for what, plant in (("an untracked file named docs/target", lambda repo: (repo / "docs").mkdir() or (
+        repo / "docs" / "target").write_text("only copy\n")),
+                    ("an untracked file named node_modules", lambda repo: (repo / "node_modules").write_text(
+                        "only copy\n")),
+                    ("a symlink named target to a dir", lambda repo: (repo / "src").mkdir() or (
+                        repo / "target").symlink_to("src"))):
+    @case(f"{what}, which the snapshot left out though it is no build dir, keeps the task")
+    def _(name, home, plant=plant):
+        repo = task(home / "work")
+        plant(repo)
+        snapshot(home, "t1")
+        kept(name, home, "is not in the snapshot")
+
+
+def borrowed(repo: Path) -> None:
+    cache = repo / "target" / "objcache"
+    cache.mkdir()
+    (repo / ".git" / "objects" / "info" / "alternates").write_text("../../target/objcache\n")
+    git(repo, "switch", "-q", "-c", "wip")
+    (repo / "wip.md").write_text("unpushed\n")
+    commit(repo, "wip.md")
+    for oid in git(repo, "rev-list", "--objects", "main..wip").split():
+        if len(oid) == 40:
+            (cache / oid[:2]).mkdir(exist_ok=True)
+            (repo / ".git" / "objects" / oid[:2] / oid[2:]).rename(cache / oid[:2] / oid[2:])
+    (repo / ".git" / "objects" / "info").rename(repo / "target" / "i")
+    (repo / ".git" / "objects" / "info").symlink_to("../../target/i")
+
+
+def packed(link: str = "../../target/p"):
+    def plant(repo: Path) -> None:
+        git(repo, "gc", "-q")
+        (repo / ".git" / "objects" / "pack").rename(repo / "target" / "p")
+        (repo / ".git" / "objects" / "pack").symlink_to(link)
+    return plant
+
+
+def through_cache(repo: Path) -> None:
+    hop = repo.parents[2] / ".cache" / "o"
+    hop.parent.mkdir()
+    (repo / ".git" / "objects").rename(repo / "target" / "o")
+    hop.symlink_to(repo / "target" / "o")
+    (repo / ".git" / "objects").symlink_to(hop)
+
+
+def moved(at: str, link: str, *emptied: str):
+    def plant(repo: Path) -> None:
+        (repo / ".git" / "objects").rename(repo / at)
+        (repo / ".git" / "objects").symlink_to(link.replace("REPO", str(repo)))
+        for e in emptied:
+            (repo / at / e).rmdir()
+    return plant
+
+
+for what, plant in (("objects dir moved to target/o behind a symlink", moved("target/o", "../target/o")),
+                    ("alternates moved to target/i behind a symlinked objects/info", borrowed),
+                    ("pack dir moved to target/p behind a symlink after gc", packed()),
+                    ("objects dir moved to target/objects, emptied of pack and info, behind a symlink",
+                     moved("target/objects", "../target/objects", "pack", "info")),
+                    ("objects dir moved to target/o behind an absolute symlink", moved("target/o", "REPO/target/o")),
+                    ("objects dir moved to target/o behind a link through ~/.cache", through_cache)):
+    @case(f"an unpushed commit whose {what} keeps the task")
+    def _(name, home, plant=plant):
+        repo = task(home / "work")
+        ignore(repo, "target/\n")
+        (repo / "target").mkdir()
+        (repo / "work.md").write_text("unpushed\n")
+        commit(repo, "work.md")
+        plant(repo)
+        check(git(repo, "log", "-1", "--format=%s", "wip" if (repo / "wip.md").exists() else "main") == "c\n",
+              f"{name}: git still reads the commit")
+        snapshot(home, "t1")
+        kept(name, home, "leads to repo/target/", ", not in the snapshot")
+
+
+def unpushed(home: Path) -> Path:
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
+    (repo / "target").mkdir()
+    (repo / "work.md").write_text("unpushed\n")
+    commit(repo, "work.md")
+    return repo
+
+
+for what, plant, needle in (
+        ("objects dir behind a link through /proc/self/cwd", moved("target/o", "/proc/self/cwd/target/o"),
+         "repo/.git/objects leads through /proc"),
+        ("pack dir behind a link through /proc/self/cwd after gc", packed("/proc/self/cwd/target/p"),
+         "repo/.git/objects/pack leads through /proc")):
+    @case(f"an unpushed commit whose {what} keeps the task")
+    def _(name, home, plant=plant, needle=needle):
+        repo = unpushed(home)
+        plant(repo)
+        check(subprocess.run(["git", "log", "-1", "--format=%s"], cwd=repo, capture_output=True, text=True).stdout
+              == "c\n", f"{name}: git, run in the repo, still reads the commit")
+        snapshot(home, "t1")
+        kept(name, home, needle)
+
+
+@case("an unpushed commit whose pack dir sits behind a hop outside the home, hidden from the checker, keeps the task")
+def _(name, home):
+    repo = unpushed(home)
+    outside = home.parent / f"{home.name}-outside"
+    outside.mkdir()
+    packed(str(outside / "hop"))(repo)
+    (outside / "hop").symlink_to(repo / "target" / "p")
+    check(git(repo, "log", "-1", "--format=%s") == "c\n", f"{name}: git still reads the commit")
+    snapshot(home, "t1")
+    wrap = ("unshare", "-rm", "sh", "-c", 'mount -t tmpfs hidden "$1" && shift && exec "$@"', "sh", str(outside))
+    kept(name, home, "repo/.git/objects/pack leads to", "outside the home and the store", wrap=wrap)
+    shutil.rmtree(outside)
+
+
+for what, gc in (("loose", False), ("packed", True)):
+    @case(f"an unpushed commit whose {what} objects moved to target/objects for GIT_OBJECT_DIRECTORY keeps the task")
+    def _(name, home, gc=gc):
+        repo = unpushed(home)
+        if gc:
+            git(repo, "gc", "-q")
+        (repo / ".git" / "objects").rename(repo / "target" / "objects")
+        for d in ("info", "pack"):
+            (repo / ".git" / "objects" / d).mkdir(parents=True)
+        env = {**os.environ, "GIT_OBJECT_DIRECTORY": str(repo / "target" / "objects")}
+        check(subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%s"], env=env, capture_output=True,
+                             text=True).stdout == "c\n", f"{name}: git with GIT_OBJECT_DIRECTORY still reads the commit")
+        snapshot(home, "t1")
+        kept(name, home, "is not in the snapshot and holds git objects")
+
+
+@case("a cache file named .pack that is no git pack, in build output, does not stop the discard")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "node_modules/\ntarget/\n")
+    cache = repo / "node_modules" / ".cache" / "webpack" / "default"
+    cache.mkdir(parents=True)
+    (cache / "0.pack").write_bytes(b"wpck" + bytes(64))
+    (repo / "target").mkdir()
+    (repo / "target" / "ab").mkdir()
+    (repo / "target" / "ab" / "notes").write_text("build\n")
+    snapshot(home, "t1")
+    gone(name, home)
+
+
+for what, ignored, plant in (("src/target/mod.rs, with only /target ignored", "/target\n", "src/target/mod.rs"),
+                             ("src/node_modules/x.js, with only /node_modules ignored", "/node_modules\n",
+                              "src/node_modules/x.js")):
+    @case(f"untracked {what}, which the snapshot left out though git does not ignore it, keeps the task")
+    def _(name, home, ignored=ignored, plant=plant):
+        repo = task(home / "work")
+        ignore(repo, ignored)
+        (repo / plant).parent.mkdir(parents=True)
+        (repo / plant).write_text("only copy\n")
+        (repo / "src" / "lib.rs").write_text("mod target;\n")
+        snapshot(home, "t1")
+        kept(name, home, f"repo/{plant} is tracked or not ignored, and not in the snapshot")
+
+
+@case("build output under an ignored /target goes")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "/target\n")
+    (repo / "target" / "debug").mkdir(parents=True)
+    (repo / "target" / "debug" / "app").write_text("build\n")
+    snapshot(home, "t1")
+    gone(name, home)
+
+@case("objects borrowed through objects/info/alternates from a dir the snapshot left out keep the task")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
+    cache = repo / "target" / "objcache"
+    cache.mkdir(parents=True)
+    (repo / ".git" / "objects" / "info" / "alternates").write_text("../../target/objcache\n")
+    git(repo, "switch", "-q", "-c", "wip")
+    (repo / "wip.md").write_text("unpushed\n")
+    commit(repo, "wip.md")
+    for oid in git(repo, "rev-list", "--objects", "main..wip").split():
+        if len(oid) == 40:
+            loose = repo / ".git" / "objects" / oid[:2] / oid[2:]
+            (cache / oid[:2]).mkdir(exist_ok=True)
+            loose.rename(cache / oid[:2] / oid[2:])
+    git(repo, "switch", "-q", "main")
+    snapshot(home, "t1")
+    kept(name, home, "objects/info/alternates")
+
+
+@case("a dir the reset uid neither owns nor can write keeps the whole task, so no discard stops partway")
+def _(name, home):
+    repo = task(home / "work")
+    (repo / "vendor").mkdir()
+    wrap = ("unshare", "-rm", "sh", "-c", 'mount --bind "$1" "$2" && shift 2 && exec "$@"', "sh",
+            str(Path(sys.executable).resolve().parent), str(repo / "vendor"))
+    snapshot(home, "t1", wrap=wrap)
+    kept(name, home, "work/t1: repo/vendor belongs to uid", wrap=wrap)
+
+
+@case("a dir that turns unreadable between the scan and its discard fails that task, and the next still goes")
+def _(name, home):
+    task(home / "work", "t1")
+    task(home / "work", "t2")
+    sub = home / "work" / "t1" / "repo" / "sub"
+    sub.mkdir()
+    snapshot(home, "t1", "t2")
+    events_fifo(home, FROZEN, FROZEN, FROZEN, hook=lambda: sub.chmod(0))
     rc, out, before, after = run(home, None)
-    check(rc == 0 and after == [], f"{name} ({rc}, {out!r}, {after})")
+    sub.chmod(0o755)
+    check(rc == 1 and "work/t1: discard failed partway" in out and (home / "work" / "t1").is_dir()
+          and not (home / "work" / "t2").exists(), f"{name} ({rc}, {out!r})")
 
 
-@case("an empty work dir is already reset")
-def _(name, home, remotes):
-    rc, out, before, after = run(home, "populated 0\nfrozen 0\n")
-    check(rc == 0 and after == [], f"{name} ({rc}, {out!r})")
+@case("a git that cannot start is named, not taken for a path in the task")
+def _(name, home):
+    repo = task(home / "work")
+    (repo / "target").mkdir()
+    (repo / "target" / "out").write_text("build\n")
+    snapshot(home, "t1")
+    kept(name, home, "work/t1: git ls-files could not run (No such file or directory)",
+         env={**os.environ, "PATH": "/nonexistent"})
+
+
+@case("a snapshot path that is a directory covers nothing")
+def _(name, home):
+    task(home / "work")
+    (home / "slot.tar.zst").mkdir()
+    kept(name, home, "the snapshot is unreadable (IsADirectoryError)")
+
+
+@case("a work dir that is a symlink is refused")
+def _(name, home):
+    (home / "work").rename(home / "real")
+    task(home / "real")
+    (home / "work").symlink_to(home / "real")
+    snapshot(home, "t1")
+    kept(name, home, "HOME/work is a symlink")
+
+
+def discarded(home: Path) -> None:
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    shutil.rmtree(home / "work" / "t1")
+
+
+def kept_t1(home: Path) -> None:
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+
+
+for what, events, setup, ran, needle in (
+        ("a frozen guest", FROZEN, None, True, ""),
+        ("a stopped guest", "populated 0\nfrozen 0\n", None, True, ""),
+        ("a running guest", THAWED, None, False, "the guest runs unfrozen"),
+        ("an unreadable cgroup.events", "garbage\n", None, False, "cgroup.events is unreadable"),
+        ("a task whose task.json is gone", FROZEN, lambda home: (home / "work" / "t2" / "task.json").unlink(), False,
+         "work/t2/task.json is gone"),
+        ("a slot snapshot of a task since discarded", FROZEN, discarded, False,
+         "holds work/t1, which is no longer in work/: move or remove it first"),
+        ("a slot snapshot of a task still in work/", FROZEN, kept_t1, True, ""),
+        ("a slot snapshot of a task a partway reset left as work/t1/repo", FROZEN,
+         lambda home: discarded(home) or (home / "work" / "t1" / "repo").mkdir(parents=True), False,
+         "holds work/t1, which is no longer in work/"),
+        ("a slot snapshot of a task left as an empty work/t1", FROZEN,
+         lambda home: discarded(home) or (home / "work" / "t1").mkdir(), False, "holds work/t1, which is no longer in work/"),
+        ("a slot snapshot of the same task", FROZEN, lambda home: snapshot(home, "t2"), True, ""),
+        ("an unreadable slot snapshot", FROZEN, lambda home: (home / "slot.tar.zst").write_bytes(b"junk"), False,
+         "is unreadable (ReadError): move or remove it first")):
+    @case(f"the snapshot's gate {'runs' if ran else 'refuses'} tar on {what}")
+    def _(name, home, events=events, setup=setup, ran=ran, needle=needle):
+        task(home / "work", "t2")
+        if setup:
+            setup(home)
+        ev, mark, snap = home / "cgroup.events", home / "ran", home / "slot.tar.zst"
+        ev.write_text(events)
+        before = snap.read_bytes() if snap.is_file() else None
+        p = subprocess.run([PROGRAM, "--frozen", str(ev), str(home / "work" / "t2"), str(snap), shutil.which("touch"),
+                            str(mark)], capture_output=True, text=True, timeout=60)
+        err = p.stderr.replace(str(home), "HOME")
+        check(p.returncode == (0 if ran else 1) and mark.exists() == ran and needle in err
+              and (snap.read_bytes() if snap.is_file() else None) == before, f"{name} ({p.returncode}, {err!r})")
+
+
+@case("a held slot lock keeps every task")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    with open(home / "slot.lock") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        kept(name, home, "slot.lock is held by a snapshot or reset of this slot")
+
+
+@case("a wrong argument count prints a usage line")
+def _(name, home):
+    p = subprocess.run([PROGRAM, str(home / "work")], capture_output=True, text=True, timeout=60)
+    check(p.returncode == 2 and p.stderr.startswith("usage: worker-reset"), f"{name} ({p.returncode}, {p.stderr!r})")
 
 
 sys.exit(1 if failures else 0)

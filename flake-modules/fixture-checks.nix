@@ -110,6 +110,18 @@ let
       authTemplate = c.sops.templates."native-otel-relay-auth.conf".content or null;
       authRestartUnits = c.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
     };
+
+  usagePages =
+    let
+      c = hosts.lenovo.config;
+      u = hm c;
+    in
+    {
+      inherit (u.home) homeDirectory;
+      inherit (u.programs.claude-code.settings) statusLine;
+      statuslineScript = "${u.home.file.".claude/statusline".source}";
+      execStart = c.systemd.user.services.usage-reset-pages.serviceConfig.ExecStart;
+    };
 in
 {
   perSystem =
@@ -148,6 +160,16 @@ in
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/herdr-metrics.py ${self}/scripts/test-herdr-metrics.py
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
             ${test "herdr-metrics"}
+          '';
+          usage-reset-pages = run "usage-reset-pages" [ pkgs.ruff pkgs.mypy ] usagePages ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/usage-reset-pages.py ${self}/scripts/test-usage-reset-pages.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
+            ${test "usage-reset-pages"} "$factsPath"
+          '';
+          rotate-secret = run "rotate-secret" [ pkgs.ruff pkgs.mypy ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/rotate-secret.py ${self}/scripts/test-rotate-secret.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/rotate-secret.py
+            ${test "rotate-secret"}
           '';
           rgb-off-asus-b460m = run "rgb-off-asus-b460m" [
             pkgs.bash

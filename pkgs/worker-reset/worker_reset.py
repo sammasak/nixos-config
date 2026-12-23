@@ -1,34 +1,31 @@
 #!/usr/bin/env python3
 """Give a worker slot a fresh task scratch area without losing work (#1688, worker-reset@SLOT).
 
-worker-reset WORK SNAPSHOT EVENTS
-    discard every task dir under WORK (the slot's ~/work) and exit 0, but only when each is safe to drop:
-    its repo is clean, has no stash, linked worktree, submodule, nested repo, hidden file or commit outside
-    origin's remote-tracking refs, its origin fetches and pushes to a forge URL, not a local path, and it holds
-    nothing beside repo but task.json and HANDOFF.md; or SNAPSHOT (the slot's worker-snapshot archive) holds every
-    path of work/ID that git does not ignore, and none changed (ctime) after it was written. EVENTS is the guest's
-    cgroup.events: the guest must be frozen or not running. Otherwise exit 1, naming each blocked dir, and discard
-    nothing.
+worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md, under worker-reset.
+worker-reset --frozen EVENTS TASK SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest, with
+TASK's task.json in place and SNAPSHOT holding TASK or a task still in work/.
 """
 
 from __future__ import annotations
 
+import errno
+import fcntl
+import hashlib
 import os
-import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
-from pathlib import Path
+from collections.abc import Callable
+from functools import cache
+from pathlib import Path, PurePath
+from typing import IO
 
-BESIDE_REPO = {"repo", "task.json", "HANDOFF.md"}
-FORGE = re.compile(r"(ssh|git|https?)://[^/]|(?!file:)[^/:]+:")
-
-
-def git(repo: Path, *args: str) -> str | None:
-    safe = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
-    p = subprocess.run(["git", "-C", str(repo), *safe, *args], capture_output=True, text=True, check=False)
-    return p.stdout if p.returncode == 0 else None
+BUILD_DIRS = ("target", ".devenv", ".direnv", "node_modules")
+Entry = tuple[str, str, int, tuple[tuple[str, bytes], ...]]
+ALTERNATES = ("objects", "info", "alternates")
+HEX = set("0123456789abcdef")
 
 
 def guest_busy(events: Path) -> str | None:
@@ -41,108 +38,213 @@ def guest_busy(events: Path) -> str | None:
     return None if fields.get("populated") == "0" or fields.get("frozen") == "1" else "the guest runs unfrozen"
 
 
-def ignored(repo: Path) -> list[str] | None:
-    out = git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-    return None if out is None else [f"{repo}/{p}".rstrip("/") for p in out.split("\0") if p]
+def digest(f: IO[bytes] | None) -> str:
+    h = hashlib.sha256()
+    while f and (chunk := f.read(1 << 20)):
+        h.update(chunk)
+    return h.hexdigest()
 
 
-def snapshotted(d: Path, snapshot: Path) -> bool:
+def load(snapshot: Path) -> dict[str, Entry] | str:
+    held: dict[str, Entry] = {}
     try:
-        taken = snapshot.stat().st_mtime
-        with tarfile.open(snapshot, "r:zst") as t:
-            held = {n.removeprefix("./").rstrip("/") for n in t.getnames()}
-        skip = ignored(d / "repo")
-        if f"work/{d.name}" not in held or skip is None:
-            return False
-        for root, dirs, files in os.walk(d, onerror=raise_error):
-            for n in [*dirs, *files]:
-                path = os.path.join(root, n)
-                if any(path == i or path.startswith(i + "/") for i in skip):
-                    continue
-                if os.lstat(path).st_ctime > taken or f"work/{os.path.relpath(path, d.parent)}" not in held:
-                    return False
-        return os.lstat(d).st_ctime <= taken
-    except (OSError, tarfile.TarError):
-        return False
+        with tarfile.open(snapshot, "r|zst") as t:
+            for m in t:
+                xattrs = tuple(sorted((k[13:], v.encode("utf-8", "surrogateescape")) for k, v in m.pax_headers.items()
+                                      if k.startswith("SCHILY.xattr.user.")))
+                kind = (("file", digest(t.extractfile(m))) if m.isreg() else ("dir", "") if m.isdir()
+                        else ("link", m.linkname) if m.issym() else ("other", ""))
+                held[m.name] = held.get(m.linkname, ("", "", 0, ())) if m.islnk() else (*kind, m.mode & 0o7777, xattrs)
+    except FileNotFoundError:
+        return "no snapshot"
+    except Exception as e:
+        return f"the snapshot is unreadable ({type(e).__name__})"
+    return held
+
+
+def user_xattrs(path: str) -> tuple[tuple[str, bytes], ...]:
+    try:
+        return tuple(sorted((n, os.getxattr(path, n, follow_symlinks=False))
+                            for n in os.listxattr(path, follow_symlinks=False) if n.startswith("user.")))
+    except OSError as e:
+        if e.errno == errno.ENOTSUP:
+            return ()
+        raise
+
+
+def entry(path: str) -> Entry:
+    mode = os.lstat(path).st_mode
+    xattrs = user_xattrs(path)
+    if stat.S_ISREG(mode):
+        with open(path, "rb") as f:
+            return "file", digest(f), stat.S_IMODE(mode), xattrs
+    link = os.readlink(path) if stat.S_ISLNK(mode) else ""
+    return "dir" if stat.S_ISDIR(mode) else "link" if link else "other", link, stat.S_IMODE(mode), xattrs
+
+
+def leak(link: str, d: Path, held: dict[str, Entry]) -> str | None:
+    r = PurePath(os.path.realpath(link))
+    if os.readlink(link).startswith("/proc"):
+        return "leads through /proc"
+    if not (r.is_relative_to(d.parent.parent) or r.is_relative_to("/nix/store")):
+        return f"leads to {r}, outside the home and the store"
+    if r.is_relative_to(d) and os.path.lexists(r) and f"work/{r.relative_to(d.parent)}" not in held:
+        return f"leads to {r.relative_to(d)}, not in the snapshot"
+    return None
+
+
+def stored(p: str) -> bool:
+    n = os.path.basename(p)
+    if n.endswith((".pack", ".idx", ".rev")) and stat.S_ISREG(os.lstat(p).st_mode):
+        with open(p, "rb") as f:
+            return f.read(4) in (b"PACK", b"\xfftOc", b"RIDX")
+    return (len(n) == 2 and HEX >= set(n) and stat.S_ISDIR(os.lstat(p).st_mode)
+            and any(len(e) in (38, 62) and HEX >= set(e) for e in os.listdir(p)))
 
 
 def raise_error(e: OSError) -> None:
     raise e
 
 
-def nested_repo(repo: Path) -> bool | None:
-    try:
-        for root, dirs, files in os.walk(repo, onerror=raise_error):
-            if Path(root) == repo:
-                dirs[:] = [n for n in dirs if n != ".git"]
-            elif ".git" in dirs or ".git" in files:
-                return True
-    except OSError:
+@cache
+def git_dir(path: str) -> bool:
+    if not stat.S_ISDIR(os.lstat(path).st_mode):
+        return False
+    names = set(os.listdir(path))
+    return (any(n.lower() == ".git" for n in names) or bool({"gitdir", "commondir", "packed-refs", "refs"} & names)
+            or "HEAD" in names and "objects" in names)
+
+
+def lost(d: Path, missing: list[str]) -> str | None:
+    if not missing:
         return None
-    return False
+    repo, gone = str(d / "repo"), set(missing)
+    for p in missing:
+        parts = PurePath(os.path.relpath(p, repo)).parts
+        chain = [os.path.join(repo, *parts[:i]) for i in range(1, len(parts) + 1)]
+        if parts[:1] == ("..",) or not any(os.path.basename(c) in BUILD_DIRS and stat.S_ISDIR(os.lstat(c).st_mode)
+                                           for c in chain):
+            return f"{os.path.relpath(p, d)} is not in the snapshot"
+        if any(git_dir(c) for c in chain):
+            return f"{os.path.relpath(p, d)} is not in the snapshot and lies in a git dir"
+        if stored(p):
+            return f"{os.path.relpath(p, d)} is not in the snapshot and holds git objects"
+    tops = [os.path.relpath(p, repo) for p in missing if os.path.dirname(p) not in gone]
+    try:
+        git = subprocess.run(["git", "--literal-pathspecs", f"--git-dir={repo}/.git", f"--work-tree={repo}", "-C",
+                              repo, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others",
+                              "--exclude-standard", "--", *tops], capture_output=True)
+    except OSError as e:
+        return f"git ls-files could not run ({e.strerror})"
+    if git.returncode:
+        err = os.fsdecode(git.stderr).strip().splitlines() or [f"exit {git.returncode}"]
+        return f"no readable git repo (git ls-files: {err[0]})"
+    listed = os.fsdecode(git.stdout).split("\0")[0]
+    return f"repo/{listed} is tracked or not ignored, and not in the snapshot" if listed else None
 
 
-def blocker(d: Path, snapshot: Path) -> str | None:
+def gap(d: Path, held: dict[str, Entry]) -> str | None:
+    missing = []
+    try:
+        for root, dirs, files in os.walk(d, onerror=raise_error):
+            dirs.sort()
+            st = os.lstat(root)
+            if st.st_uid != os.geteuid() and not (os.access(root, os.W_OK | os.X_OK) and not st.st_mode & stat.S_ISVTX):
+                return f"{os.path.relpath(root, d)} belongs to uid {st.st_uid} and the reset cannot empty it"
+            for n in ([".", *dirs] if root == str(d) else dirs) + sorted(files):
+                path = os.path.normpath(os.path.join(root, n))
+                if PurePath(path).parts[-3:] == ALTERNATES:
+                    return f"{os.path.relpath(path, d)} lends git objects from elsewhere"
+                m = held.get(f"work/{os.path.relpath(path, d.parent)}")
+                if m is None:
+                    missing.append(path)
+                elif m != entry(path):
+                    return f"{os.path.relpath(path, d)} differs from the snapshot"
+                elif m[0] == "link" and (why := leak(path, d, held)):
+                    return f"{os.path.relpath(path, d)} {why}"
+        return lost(d, missing)
+    except OSError as e:
+        return f"{os.path.relpath(e.filename, d) if e.filename else 'a path'} is unreadable ({e.strerror})"
+
+
+def blocker(d: Path, held: dict[str, Entry] | str) -> str | None:
     if d.is_symlink() or not d.is_dir():
         return "not a task dir"
-    if snapshotted(d, snapshot):
+    return held if isinstance(held, str) else gap(d, held)
+
+
+def writable(func: Callable[..., object], path: str, exc: BaseException) -> None:
+    if func not in (os.unlink, os.rmdir):
+        raise exc
+    parent = os.path.dirname(path)
+    os.chmod(parent, stat.S_IMODE(os.lstat(parent).st_mode) | stat.S_IWUSR)
+    func(path)
+
+
+def refuse(why: str) -> int:
+    print(f"worker-reset: {why}: refused, nothing discarded", file=sys.stderr)
+    return 1
+
+
+def replaces(task: Path, snapshot: Path) -> str | None:
+    try:
+        with tarfile.open(snapshot, "r|zst") as t:
+            prior = next((p[1] for m in t if len(p := PurePath(m.name).parts) > 1 and p[0] == "work"), task.name)
+    except FileNotFoundError:
         return None
-    extra = sorted(p.name for p in d.iterdir() if p.name not in BESIDE_REPO)
-    status = git(d / "repo", "status", "--porcelain", "--untracked-files=all")
-    stash = git(d / "repo", "stash", "list")
-    ahead = git(d / "repo", "rev-list", "--all", "--not", "--remotes=origin")
-    urls = git(d / "repo", "remote", "get-url", "--all", "origin")
-    pushes = git(d / "repo", "remote", "get-url", "--push", "--all", "origin")
-    trees = git(d / "repo", "worktree", "list", "--porcelain")
-    subs = git(d / "repo", "submodule", "status", "--recursive")
-    common = git(d / "repo", "rev-parse", "--path-format=absolute", "--git-common-dir")
-    flags = git(d / "repo", "ls-files", "-v")
-    if extra:
-        return f"{', '.join(extra)} beside repo"
-    if (status is None or stash is None or ahead is None or trees is None or subs is None or common is None
-            or flags is None):
-        return "no readable git repo"
-    if urls is None or pushes is None:
-        return "no origin remote"
-    if status:
-        return "uncommitted changes"
-    if stash:
-        return "a stash"
-    if not all(FORGE.match(u) for u in (urls + pushes).split()):
-        return "origin is a local path, not a forge"
-    if trees.count("worktree ") > 1:
-        return "a linked worktree"
-    if subs:
-        return "a submodule"
-    if any(line[:1].islower() or line[:1] == "S" for line in flags.splitlines()):
-        return "files hidden from git status (assume-unchanged or skip-worktree)"
-    nested = nested_repo(d / "repo")
-    if nested is None:
-        return "an unreadable dir in repo"
-    if nested:
-        return "a nested git repo"
-    if (Path(common.strip()) / "modules").exists():
-        return "a submodule repo in .git/modules"
-    return f"{len(ahead.split())} unpushed commit(s)" if ahead else None
+    except Exception as e:
+        return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
+    if prior == task.name or (task.parent / prior / "task.json").is_file():
+        return None
+    return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
 
 
 def main() -> int:
-    work, snapshot, events = (Path(a) for a in sys.argv[1:4])
-    busy = guest_busy(events)
-    if busy:
-        print(f"worker-reset: {busy}: refused, nothing discarded", file=sys.stderr)
-        return 1
-    tasks = sorted(work.iterdir()) if work.is_dir() else []
-    refused = [(d, why) for d in tasks if (why := blocker(d, snapshot))]
+    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 5:
+        task, snapshot = Path(sys.argv[3]), Path(sys.argv[4])
+        if why := (guest_busy(Path(sys.argv[2])) or (None if (task / "task.json").is_file() else
+                                                     f"{task}/task.json is gone") or replaces(task, snapshot)):
+            print(f"worker-reset: {why}: {sys.argv[5]} does not run", file=sys.stderr)
+            return 1
+        os.execv(sys.argv[5], sys.argv[5:])
+    if len(sys.argv) != 5:
+        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK SNAPSHOT COMMAND...",
+              file=sys.stderr)
+        return 2
+    work, snapshot, events, lock = (Path(a) for a in sys.argv[1:])
+    try:
+        fcntl.flock(os.open(lock, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        return refuse(f"{lock} is held by a snapshot or reset of this slot, or unreadable ({e.strerror})")
+    if busy := guest_busy(events):
+        return refuse(busy)
+    if work.is_symlink():
+        return refuse(f"{work} is a symlink")
+    try:
+        tasks = sorted(work.iterdir()) if work.is_dir() else []
+    except OSError as e:
+        return refuse(f"{work} is unreadable ({e.strerror})")
+    held = load(snapshot) if tasks else {}
+    refused = [(d, why) for d in tasks if (why := blocker(d, held))]
     for d, why in refused:
-        print(f"worker-reset: work/{d.name}: {why}, and no snapshot holds it as it is: refused", file=sys.stderr)
+        print(f"worker-reset: work/{d.name}: {why}: refused", file=sys.stderr)
     if refused:
         print("worker-reset: nothing discarded", file=sys.stderr)
         return 1
+    failed = False
     for d in tasks:
-        shutil.rmtree(d)
+        if busy := guest_busy(events):
+            print(f"worker-reset: {busy} before work/{d.name} went: refused, nothing more discarded", file=sys.stderr)
+            return 1
+        try:
+            shutil.rmtree(d, onexc=writable)
+        except OSError as e:
+            print(f"worker-reset: work/{d.name}: discard failed partway ({e.filename}: {e.strerror}): refused, the "
+                  "snapshot is its only full copy", file=sys.stderr)
+            failed = True
+            continue
         print(f"worker-reset: discarded work/{d.name}")
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

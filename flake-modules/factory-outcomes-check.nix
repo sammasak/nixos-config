@@ -1,0 +1,26 @@
+{ lib, ... }:
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        factory-outcomes =
+          pkgs.runCommand "factory-outcomes"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+              ];
+            }
+            ''
+              mkdir -p scripts/fixtures
+              cp ${../scripts/gate_probe.py} scripts/gate_probe.py
+              cp ${../scripts/test-factory-outcomes.py} scripts/test-factory-outcomes.py
+              cp -r ${../scripts/fixtures/factory-outcomes} scripts/fixtures/factory-outcomes
+              python3 scripts/test-factory-outcomes.py ${
+                lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })
+              } ${lib.getExe' pkgs.prometheus.cli "promtool"} | tee $out
+            '';
+      };
+    };
+}

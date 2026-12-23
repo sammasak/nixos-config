@@ -1,0 +1,506 @@
+"""pkgs/factory-outcomes on fixture GraphQL (scripts/fixtures/factory-outcomes), a fake gh and a real git repository:
+a verdict is a comment's last `Grade: N/10 (head <sha>)`, indented or inline and emphasised as relayed ones are, never
+on a quoted line, and only when its head is one of the PR's commits (real comments of #1684, #1651, #1645 and #1702);
+the first grade and the rounds to reach 9 come from the verdicts in order; the newest `Live: PASS|FAIL (<sha>) <host>`
+line wins; harness and model are whole `Harness:`/`Model:` lines with a known harness, else unknown; every page of a
+repository's PRs back to the window is read, and a page cap that stops short is marked truncated; a closed, unmerged PR
+counts as opened and closed; a nixos-config merge counts as deployed on a host when it is an ancestor of
+/var/lib/deploy/<host>.sha in the cached clone, at that record's time, kept from the first run that saw it, and unknown
+when it was already in the record the first time the host was seen; a sha the clone does not have is unknown, never a
+no; a repository whose query fails leaves its series out and is marked failed; a PR not updated in the window is not read.
+git ignores the host user's git config on both the first clone and each later fetch; an unreachable remote marks the git
+source failed and names the op and rc; git timing out or missing is a failed source, not a crashed run or a half clone;
+the clone goes to <clone>.part and is renamed into place only when it succeeds, a relative --clone included, and a
+failed rename is a failed source; only a lower-case hex sha reaches git, never a ref (HEAD) or an option (--help).
+The deploy loop: the exporter's probe query on promtool over real samples, then a stub Prometheus answering it
+with one evaluation time, and emit() with Live: markers.
+Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from gate_probe import check, finish
+
+FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "factory-outcomes"
+NOW = "2026-12-21T12:00:00Z"
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_CONFIG_NOSYSTEM": "1"}
+FAKE_GH = r'''
+import os, pathlib, sys
+args = sys.argv[1:]
+name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
+after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
+f = pathlib.Path(os.environ["FIXTURE_DIR"], name + ("@" + after[0] if after else "") + ".json")
+if args[:2] != ["api", "graphql"] or not f.exists():
+    print(f"gh: no fixture for {args}", file=sys.stderr)
+    sys.exit(1)
+sys.stdout.write(f.read_text())
+'''
+
+
+TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
+           "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
+           "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
+
+
+class Prometheus(BaseHTTPRequestHandler):
+    """/api/v1/query as Prometheus answers an instant query: value[0] is the one evaluation time, value[1] what the
+    exporter's PROBES or BOOT query evaluates to (`answers`), the sample times there; status 500 when down."""
+    answers = {"down": False, "probes": {}, "boot": {}, "queries": {}}
+
+    def do_GET(self):
+        a = type(self).answers
+        q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+        label, values = a["queries"].get(q, ("", {}))
+        if a["down"]:
+            self.send_response(500)
+            self.end_headers()
+            return
+        result = [{"metric": {label: k}, "value": [1797999999.5, str(v)]} for k, v in a[values].items()] if label else []
+        body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def load(path):
+    loader = importlib.machinery.SourceFileLoader("factory_outcomes", path)
+    spec = importlib.util.spec_from_loader("factory_outcomes", loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["factory_outcomes"] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+def git(d, *argv):
+    return subprocess.run(["git", "-C", str(d), *argv], check=True, capture_output=True, text=True,
+                          env={**os.environ, **GIT_ENV}).stdout.strip()
+
+
+def make_repo(d):
+    git(d, "init", "-q", "-b", "main")
+    shas = []
+    for i in range(1, 5):
+        pathlib.Path(d, "f").write_text(str(i))
+        git(d, "add", "f")
+        git(d, "commit", "-q", "-m", f"c{i}")
+        shas.append(git(d, "rev-parse", "HEAD"))
+    return shas
+
+
+def series(text):
+    rows = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            key, value = line.rsplit(" ", 1)
+            rows[key] = float(value)
+    return rows
+
+
+def key(name, **labels):
+    return name + "{" + ",".join(f'{k}="{v}"' for k, v in sorted(labels.items())) + "}"
+
+
+def oids(node):
+    return [c["commit"]["oid"] for c in node["commits"]["nodes"]]
+
+
+def check_parsers(fo):
+    node = json.loads((FIXTURES / "nixos-config.json").read_text())["data"]["repository"]["pullRequests"]["nodes"][0]
+    grades = fo.grades(node["comments"]["nodes"], oids(node))
+    check([g.grade for g in grades] == [6, 9, 10] and grades[0].head == "1" * 40,
+          f"a quoted Grade: line and one without a head are not verdicts ({grades})")
+    r = fo.review(grades)
+    check((r.first, r.rounds, r.reached) == (6, 2, True), f"first grade 6, 9 reached in round 2 ({r})")
+    r = fo.review([fo.Grade(7, "6" * 40, "a"), fo.Grade(8, "7" * 40, "b")])
+    check((r.first, r.rounds, r.reached) == (7, 2, False), f"never 9: rounds so far, not reached ({r})")
+    check(fo.review([]) is None, "no verdict, no review")
+    pr = ["abcdef1" + "0" * 33]
+    one = [{"body": "Grade: 9/10 (head 1234567)", "createdAt": "a"}, {"body": "Grade: 9/10 (head abcdef1)", "createdAt": "b"}]
+    check([(g.grade, g.at) for g in fo.grades(one, pr)] == [(9, "b")],
+          f"a grade naming a head that is none of the PR's commits is not a verdict ({fo.grades(one, pr)})")
+    two = [{"body": "First Grade: 5/10 (head abcdef1), then\n  Grade: 9/10 (head abcdef1)", "createdAt": "a"}]
+    check([g.grade for g in fo.grades(two, pr)] == [9], f"a comment's last grade is its verdict ({fo.grades(two, pr)})")
+    real = json.loads((FIXTURES / "real-comments.json").read_text())
+    got = {}
+    for n, pr in real.items():
+        r = fo.review(fo.grades(pr["comments"], pr["commits"]))
+        got[n] = (r.first, r.rounds, r.reached) if r else None
+    want = {"1684": (8, 2, True), "1651": (8, 2, True), "1645": (8, 3, True), "1702": (5, 1, False)}
+    check(got == want,
+          f"real comments: #1684's indented relayed grades, #1651's inline bold relay (first 8, not 9), #1645's 8 then 5 on one head, and #1702's own 5 with #1651's grade quoted inline above it ({got}, want {want})")
+    live = fo.live([{"body": "Live: PASS (abcdef1) acer-swift curl", "createdAt": "2026-12-20T14:00:00Z"},
+                    {"body": "Live: FAIL (abcdef1) msi-ms7758 curl", "createdAt": "2026-12-20T13:00:00Z"},
+                    {"body": "> Live: FAIL (abcdef1) acer-swift curl", "createdAt": "2026-12-20T15:00:00Z"}])
+    check(live is not None and (live.result, live.sha, live.host) == ("pass", "abcdef1", "acer-swift"),
+          f"the newest whole Live: line wins, a quoted one does not count ({live})")
+    cases = [("Harness: claude\nModel: claude-opus-5-5", ("claude", "claude-opus-5-5")),
+             ("Harness: Codex\n", ("codex", "unknown")), ("Harness: gpt\nModel: local qwen", ("unknown", "unknown")),
+             ("We used Harness: claude here.", ("unknown", "unknown")), ("", ("unknown", "unknown")), (None, ("unknown", "unknown"))]
+    got = [fo.labels(b) for b, _ in cases]
+    check(got == [w for _, w in cases], f"harness and model only from whole lines with a known harness, else unknown ({got})")
+
+
+def check_containment(fo, d, shas):
+    c1, c2, c3, c4 = shas
+    got = [fo.contained(d, c2, c3), fo.contained(d, c4, c3), fo.contained(d, c1, c1), fo.contained(d, c2, "f" * 40),
+           fo.contained(d, "e" * 40, c4)]
+    check(got == [True, False, True, None, None],
+          f"a merge is deployed when it is an ancestor of the record, the record's own commit included; a sha the clone lacks is unknown ({got})")
+    got = [fo.has(d, "HEAD"), fo.has(d, "--help"), fo.has(d, c1.upper()), fo.contained(d, "HEAD", c4)]
+    check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
+
+
+def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheus="http://127.0.0.1:1"):
+    probes = tmp / "probes.json"
+    if not probes.exists():
+        probes.write_text(json.dumps(TARGETS))
+    extra = ("--prometheus", prometheus, "--probes", str(probes), *extra)
+    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
+    env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
+    return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
+                           "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
+                           "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra], capture_output=True, text=True, env=env, timeout=60)
+
+
+def check_run(exe, tmp, src, shas):
+    c1, c2, c3, c4 = shas
+    (tmp / "fx").mkdir()
+    for f in FIXTURES.glob("*.json"):
+        text = f.read_text()
+        for i, s in enumerate(shas, 1):
+            text = text.replace(f"@C{i}@", s)
+        (tmp / "fx" / f.name).write_text(text)
+    (tmp / "bin").mkdir()
+    gh = tmp / "bin" / "gh"
+    gh.write_text(f"#!{sys.executable}" + FAKE_GH)
+    gh.chmod(0o755)
+    clone = tmp / "clone.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
+    deploy = tmp / "deploy"
+    deploy.mkdir()
+    def record(host, sha, at):
+        (deploy / f"{host}.sha").write_text(sha + "\n")
+        os.utime(deploy / f"{host}.sha", (at, at))
+
+    for host, sha, at in [("acer-swift", c1, 1797770000), ("msi-ms7758", c3, 1797770100), ("black-pi", "f" * 40, 1797770200),
+                          ("lenovo", c1, 1797770300)]:
+        record(host, sha, at)
+    state, out = tmp / "state", tmp / "out" / "factory.prom"
+    state.mkdir()
+    out.parent.mkdir()
+    r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills,herman")
+    check(r.returncode == 0 and out.exists(), f"a run with one failing repository still writes the file (rc {r.returncode}: {r.stderr[-400:]})")
+    rows = series(out.read_text() if out.exists() else "")
+    first = [k for k in rows if k.startswith("factory_pr_deployed_timestamp_seconds")]
+    check(not first, f"the first run that sees a host stamps no deploy time for merges its record already has: msi's c3 holds 101, 104 and 110 ({first})")
+    nc = {"repo": "nixos-config"}
+    pr101 = {**nc, "task": "90", "pr": "101", "harness": "claude", "model": "claude-opus-5-5"}
+    pr102 = {**nc, "task": "none", "pr": "102", "harness": "unknown", "model": "unknown"}
+    pr103 = {**nc, "task": "95", "pr": "103", "harness": "unknown", "model": "unknown"}
+    pr104 = {**nc, "task": "none", "pr": "104", "harness": "claude", "model": "claude-opus-5-5"}
+    pr105 = {**nc, "task": "none", "pr": "105", "harness": "claude", "model": "claude-opus-5-5"}
+    pr110 = {**nc, "task": "none", "pr": "110", "harness": "unknown", "model": "unknown"}
+    pr111 = {**nc, "task": "none", "pr": "111", "harness": "codex", "model": "unknown"}
+    sk7 = {"repo": "skills", "task": "3", "pr": "7", "harness": "pi", "model": "homelab/local"}
+    want = {
+        key("factory_pr_opened_timestamp_seconds", **pr101): 1797753600,
+        key("factory_pr_merged_timestamp_seconds", **pr101): 1797768000,
+        key("factory_task_opened_timestamp_seconds", **pr101): 1797667200,
+        key("factory_review_first_grade", **pr101): 6,
+        key("factory_review_rounds", **pr101): 2,
+        key("factory_review_reached", **pr101): 1,
+        key("factory_review_first_grade", **pr102): 9,
+        key("factory_review_rounds", **pr102): 1,
+        key("factory_review_reached", **pr103): 0,
+        key("factory_review_rounds", **pr103): 2,
+        key("factory_pr_live_timestamp_seconds", **pr101, host="acer-swift", result="pass"): 1797775200,
+        key("factory_pr_merged_timestamp_seconds", **pr110): 1797328800,
+        key("factory_pr_opened_timestamp_seconds", **pr111): 1797840000,
+        key("factory_pr_closed_timestamp_seconds", **pr111): 1797847200,
+        key("factory_review_first_grade", **pr111): 4,
+        key("factory_pr_merged_timestamp_seconds", **sk7): 1797836400,
+        key("factory_review_rounds", **sk7): 1,
+        key("factory_outcomes_source_failed", source="herman"): 1,
+        key("factory_pr_ready_timestamp_seconds", **pr105): 1797849000,
+        key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"): 1797843600,
+        key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"): 1797843600,
+        key("factory_outcomes_source_failed", source="prometheus"): 1,
+        key("factory_pr_awaiting_live_timestamp_seconds", **sk7): 1797836400,
+        key("factory_outcomes_source_failed", source="nixos-config"): 0,
+        key("factory_outcomes_source_failed", source="skills"): 0,
+        key("factory_outcomes_source_truncated", source="nixos-config"): 0,
+        key("factory_outcomes_deploy_unknown", host="black-pi"): 1,
+        key("factory_outcomes_deploy_unknown", host="acer-swift"): 0,
+    }
+    wrong = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
+    check(not wrong, f"the fixture's series and values, the second page's PR 110 and the closed PR 111 included ({wrong})")
+    absent = [k for k in rows if 'repo="herman"' in k] + [k for k in rows if 'pr="50"' in k] \
+        + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
+        + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
+        + [k for k in rows if "live" in k and 'result="fail"' in k] \
+        + [k for k in rows if k.startswith("factory_pr_closed_timestamp_seconds") and 'pr="111"' not in k]
+    check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, or a merged PR's close ({absent})")
+    ready = sorted(k for k in rows if k.startswith("factory_pr_ready_timestamp_seconds{"))
+    check(ready == [key("factory_pr_ready_timestamp_seconds", **pr105)],
+          f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more: not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
+    awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
+    check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"),
+                              key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"),
+                              key("factory_pr_awaiting_live_timestamp_seconds", **sk7)]),
+          f"awaiting live only for a PR merged since --live-since: nixos-config's 102 on each scheduled host (not lenovo) while Prometheus does not answer, skills' 7 while it has no Live: marker; not 101 (marked), 104 or 110 (merged before), an open or closed one ({awaiting})")
+    check(not any(k.startswith("factory_pr_verified_live_timestamp_seconds") for k in rows),
+          f"a Prometheus that does not answer verifies nothing ({[k for k in rows if 'verified' in k]})")
+
+    record("acer-swift", c3, 1797850000)
+    record("lenovo", c4, 1797860000)
+    r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills")
+    rows = series(out.read_text())
+    deployed = {k: v for k, v in rows.items() if k.startswith("factory_pr_deployed_timestamp_seconds")}
+    want = {key("factory_pr_deployed_timestamp_seconds", **pr101, host="acer-swift"): 1797850000,
+            key("factory_pr_deployed_timestamp_seconds", **pr104, host="acer-swift"): 1797850000,
+            key("factory_pr_deployed_timestamp_seconds", **pr101, host="lenovo"): 1797860000,
+            key("factory_pr_deployed_timestamp_seconds", **pr102, host="lenovo"): 1797860000,
+            key("factory_pr_deployed_timestamp_seconds", **pr104, host="lenovo"): 1797860000}
+    check(r.returncode == 0 and deployed == want,
+          f"a later deploy's record stamps the merges it newly holds at its time; 110, in both hosts' first records, and msi's first-run merges stay unknown ({deployed}, {r.stderr[-300:]})")
+
+    record("acer-swift", c3, 1797900000)
+    r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills")
+    got = series(out.read_text()).get(key("factory_pr_deployed_timestamp_seconds", **pr101, host="acer-swift"))
+    check(r.returncode == 0 and got == 1797850000, f"a deploy's time is kept after the record is rewritten ({got}, {r.stderr[-300:]})")
+
+    capped = tmp / "out" / "capped.prom"
+    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "nixos-config", "--max-pages", "1")
+    rows = series(capped.read_text() if capped.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="nixos-config")) == 1
+          and not any('pr="110"' in k for k in rows),
+          f"a page cap that stops before the window's end marks the repository truncated ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
+
+    window = tmp / "out" / "window.prom"
+    r = run(exe, tmp, deploy, clone, tmp / "state", window, "pi-harness", "--max-pages", "1")
+    rows = series(window.read_text() if window.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="pi-harness")) == 0
+          and rows.get(key("factory_outcomes_source_truncated", source="pi-harness")) == 0
+          and any('pr="31"' in k for k in rows) and not any('pr="30"' in k for k in rows),
+          f"a page reaching past the window's start ends the read: no next page is asked for and the page cap does not mark it"
+          f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+
+
+def check_host_git_config(exe, tmp, src):
+    home = tmp / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    remote = f"file://{src}"
+    subprocess.run(["git", "config", "--file", str(home / ".config" / "git" / "config"),
+                    "url.file:///nonexistent/.insteadOf", remote], check=True)
+    clone, state = tmp / "hostcfg.git", tmp / "hostcfg-state"
+    state.mkdir()
+    for op in ("clone", "fetch"):
+        out = tmp / "out" / f"hostcfg-{op}.prom"
+        r = run(exe, tmp, tmp / "deploy", clone, state, out, "nixos-config", "--remote", remote, home=home)
+        rows = series(out.read_text() if out.exists() else "")
+        check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="git")) == 0 and clone.exists(),
+              f"the {op} ignores the host user's git config, whose insteadOf rewrites the remote to an unreachable URL"
+              f" (lenovo's owner config rewrites https://github.com/sammasak/ to ssh) ({r.stderr[-300:]})")
+    out = tmp / "out" / "unreachable.prom"
+    r = run(exe, tmp, tmp / "deploy", tmp / "unreachable.git", state, out, "nixos-config",
+            "--remote", "file:///nonexistent/repo")
+    rows = series(out.read_text() if out.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_failed", source="git")) == 1
+          and "factory-outcomes: git clone: rc " in r.stderr and not (tmp / "unreachable.git").exists()
+          and not (tmp / "unreachable.git.part").exists(),
+          f"an unreachable remote marks the git source failed, names the op and rc and leaves no clone ({r.stderr[-300:]})")
+
+
+def check_git_hangs(fo, tmp):
+    real = fo.subprocess.run
+    for exc in (fo.subprocess.TimeoutExpired(["git"], 150), FileNotFoundError("git")):
+        def raising(cmd, *a, exc=exc, **k):
+            if "clone" in cmd:
+                pathlib.Path(cmd[-1]).mkdir(exist_ok=True)
+            raise exc
+        fo.subprocess.run = raising
+        try:
+            got = (fo.refresh(tmp / "hang.git", "file:///x"), fo.refresh(tmp, "file:///x"),
+                   fo.has(tmp / "hang.git", "0" * 40), fo.contained(tmp / "hang.git", "0" * 40, "1" * 40),
+                   (tmp / "hang.git").exists())
+        except Exception as e:
+            got = e
+        finally:
+            fo.subprocess.run = real
+        check(got == (False, False, False, None, False),
+              f"git raising {type(exc).__name__} is a failed source, not a crashed run or a half clone ({got!r})")
+
+
+def check_clone_paths(fo, tmp, src):
+    cwd = os.getcwd()
+    (tmp / "rel").mkdir()
+    os.chdir(tmp)
+    try:
+        got = fo.refresh(pathlib.Path("rel/c.git"), str(src))
+    finally:
+        os.chdir(cwd)
+    check(got and (tmp / "rel" / "c.git").is_dir() and not (tmp / "rel" / "rel").exists(),
+          f"a relative --clone clones beside itself, not under its own parent again ({got})")
+    real = pathlib.Path.rename
+    def failing(self, target):
+        raise OSError("raced")
+    pathlib.Path.rename = failing
+    try:
+        got = fo.refresh(tmp / "raced.git", str(src))
+    except Exception as e:
+        got = e
+    finally:
+        pathlib.Path.rename = real
+    check(got is False and not (tmp / "raced.git").exists(),
+          f"a clone whose rename into place fails is a failed source, not a crashed run ({got!r})")
+
+
+def check_promql(fo, tmp, promtool):
+    """PROBES and BOOT on promtool: a name's value is its latest sample's own time (not the evaluation time), and 0
+    when any of its series fails; BOOT is each node's boot time."""
+    s = 'probe_success{job="inside-names",instance="%s",name="%s"}'
+    spec = {"evaluation_interval": "1m", "tests": [{"interval": "1m", "input_series": [
+        {"series": s % ("x", "fresh"), "values": "1 1 1 1"},
+        {"series": s % ("x", "stale"), "values": "1 1 _ _"},
+        {"series": s % ("x", "split"), "values": "1 1 1 1"},
+        {"series": s % ("y", "split"), "values": "1 1 1 0"},
+        {"series": s % ("x", "down"), "values": "1 1 1 0"},
+        {"series": 'node_boot_time_seconds{job="node-exporter",instance="a",node="n1"}', "values": "500 500 500 500"}],
+        "promql_expr_test": [
+            {"expr": fo.PROBES, "eval_time": "3m", "exp_samples": [
+                {"labels": '{name="fresh"}', "value": 180}, {"labels": '{name="stale"}', "value": 60},
+                {"labels": '{name="split"}', "value": 0}, {"labels": '{name="down"}', "value": 0}]},
+            {"expr": fo.BOOT, "eval_time": "3m", "exp_samples": [{"labels": '{node="n1"}', "value": 500}]}]}]}
+    f = tmp / "promql-test.json"
+    f.write_text(json.dumps(spec))
+    r = subprocess.run([promtool, "test", "rules", str(f)], capture_output=True, text=True, check=False)
+    check(r.returncode == 0, f"PROBES gives a name its latest sample's own time (stale: 60 at 3m) and 0 when one of its "
+          f"series fails; BOOT each node's boot time, on promtool ({r.stdout[-600:]} {r.stderr[-300:]})")
+
+
+def check_markers(fo, tmp):
+    """emit(): a Live: FAIL or a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host does not."""
+    loop = fo.Loop({"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+                    "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}, {}, {}, tmp)
+    got = {}
+    for name, body in [("none", ""), ("fail", "Live: FAIL (abcdef1) acer-swift curl"),
+                       ("text-only", "Live: PASS (abcdef1) none text-only"), ("host", "Live: PASS (abcdef1) acer-swift curl")]:
+        pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+              "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
+              "comments": {"nodes": [{"body": body, "createdAt": "2026-12-21T10:00:00Z"}] if body else []}}
+        out = fo.Out()
+        fo.emit(out, "nixos-config", pr, {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"), loop)
+        got[name] = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
+    check(got == {"none": ["acer-swift"], "fail": [], "text-only": [], "host": ["acer-swift"]},
+          f"a recent merge awaits live on its scheduled hosts only; a FAIL or a `none` PASS settles it, a PASS naming a host does not ({got})")
+
+
+def check_loop(exe, fo, tmp, src, shas):
+    """PR 102 (merge c4, 2026-12-21T09:00Z) through skipped, pending-reboot, stale, equal-time, pre-boot, no-boot and
+    live runs, then a Prometheus that refuses."""
+    c1, c2, c3, c4 = shas
+    clone, deploy, state, out = tmp / "loop.git", tmp / "loop-deploy", tmp / "loop-state", tmp / "loop" / "factory.prom"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
+    for d in (deploy, state, out.parent):
+        d.mkdir()
+    a = Prometheus.answers
+    a["queries"] = {fo.PROBES: ("name", "probes"), fo.BOOT: ("node", "boot")}
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+
+    def record(host, sha, at):
+        (deploy / f"{host}.sha").write_text(sha + "\n")
+        os.utime(deploy / f"{host}.sha", (at, at))
+
+    def step(what, probes, boot, want, failed=0):
+        a.update(probes=probes, boot=boot)
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", prometheus=url)
+        rows = series(out.read_text() if out.exists() else "")
+        got = {k.split("{")[0].removeprefix("factory_pr_").removesuffix("_live_timestamp_seconds") + "@"
+               + k.split('host="')[1].split('"')[0]: v for k, v in rows.items()
+               if 'pr="102"' in k and ("awaiting" in k or "verified" in k)}
+        src_failed = rows.get(key("factory_outcomes_source_failed", source="prometheus"))
+        check(r.returncode == 0 and got == want and src_failed == failed, f"{what} ({got}, prometheus failed {src_failed}, {r.stderr[-300:]})")
+
+    up = {"acer-swift": 1797000000, "black-pi": 1797000000, "lenovo-21CB001PMX": 1797850300}
+    names = ("alloy-http", "gateway-admin", "prometheus", "ntfy")
+    record("acer-swift", c3, 1797850000)
+    record("black-pi", c4, 1797850100)
+    record("lenovo", c4, 1797850200)
+    (deploy / "black-pi.boot").write_text("staged\n")
+    step("a skipped deploy (acer's record lacks c4) and a pending reboot (black-pi.boot) leave 102 outstanding; lenovo, "
+         "rebooted after its record, is live at its probe's sample time and awaits nothing unscheduled",
+         dict.fromkeys(names, 1797850500), up,
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    record("acer-swift", "0" * 40, 1797850000)
+    step("a record the clone lacks is unknown containment, never live, though acer's probes passed after it",
+         dict.fromkeys(names, 1797850500), up,
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    (deploy / "black-pi.boot").unlink()
+    record("acer-swift", c4, 1797851000)
+    step("acer's probes sampled before its new record, black-pi's sampled exactly at its record (not later): neither is live",
+         {**dict.fromkeys(names, 1797850500), "prometheus": 1797850100}, up,
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    step("black-pi's probe passed after its record but before its boot: not live; one failing acer probe (0) keeps acer out",
+         {**dict.fromkeys(names, 1797851100), "gateway-admin": 0}, {**up, "black-pi": 1797851200},
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500})
+    step("a probe name missing from Prometheus never passed, though its host's boot and other probes are later: not live, "
+         "and Prometheus is marked failed",
+         {"alloy-http": 1797851300, "ntfy": 1797851300}, {**up, "black-pi": 1797851200},
+         {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500}, failed=1)
+    step("a node with no boot reading is never live, and the partial answer marks Prometheus failed; acer is live at its "
+         "earliest probe sample",
+         {**dict.fromkeys(names, 1797851300), "gateway-admin": 1797851350}, {k: v for k, v in up.items() if k != "black-pi"},
+         {"verified@acer-swift": 1797851300, "awaiting@black-pi": 1797843600, "verified@lenovo": 1797850500}, failed=1)
+    step("black-pi goes live once its probe passed after its boot; a host's stamp is its earliest probe sample",
+         {"alloy-http": 1797851700, "gateway-admin": 1797851600, "prometheus": 1797851400, "ntfy": 1797851700},
+         {**up, "black-pi": 1797851200},
+         {"verified@acer-swift": 1797851300, "verified@black-pi": 1797851400, "verified@lenovo": 1797850500})
+    a["down"] = True
+    step("a Prometheus that refuses is a failed source; live stamps already found stay", {}, {},
+         {"verified@acer-swift": 1797851300, "verified@black-pi": 1797851400, "verified@lenovo": 1797850500}, failed=1)
+    a["down"] = False
+    server.shutdown()
+
+
+def main():
+    exe = sys.argv[1]
+    fo = load(exe)
+    check_parsers(fo)
+    listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
+    check(listed.returncode == 0 and listed.stdout.splitlines() == list(fo.METRICS),
+          f"--list prints every metric it can write, one per line, for the dashboards check ({listed.returncode}, "
+          f"{listed.stdout.splitlines()[:3]}, {listed.stderr[-200:]})")
+    with tempfile.TemporaryDirectory() as t:
+        tmp = pathlib.Path(t)
+        src = tmp / "src"
+        src.mkdir()
+        shas = make_repo(src)
+        check_containment(fo, src, shas)
+        check_run(exe, tmp, src, shas)
+        check_promql(fo, tmp, sys.argv[2])
+        check_markers(fo, tmp)
+        check_loop(exe, fo, tmp, src, shas)
+        check_host_git_config(exe, tmp, src)
+        check_git_hangs(fo, tmp)
+        check_clone_paths(fo, tmp, src)
+    finish()
+
+
+if __name__ == "__main__":
+    main()

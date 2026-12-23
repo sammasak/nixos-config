@@ -1,0 +1,57 @@
+groups:
+  - name: factory.alerts
+    rules:
+      - alert: FactoryPrReadyToMerge
+        expr: time() - factory_pr_ready_timestamp_seconds{job="node-exporter"} > 15 * 60
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }}#{{ $labels.pr }} is ready to merge"
+          description: "{{ $labels.repo }}#{{ $labels.pr }} has had a 9/10 or better verdict on its head for {{ $value | humanizeDuration }} and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+          query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - alert: FactoryMergedNotLive
+        expr: time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""} > 2 * 3600
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }}#{{ $labels.pr }} merged with no Live marker"
+          description: "{{ $labels.repo }}#{{ $labels.pr }} was merged {{ $value | humanizeDuration }} ago and carries no Live: marker. Deploy it if it is not deployed, run its live acceptance (verify-service) and post Live: PASS|FAIL (<sha>) <host> <command> on the PR."
+          query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergednotlive"
+      - alert: FactoryNotLiveOnHost
+        expr: |
+          (time() - factory_pr_deployed_timestamp_seconds{job="node-exporter"} > 2 * 3600)
+            and on (job, instance, node, repo, pr, host) factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""}
+          or time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} > 4 * 86400
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }}#{{ $labels.pr }} is not live on {{ $labels.host }}"
+          description: "{{ $labels.repo }}#{{ $labels.pr }} has not been found live on {{ $labels.host }} for {{ $value | humanizeDuration }}: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+          query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+      - alert: FactoryOutcomesStale
+        expr: time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"} > 20 * 60
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "factory-outcomes has not run for {{ $value | humanizeDuration }}"
+          description: "The factory-outcomes exporter on {{ $labels.node }} last wrote its textfile {{ $value | humanizeDuration }} ago (every 5 min when well): FactoryPrReadyToMerge and FactoryMergedNotLive read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
+          query: 'time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesstale"
+      - alert: FactoryOutcomesIncomplete
+        expr: max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "factory-outcomes does not read {{ $labels.source }} in full"
+          description: "The factory-outcomes exporter on {{ $labels.node }} has failed to read {{ $labels.source }}, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
+          query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"

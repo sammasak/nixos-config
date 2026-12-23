@@ -75,25 +75,32 @@ Secret scopes in `secrets/.sops.yaml`:
 | Path pattern | Recipients | Purpose |
 |--------------|-----------|---------|
 | `homelab/nix-signing-key.yaml` | Personal + lenovo | deploy-rs closure-signing private key (workers trust the public half) |
-| `homelab/wifi.yaml` | Personal + lenovo, acer-swift, acer `lukas`, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
+| `homelab/wifi.yaml` | Personal + lenovo, acer-swift, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
 | `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
-| `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift, acer `lukas` | ACME DNS token (lenovo, and acer's Caddy) |
-| `homelab/tailscale.yaml` | Personal + lenovo, acer `lukas` | Tailscale authkey |
+| `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift | ACME DNS token (lenovo, and acer's Caddy) |
+| `homelab/tailscale.yaml` | Personal + lenovo | Tailscale authkey |
 | `homelab/ntfy.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | ntfy's publish token for the fleet topics |
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
-| `homelab/*.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m, black-pi | GitHub access token |
+| `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
-| `claude/oauth.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m | Claude OAuth token |
+| `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
 | `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
-| `claude/*.yaml` | Personal + lenovo, acer-swift, acer `lukas` | Pi's gateway key |
+| `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
+| `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
-Every acer-swift recipient except `native-otlp-auth.yaml`, `llm-gateway.yaml` and `authentik.yaml` also includes acer's own `lukas` user
-key. A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
+No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
+fails any recipient that is not the personal key, a fleet host key or naked-pi's (kept for its SD card). A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
 recipient revokes nothing already in git history, only rotating the secret does.
+
+The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
+Wi-Fi PSK) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+(`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
+`sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
+with no cable drops off the LAN from the router change until it reads the new PSK.
 
 The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
 
@@ -208,7 +215,10 @@ file renamed to a name it no longer reads fails; totals split by top-level direc
 build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
 line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
 must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
-The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
+The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff. `.gitattributes`
+merges it with git's built-in union driver, so two branches adding lines merge cleanly in a local `git merge` (two
+edits of one line keep both, which lint_ratchet refuses as "listed twice"); GitHub's own merge may not honour the
+driver, so a PR GitHub calls conflicting merges main in locally.
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).
 
