@@ -42,7 +42,8 @@ def main(argv: list[str]) -> int:
     names = [n for n, _ in entries]
     command = argv[0] if argv else ""
     if command in ("nodes", "hostnames"):
-        sys.stdout.write("".join(f"{n if command == 'nodes' else d}\n" for n, d in entries))
+        lines = "".join(f"{n if command == 'nodes' else d}\n" for n, d in entries)
+        sys.stdout.buffer.write(lines.encode("utf-8", "surrogateescape"))
         return 0
     if command == "check":
         if len(argv) != 2:
