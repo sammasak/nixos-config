@@ -34,7 +34,9 @@ Verified on the pinned 1.1.0 build:
 
 - Installs `pkgs.pi-coding-agent`. The binary is also installed on every
   `devTools` host by `modules/home/pi-harness`; this module adds the config only
-  where it is imported.
+  where it is imported. That module also links `~/.pi/agent/extensions/pi-harness.ts` to
+  `${pkgs.piHarness}/pi-harness.bundle.mjs`, the pi-harness extension, which reads `PICODE_EP` and
+  `PICODE_KEY_FILE` for its endpoint and key.
 - Sets `PI_SKIP_VERSION_CHECK=1` (Nix owns upgrades) and `PI_TELEMETRY=0`.
 - Seeds missing top-level keys into the writable `~/.pi/agent/settings.json`
   (a longer `retry` backoff). Top-level keys you already have win as whole
@@ -173,9 +175,12 @@ in that pane describes the outcome. Omit `--on acer-swift` when already there. A
   take an exclusive lock. The default, local and free hosted routes share five starts per UTC day.
   A busy worker returns 75. The existing exec-pool path has separate limits.
 - The local adapter checks the gateway policy and the stable Qwen4 model served by Paddock on ASUS.
-  For a new file, `ticket.mjs` from `pkgs/pi-harness` classifies the task and can generate a candidate in
+  For a new file, `${pkgs.piHarness}/ticket.mjs` (`PI_OFFLOAD_HARNESS` in `modules/workers/agents.nix`) classifies the task and can generate a candidate in
   one pass. Pi handles edits and bounded repairs. `pi_tokens` includes the classifier and generator.
-  The bundles build from the `pi-harness` flake input (`npm run bundle`); update them by moving its `rev` in `flake.nix`.
+  The bundles build from the `pi-harness` flake input (`npm run bundle`); to update them, move its `rev` in `flake.nix`
+  and relock with `just bump pi-harness`; when `package-lock.json` changes, set a new `npmDepsHash` in
+  `pkgs/pi-harness/package.nix` and refresh `lock-integrity.patch`, or drop it once upstream's lockfile
+  carries the integrity values.
 - The free hosted route is off: `sam.agents.freeHosted.enable` (default false, unset on acer) adds its
   4114 signer, extracted key and `/etc/pi-ticket/free.json`. The gateway keeps the `pi-ticket-free` project, since
   its key is in the project-keys secret, but without the signer only the gateway holds that key.

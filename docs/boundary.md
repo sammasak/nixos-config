@@ -50,12 +50,13 @@ Today no sammasak input fully follows this pattern:
 - factum, nix-audit, llm-gateway, herman and pi-harness are source-only inputs (`flake = false`), as are other
   sammasak inputs. These five are the ones whose build recipes live here, in
   `pkgs/factum/package.nix`, `pkgs/nix-audit/package.nix`, `pkgs/llm-gateway/package.nix`,
-  `pkgs/herman-web/package.nix` and `pkgs/pi-harness/package.nix`. The llm-gateway module is `modules/homelab/llm-gateway.nix`.
+  `pkgs/herman-web/package.nix` and `pkgs/pi-harness/package.nix`; `pkgs/pi-offload/package.nix` also builds
+  from devenv-platform's source. The llm-gateway module is `modules/homelab/llm-gateway.nix`.
 - The only sammasak input consumed as a package is paddock, through `inputs.paddock.packages` in
   `flake-modules/overlays.nix`.
 - No sammasak input supplies a NixOS module.
 
-The first class 4 move therefore sets the pattern, and the existing four can follow it later.
+The first class 4 move therefore sets the pattern, and the existing five can follow it later.
 
 Each move has a standing cost. A change to the tool becomes a release in its repository plus an input bump PR here.
 A change that touches both the tool and its module becomes two coordinated PRs, with the tool's going first.
