@@ -13,9 +13,11 @@ let
   cwdSlug = "${lib.replaceStrings [ "/" ] [ "-" ] guestHome}-work-%i-repo";
   systemctl = "${config.systemd.package}/bin/systemctl";
   textfiles = "/run/node-exporter-textfile";
-  task = name: "${cfg.stateDir}/${name}/home/work/%i/task.json";
+  task = name: "${cfg.stateDir}/${name}/home/work/%i/repo/.git/HEAD";
   resetter = lib.getExe (pkgs.callPackage ../../../pkgs/worker-reset/package.nix { });
   lock = name: "${snapshots}/${name}.lock";
+  tombstone = name: "${snapshots}/${name}.discarded";
+  mapped = name: id: toString (config.containers.${name}.privateUsers + id);
   flock = name: "${lib.getExe' pkgs.util-linux "flock"} ${lock name}";
   home = name: "${cfg.stateDir}/${name}/home";
   container = name: "container@${name}.service";
@@ -155,7 +157,10 @@ let
           "-${lock name}"
           "-${cfg.paths.cgroup}"
         ];
-        BindPaths = [ "-${home name}:${cfg.paths.home}" ];
+        BindPaths = [
+          "-${home name}:${cfg.paths.home}"
+          (tombstone name)
+        ];
         PrivateDevices = true;
         PrivateNetwork = true;
         NoNewPrivileges = true;
@@ -183,7 +188,12 @@ in
     systemd.tmpfiles.rules = [
       "d ${snapshots} 0700 root root -"
     ]
-    ++ lib.mapAttrsToList (name: _: "f ${lock name} 0644 root root -") cfg.instances;
+    ++ lib.concatLists (
+      lib.mapAttrsToList (name: _: [
+        "f ${lock name} 0644 root root -"
+        "f ${tombstone name} 0600 ${mapped name cfg.uid} ${mapped name gid} -"
+      ]) cfg.instances
+    );
     systemd.services = lib.concatMapAttrs (name: _: {
       "worker-snapshot-${name}@" = snapshot name;
       "worker-snapshot-tar-${name}@" = tar name;

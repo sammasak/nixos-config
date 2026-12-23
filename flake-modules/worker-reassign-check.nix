@@ -117,14 +117,13 @@ in
               }
               task() {
                 mkdir -p $src/work/$1 $src/.claude/projects/-home-lukas-work-$1-repo
-                echo "{\"id\":\"$1\"}" > $src/work/$1/task.json
                 echo "# $1" > $src/work/$1/HANDOFF.md
                 echo s > $src/.claude/projects/-home-lukas-work-$1-repo/s.jsonl
               }
               fresh() {
                 rm -rf $state $TMPDIR/remote.git $TMPDIR/dst $TMPDIR/moved
                 mkdir -p $state/snapshots
-                touch $state/snapshots/dev1.lock
+                touch $state/snapshots/dev1.lock $state/snapshots/dev1.discarded
                 thaw
                 task t1
                 git init -q --bare -b main $TMPDIR/remote.git
@@ -162,9 +161,7 @@ in
                   [ "$(git -C $a $q)" = "$(git -C $b $q)" ] || { echo "restored repo differs in: git $q"; return 1; }
                 done
                 git -C $b fsck --no-progress --strict || { echo "restored repo fails fsck"; return 1; }
-                for f in task.json HANDOFF.md; do
-                  cmp -s $src/work/t1/$f $TMPDIR/dst/work/t1/$f || { echo "restored $f differs"; return 1; }
-                done
+                cmp -s $src/work/t1/HANDOFF.md $TMPDIR/dst/work/t1/HANDOFF.md || { echo "restored HANDOFF.md differs"; return 1; }
               }
 
               fresh
@@ -214,6 +211,8 @@ in
               snapshot || fail "the snapshot of t1 failed"
               reset || fail "a task its snapshot fully holds was refused"
               cp $snap $TMPDIR/t1.tar.zst
+              [ "$(cat $state/snapshots/dev1.discarded)" = "$(sha256sum < $snap | cut -d' ' -f1)" ] \
+                || fail "the reset did not record t1's snapshot as the only copy of a discarded task"
               task t2
               git init -q -b main $src/work/t2/repo
               snapshot t2 && fail "the snapshot of t2 replaced the slot's only copy of the discarded t1"
@@ -223,7 +222,7 @@ in
               other=work/t2
               tar --zstd -tf $snap | grep -x "$other/repo/.git/HEAD" > /dev/null || fail "the slot's snapshot does not hold t2's checkout"
               cmp -s $TMPDIR/moved $TMPDIR/t1.tar.zst || fail "the moved snapshot is not t1's"
-              echo "PASS: reassign order: after t1's reset, the snapshot of t2's checkout refuses and keeps t1's snapshot until it is moved off the slot, then snapshots t2"
+              echo "PASS: reassign order: t1's reset records its snapshot in dev1.discarded, the snapshot of t2's checkout refuses and keeps t1's snapshot until it is moved off the slot, then snapshots t2"
               echo "worker-reassign: worker-snapshot-tar-dev1@'s ExecStart and ExecStopPost, worker-snapshot-dev1@'s AssertPathExists, freeze and thaw, and worker-reset-checker@dev1's ExecStart between worker-reset@dev1's freeze and thaw, as evaluated, joined on one fixture" > $out
             '';
       };
