@@ -19,7 +19,7 @@ in
     { pkgs, system, ... }:
     let
       workPrompt = "${inputs.skills}/skills/factory-loop/prompts/work.md";
-      starter = pkgs.callPackage ../pkgs/worker-start/package.nix { };
+      starter = pkgs.callPackage ../pkgs/worker-start/package.nix { inherit workPrompt; };
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
