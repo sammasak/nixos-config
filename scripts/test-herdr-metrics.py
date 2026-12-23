@@ -65,13 +65,31 @@ Which branch should the fix go on?
 
 Enter to select · ↑/↓ to navigate · Esc to cancel
 """
+CLAUDE_SHELLS = """\
+✻ Crunched for 33s · done 10:32 AM · 11 shells still running
+────────────────────
+❯
+────────────────────
+  ~/scratch/fx3 on pool/safe-reassign Opus 5.5 ctx 29%
+  ⏵⏵ bypass permissions on · 11 shells · ↓ to manage
+  ● main
+  ◯ general-purpose  waiting on 10 shells · Port #1714
+"""
+CLAUDE_SHELLS_OVER = """\
+✻ Crunched for 33s · done 10:32 AM · 1 shell still running
+────────────────────
+❯
+────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+"""
 OLD_LIMIT_THEN_WORK = "You've hit your weekly limit · resets Dec 24\n" + "\n".join(
     f"line {i}" for i in range(30)) + "\n> \n"
 
 AGENTS = [
     {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7},
     {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2", "state_change_seq": 3},
-    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11},
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11,
+     "workspace_id": "w2"},
     {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2", "name": "rev", "state_change_seq": 4},
     {"agent": "claude", "agent_status": "blocked", "pane_id": "w3:p1", "name": "q", "state_change_seq": 2},
     {"agent": "pi", "agent_status": "blocked", "pane_id": "w3:p2", "state_change_seq": 5},
@@ -111,16 +129,23 @@ check("blocked with an unrecognised tail is other", panes["w3:p2"].reason, "othe
 check("a working pane is never read nor blocked", (panes["w4:p1"].reason, panes["w4:p1"].blocked), ("", False))
 check("a limit scrolled out of the tail does not count", (panes["w4:p2"].reason, panes["w4:p2"].blocked), ("", False))
 check("an unknown harness is other", panes["w5:p1"].harness, "other")
+waiting = hm.panes_of([{"agent": "claude", "agent_status": "done", "pane_id": p, "state_change_seq": 1}
+                        for p in ("w6:p1", "w6:p2")], {"w6:p1": CLAUDE_SHELLS, "w6:p2": CLAUDE_SHELLS_OVER}.__getitem__)
+check("a done pane whose status bar counts shells is idle and waiting on them; a turn footer naming shells since ended is not",
+      [(p.idle, p.shells) for p in waiting], [(True, True), (True, False)])
+check("the idle series says which pane waits on its shells",
+      [line.split(" ")[0][-11:] for line in hm.render(True, waiting, hm.since(waiting, {}, 0), 60).splitlines()
+       if line.startswith("herdr_pane_idle_seconds{")], ['shells="1"}', 'shells="0"}'])
 
 listed = list(panes.values())
 unread = [hm.Pane(**{**vars(p), "reason": ""}) if p.pane == "w1:p1" else p for p in listed]
 turned = hm.since(listed, hm.since(unread, {}, 0), 7200)
 check("an idle pane whose tail turns usage-limit under the same seq is blocked from first sight, not from its idle clock",
-      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude"} 0'
+      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude",role="worker"} 0'
       in hm.render(True, listed, turned, 7200).splitlines(), True)
 flap = hm.since(listed, hm.since(unread, turned, 7500), 7800)
 check("a run whose pane read fails does not restart the blocked clock",
-      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude"} 600'
+      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude",role="worker"} 600'
       in hm.render(True, listed, flap, 7800).splitlines(), True)
 first = hm.since(listed, {"w4:p2": {"seq": 1, "idle": 0}}, 1000)
 check("a blocked, idle or done pane starts its clock at first sight; a working one leaves the state",
@@ -144,16 +169,57 @@ for line in [
     'herdr_panes{harness="pi",status="blocked",reason="other"} 1',
     'herdr_panes{harness="codex",status="working",reason=""} 1',
     'herdr_panes{harness="claude",status="idle",reason=""} 1',
-    'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude"} 600',
-    'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex"} 0',
-    'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex"} 600',
-    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle"} 1600',
-    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done"} 600',
+    'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude",role="worker"} 600',
+    'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex",role="worker"} 0',
+    'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex",role="worker"} 600',
+    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle",role="worker",shells="0"} 1600',
+    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done",role="worker",shells="0"} 600',
 ]:
     check(f"textfile has {line}", line in text.splitlines(), True)
 idle = [line for line in text.splitlines() if line.startswith("herdr_pane_idle_seconds{")]
 check("only idle and done panes that are not blocked have idle seconds: no working, blocked or usage-limit pane",
       [line.split('"')[1] for line in idle], ["w4:p2", "w5:p1"])
+ROLE_AGENTS = [
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w0:p1", "workspace_id": "w0", "state_change_seq": 1},
+    {"agent": "pi", "agent_status": "blocked", "pane_id": "w9:p7", "workspace_id": "w9", "state_change_seq": 1,
+     "title": "pi: codex: q4-shell-guard: In modules/comment-ban.py adjust"},
+    {"agent": "claude", "agent_status": "done", "pane_id": "w0:p2", "workspace_id": "w0", "state_change_seq": 1},
+    {"agent": "pi", "agent_status": "blocked", "pane_id": "w8:p1", "workspace_id": "w8", "state_change_seq": 1,
+     "name": "a3-pi1"},
+]
+WORKSPACES = {"w0": "coordinator", "w9": "pi-agents", "w8": "acer-4"}
+roles = hm.panes_of(ROLE_AGENTS, lambda _: "", WORKSPACES)
+check("a pane in the coordinator workspace is the coordinator, a pi-view pane a viewer, any other a worker",
+      [p.role for p in roles], ["coordinator", "viewer", "coordinator", "worker"])
+check("with no workspace list every pane but a pi-view one is a worker, so a failed lookup still pages",
+      [p.role for p in hm.panes_of(ROLE_AGENTS, lambda _: "", {})], ["worker", "viewer", "worker", "worker"])
+check("a non-pi agent whose title starts like a pi-view one is still a worker",
+      hm.panes_of([{"agent": "claude", "agent_status": "blocked", "pane_id": "w7:p1", "state_change_seq": 1,
+                    "title": "pi: looks like a viewer"}], lambda _: "", {})[0].role, "worker")
+
+
+class Listing(hm.Reader):
+    def __init__(self, text: str | None) -> None:
+        super().__init__("herdr")
+        self.text = text
+
+    def run(self, *args: str) -> str | None:
+        return self.text
+
+
+check("a malformed workspace entry is skipped and the others are kept",
+      Listing(json.dumps({"result": {"workspaces": [{"workspace_id": "w0", "label": "coordinator"}, {"label": "x"}, 3]}}))
+      .workspaces(), {"w0": "coordinator"})
+check("an unreadable workspace list is empty, so every pane but a pi-view one is a worker",
+      [Listing(t).workspaces() for t in (None, "not json", '{"result": {"workspaces": 3}}')], [{}, {}, {}])
+role_text = hm.render(True, roles, hm.since(roles, {}, 0), 700).splitlines()
+for line in [
+    'herdr_pane_blocked_seconds{pane="w0:p1",name="",harness="claude",role="coordinator"} 700',
+    'herdr_pane_blocked_seconds{pane="w9:p7",name="",harness="pi",role="viewer"} 700',
+    'herdr_pane_idle_seconds{pane="w0:p2",name="",harness="claude",status="done",role="coordinator",shells="0"} 700',
+    'herdr_pane_blocked_seconds{pane="w8:p1",name="a3-pi1",harness="pi",role="worker"} 700',
+]:
+    check(f"textfile has {line}", line in role_text, True)
 check("no pane text in the textfile", any(w in text for w in ("weekly", "proceed", "cargo", "branch")), False)
 check("--list names every metric", subprocess.run([sys.executable, HERE / "herdr-metrics.py", "--list"],
       capture_output=True, text=True, check=True).stdout.split(), list(hm.METRICS))
@@ -165,6 +231,9 @@ import json, sys
 agents, texts = json.loads({json.dumps(json.dumps(AGENTS))}), json.loads({json.dumps(json.dumps(TEXTS))})
 if sys.argv[1:3] == ["agent", "list"]:
     print(json.dumps({{"id": "cli:agent:list", "result": {{"agents": agents, "type": "agent_list"}}}}))
+elif sys.argv[1:3] == ["workspace", "list"]:
+    open(sys.argv[0] + ".workspace-calls", "a").write("1")
+    print(json.dumps({{"result": {{"workspaces": [{{"workspace_id": "w2", "label": "coordinator"}}]}}}}))
 elif sys.argv[1:3] == ["pane", "read"]:
     sys.stdout.write(texts[sys.argv[3]])
 else:
@@ -176,6 +245,9 @@ else:
     subprocess.run(run, check=True)
     check("end to end: the dialog pane is in the textfile",
           'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
+    check("end to end: a pane in the coordinator workspace (w2, from herdr workspace list) is not a worker",
+          [line.split("role=")[1][:14] for line in out.read_text().splitlines()
+           if line.startswith("herdr_pane_blocked_seconds{pane=\"w2:p1\"")], ['"coordinator"}'])
     check("end to end: the state file holds the six blocked and two idle or done panes",
           len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"
@@ -186,4 +258,18 @@ else:
     check("server down: up 0, no panes, and every clock kept for the next good read",
           ("herdr_server_up 0" in out.read_text(), "herdr_panes{" in out.read_text(), state.read_text()),
           (True, False, kept))
+    busy = Path(tmp) / "busy"
+    busy.write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1:3] == ["agent", "list"]:
+    print(json.dumps({{"result": {{"agents": [{{"agent": "claude", "agent_status": "working", "pane_id": "w1:p1"}}]}}}}))
+elif sys.argv[1:3] == ["workspace", "list"]:
+    open(sys.argv[0] + ".workspace-calls", "a").write("1")
+""")
+    busy.chmod(0o755)
+    subprocess.run([*run[:-1], busy], check=True)
+    check("a run with every pane working never lists workspaces, and the one with waiting panes lists them once",
+          ((Path(tmp) / "busy.workspace-calls").exists(), (Path(tmp) / "herdr.workspace-calls").read_text()), (False, "1"))
+    for extra in ("busy", "herdr.workspace-calls"):
+        os.remove(Path(tmp) / extra)
     check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "state.json"])

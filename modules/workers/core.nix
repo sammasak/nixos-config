@@ -302,6 +302,7 @@ in
   imports = [
     ./core/firewall.nix
     ./core/snapshot.nix
+    ./core/metrics.nix
   ];
 
   options.services.devEnvironments = {
@@ -555,9 +556,8 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        map (
-          w:
-          lib.nameValuePair "container@${w.name}" {
+        lib.concatMap (w: [
+          (lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;
             onFailure = alertOn;
             startLimitIntervalSec = 600;
@@ -568,8 +568,27 @@ in
               MemoryMin = w.memory.reserved;
               CPUWeight = 200;
             };
-          }
-        ) instances
+          })
+          (lib.nameValuePair "container-idle-restart-${w.name}" {
+            description = "Restart idle slot ${w.name} into its current system: no checkout, session or transient unit";
+            wantedBy = [ "multi-user.target" ];
+            before = [ "container@${w.name}.service" ];
+            restartTriggers = [ config.containers.${w.name}.path ];
+            unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecCondition = lib.concatStringsSep " " [
+                "${pkgs.findutils}/bin/find"
+                "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
+                "( -name session-*.scope -o -name container-shell@*.service"
+                "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
+                "-exec ${pkgs.coreutils}/bin/false {} +"
+              ];
+              ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
+            };
+          })
+        ]) instances
       );
 
       networking = {

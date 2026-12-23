@@ -75,25 +75,32 @@ Secret scopes in `secrets/.sops.yaml`:
 | Path pattern | Recipients | Purpose |
 |--------------|-----------|---------|
 | `homelab/nix-signing-key.yaml` | Personal + lenovo | deploy-rs closure-signing private key (workers trust the public half) |
-| `homelab/wifi.yaml` | Personal + lenovo, acer-swift, acer `lukas`, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
+| `homelab/wifi.yaml` | Personal + lenovo, acer-swift, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
 | `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
-| `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift, acer `lukas` | ACME DNS token (lenovo, and acer's Caddy) |
-| `homelab/tailscale.yaml` | Personal + lenovo, acer `lukas` | Tailscale authkey |
+| `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift | ACME DNS token (lenovo, and acer's Caddy) |
+| `homelab/tailscale.yaml` | Personal + lenovo | Tailscale authkey |
 | `homelab/ntfy.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | ntfy's publish token for the fleet topics |
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
-| `homelab/*.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m, black-pi | GitHub access token |
+| `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
-| `claude/oauth.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m | Claude OAuth token |
+| `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
 | `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
-| `claude/*.yaml` | Personal + lenovo, acer-swift, acer `lukas` | Pi's gateway key |
+| `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
+| `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
-Every acer-swift recipient except `native-otlp-auth.yaml`, `llm-gateway.yaml` and `authentik.yaml` also includes acer's own `lukas` user
-key. A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
+No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
+fails any recipient that is not the personal key, a fleet host key or naked-pi's (kept for its SD card). A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
 recipient revokes nothing already in git history, only rotating the secret does.
+
+The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
+Wi-Fi PSK) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+(`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
+`sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
+with no cable drops off the LAN from the router change until it reads the new PSK.
 
 The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
 
@@ -151,7 +158,7 @@ Configuration lives in `modules/programs/cli/codex/`:
 
 | File | Scope | Purpose |
 |------|-------|---------|
-| `default.nix` | All `devTools` hosts (shared HM module) | Codex config, hooks, shared skill links, activation-time skill sync |
+| `default.nix` | All `devTools` hosts and their environments (NixOS module, imported by `fleetHome`) | `/etc/codex/hooks.json`; through `home-manager.sharedModules`, Codex config, shared skill links, activation-time skill sync |
 | `context-hook.sh` | All `devTools` hosts | Injects workspace routing hints for `~/knowledge`, workflows, and `skills` |
 | `validate-bash.sh` | All `devTools` hosts | Blocks force pushes and other unsafe bash patterns |
 | `sync-codex-skills.sh` | All `devTools` hosts | Regenerates Codex-local workflow skill wrappers after each activation |
@@ -163,6 +170,13 @@ Configuration lives in `modules/programs/cli/codex/`:
 - `sync-codex-skills.sh` then overlays Codex-local wrappers for canonical workspace workflows from `~/knowledge/workflows/*/CONTEXT.md`
 
 The overlay is regenerated automatically by Home Manager activation on every rebuild. No manual Codex skill sync step is required after `nixos-rebuild switch`.
+
+**Hooks** live in Codex's system layer, `/etc/codex/hooks.json`. Codex runs system hooks as managed: they get no trust
+review, and no `hooks.state` `trusted_hash` sits in `~/.codex/config.toml`. A user-layer hook's hash covers its
+command, store path included, so a deploy that moved a hook script's store path stopped every fresh pane on the "Hooks
+need review" screen. A hook left untrusted or modified does not run at all, the Bash guard included.
+`checks.x86_64-linux.codex-hook-trust` runs Codex's own `hooks/list` (`codex app-server`) on the rendered files of
+lenovo and acer's dev1, inside a bubblewrap root.
 
 ### Tailscale Remote Access
 
@@ -178,7 +192,7 @@ runbook above — never rotate the authkey while an auth URL is pending.
 
 ### Key Inputs
 
-See `flake.nix`. factum, nix-audit, llm-gateway and herman are pinned by `?rev=` in their URL, so `nix flake update`
+See `flake.nix`. factum, nix-audit, llm-gateway, herman and pi-harness are pinned by `?rev=` in their URL, so `nix flake update`
 does not move them: edit the rev.
 
 ## Comment Ban
@@ -208,7 +222,10 @@ file renamed to a name it no longer reads fails; totals split by top-level direc
 build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
 line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
 must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
-The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
+The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff. `.gitattributes`
+merges it with git's built-in union driver, so two branches adding lines merge cleanly in a local `git merge` (two
+edits of one line keep both, which lint_ratchet refuses as "listed twice"); GitHub's own merge may not honour the
+driver, so a PR GitHub calls conflicting merges main in locally.
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).
 
@@ -249,7 +266,9 @@ either side is only reported.
   Prefer native nspawn for new service tests; keep legacy runtime assertions until equivalent native proof.
   For a selected check, record its exact attribute, admitted builder, result and elapsed on the session head;
   without capacity mark it owed/UNTESTED and name the owner/constraint. A drvPath or debug session is not PASS.
-  No extra current-main merge check or change to the scheduled gate.
+  Before `gh pr merge`, the coordinator proves the PR with current main on acer: `refs/pull/N/merge` with parents
+  origin/main and the head, the PR's narrow check on it and the toplevel drvPath eval of each host it touches.
+  Whether the grade survives that main merge is skills `global-context.md` rule 2; the scheduled gate is unchanged.
 
 ## Adding a New Host
 
@@ -279,7 +298,5 @@ dual boot: `docs/new-host.md`.
 
 ## Further Documentation
 
-The vault (`~/knowledge`) owns concepts, runbooks, and ADRs for everything
-this repo touches — route via `~/knowledge/CLAUDE.md`; start at `nix/` for
-NixOS concepts and `homelab/` for runbooks and decisions (ADR-025 kernel choice is referenced
-from code here; ADR-024's rebuild trigger was deleted by #1514).
+Decisions are ADRs in `docs/adr/`, runbooks and reference are in `docs/`; the vault (`~/knowledge`) holds private
+reference only (ADR-025, the kernel choice that `modules/core/boot.nix` links, is still there).
