@@ -570,7 +570,7 @@ in
             };
           })
           (lib.nameValuePair "container-idle-restart-${w.name}" {
-            description = "Restart idle slot ${w.name} into its current system: no task dir, no shell open";
+            description = "Restart idle slot ${w.name} into its current system: no checkout, session or transient unit";
             wantedBy = [ "multi-user.target" ];
             before = [ "container@${w.name}.service" ];
             restartTriggers = [ config.containers.${w.name}.path ];
@@ -578,7 +578,13 @@ in
             serviceConfig = {
               Type = "oneshot";
               RemainAfterExit = true;
-              ExecCondition = "${pkgs.runtimeShell} -c '! ${config.systemd.package}/bin/systemctl -M ${w.name} is-active --quiet user-${toString cfg.uid}.slice'";
+              ExecCondition = lib.concatStringsSep " " [
+                "${pkgs.findutils}/bin/find"
+                "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
+                "-maxdepth 5 ( -name session-*.scope -o -name container-shell@*.service"
+                "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
+                "-exec ${pkgs.coreutils}/bin/false {} +"
+              ];
               ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
             };
           })

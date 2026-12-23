@@ -348,18 +348,40 @@ def check_forward_site(site, url):
           f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen})")
 
 
+IDLE_TREE = ["system.slice/run-wrappers.mount", "user.slice/user-1000.slice/user@1000.service/init.scope",
+             "user.slice/user-1000.slice/user@1000.service/session.slice/dbus-broker.service",
+             "user.slice/user-1000.slice/user@1000.service/app.slice/dbus.socket"]
+BUSY = {"an open pane's session": "user.slice/user-1000.slice/session-c23.scope",
+        "an open pane's shell": "system.slice/system-container\\x2dshell.slice/container-shell@2.service",
+        "a detached systemd-run --user job": "user.slice/user-1000.slice/user@1000.service/app.slice/a14-probe.service",
+        "a background user scope": "user.slice/user-1000.slice/user@1000.service/background.slice/x.scope"}
+
+
+def guard_exit(argv, tree):
+    with tempfile.TemporaryDirectory() as d:
+        payload = os.path.join(d, "payload")
+        for rel in tree if tree is not None else []:
+            os.makedirs(os.path.join(payload, rel))
+        return subprocess.run([argv[0], payload, *argv[2:]], capture_output=True).returncode
+
+
 def check_idle_restart():
     out = run_eval(IDLE % {"root": json.dumps(ROOT)})
     slots = json.loads(out.stdout) if out.returncode == 0 else {}
     check(bool(slots), f"msi's slots each have an idle-restart unit ({out.stderr.strip()[-300:]})")
     for n, u in slots.items():
         container = f"container@{n}.service"
+        argv = u["ExecCondition"].split()
         check(u["reload"] is True and u["restartTriggers"] == [u["path"]] and u["before"] == [container]
               and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is True
               and u["ExecStart"].endswith(f"/systemctl --no-block try-restart {container}")
-              and f"is-active --quiet user-{u['uid']}.slice" in u["ExecCondition"] and f"-M {n} " in u["ExecCondition"],
-              f"{n}: a switch that changes its guest system restarts it only while work/ is empty and no shell is open, "
-              f"and a slot with a task keeps reloadIfChanged ({u})")
+              and argv[0].endswith("/bin/find") and argv[1] == f"/sys/fs/cgroup/environments.slice/{container}/payload",
+              f"{n}: a switch that changes its guest system restarts it only while work/ is empty, judged from the host's "
+              f"cgroup tree, and a slot with a checkout keeps reloadIfChanged ({u})")
+        busy = {what: guard_exit(argv, IDLE_TREE + [rel]) for what, rel in BUSY.items()}
+        check(guard_exit(argv, IDLE_TREE) == 0 and all(busy.values()) and guard_exit(argv, None) != 0,
+              f"{n}: the guard passes a lingering user manager alone, skips {', '.join(BUSY)}, and skips when the "
+              f"slot's cgroup tree is unreadable ({busy})")
 
 
 def check_push_filter():
