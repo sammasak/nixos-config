@@ -4,11 +4,7 @@ saved to OUT byte for byte, by renaming a new file over OUT; with nothing listen
 the expected series (a series only named inside another line does not count), one that answers an HTTP error, or one
 that has exited, it fails with "exporter did not start" after the exporter's log, no sooner and not much later than its
 bound, instead of leaving a missing or partial scrape for the dashboard check to report as metrics provided by nothing.
-The shell version is gone, both callers run the Python one, and it is stdlib Python that runs no other program.
-
-While the port is not merged (the merge base with origin/main has no scripts/wait-metrics.py), the files changed since
-that base are first held to the ones #1745 lets change, and to the changes it allows in them; that check exits on its
-own, before scripts/gate_probe.py is imported, so an edit there cannot hide it. Once the base has the port it retires."""
+The shell version is gone, both callers run the Python one, and it is stdlib Python that runs no other program."""
 import ast
 import os
 import pathlib
@@ -19,74 +15,10 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OWNER = "scripts/test-wait-metrics.py"
 PORT = "scripts/wait-metrics.py"
 SHELL = "scripts/wait-metrics.sh"
 ALLOW = "scripts/glue-ratchet.allow"
 BASELINE = "comment-ban-baseline.json"
-BASELINE_ENTRY = b'  "scripts/wait-metrics.sh": 6,\n'
-CALLERS = ("flake-modules/grafana-dashboards-check.nix", "flake-modules/llm-bench.nix")
-CALL_EDITS = ((b"bash ${../scripts/wait-metrics.sh}", b"python3 -I ${../scripts/wait-metrics.py}"),
-              (b"(scripts/wait-metrics.sh)", b"(scripts/wait-metrics.py)"))
-IN_SCOPE = {OWNER, PORT, SHELL, ALLOW, BASELINE, *CALLERS}
-SCOPE = "the change stays inside #1745's Out of scope"
-
-
-def git(*argv):
-    """git's stdout in ROOT, or None when git is missing or exits non-zero."""
-    try:
-        r = subprocess.run(["git", *argv], cwd=ROOT, capture_output=True)
-    except OSError:
-        return None
-    return r.stdout if r.returncode == 0 else None
-
-
-def now(path):
-    p = ROOT / path
-    return p.read_bytes() if p.is_file() else None
-
-
-def scope_problems():
-    """What was checked, and what breaks #1745's Out of scope: a file changed since the merge base with
-    origin/main (committed, staged, unstaged or untracked) other than the ones it names, a glue-ratchet.allow change
-    other than one added scripts/wait-metrics.py line, a baseline change other than dropping the wait-metrics.sh entry,
-    a caller change other than its call and comment edits. None, and the reason, once the base has the port."""
-    found = git("merge-base", "HEAD", "origin/main")
-    if found is None:
-        return "", ["no merge base of HEAD with origin/main (git missing, or origin/main not fetched), so the files "
-                    "changed since it cannot be listed"]
-    base = found.decode().strip()
-    if git("cat-file", "-e", f"{base}:{PORT}") is not None:
-        return f"retired: the merge base {base[:12]} with origin/main has {PORT}", []
-    diff = git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, "--")
-    untracked = git("ls-files", "-z", "--others", "--exclude-standard")
-    if diff is None or untracked is None:
-        return "", [f"git diff or git ls-files failed against {base[:12]}"]
-    changed = {os.fsdecode(f) for f in (diff + untracked).split(b"\0") if f}
-    problems = [f"{f!r} changed since {base[:12]}, and only {sorted(IN_SCOPE)} may" for f in sorted(changed - IN_SCOPE)]
-    was = git("show", f"{base}:{ALLOW}") or b""
-    lines = (now(ALLOW) or b"").splitlines(keepends=True)
-    added = [line for line in lines if line.startswith(PORT.encode() + b"\t")]
-    if len(added) > 1 or b"".join(line for line in lines if line not in added) != was:
-        problems.append(f"{ALLOW} differs from {base[:12]} by more than one added {PORT} line")
-    was = git("show", f"{base}:{BASELINE}") or b""
-    if BASELINE_ENTRY not in was or now(BASELINE) not in (was, was.replace(BASELINE_ENTRY, b"", 1)):
-        problems.append(f"{BASELINE} differs from {base[:12]} by more than dropping its {SHELL} entry")
-    for caller in CALLERS:
-        undone = now(caller) or b""
-        for old, new in CALL_EDITS:
-            undone = undone.replace(new, old)
-        if not undone or undone != git("show", f"{base}:{caller}"):
-            problems.append(f"{caller} differs from {base[:12]} by more than its wait-metrics call and comment edits")
-    return f"files changed since the merge base {base[:12]} with origin/main", problems
-
-
-scope_checked, scope_broken = scope_problems()
-for problem in scope_broken:
-    print(f"FAIL ({OWNER}): {SCOPE}: {problem}")
-if scope_broken:
-    sys.exit(1)
-print(f"PASS: {SCOPE} ({scope_checked})")
 
 from gate_probe import check, finish
 

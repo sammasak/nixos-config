@@ -4,9 +4,9 @@ sandbox (flake-modules/grafana-dashboards-check.nix's node-exporter, flake-modul
 
 Usage: wait-metrics.py NAME URL OUT LOG PID SECONDS [PATTERN...]
 
-Poll URL until a successful answer holds every PATTERN (a regex per line), at most SECONDS, and stop early once the
-exporter PID has exited; save that body to OUT by renaming a new file over it. Otherwise fail with "exporter did not
-start" after the exporter's LOG."""
+Poll URL until a successful answer holds every PATTERN (a Python regex, re.M, not grep's BRE), at most SECONDS in
+all, a slow body included, and stop early once the exporter PID has exited; redirects are followed. Save that body to
+OUT by renaming a new file over it. Otherwise fail with "exporter did not start" after the exporter's LOG."""
 import http.client
 import os
 import re
@@ -16,13 +16,18 @@ import time
 import urllib.request
 
 
-def fetch(url: str, timeout: float) -> bytes | None:
-    """URL's body when it answers with a success status, else None."""
+def fetch(url: str, deadline: float) -> bytes | None:
+    """URL's body when it answers with a success status and all of it arrives before DEADLINE, else None."""
+    chunks = []
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
-            return response.read()
-    except (OSError, http.client.HTTPException):
+        with urllib.request.urlopen(url, timeout=min(5.0, deadline - time.monotonic())) as response:
+            while chunk := response.read1(65536):
+                if time.monotonic() >= deadline:
+                    return None
+                chunks.append(chunk)
+    except (OSError, ValueError, http.client.HTTPException):
         return None
+    return b"".join(chunks)
 
 
 def alive(pid: int) -> bool:
@@ -60,8 +65,8 @@ def main(argv: list[str]) -> int:
     wanted = [(p, re.compile(os.fsencode(p), re.M)) for p in patterns]
     missing = list(patterns)
     deadline = time.monotonic() + int(seconds)
-    while (left := deadline - time.monotonic()) > 0:
-        body = fetch(url, min(5.0, left))
+    while time.monotonic() < deadline:
+        body = fetch(url, deadline)
         if body is not None:
             missing = [p for p, rx in wanted if not rx.search(body)]
             if not missing:
