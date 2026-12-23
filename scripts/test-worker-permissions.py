@@ -192,19 +192,13 @@ def main():
         repo = home / "work/t2/repo"
         repo.mkdir(parents=True)
         git_checkout(repo)
-        (home / "work/t2/task.json").write_text(json.dumps({"id": "t2"}))
         (home / "work/t3").mkdir()
-        (home / "work/t3/task.json").write_text(json.dumps({"id": "t3"}))
         (home / "work/t3/repo").symlink_to(repo)
         (home / "work/t4/repo").mkdir(parents=True)
-        (home / "work/t4/task.json").write_text(json.dumps({"id": "t4"}))
         (home / "work/t6/repo/.git").mkdir(parents=True)
-        (home / "work/t6/task.json").write_text(json.dumps({"id": "t6"}))
-        (home / "work/t5").mkdir()
-        (home / "work/t5/task.json").write_text(json.dumps({"id": "other"}))
         state = home / ".claude.json"
         for task_id, why in (("t3", "a repo that is a symlink"), ("t4", "a repo that is no git checkout"),
-                             ("t5", "a task.json naming another task"), ("t6", "a repo whose .git is an empty directory"), ("t9", "no task.json"), ("..", "an id that is a path")):
+                             ("t6", "a repo whose .git is an empty directory"), ("t9", "no task dir"), ("..", "an id that is a path")):
             state.write_text('{"projects": {}}')
             r = task_trust(home, task_id)
             check(r.returncode != 0 and json.loads(state.read_text()) == {"projects": {}},
@@ -229,9 +223,7 @@ def main():
         repo = home / "work/t7/repo"
         repo.mkdir(parents=True)
         git_checkout(repo)
-        (home / "work/t7/task.json").write_text(json.dumps({"id": "t7"}))
         (home / "work/t8/repo").mkdir(parents=True)
-        (home / "work/t8/task.json").write_text(json.dumps({"id": "t8"}))
         (home / ".claude.json").write_text('{"projects": {}}')
         log = pathlib.Path(d, "launched")
         (bin_dir / "claude").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$PWD\" \"$*\" >> {log}\n")
@@ -265,7 +257,6 @@ def main():
     trusted_roots = []
 
     def restored(home):
-        (home / "work/t1/task.json").write_text(json.dumps({"schema": 1, "id": "t1", "state": "running"}))
         r = task_trust(home, "t1")
         trusted_roots.append((r.returncode, r.stdout.strip(), str(home / "work/t1/repo"), r.stderr.strip()))
 
