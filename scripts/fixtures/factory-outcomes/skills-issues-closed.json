@@ -9,19 +9,7 @@
     "nodes": [
      {
       "number": 2,
-      "state": "CLOSED",
       "createdAt": "2026-12-20T00:00:00Z",
-      "closedAt": "2026-12-20T10:00:00Z",
-      "labels": {
-       "nodes": [
-        {
-         "name": "question"
-        },
-        {
-         "name": "agent:pool-hold"
-        }
-       ]
-      },
       "timelineItems": {
        "pageInfo": {
         "hasNextPage": false

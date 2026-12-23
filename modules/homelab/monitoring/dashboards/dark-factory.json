@@ -988,7 +988,7 @@
     {
       "id": 30,
       "type": "stat",
-      "title": "Hours open per state, by class (window's issues)",
+      "title": "Hours per class and state in the last 14 days (unlabelled left out)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1002,7 +1002,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (class, state) (factory_issue_state_seconds{job=\"node-exporter\"}) / 3600",
+          "expr": "sum by (class, state) (factory_issue_state_seconds{job=\"node-exporter\", state!=\"unlabelled\"}) / 3600",
           "legendFormat": "{{class}} {{state}}",
           "datasource": {
             "type": "prometheus",
@@ -1069,7 +1069,7 @@
     {
       "id": 32,
       "type": "stat",
-      "title": "Triage relabels (class labels taken off), by repo",
+      "title": "Triage verdicts corrected (class to class, ready to hold), by repo",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1083,7 +1083,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (repo) (factory_triage_relabels_total{job=\"node-exporter\"})",
+          "expr": "sum by (repo) (factory_triage_relabels{job=\"node-exporter\"})",
           "legendFormat": "{{repo}}",
           "datasource": {
             "type": "prometheus",

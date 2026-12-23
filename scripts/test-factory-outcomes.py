@@ -299,6 +299,8 @@ def check_run(exe, tmp, src, shas):
           and not any('pr="110"' in k for k in rows),
           f"a page cap that stops before the window's end marks the repository truncated ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
 
+    check_issue_pages(exe, tmp, deploy, clone)
+
     window = tmp / "out" / "window.prom"
     r = run(exe, tmp, deploy, clone, tmp / "state", window, "pi-harness", "--max-pages", "1")
     rows = series(window.read_text() if window.exists() else "")
@@ -310,33 +312,53 @@ def check_run(exe, tmp, src, shas):
 
 
 def check_issues(rows):
-    """skills' issues (scripts/fixtures/factory-outcomes/skills-issues-*.json, NOW 2026-12-21T12:00Z): every open one on
-    two pages and the closed ones of the window; #1 ready, running, back to ready, running again; #2 closed at 10:00
-    after a needs-owner label was taken back; #3 closed for a day and reopened; #4 with no state label; #5 hold with ready
-    added over it for 3 h and epic taken back; #6 with more than 100 timeline items, left out."""
+    """skills' issues (scripts/fixtures/factory-outcomes/skills-issues-*.json, NOW 2026-12-21T12:00Z, window from
+    2026-12-07T12:00Z): every open one on two pages and the closed ones of the window. #1 ready, running, back to ready
+    and running again (one rework round), swaps at one timestamp applied together; #2 needs-owner corrected to question
+    (a relabel), closed at 10:00; #3 closed for a day and reopened, then running, hold and resumed (no rework); #4 with
+    no state label and two class labels (question, first of CLASSES, wins); #5 hold, ready over it, back to hold before
+    running (a relabel), epic corrected to tracking (a relabel); #6 a timeline past 100 items, left out; #7 opened on
+    11-01 as an epic, held since 12-14, clipped to the window's 14 days."""
     h = 3600
     sk = {"repo": "skills"}
     seconds = {(c, s): v * h for c, s, v in [
-        ("none", "unlabelled", 1 + 3), ("none", "ready", 2 + 1), ("none", "running", 2 + 6),
-        ("question", "unlabelled", 2), ("question", "hold", 8),
-        ("blocked", "unlabelled", 2), ("blocked", "ready", 6 + 10), ("blocked", "running", 6),
-        ("tracking", "unlabelled", 1), ("tracking", "hold", 1 + 5), ("tracking", "ready", 3)]}
+        ("none", "unlabelled", 1 + 1 + 2 + 1), ("none", "ready", 3 + 16), ("none", "running", 8),
+        ("needs-owner", "unlabelled", 1), ("question", "hold", 8), ("question", "unlabelled", 3),
+        ("blocked", "running", 2 + 3), ("blocked", "hold", 1),
+        ("epic", "hold", 2 + 7 * 24), ("epic", "ready", 3), ("epic", "unlabelled", 7 * 24), ("tracking", "hold", 4)]}
     want = {key("factory_issue_state_seconds", **sk, **{"class": c, "state": s}): v for (c, s), v in seconds.items()}
-    want |= {key("factory_issues", **sk, **{"class": c, "state": s}): 1
-             for c, s in [("none", "running"), ("blocked", "running"), ("none", "unlabelled"), ("tracking", "hold")]}
+    open_now = [("none", "running"), ("blocked", "running"), ("question", "unlabelled"), ("tracking", "hold"),
+                ("epic", "hold")]
+    want |= {key("factory_issues", **sk, **{"class": c, "state": s}): 1 if (c, s) in open_now else 0
+             for c in ("epic", "question", "needs-owner", "blocked", "tracking", "none")
+             for s in ("ready", "running", "hold", "parked", "unlabelled")}
     want |= {key("factory_issue_rework_rounds", **sk, **{"class": "none", "issue": "1"}): 1,
              key("factory_issue_rework_rounds", **sk, **{"class": "blocked", "issue": "3"}): 0,
-             key("factory_triage_relabels_total", **sk): 2,
+             key("factory_triage_relabels", **sk): 3,
              key("factory_outcomes_source_failed", source="skills-issues"): 0,
-             key("factory_outcomes_source_truncated", source="skills-issues"): 1,
+             key("factory_outcomes_source_truncated", source="skills-issues"): 0,
+             key("factory_outcomes_source_truncated", source="skills-issue-timeline"): 1,
              key("factory_outcomes_source_failed", source="nixos-config-issues"): 1,
              key("factory_outcomes_source_failed", source="herman-issues"): 1}
-    got = {k: v for k, v in rows.items() if k.startswith(("factory_issue", "factory_triage")) or "-issues" in k}
-    check(got == want, "issue states from the label timeline: seconds per (class, state) to close or now, none after a "
-          "close, the latest-added state label winning an overlap, unlabelled without one; open counts by current state; "
-          "rework after the first entry into running; class labels taken back; a failed issues query leaves its series "
-          f"out and is marked failed, a timeline past 100 items marks the source truncated and leaves its issue out "
-          f"(extra {sorted(set(got) - set(want))}, wrong { {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v} })")
+    got = {k: v for k, v in rows.items() if k.startswith(("factory_issue", "factory_triage")) or "-issue" in k}
+    check(got == want, "issue states from the label timeline: seconds per (class, state) at each moment within the "
+          "window, none after a close; the latest-added state label winning an overlap, unlabelled without one; open "
+          "counts by current class and state, 0 where empty; rework as ready to running after the first entry; a "
+          "relabel as one class corrected to another or ready to hold before running; a failed issues query leaves its "
+          "series out and is marked failed, a timeline past 100 items marks <repo>-issue-timeline truncated and leaves "
+          f"its issue out (extra {sorted(set(got) - set(want))}, wrong "
+          f"{ {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v} })")
+
+
+def check_issue_pages(exe, tmp, deploy, clone):
+    """A page cap that stops the open pass before its second page marks skills-issues truncated and reads no #3."""
+    capped = tmp / "out" / "issues-capped.prom"
+    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "skills", "--max-pages", "1")
+    rows = series(capped.read_text() if capped.exists() else "")
+    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="skills-issues")) == 1
+          and not any('issue="3"' in k for k in rows),
+          f"the issue page cap marks skills-issues truncated and leaves page 2 unread "
+          f"({ {k: v for k, v in rows.items() if 'skills-issue' in k or 'issue=' in k} }, {r.stderr[-300:]})")
 
 
 def check_host_git_config(exe, tmp, src):

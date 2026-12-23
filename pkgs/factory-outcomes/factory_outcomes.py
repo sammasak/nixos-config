@@ -18,14 +18,8 @@ sample (PROBES, read from --prometheus) passing and later than both the record a
 those samples is the stamp, kept from then on. Until then it awaits live on each scheduled host; a Live: FAIL or a
 text-only `Live: PASS (<sha>) none` marker settles it by hand.
 
-The issue states (nixos-config#1688 PR 3), per repository (source <repo>-issues), from each issue --owner opened: every
-open one and the closed ones updated in the window, read in two passes because filterBy.since alone drops an open issue
-not updated in it. An issue's label timeline is replayed from its creation: its state is the most recently added of the
-agent:pool-ready, -running, -hold and -parked labels it holds, else unlabelled, and the seconds to the next event (or
-now) count to that state while it is open, none between a close and a reopen. Its class is the first of CLASSES among
-its labels now, else none, for all its seconds. Rework is the entries into running after the first, for an issue that
-entered it; a triage relabel is a class label taken off (an UNLABELED_EVENT). An issue with more than 100 timeline items
-is left out and marks its source truncated.
+The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
+their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
@@ -36,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import itertools
 import json
 import os
 import pathlib
@@ -72,16 +67,16 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
   }
 }"""
 POOL = "agent:pool-"
-POOLS = {f"{POOL}{s}" for s in ("ready", "running", "hold", "parked")}
+STATES = ("ready", "running", "hold", "parked")
+POOLS = {f"{POOL}{s}" for s in STATES}
 CLASSES = ("epic", "question", "needs-owner", "blocked", "tracking")
 ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since},
-           orderBy: {field: UPDATED_AT, direction: DESC}) {
+           orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number createdAt
-        labels(first: 50) { nodes { name } }
         timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
           pageInfo { hasNextPage }
           nodes {
@@ -110,10 +105,10 @@ METRICS = {
     "scheduled host for the deploy repository, else while it has no Live: marker.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
-    "factory_issues": "Open issues by class and current state.",
-    "factory_issue_state_seconds": "Seconds the window's issues spent open in each state, summed by class.",
-    "factory_issue_rework_rounds": "Entries into running after the first, for an issue that entered running.",
-    "factory_triage_relabels_total": "Class labels taken off the window's issues.",
+    "factory_issues": "Open issues by current class and state.",
+    "factory_issue_state_seconds": "Seconds the issues spent open in each class and state in the last --days days.",
+    "factory_issue_rework_rounds": "Entries into running from ready after the first, for an issue that ran.",
+    "factory_triage_relabels": "Triage verdicts corrected on the window's issues: a class to another, ready to hold.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
@@ -137,9 +132,10 @@ class Review:
 
 @dataclass(frozen=True)
 class Timeline:
-    seconds: dict[str, float]
-    state: str | None
-    runs: int
+    seconds: dict[tuple[str, str], float]
+    now: tuple[str, str]
+    open: bool
+    rework: int | None
     relabels: int
 
 
@@ -286,8 +282,8 @@ def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dic
 
 
 def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
-    """Every open issue `owner` opened and the closed ones updated since `since`, page by page; True when the page cap
-    stopped short."""
+    """Every open issue `owner` opened and the closed ones updated since `since`, page by page, in two passes because
+    filterBy.since alone drops an open issue not updated since; True when the page cap stopped short."""
     found: dict[int, dict[str, Any]] = {}
     truncated = False
     for fields in (["states[]=OPEN"], ["states[]=CLOSED", f"since={since}"]):
@@ -303,35 +299,47 @@ def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict
     return list(found.values()), truncated
 
 
-def timeline(issue: dict[str, Any], now: float) -> Timeline:
-    """The issue's seconds by state while open, its state now (None when closed), its entries into running and the
-    class labels taken off it, from its label timeline replayed from its creation."""
+def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
+    """The issue's label timeline replayed from its creation, the events of one timestamp applied together. Its state is
+    the most recently added agent:pool-* label it holds, else unlabelled; its class the first of CLASSES it holds, else
+    none. Each interval while open counts to the (class, state) of its start, clipped to [start, now]; `now` is the
+    (class, state) at the end. Rework is the entries into running from ready after the first entry
+    (a resume from hold is none), None when it never ran. A relabel is triage's verdict corrected: the class changing
+    from one of CLASSES to another, or the state going from ready to hold before the first entry into running."""
     held: list[str] = []
-    seconds: dict[str, float] = {}
-    at, is_open, runs, relabels, state = epoch(issue["createdAt"]), True, 0, 0, "unlabelled"
-    for e in issue["timelineItems"]["nodes"]:
-        t, kind, name = epoch(e["createdAt"]), e["__typename"], (e.get("label") or {}).get("name", "")
-        if is_open and t > at:
-            seconds[state] = seconds.get(state, 0.0) + t - at
-        at = t
-        if name in held:
-            held.remove(name)
-        if kind == "LabeledEvent":
-            held.append(name)
-        relabels += kind == "UnlabeledEvent" and name in CLASSES
-        is_open = kind != "ClosedEvent" and (is_open or kind == "ReopenedEvent")
+    seconds: dict[tuple[str, str], float] = {}
+    at, is_open, runs, rework, relabels = epoch(issue["createdAt"]), True, 0, 0, 0
+    cls, state = "none", "unlabelled"
+    for stamp, group in itertools.groupby(issue["timelineItems"]["nodes"], key=lambda e: e["createdAt"]):
+        t = epoch(stamp)
+        span = min(t, now) - max(at, start)
+        if is_open and span > 0:
+            seconds[cls, state] = seconds.get((cls, state), 0.0) + span
+        at = max(at, t)
+        for e in group:
+            kind, name = e["__typename"], (e.get("label") or {}).get("name", "")
+            if name in held:
+                held.remove(name)
+            if kind == "LabeledEvent":
+                held.append(name)
+            is_open = kind != "ClosedEvent" and (is_open or kind == "ReopenedEvent")
+        new_cls = next((c for c in CLASSES if c in held), "none")
         new = next((n.removeprefix(POOL) for n in reversed(held) if n in POOLS), "unlabelled")
-        runs += new == "running" != state
-        state = new
-    if is_open and now > at:
-        seconds[state] = seconds.get(state, 0.0) + now - at
-    return Timeline(seconds, state if is_open else None, runs, relabels)
+        relabels += (cls != "none" and new_cls not in ("none", cls)) + (state == "ready" and new == "hold" and not runs)
+        if new == "running" != state:
+            rework += runs > 0 and state == "ready"
+            runs += 1
+        cls, state = new_cls, new
+    span = now - max(at, start)
+    if is_open and span > 0:
+        seconds[cls, state] = seconds.get((cls, state), 0.0) + span
+    return Timeline(seconds, (cls, state), is_open, rework if runs else None, relabels)
 
 
-def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], now: float) -> bool:
+def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, now: float) -> bool:
     """The issue series of one repository, written only once all are read; True when an issue's timeline was cut short
     (that issue left out)."""
-    counts: dict[tuple[str, str], int] = {}
+    counts = {(c, s): 0 for c in (*CLASSES, "none") for s in (*STATES, "unlabelled")}
     seconds: dict[tuple[str, str], float] = {}
     rework: list[tuple[str, str, int]] = []
     relabels, cut = 0, False
@@ -339,15 +347,12 @@ def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], now: float) ->
         if issue["timelineItems"]["pageInfo"]["hasNextPage"]:
             cut = True
             continue
-        tl = timeline(issue, now)
-        now_labels = {n["name"] for n in issue["labels"]["nodes"]}
-        cls = next((c for c in CLASSES if c in now_labels), "none")
-        for s, v in tl.seconds.items():
-            seconds[cls, s] = seconds.get((cls, s), 0.0) + v
-        if tl.state:
-            counts[cls, tl.state] = counts.get((cls, tl.state), 0) + 1
-        if tl.runs:
-            rework.append((cls, str(issue["number"]), tl.runs - 1))
+        tl = timeline(issue, start, now)
+        for k, v in tl.seconds.items():
+            seconds[k] = seconds.get(k, 0.0) + v
+        counts[tl.now] += tl.open
+        if tl.rework is not None:
+            rework.append((tl.now[0], str(issue["number"]), tl.rework))
         relabels += tl.relabels
     for (c, s), n in counts.items():
         out.add("factory_issues", n, repo=repo, state=s, **{"class": c})
@@ -355,7 +360,7 @@ def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], now: float) ->
         out.add("factory_issue_state_seconds", v, repo=repo, state=s, **{"class": c})
     for c, number, rounds in rework:
         out.add("factory_issue_rework_rounds", rounds, repo=repo, issue=number, **{"class": c})
-    out.add("factory_triage_relabels_total", relabels, repo=repo)
+    out.add("factory_triage_relabels", relabels, repo=repo)
     return cut
 
 
@@ -523,14 +528,15 @@ def main(argv: list[str] | None = None) -> int:
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     for repo in a.repos.split(","):
         try:
-            found, cut = issues(a.owner, repo, window, a.max_pages)
-            cut = emit_issues(out, repo, found, now.timestamp()) or cut
+            found, capped = issues(a.owner, repo, window, a.max_pages)
+            cut = emit_issues(out, repo, found, since, now.timestamp())
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
             print(f"factory-outcomes: {repo} issues: {e}", file=sys.stderr)
             out.add("factory_outcomes_source_failed", 1, source=f"{repo}-issues")
         else:
             out.add("factory_outcomes_source_failed", 0, source=f"{repo}-issues")
-            out.add("factory_outcomes_source_truncated", 1 if cut else 0, source=f"{repo}-issues")
+            out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-issues")
+            out.add("factory_outcomes_source_truncated", 1 if cut else 0, source=f"{repo}-issue-timeline")
         try:
             nodes, truncated = pulls(a.owner, repo, since, a.max_pages)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
