@@ -8,7 +8,8 @@ flake-check due --repo URL --state DIR
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--in-window HOST...
                    --builders FILE] [--lock FILE]
     one `systemd-run --wait --collect` unit at a time, each holding the flock on FILE (the heavy-work lock) only while
-    it runs and giving it up for a second between units, its wait in the gate-step record's wait_seconds, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
+    it runs and giving it up for a second between units, its wait in the gate-step record's wait_seconds, each in
+    heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
     is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
     PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
