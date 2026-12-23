@@ -1,7 +1,8 @@
 """Each nspawn worker slot on this host and the task checked out in it, as one node-exporter textfile (nixos-config#1688).
 
 Per slot, from one `systemctl show container@<slot>...`, the series METRICS names. A slot systemctl cannot read or
-has not loaded gets no series: unknown, never a 0. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
+has not loaded gets no series: unknown, never a 0. So does a FreezerState outside FREEZER or a MemoryCurrent or start
+time that is no plain ASCII integer, with one stderr line naming it. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
 branch pool/<repo>-<issue>; a detached HEAD, a linked worktree, another branch or a malformed name is none. A task
 counts only while it is busy: the slot is active and a process in its unit's cgroup tree has its working directory
 in the checkout or below it, so a finished task's leftover checkout counts for nothing. The guest owns its home:
@@ -26,8 +27,11 @@ import re
 import stat
 import subprocess
 import sys
+from typing import Literal
 
-METRICS = {
+Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_started_timestamp_seconds",
+                 "worker_task_info"]
+METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
     "worker_memory_bytes": "MemoryCurrent of the slot's container@ unit, while it runs.",
@@ -35,6 +39,8 @@ METRICS = {
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp", "ControlGroup")
+FREEZER = {"running": 0, "thawing": 0, "freezing": 1, "frozen": 1}
+NOT_SET = ("", "[not set]")
 OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
 CHECKOUT_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
 POOL_HEAD = re.compile(rb"ref: refs/heads/pool/([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})\n?")
@@ -45,7 +51,7 @@ MAX_LABEL = 200
 MAX_CGROUPS = 256
 MAX_PIDS = 1024
 MAX_DEPTH = 64
-Row = tuple[str, object, dict[str, str]]
+Row = tuple[Metric, int, dict[str, str]]
 Ident = tuple[int, int]
 
 
@@ -54,7 +60,7 @@ def escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def series(metric: str, value: object, **kv: str) -> str:
+def series(metric: str, value: int, **kv: str) -> str:
     labels = ",".join(f'{k}="{escape(v)}"' for k, v in kv.items())
     return f"{metric}{{{labels}}} {value}"
 
@@ -189,15 +195,33 @@ def tasks(home: pathlib.Path, cgroup: str, proc: str) -> list[dict[str, str]]:
     return [{"repo": repo, "issue": issue} for repo, issue in found]
 
 
+def odd(slot: str, key: str, value: str, why: str) -> None:
+    print(f"worker-metrics: container@{slot} {key}={value!r} {why}: no series", file=sys.stderr)
+
+
+def integer(slot: str, props: dict[str, str], key: str, prefix: str = "") -> int | None:
+    raw = props.get(key, "")
+    if raw in NOT_SET:
+        return None
+    digits = raw.removeprefix(prefix)
+    if not (digits.isascii() and digits.isdigit()):
+        odd(slot, key, raw, "is no plain integer")
+        return None
+    return int(digits)
+
+
 def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_root: str, proc: str) -> list[Row]:
     active = props["ActiveState"] == "active"
     rows: list[Row] = [("worker_up", int(active), {})]
     if "FreezerState" in props:
-        rows.append(("worker_frozen", int(props["FreezerState"] in ("frozen", "freezing")), {}))
-    if active and props.get("MemoryCurrent", "").isdigit():
-        rows.append(("worker_memory_bytes", props["MemoryCurrent"], {}))
-    started = props.get("ActiveEnterTimestamp", "").removeprefix("@")
-    if active and started.isdigit():
+        frozen = FREEZER.get(props["FreezerState"])
+        if frozen is None:
+            odd(slot, "FreezerState", props["FreezerState"], f"is none of {', '.join(FREEZER)}")
+        else:
+            rows.append(("worker_frozen", frozen, {}))
+    if active and (memory := integer(slot, props, "MemoryCurrent")) is not None:
+        rows.append(("worker_memory_bytes", memory, {}))
+    if active and (started := integer(slot, props, "ActiveEnterTimestamp", "@")) is not None:
         rows.append(("worker_started_timestamp_seconds", started, {}))
     if not active or not props.get("ControlGroup", "").startswith("/"):
         return rows
