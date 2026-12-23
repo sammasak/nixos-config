@@ -283,7 +283,6 @@ def check_run(exe, tmp, src, shas):
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"): 1797843600,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"): 1797843600,
         key("factory_outcomes_source_failed", source="prometheus"): 1,
-        key("factory_pr_awaiting_live_timestamp_seconds", **sk7): 1797836400,
         key("factory_outcomes_source_failed", source="nixos-config"): 0,
         key("factory_outcomes_source_failed", source="skills"): 0,
         key("factory_outcomes_source_truncated", source="nixos-config"): 0,
@@ -303,9 +302,8 @@ def check_run(exe, tmp, src, shas):
           f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more: not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
     awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"),
-                              key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"),
-                              key("factory_pr_awaiting_live_timestamp_seconds", **sk7)]),
-          f"awaiting live only for a PR merged since --live-since: nixos-config's 102 on each scheduled host (not lenovo) while Prometheus does not answer, skills' 7 while it has no Live: marker; not 101 (marked), 104 or 110 (merged before), an open or closed one ({awaiting})")
+                              key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi")]),
+          f"awaiting live only for a deploy-repository PR merged since --live-since: nixos-config's 102 on each scheduled host (not lenovo) while Prometheus does not answer; not skills' 7 (it ships by a pin bump), 101 (marked), 104 or 110 (merged before), an open or closed one ({awaiting})")
     check(not any(k.startswith("factory_pr_verified_live_timestamp_seconds") for k in rows),
           f"a Prometheus that does not answer verifies nothing ({[k for k in rows if 'verified' in k]})")
     check_issues(rows)
