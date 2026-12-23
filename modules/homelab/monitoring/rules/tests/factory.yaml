@@ -68,8 +68,94 @@ tests:
             exp_annotations:
               summary: "nixos-config#1694 merged with no Live marker"
               description: "nixos-config#1694 was merged 2h 1m 0s ago and carries no Live: marker. Deploy it if it is not deployed, run its live acceptance (verify-service) and post Live: PASS|FAIL (<sha>) <host> <command> on the PR."
-              query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter"}'
+              query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergednotlive"
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1730",host="acer-swift"}'
+        values: '0x100'
+      - series: 'factory_pr_deployed_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1730",host="acer-swift"}'
+        values: '3600x100'
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1731",host="black-pi"}'
+        values: '0x100'
+      - series: 'factory_pr_deployed_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1732",host="acer-swift"}'
+        values: '3600x100'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: FactoryNotLiveOnHost
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: FactoryMergedNotLive
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: FactoryNotLiveOnHost
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "none", pr: "1730", harness: claude, model: claude-opus-5-5, host: acer-swift}
+            exp_annotations:
+              summary: "nixos-config#1730 is not live on acer-swift"
+              description: "nixos-config#1730 has not been found live on acer-swift for 3h 0m 0s: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+              query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+      - eval_time: 97h
+        alertname: FactoryNotLiveOnHost
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "none", pr: "1730", harness: claude, model: claude-opus-5-5, host: acer-swift}
+            exp_annotations:
+              summary: "nixos-config#1730 is not live on acer-swift"
+              description: "nixos-config#1730 has not been found live on acer-swift for 4d 0h 0m 0s: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+              query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "none", pr: "1731", harness: claude, model: claude-opus-5-5, host: black-pi}
+            exp_annotations:
+              summary: "nixos-config#1731 is not live on black-pi"
+              description: "nixos-config#1731 has not been found live on black-pi for 4d 1h 0m 0s: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+              query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1740",host="acer-swift"}'
+        values: '0x200'
+      - series: 'factory_pr_deployed_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1740",host="acer-swift"}'
+        values: '3600x200'
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts: []
+      - eval_time: 181m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "none", pr: "1740", harness: claude, model: claude-opus-5-5, host: acer-swift}
+            exp_annotations:
+              summary: "nixos-config#1740 is not live on acer-swift"
+              description: "nixos-config#1740 has not been found live on acer-swift for 2h 1m 0s: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+              query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1741",host="acer-swift"}'
+        values: '0x5800'
+    alert_rule_test:
+      - eval_time: 5759m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts: []
+      - eval_time: 5760m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts: []
+      - eval_time: 5761m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "none", pr: "1741", harness: claude, model: claude-opus-5-5, host: acer-swift}
+            exp_annotations:
+              summary: "nixos-config#1741 is not live on acer-swift"
+              description: "nixos-config#1741 has not been found live on acer-swift for 4d 0h 1m 0s: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+              query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
 
   - interval: 1m
     input_series:
@@ -113,7 +199,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, source: paddock}
             exp_annotations:
               summary: "factory-outcomes does not read paddock in full"
-              description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read paddock, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
+              description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read paddock, stopped at its page cap before the window's end, or (a <repo>-issue-timeline source) left out an issue whose label timeline passed the 100 items it reads, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, raise --max-pages, or for a timeline cut find the issue with over 100 label events."
               query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
       - eval_time: 45m
@@ -122,12 +208,50 @@ tests:
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, source: nixos-config}
             exp_annotations:
               summary: "factory-outcomes does not read nixos-config in full"
-              description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read nixos-config, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
+              description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read nixos-config, stopped at its page cap before the window's end, or (a <repo>-issue-timeline source) left out an issue whose label timeline passed the 100 items it reads, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, raise --max-pages, or for a timeline cut find the issue with over 100 label events."
               query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, source: paddock}
             exp_annotations:
               summary: "factory-outcomes does not read paddock in full"
-              description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read paddock, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
+              description: "The factory-outcomes exporter on lenovo-21CB001PMX has failed to read paddock, stopped at its page cap before the window's end, or (a <repo>-issue-timeline source) left out an issue whose label timeline passed the 100 items it reads, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, raise --max-pages, or for a timeline cut find the issue with over 100 label events."
               query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
+
+  - interval: 1m
+    input_series:
+      - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="ten-two"}'
+        values: '10x60'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-two"}'
+        values: '2x60'
+      - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="nine-two"}'
+        values: '9x60'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="nine-two"}'
+        values: '2x60'
+      - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="ten-three"}'
+        values: '10x60'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-three"}'
+        values: '3x60'
+      - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="ten-none"}'
+        values: '10x60'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-none"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: LocalLaneRescueHigh
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: LocalLaneRescueHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, served_model: ten-two}
+            exp_annotations:
+              summary: "The local lane's share on ten-two is under 30 percent"
+              description: "20% of the pi-ticket local-lane tasks on ten-two in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
+              query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-two"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-two"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"
+          - exp_labels: {severity: warning, team: shipping, served_model: ten-none}
+            exp_annotations:
+              summary: "The local lane's share on ten-none is under 30 percent"
+              description: "0% of the pi-ticket local-lane tasks on ten-none in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
+              query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-none"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-none"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"

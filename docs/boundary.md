@@ -47,15 +47,16 @@ The tool's repository exports what a host needs, and this repository only config
 
 Today no sammasak input fully follows this pattern:
 
-- factum, nix-audit, llm-gateway and herman are source-only inputs (`flake = false`), as are other sammasak inputs.
-  These four are the ones whose build recipes live here, in
-  `pkgs/factum/package.nix`, `pkgs/nix-audit/package.nix`, `pkgs/llm-gateway/package.nix` and
-  `pkgs/herman-web/package.nix`. The llm-gateway module is `modules/homelab/llm-gateway.nix`.
+- factum, nix-audit, llm-gateway, herman and pi-harness are source-only inputs (`flake = false`), as are other
+  sammasak inputs. These five are the ones whose build recipes live here, in
+  `pkgs/factum/package.nix`, `pkgs/nix-audit/package.nix`, `pkgs/llm-gateway/package.nix`,
+  `pkgs/herman-web/package.nix` and `pkgs/pi-harness/package.nix`; `pkgs/pi-offload/package.nix` also builds
+  from devenv-platform's source. The llm-gateway module is `modules/homelab/llm-gateway.nix`.
 - The only sammasak input consumed as a package is paddock, through `inputs.paddock.packages` in
   `flake-modules/overlays.nix`.
 - No sammasak input supplies a NixOS module.
 
-The first class 4 move therefore sets the pattern, and the existing four can follow it later.
+The first class 4 move therefore sets the pattern, and the existing five can follow it later.
 
 Each move has a standing cost. A change to the tool becomes a release in its repository plus an input bump PR here.
 A change that touches both the tool and its module becomes two coordinated PRs, with the tool's going first.
@@ -69,8 +70,8 @@ test.
 
 | # | Unit | Paths | Consumers counted for Both | Lines | PRs | Both | Target repository |
 |--:|---|---|---|--:|--:|--:|---|
-| 1 | pi-harness bundle (vendored build output) | `modules/home/pi-harness/pi-harness.bundle.mjs` | `modules/home/pi-harness/default.nix` | 468 | 0 | 0 | pi-harness (existing, already the source) |
-| 2 | local-lane and its lane checks | `local-lane.py`, `scripts/lane-checks/` | `devenv.nix` | 634 | 2 | 1 | agent-runtime (new) |
+| 1 | pi-harness bundle (vendored build output) | deleted by #1762 step 16: built from the `pi-harness` input by `pkgs/pi-harness/package.nix` | none | 0 | 0 | 0 | pi-harness (existing, already the source) |
+| 2 | local-lane and its lane checks | deleted by #1367 (`local-lane.py` and its test), #1071 (six lane checks) and #1393 (the last one) | `devenv.nix` | 0 | 2 | 1 | none: the local lane is now `pi-ticket --local` (devenv-platform) |
 | 3 | alert-investigations | `pkgs/alert-investigations/` | `alert-investigations.nix`, `alert-investigations-check.nix` | 921 | 3 | 1 | agent-runtime (new), after exec-pool, whose `exec-pool start` it calls |
 | 4 | heavy-lock | deleted by #1514 step 19, slice 4 (plan A below) | none | 0 | 3 | 3 | none: `flock -w` in `devenv.nix` |
 | 5 | scorecard | `pkgs/scorecard/` | `devenv.nix`, `metrics/targets.json` | 710 | 4 | 3 | devenv-platform (existing) |

@@ -481,17 +481,18 @@ def main():
         sha = "4e246c38" * 5
         weekly = (f"nixpkgs-weekly@{sha}.service loaded failed failed Weekly;"
                   f"nixpkgs-weekly-pull@{sha}.service loaded failed failed Pull;"
-                  "nixpkgs-weekly-lane.service loaded failed failed Lane")
+                  "nixpkgs-weekly-lane.service loaded failed failed Lane;"
+                  "input-bump-lane.service loaded failed failed Pins")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=weekly)
         check(rc == 0 and recs == [],
-              f"--healthy: degraded only by failed weekly-lane units, which s-t-c resets before it switches: due "
+              f"--healthy: degraded only by failed weekly-lane and input-bump-lane units, which s-t-c resets before it switches: due "
               f"(#1686) ({rc}, {recs}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{weekly};relay.service loaded failed failed Relay")
         check(rc == 1 and "relay.service" in err and "nixpkgs-weekly" not in err and len(recs) == 1
               and "reason=degraded" in recs[0],
               f"--healthy: a weekly failure beside another failed unit: skipped, naming only the other ({rc}, {err!r})")
         for near in ("nixpkgs-weekly-lane-x.service", "nixpkgs-weekly-pull-x.service", "xnixpkgs-weekly-lane.service",
-                     f"nixpkgs-weekly@{sha}.timer"):
+                     f"nixpkgs-weekly@{sha}.timer", "input-bump-lane-x.service", "xinput-bump-lane.service"):
             rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{near} loaded failed failed X")
             check(rc == 1 and near in err and len(recs) == 1 and "reason=degraded" in recs[0],
                   f"--healthy: {near}, a lookalike of a weekly-lane unit, still skips ({rc}, {err!r})")

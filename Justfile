@@ -44,7 +44,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # deploy-HOST`); a failed deploy fails the unit, which pages. It deploys main, never this checkout.
 [doc("Deploy origin/main to HOST now through its deploy-HOST.service, and wait for its result")]
 deploy HOST:
-    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
+    @python3 -I {{quote(justfile_directory() / "scripts/hosts-table.py")}} check {{quote(HOST)}}
     sudo systemctl start --wait deploy-{{HOST}}.service
 
 # What `just deploy HOST` would do, without activating it: deploy-rs's
@@ -64,7 +64,7 @@ deploy HOST:
 # units an activation script restarts are only partly predicted.
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
-    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
+    @python3 -I {{quote(justfile_directory() / "scripts/hosts-table.py")}} check {{quote(HOST)}}
     {{in-slice}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
     exec </dev/null; top=$({{in-slice}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \
@@ -178,6 +178,13 @@ heavy-busy:
 [doc("Compare every host's toplevel, deploy node and deploy settings at BASE (default: merge base with origin/main) with the working tree")]
 parity BASE="":
     {{capped}} bash scripts/bench.sh parity {{quote(BASE)}}
+
+# ── Secrets ───────────────────────────────────────────────────────────
+
+# Rotate a login-bound secret (claude, cloudflare, github, tailscale, wifi) from a phone over `ssh -t lenovo`: prints
+# and pages the login URL to homelab-owner, reads the new value hidden and sets it with sops; never shows it
+rotate-secret NAME:
+    python3 -I scripts/rotate-secret.py {{NAME}}
 
 # ── Editor ────────────────────────────────────────────────────────────
 

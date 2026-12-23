@@ -10,7 +10,7 @@ in
 {
   systemd.user = {
     services.usage-reset-pages = {
-      description = "Page the owner when a Claude or Codex usage limit is at 95 % or more";
+      description = "Page the owner when the weekly Claude usage limit is 95 to 99 % used";
       unitConfig.ConditionUser = user;
       serviceConfig = {
         Type = "oneshot";
@@ -21,12 +21,10 @@ in
           "${../../scripts/usage-reset-pages.py}"
           "--claude"
           "%h/.cache/claude-code/rate-limits.json"
-          "--codex"
-          "%h/.codex/sessions"
           "--state"
           "%S/usage-reset-pages/sent"
           "--url"
-          "http://127.0.0.1:4112/homelab-owner"
+          "http://127.0.0.1:${toString config.services.devEnvironments.egress.ntfy.port}/homelab-owner"
         ];
       };
     };

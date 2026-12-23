@@ -7,6 +7,8 @@ let
   script = builtins.readFile ../modules/programs/cli/flake-update/default.nix;
   discard = builtins.unsafeDiscardStringContext;
   expect = name: ok: lib.assertMsg ok "nixpkgs-weekly-lane: ${name}";
+  inputs = lenovo.homelab.nixpkgsWeeklyLane.inputs;
+  app = lenovo.systemd.services.input-bump-lane;
 in
 {
   perSystem =
@@ -37,7 +39,7 @@ in
               lib.hasInfix " --update ${discard (toString hm.services.nixos-config-flake-update.Service.ExecStart)} " (
                 discard unit.ExecStart
               )
-              && lib.hasInfix ''branch="pool/nixpkgs-$(date +%G-W%V)"'' script
+              && lib.hasInfix "branch=''\${4:-lane/nixpkgs-$(date +%G-W%V)}" script
               && lib.hasInfix ''origin "HEAD:refs/heads/$branch"'' script
               && lib.hasInfix ''nix flake update --flake "$tree" nixpkgs'' script
               && !(hm.timers ? nixos-config-flake-update)
@@ -55,13 +57,57 @@ in
                   "acer-swift"
                 ]
             );
-          pkgs.runCommand "nixpkgs-weekly-lane" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-            cp ${../scripts/gate_probe.py} gate_probe.py
-            PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly-lane.py} ${
-              lib.getExe (pkgs.callPackage ../pkgs/nixpkgs-weekly-lane/package.nix { })
-            } ${../scripts/fixtures/nixpkgs-weekly-lane/archive-fail.json} > $out
-            cat $out
-          '';
+          assert expect
+            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix; its first condition is nixpkgs-weekly's window check, open Mon-Fri 08:30 to 12:00 so its 9 h bound ends by msi's 21:00 off, then the nixpkgs lane's two reachability conditions; it gets the nixpkgs lane's limits"
+            (
+              inputs != [ ]
+              && lib.all (
+                i:
+                lib.any (l: builtins.match " *${i}\\.url = \"git\\+[^\"]*[?&]rev=[0-9a-f]{40}\";" l != null) (
+                  lib.splitString "\n" (builtins.readFile ../flake.nix)
+                )
+              ) inputs
+              && app.serviceConfig.ExecStart == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs}"
+              && lib.length app.serviceConfig.ExecCondition == 3
+              && lib.hasSuffix "/bin/nixpkgs-weekly window 'Mon-Fri 08:30' 'Mon-Fri 12:00'" (
+                lib.head app.serviceConfig.ExecCondition
+              )
+              && lib.tail app.serviceConfig.ExecCondition == unit.ExecCondition
+              && app.serviceConfig.TimeoutStartSec == "9h"
+              && unit.TimeoutStartSec == "9h"
+              && lib.all (k: app.serviceConfig.${k} == unit.${k}) [
+                "MemoryMax"
+                "MemorySwapMax"
+                "Slice"
+                "User"
+              ]
+              && lenovo.systemd.timers.input-bump-lane.timerConfig.OnCalendar == "Tue..Fri 11:00"
+              && !(lib.any (i: lenovo.systemd.services ? "input-bump-lane-${i}") inputs)
+            );
+          assert expect
+            "the update script copies the lane's flake.nix at the lane's base, locks it as its positional flake and pushes the lane's branch; the lane refuses any pushed flake.nix other than its own"
+            (
+              lib.hasInfix ''worktree add -q --detach "$tree" "$base"'' script
+              && lib.hasInfix ''cp "$flake" "$tree/flake.nix"'' script
+              && lib.hasInfix "\n        nix flake lock \"$tree\"\n" script
+            );
+          pkgs.runCommand "nixpkgs-weekly-lane"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+                pkgs.nix
+              ];
+            }
+            ''
+              cp ${../scripts/gate_probe.py} gate_probe.py
+              PYTHONPATH=$PWD python3 ${../scripts/test-flake-update.py} ${toString hm.services.nixos-config-flake-update.Service.ExecStart} > update.out || { cat update.out; exit 1; }
+              PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly-lane.py} ${
+                lib.getExe (pkgs.callPackage ../pkgs/nixpkgs-weekly-lane/package.nix { })
+              } ${../scripts/fixtures/nixpkgs-weekly-lane/archive-fail.json} > $out
+              cat update.out >> $out
+              cat $out
+            '';
       };
     };
 }

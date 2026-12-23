@@ -84,6 +84,8 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/labels", False), ("PATCH", "/repos/o/r.s/labels/approved", False),
     ("PATCH", "/repos/o/r.s/labels/bug", False), ("PATCH", "/repos/o/r.s/labels/needs-live", False),
     ("DELETE", "/repos/o/r.s/labels/approved", False), ("PUT", "/repos/o/r.s/issues/12/labels", False),
+    ("POST", "/repos/o/r.s/statuses/" + "0123456789abcdef" * 2 + "01234567", False), ("POST", "/repos/o/r.s/check-runs", False),
+    ("PATCH", "/repos/o/r.s/check-runs/1", False), ("POST", "/repos/o/r.s/check-suites", False),
     # a repository off the list: a public fetch passes (unsigned), a push, its advertisement or its REST does not
     ("GET", "/x/pub/info/refs?service=git-upload-pack", True), ("POST", "/x/pub.git/git-upload-pack", True),
     ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", 502),
@@ -256,6 +258,24 @@ in {
   };
 }
 """
+IDLE = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  msi = flake.nixosConfigurations.msi-ms7758.config;
+  acer = flake.nixosConfigurations.acer-swift.config;
+in {
+  acer = builtins.mapAttrs (n: _: acer.systemd.services."container-idle-restart-${n}".enable) acer.services.devEnvironments.instances;
+  msi = builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
+  inherit (u) restartTriggers wantedBy before;
+  path = msi.containers.${n}.path;
+  reload = msi.systemd.services."container@${n}".reloadIfChanged;
+  condition = u.unitConfig.ConditionDirectoryNotEmpty or null;
+  inherit (u.serviceConfig) Type RemainAfterExit ExecCondition ExecStart;
+  work = "${msi.services.devEnvironments.stateDir}/${n}/home/work";
+  uid = msi.services.devEnvironments.uid;
+}) msi.services.devEnvironments.instances;
+}
+"""
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
 PULLS = ["/repos/sammasak/nixos-config/pulls", "/REPOS/sammasak/nixos-config/PULLS/", "/repos/SAMMASAK/skills/pulls"]
 ISSUES = [("POST", "/repos/sammasak/nixos-config/issues"), ("PATCH", "/repos/sammasak/nixos-config/issues/3"),
@@ -332,6 +352,48 @@ def check_forward_site(site, url):
     check(wrong == [] and re.findall(r"reverse_proxy (\S+)", site) == [url] and len(GitHubRecorder.seen) == 4
           and all(a is None for _, a in GitHubRecorder.seen),
           f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen})")
+
+
+IDLE_TREE = ["system.slice/run-wrappers.mount", "user.slice/user-1000.slice/user@1000.service/init.scope",
+             "user.slice/user-1000.slice/user@1000.service/session.slice/dbus-broker.service",
+             "user.slice/user-1000.slice/user@1000.service/app.slice/dbus.socket"]
+BUSY = {"an open pane's session": "user.slice/user-1000.slice/session-c23.scope",
+        "an open pane's shell": "system.slice/system-container\\x2dshell.slice/container-shell@2.service",
+        "a detached systemd-run --user job": "user.slice/user-1000.slice/user@1000.service/app.slice/a14-probe.service",
+        "a background user scope": "user.slice/user-1000.slice/user@1000.service/background.slice/x.scope",
+        "a user unit one slice deeper": "user.slice/user-1000.slice/user@1000.service/app.slice/app-x.slice/x.service",
+        "a user scope two slices deeper": "user.slice/user-1000.slice/user@1000.service/app.slice/x.slice/y.slice/z.scope"}
+
+
+def guard_exit(argv, tree):
+    with tempfile.TemporaryDirectory() as d:
+        payload = os.path.join(d, "payload")
+        for rel in tree if tree is not None else []:
+            os.makedirs(os.path.join(payload, rel))
+        return subprocess.run([argv[0], payload, *argv[2:]], capture_output=True).returncode
+
+
+def check_idle_restart():
+    out = run_eval(IDLE % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    slots, acer = got.get("msi", {}), got.get("acer", {})
+    check(bool(slots), f"msi's slots each have an idle-restart unit ({out.stderr.strip()[-300:]})")
+    agents = {n: on for n, on in acer.items() if n.startswith("agent") or n.startswith("ticket")}
+    check(agents and not any(agents.values()) and any(on for n, on in acer.items() if n not in agents),
+          f"acer's ephemeral agent and ticket containers get no idle-restart unit, its dev slots do ({acer})")
+    for n, u in slots.items():
+        container = f"container@{n}.service"
+        argv = u["ExecCondition"].split()
+        check(u["reload"] is True and u["restartTriggers"] == [u["path"]] and u["before"] == [container]
+              and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is True
+              and u["ExecStart"].endswith(f"/systemctl --no-block try-restart {container}")
+              and argv[0].endswith("/bin/find") and argv[1] == f"/sys/fs/cgroup/environments.slice/{container}/payload",
+              f"{n}: a switch that changes its guest system restarts it only while work/ is empty, judged from the host's "
+              f"cgroup tree, and a slot with a checkout keeps reloadIfChanged ({u})")
+        busy = {what: guard_exit(argv, IDLE_TREE + [rel]) for what, rel in BUSY.items()}
+        check(guard_exit(argv, IDLE_TREE) == 0 and all(busy.values()) and guard_exit(argv, None) != 0,
+              f"{n}: the guard passes a lingering user manager alone, skips {', '.join(BUSY)}, and skips when the "
+              f"slot's cgroup tree is unreadable ({busy})")
 
 
 def check_push_filter():
@@ -650,6 +712,10 @@ def filtered_slot(what, site, upstream_re):
                                   ("PATCH", "/repos/sammasak/nixos-config/issues/comments/5", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/comments/5", False),
                                   ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False),
+                                  ("POST", "/repos/sammasak/nixos-config/statuses/" + "0" * 40, False),
+                                  ("POST", "/repos/sammasak/nixos-config/check-runs", False),
+                                  ("PATCH", "/repos/sammasak/nixos-config/check-runs/1", False),
+                                  ("POST", "/repos/sammasak/nixos-config/check-suites", False),
                                   ("GET", "/repos/sammasak/nixos-config/pulls?override", True,
                                    {"X-HTTP-Method-Override": "PATCH"}, 2)],
                                f"http://127.0.0.1:{upstream.server_port}")
@@ -966,6 +1032,7 @@ def main():
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()
+    check_idle_restart()
     check_host_guard()
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,

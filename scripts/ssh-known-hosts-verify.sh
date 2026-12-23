@@ -13,9 +13,9 @@ for tool in ssh-keygen ssh-to-age curl jq; do command -v "$tool" >/dev/null || {
 here=$(cd "$(dirname "$0")/.." && pwd)
 known="${KNOWN_HOSTS:-/etc/ssh/ssh_known_hosts}"; user_known="${USER_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}"; sops="$here/secrets/.sops.yaml"
 hosts=("$@")
-# none given: every host of the hosts table (scripts/hosts-table.sh)
+# none given: every host of the hosts table (scripts/hosts-table.py)
 if [ "${#hosts[@]}" -eq 0 ]; then
-  names=$("$here/scripts/hosts-table.sh" hostnames) || { echo "UNCHECKED: the hosts table could not be read"; exit 2; }
+  names=$(python3 -I "$here/scripts/hosts-table.py" hostnames) || { echo "UNCHECKED: the hosts table could not be read"; exit 2; }
   mapfile -t hosts <<<"$names"
 fi
 rc=0
