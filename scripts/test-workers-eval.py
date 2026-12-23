@@ -209,6 +209,14 @@ in {
         (lib.elem "multi-user.target" s.wantedBy || lib.elem "default.target" s.wantedBy)
         && (lib.elem (s.serviceConfig.Type or "simple") [ "oneshot" "notify" "forking" ] || s.preStart != "" || s.serviceConfig ? ExecStartPre)
         && lib.hasInfix acer.containers.${n}.hostAddress (s.script + s.preStart)) g.systemd.services);
+      otel = let e = hm.programs.claude-code.settings.env or { }; in {
+        endpoint = e.OTEL_EXPORTER_OTLP_ENDPOINT or null;
+        harness = e.HARNESS_OTLP_ENDPOINT or null;
+        enabled = e.CLAUDE_CODE_ENABLE_TELEMETRY or null;
+        disabled = e.DISABLE_TELEMETRY or null;
+        resource = e.OTEL_RESOURCE_ATTRIBUTES or null;
+        codex = hm.home.file.".codex/config.toml".text or "";
+      };
     });
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
@@ -293,7 +301,7 @@ def caddy_wrong(caddyfile):
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
              and not (b[0] == "http://:4190 {" and "".join(b[1:2]) == "log github-fleet")
-             and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
+             and not (re.fullmatch(r"http://:(4100|4102|4108|4110|4117) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
              and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112|4114|4115) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
@@ -507,6 +515,7 @@ def check_push_filter():
           f"acer's one GitHub fleet listener is github-egress on 4190, admitting asus-b460m and msi-ms7758 alone; another on 4190, it on 4191 or lenovo among its callers is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
     check_guest_ip(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])})
+    check_otel(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])}, sites)
     check_twin_order(acer.get("caddy", ""))
     check_agent1(acer.get("agent1", {}))
 
@@ -882,6 +891,26 @@ def check_guest_ip(guests, hosts):
           f"gh's shim listens on the guest's /run/github-egress.sock and forwards to its own 10.233.<i>.1:4102 ({[g.get('shim') for g in (dev, pi, agent)]})")
 
 
+def check_otel(guests, hosts, sites):
+    """A claude guest's Claude Code, hooks and Codex export to its own otel egress, which passes only POST /v1/metrics
+    and /v1/logs to the host's relay, stamped with the guest's name; a pi or ticket guest has no route and no export."""
+    refused = [("GET", "/v1/metrics", False), ("PUT", "/v1/logs", False)] + [("POST", p, False) for p in (
+        "/v1/traces", "/v1/logs/", "/V1/logs", "/x/v1/logs", "/v1//logs", "/v1/%6cogs", "/v1/metrics/../logs", "/", "/v1/messages")]
+    for n in ("dev1", "agent1"):
+        h, g, site = hosts.get(n, ""), guests.get(n, {}).get("otel", {}), sites.get(f"otel-{n}", "")
+        url = f"http://{h}:4117"
+        codex = re.findall(r'"otlp-http" = \{ endpoint = "([^"]+)"', g.get("codex", ""))
+        check(h and g.get("endpoint") == g.get("harness") == url and g.get("enabled") == "1" and g.get("disabled") is None
+              and g.get("resource") == "host.name=acer-swift" and codex == [f"{url}/v1/metrics"],
+              f"{n}'s Claude Code, its hooks and Codex export to {url} as host acer-swift ({ {k: v for k, v in g.items() if k != 'codex'} }, codex {codex})")
+        wrong = site_wrong(site, r"http://127\.0\.0\.1:4319", [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True)] + refused) if site else ["no site"]
+        check(not wrong and f"header_up X-Otel-Worker {n}\n" in site,
+              f"{n}'s otel site stamps X-Otel-Worker {n} and passes only POST /v1/metrics and /v1/logs to the relay on 127.0.0.1:4319 ({wrong})")
+    pi = guests.get("pi1", {}).get("otel", {})
+    check(not any(f"otel-{n}" in sites for n in ("pi1", "ticket1")) and pi.get("endpoint") is None and pi.get("harness") is None,
+          f"pi1 and ticket1 get no otel site and pi1's Claude settings export nothing ({sorted(s for s in sites if s.startswith('otel-'))}, {pi.get('endpoint')})")
+
+
 def first_routes(routes):
     """The routes Caddy runs first for a site: through the single-route subroutes an address-only site is wrapped in."""
     while len(routes) == 1 and not routes[0].get("match") and [h.get("handler") for h in routes[0].get("handle", [])] == ["subroute"]:
@@ -952,15 +981,16 @@ def check_guard(acer, err):
     drop = re.fullmatch(r'ip daddr 10\.233\.0\.0/16 tcp dport \{ ([0-9, ]+) \} iifname != "ve-\*" drop', inp[0] if inp else "")
     accepts = [re.fullmatch(r'iifname "(ve-[a-z0-9-]+)" ip daddr (10\.233\.[0-9]+\.1) tcp dport \{ ([0-9, ]+) \} accept', rule) for rule in inp]
     got = {m[1]: (m[2], sorted(int(p) for p in m[3].split(", "))) for m in accepts if m}
-    check(drop is not None and sorted(int(p) for p in drop[1].split(", ")) == ports == [4100, 4102, 4108, 4110]
+    check(drop is not None and sorted(int(p) for p in drop[1].split(", ")) == ports == [4100, 4102, 4108, 4110, 4117]
           and inp[1:2] == ['iifname != "ve-*" accept'],
           f"acer's input chain first drops the egress ports to 10.233.0.0/16 from anything but a veth, then passes non-veth traffic ({inp[:2]})")
     want = {e["veth"]: (e["hostAddress"], sorted(e["ports"])) for e in listeners}
     last = max((i for i, m in enumerate(accepts) if m), default=-1)
     check(want and got == want and -1 < last < inp.index("ct state new drop") == len(inp) - 1,
           f"acer's input chain admits each egressed guest to its own veth host address and services only, before the new-connection drop ({got} vs {want})")
-    check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102],
-          f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic and github ({got})")
+    check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102, 4117]
+          and got.get("ve-agent1", ("", []))[1] == [4100, 4102, 4108, 4117],
+          f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic, github and otel, and agent1's also its lane ({got})")
     check(got.get("ve-ticket1", ("", []))[1] == [4102, 4108],
           "ticket1 reaches only GitHub and the ticket lane through its veth")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")

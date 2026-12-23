@@ -667,34 +667,37 @@ in
               '';
           deploy-units-lenovo =
             let
+              conds =
+                h:
+                map builtins.unsafeDiscardStringContext
+                  lenovo.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
               reach =
                 h:
-                map (lib.removePrefix "--reachable ") (
-                  lib.filter (lib.hasPrefix "--reachable ") (
-                    map (
-                      c:
-                      lib.concatStringsSep " " (lib.drop 1 (lib.splitString " " (builtins.unsafeDiscardStringContext c)))
-                    ) lenovo.systemd.services."deploy-${h}".serviceConfig.ExecCondition
-                  )
+                map (c: lib.last (lib.splitString " " c)) (
+                  lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h)
                 );
-              due =
-                h:
-                lib.findFirst (
-                  i:
-                  lib.hasInfix " --repo " (
-                    lib.elemAt lenovo.systemd.services."deploy-${h}".serviceConfig.ExecCondition i
-                  )
-                ) null (lib.range 0 9);
+              index = f: lib.lists.findFirstIndex f null (conds "black-pi");
+              gate = index (lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service");
+              msi = index (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758");
+              due = index (lib.hasInfix "/bin/deploy-due --repo ");
+              gates = lib.concatMap (
+                u:
+                lib.filter (lib.hasInfix "nix-builder-window") (lib.toList (u.serviceConfig.ExecCondition or [ ]))
+              ) (lib.attrValues (lib.filterAttrs (n: _: lib.hasPrefix "deploy-" n) lenovo.systemd.services));
             in
+            assert lib.assertMsg (lib.length gates == 1)
+              "deploy-units-lenovo: exactly one of lenovo's deploy units must carry the nix-builder-window gate, deploy-black-pi's; ${toString (lib.length gates)} do";
+            assert lib.assertMsg (gate != null && msi == gate + 1)
+              "deploy-units-lenovo: lenovo's deploy-black-pi.service must require nix-builder-window.service active right before it reaches msi-ms7758: lenovo builds black-pi's aarch64 derivations only through msi, which it offers as a builder only inside msi's window; the gate is at ${toString gate}, the msi check at ${toString msi}";
             assert lib.assertMsg
               (
                 reach "black-pi" == [
                   "black-pi"
                   "msi-ms7758"
                 ]
-                && due "black-pi" == 2
+                && due == msi + 1
               )
-              "deploy-units-lenovo: lenovo's deploy-black-pi.service must check black-pi, then its builder msi-ms7758, reachable before the due check (homelab.deployUnits.hosts.black-pi.needs); it checks ${builtins.toJSON (reach "black-pi")}";
+              "deploy-units-lenovo: lenovo's deploy-black-pi.service must check black-pi, then its builder msi-ms7758, reachable right before the due check (homelab.deployUnits.hosts.black-pi.needs); it checks ${builtins.toJSON (reach "black-pi")}, msi at ${toString msi}, the due check at ${toString due}";
             assert lib.assertMsg (reach "msi-ms7758" == [ "msi-ms7758" ])
               "deploy-units-lenovo: lenovo's deploy-msi-ms7758.service must check only msi-ms7758 reachable; it checks ${builtins.toJSON (reach "msi-ms7758")}";
             pkgs.writeText "deploy-units-lenovo" "ok";

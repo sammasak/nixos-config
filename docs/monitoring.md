@@ -93,6 +93,10 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   compacts less per request than a default one with the same Shunt. Today no worker sets the window and acer's host sends no Claude
   events, so neither claim isolates until two workers differ in one setting.
   A guest's token and cost series carry `worker` (the relay's stamp), so tokens per session split by worker too.
+  A PR's `factory_pr_tokens` and `factory_pr_cost_usd` (`pkgs/factory-outcomes/pr_tokens.py`) sum each of its
+  `Session:` lines' whole session up to the merge, so they are per session: exact for a slot that runs one session per
+  issue, while a long-lived pane that did several jobs in one session gives each PR naming it the whole session
+  (skills#278 reads 207.88 USD).
 - Work (`work.json`, #1226): what is queued, what shipped and what is live, from exporters only (no model call).
   Rows planned in #1226 and not built yet: usage, lanes, goals. Series per row:
   - Queue: `shipping_queue_issue_age_days{repo,issue,label}`.
