@@ -517,7 +517,10 @@ in
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
       services =
-        lib.genAttrs (map (n: "container@${n}") names) (_: {
+        lib.genAttrs (map (n: "container-idle-restart-${n}") names) (_: {
+          enable = false;
+        })
+        // lib.genAttrs (map (n: "container@${n}") names) (_: {
           unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
           onFailure = lib.mkForce [ ];
           serviceConfig = {
