@@ -570,14 +570,12 @@ in
             };
           })
           (lib.nameValuePair "container-idle-restart-${w.name}" {
-            description = "Restart idle slot ${w.name} into its current system: no checkout, session or transient unit";
+            description = "Restart idle slot ${w.name} on every start and switch, even when it runs the current system: no checkout, session or transient unit";
             wantedBy = [ "multi-user.target" ];
             before = [ "container@${w.name}.service" ];
-            restartTriggers = [ config.containers.${w.name}.path ];
             unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
             serviceConfig = {
               Type = "oneshot";
-              RemainAfterExit = true;
               ExecCondition = lib.concatStringsSep " " [
                 "${pkgs.findutils}/bin/find"
                 "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"

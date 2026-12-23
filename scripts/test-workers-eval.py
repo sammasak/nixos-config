@@ -275,10 +275,10 @@ in {
   acer = builtins.mapAttrs (n: _: acer.systemd.services."container-idle-restart-${n}".enable) acer.services.devEnvironments.instances;
   msi = builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
   inherit (u) restartTriggers wantedBy before;
-  path = msi.containers.${n}.path;
   reload = msi.systemd.services."container@${n}".reloadIfChanged;
   condition = u.unitConfig.ConditionDirectoryNotEmpty or null;
-  inherit (u.serviceConfig) Type RemainAfterExit ExecCondition ExecStart;
+  inherit (u.serviceConfig) Type ExecCondition ExecStart;
+  RemainAfterExit = u.serviceConfig.RemainAfterExit or false;
   work = "${msi.services.devEnvironments.stateDir}/${n}/home/work";
   uid = msi.services.devEnvironments.uid;
 }) msi.services.devEnvironments.instances;
@@ -392,11 +392,11 @@ def check_idle_restart():
     for n, u in slots.items():
         container = f"container@{n}.service"
         argv = u["ExecCondition"].split()
-        check(u["reload"] is True and u["restartTriggers"] == [u["path"]] and u["before"] == [container]
-              and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is True
+        check(u["reload"] is True and u["restartTriggers"] == [] and u["before"] == [container]
+              and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is False
               and u["ExecStart"].endswith(f"/systemctl --no-block try-restart {container}")
               and argv[0].endswith("/bin/find") and argv[1] == f"/sys/fs/cgroup/environments.slice/{container}/payload",
-              f"{n}: a switch that changes its guest system restarts it only while work/ is empty, judged from the host's "
+              f"{n}: every start and every switch restart it, so a second start runs again, only while work/ is empty, judged from the host's "
               f"cgroup tree, and a slot with a checkout keeps reloadIfChanged ({u})")
         busy = {what: guard_exit(argv, IDLE_TREE + [rel]) for what, rel in BUSY.items()}
         check(guard_exit(argv, IDLE_TREE) == 0 and all(busy.values()) and guard_exit(argv, None) != 0,
