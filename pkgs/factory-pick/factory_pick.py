@@ -335,7 +335,6 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
     taken: set[str] = set()
-    missing = 0
     for s in sorted(slots, key=lambda s: len(s["kinds"])):
         sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
         if h is None or sid in busy or work is None:
@@ -343,7 +342,6 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         entries = work.get((s["host"], s["slot"]))
         if entries is None:
             log(f"{sid}: no worker_work_entries series for node {s['host']}, slot {s['slot']}: unknown, skipped")
-            missing += 1
             continue
         if entries != 0:
             log(f"{sid}: {entries:g} entries in its work dir, no job until worker-reset empties it")
@@ -369,7 +367,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
                        *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
                          if kind == "implement" else [])])
-    return groups, len(bad) + missing
+    return groups, len(bad)
 
 
 def apply(step: dict[str, Any]) -> None:

@@ -47,11 +47,14 @@ let
       }) (shells.${m.label} or [ ])
     )
   ) config.sam.herdr.machines;
+  applied = map (s: s // { kinds = [ "implement" ]; }) (
+    lib.filter (s: s.host == "msi-ms7758" && s.slot == "dev2") slots
+  );
 in
 {
   systemd.user = {
     services.factory-pick = {
-      description = "One pass of the label-driven picker over the worker slots (dry run)";
+      description = "One pass of the label-driven picker over the worker slots";
       unitConfig.ConditionUser = user;
       path = [
         pkgs.gh
@@ -65,11 +68,11 @@ in
         Nice = 10;
         ExecStart = lib.escapeShellArgs [
           (lib.getExe picker)
-          "--dry-run"
+          "--apply"
           "--repo"
           "sammasak/herman"
           "--slots"
-          (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots))
+          (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON applied))
           "--wip-file"
           "/var/lib/factory-outcomes/factory.prom"
           "--night"

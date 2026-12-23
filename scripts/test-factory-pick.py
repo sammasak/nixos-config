@@ -755,19 +755,24 @@ def check_failures(tmp):
 
 def check_unit(tmp, path):
     argv = shlex.split(pathlib.Path(path).read_text())
-    check("--dry-run" in argv and "--apply" not in argv, f"lenovo's ExecStart passes --dry-run and no --apply ({argv})")
+    check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
+    check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--repo"] == ["sammasak/herman"],
+          f"the unit applies to sammasak/herman only ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    kinds = {(s["slot"].rstrip("0123456789"), tuple(s["kinds"])) for s in slots}
-    check(kinds == {("pi", tuple(PI)), ("dev", tuple(ALL))} and {s["host"] for s in slots} >= {"acer-swift"},
-          f"the unit's slots: pi takes triage and review, dev all four ({slots})")
-    hosts = {s["host"]: herdr() for s in slots}
+    check(slots == [slot("dev2", ["implement"], host="msi-ms7758")],
+          f"the unit's only slot is msi-ms7758 dev2, implement only: no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
-    r = run(tmp, {"issues": {argv[argv.index("--repo") + 1]: [issue(5, 1)]}, "herdr": hosts,
-                  "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}, argv=argv)
-    check(r.rc == 0 and r.claims() and not r.mutations(),
-          f"the unit's own command plans a claim and writes nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
+    argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
+    argv += ["--now", NOW]
+    world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready")]},
+             "herdr": {"msi-ms7758": herdr()}, "work": {"msi-ms7758/dev2": 0}}
+    r = run(tmp, world, argv=argv)
+    check(r.rc == 0 and r.claims() == [("msi-ms7758-dev2", "sammasak/herman#6", "implement")]
+          and r.herdrwrites() == [["--machine", "msi-ms7758", "pane", "run", "w3:p1", launch("dev2", "sammasak/herman", 6, 6)]],
+          f"the unit's own command implements the ready issue on msi dev2 and triages nothing "
+          f"({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
 
 
 def main():
