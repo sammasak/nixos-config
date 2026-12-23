@@ -1,5 +1,6 @@
 """List option and systemd unit names removed in a unified diff."""
 
+import os
 import re
 import subprocess
 import sys
@@ -42,11 +43,8 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: removed-names.py BASE", file=sys.stderr)
         return 2
-    base = argv[0]
-    if _git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode:
-        print(f"removed-names: cannot resolve {base}", file=sys.stderr)
-        return 2
-    diff = _git("diff", "--no-ext-diff", f"{base}...HEAD")
+    os.chdir(_git("rev-parse", "--show-toplevel").stdout.strip() or ".")
+    diff = _git("diff", "--no-ext-diff", f"{argv[0]}...HEAD")
     if diff.returncode:
         print(diff.stderr, end="", file=sys.stderr)
         return 2

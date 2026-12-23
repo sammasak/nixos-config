@@ -102,10 +102,10 @@ class DocsCheck(unittest.TestCase):
         git(repo, "commit", "-q", "-m", "head")
         return repo
 
-    def run_check(self, repo, *args):
+    def run_check(self, repo, *args, cwd=None):
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=repo, capture_output=True, text=True,
-                              env=env)
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=cwd or repo, capture_output=True,
+                              text=True, env=env)
 
     BASE = {
         "m.nix": "{\n  options.x = {\n    jumpHosts = lib.mkOption { };\n    kept = lib.mkOption { };\n  };\n"
@@ -135,6 +135,19 @@ class DocsCheck(unittest.TestCase):
     def test_no_removed_names(self):
         r = self.run_check(self.repo(self.BASE, {"docs/new.md": "new\n"}), "HEAD~1")
         self.assertEqual((r.returncode, r.stdout), (0, "removed names: 0 removed, none left in docs\n"), r.stderr)
+
+    def test_run_from_a_subdirectory(self):
+        repo = self.repo(self.BASE, self.HEAD)
+        r = self.run_check(repo, "HEAD~1", cwd=repo / "docs")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["README.md:1: removed name repo-sweep", "docs/hosts.md:3: removed name jumpHosts"])
+
+    def test_longer_word_in_code_does_not_skip(self):
+        head = {**self.HEAD, "other.nix": "{ jumpHostsExtra = 1; }\n"}
+        r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("docs/hosts.md:3: removed name jumpHosts", r.stdout.splitlines())
 
     def test_bad_base_exits_2(self):
         repo = self.repo(self.BASE, self.HEAD)
