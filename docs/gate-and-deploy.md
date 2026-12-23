@@ -6,8 +6,13 @@ The detail behind CLAUDE.md's command list (Build & Deploy Commands). The schedu
 ## Checks before a merge
 
 The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
-<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
-a commit status each; a host's toplevel is `deploy-activate-<host>`.
+<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer and posts a commit status
+each; a host's toplevel is `deploy-activate-<host>`. The recipe takes no work lock: it runs `nix build` over ssh as
+`deploy`. The check `checks.x86_64-linux.pre-push` (`just check-commit <sha> pre-push`) runs three of the pre-push
+hook's steps on the commit's own tree: the format check, `nixos-lint-nix` (statix and deadnix) and `nixos-lint-shell`
+(shellcheck). Statix, deadnix and shellcheck come from devenv.lock's nixpkgs, as in the hook; the formatter is the
+flake's own, as in `nix fmt`. The hook's other steps, secrets-verify among them, and the commit-msg rules are not in it
+(#1754).
 
 ## Hooks
 
