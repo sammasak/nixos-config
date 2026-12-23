@@ -559,6 +559,7 @@ in
         lib.concatMap (w: [
           (lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;
+            restartTriggers = lib.mkForce [ ];
             onFailure = alertOn;
             startLimitIntervalSec = 600;
             startLimitBurst = 3;
