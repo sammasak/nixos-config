@@ -365,6 +365,10 @@ let
       dashboard = seed ''sum by (node) (count_over_time({job="platform", kind="deploy"} | logfmt | node=~"$node" [5m]))'' "loki";
       reason = "node=~'$node' matches no node value of the deploy records for node option 'lenovo-21CB001PMX'";
     };
+    live-result-case = {
+      dashboard = seed ''count(factory_pr_live_timestamp_seconds{result="PASS"})'' "prometheus";
+      reason = "result='PASS' matches no result value of factory-outcomes' Live markers";
+    };
     duplicate-uid = {
       dashboard = seed "up" "prometheus" // {
         inherit (lib.head (lib.attrValues dashboards)) uid;
@@ -678,6 +682,16 @@ in
                       }
                     )
                     {
+                      label = "result";
+                      prefixes = [ "factory_pr_live_" ];
+                      values = [
+                        "pass"
+                        "fail"
+                      ];
+                      source = "of factory-outcomes' Live markers";
+                      literal = true;
+                    }
+                    {
                       label = "node";
                       loki = {
                         job = "platform";
@@ -758,8 +772,8 @@ in
               } --path.procfs=fixtures/proc --path.sysfs=fixtures/sys --path.udev.data=fixtures/udev/data > exporter.log 2>&1 &
               exporter=$!
               # bounded, and a clear failure: a slow start under gate load once left a scrape the check read as metrics
-              # provided by nothing (scripts/wait-metrics.sh)
-              bash ${../scripts/wait-metrics.sh} node-exporter http://127.0.0.1:${toString node.port}/metrics node.prom \
+              # provided by nothing (scripts/wait-metrics.py)
+              python3 -I ${../scripts/wait-metrics.py} node-exporter http://127.0.0.1:${toString node.port}/metrics node.prom \
                 exporter.log "$exporter" 120 '^node_cpu_seconds_total{' '^homelab_nixos_generation '
               kill "$exporter"
               grep -qx 'homelab_nixos_generation 27' node.prom || {

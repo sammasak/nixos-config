@@ -9,6 +9,8 @@
           printf '#!${pkgs.runtimeShell}\necho "ran held=''${HEAVY_LOCK_HELD-unset}"\n' > $out/bin/$n
           chmod +x $out/bin/$n
         done
+        printf '#!${pkgs.runtimeShell}\necho "$*" >> "$HEAVY_LOCK.logged"\n' > $out/bin/logger
+        chmod +x $out/bin/logger
       '';
       wrappers = pkgs.symlinkJoin {
         name = "heavy-lock-wrappers";
@@ -16,6 +18,7 @@
           inherit (pkgs) writeShellScriptBin;
           nix = fakeNix;
           flock = "${pkgs.util-linux}/bin/flock";
+          logger = "${fakeNix}/bin/logger";
         };
       };
       cases = {
@@ -84,6 +87,9 @@
               rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=0 nix eval --expr 1 2>&1) || rc=$?
               ok "$rc $msg $((($(date +%s) - start) >= 1))" "0 ran held=1 1" "HEAVY_LOCK_WAIT_MAX=0: no limit, waits the holder out and runs"
               wait
+              ok "$(grep -c '^-t heavy-lock waited [1-9][0-9]* s for .*: nix$' "$HEAVY_LOCK.logged")" 1 "a wait is logged once to the journal (logger -t heavy-lock)"
+              ok "$(grep -c '^-t heavy-lock gave up after 1 s' "$HEAVY_LOCK.logged")" 2 "each give-up is logged to the journal"
+              ok "$(grep -c 'waited 0 s' "$HEAVY_LOCK.logged")" 0 "no wait, no line"
               [ "$failed" = 0 ]
               touch $out
             '';
