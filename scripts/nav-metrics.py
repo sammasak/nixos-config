@@ -417,7 +417,14 @@ def tally():
     first change, and the repo nav calls judged (their result seen) and missed, repo file reads and repeats; turns,
     API calls and their cache-read tokens."""
     return {"before": [], "dirs": [], "judged": 0, "missed": 0, "reads": 0, "repeats": 0, "turns": 0, "api_calls": 0,
-            "cache_read": 0}
+            "cache_read": 0, "sessions": 0}
+
+
+def uses_factory_loop(m):
+    return isinstance(m, dict) and isinstance(m.get("content"), list) and any(
+        isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") == "Skill"
+        and isinstance(x.get("input"), dict) and x["input"].get("skill") == "factory-loop"
+        for x in m["content"])
 
 
 def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
@@ -428,7 +435,7 @@ def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
     reaches `t`, once the files read, the calls pending, a stretch's directories or the run's stretches pass STATE_MAX,
     or the API responses RESPONSES_MAX.
     Returns the session's role."""
-    role, pending, reads_seen = "worker", {}, set()
+    role, loop, pending, reads_seen = "worker", False, {}, set()
     earlier = sum(len(r["before"]) for r in t.values())
     stretch = None  # [nav calls, repo nav calls, top dirs, saw a change, saw a repo change]; None before a prompt
     done = []  # finished stretches as (nav calls, top dirs), counted once the role is known at the end
@@ -470,6 +477,7 @@ def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
                 role = "coordinator" if name == "coordinator" else "worker"
             if rec.get("isSidechain"):
                 continue
+            loop = loop or (rec.get("type") == "assistant" and uses_factory_loop(rec.get("message")))
             ts_ = stamp(rec)
             if ts_ is None or not since <= ts_ < until:
                 continue
@@ -519,7 +527,9 @@ def scan_file(path, since, t, line_max=-1, byte_max=None, until=float("inf")):
                         missed += is_miss(hit[0], result_text(x.get("content")), bool(x.get("is_error")))
         os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     close()
+    role = "coordinator" if loop else role
     r = t[role]
+    r["sessions"] += 1
     r["before"] += [n for n, _ in done]
     r["dirs"] += [d for _, d in done]
     r["judged"] += judged
@@ -679,6 +689,8 @@ def rereads(out, t, enough):
 def cost(out, t):
     """Always written, thin or not: a count of 0 is a reading."""
     for role, r in t.items():
+        if role == "coordinator" and not r["sessions"]:
+            continue
         out.add("agent_nav_turns", r["turns"], role=role)
         out.add("agent_nav_api_calls", r["api_calls"], role=role)
         out.add("agent_nav_cache_read_tokens", r["cache_read"], role=role)
@@ -721,7 +733,8 @@ def collect(out, stamps, scan_fn, **labels):
     def sample(o):
         by_role = scan_fn()
         for role in ROLES:
-            o.add("agent_nav_repo_nav_calls", by_role[role]["judged"], role=role)
+            if role == "worker" or by_role[role]["sessions"]:
+                o.add("agent_nav_repo_nav_calls", by_role[role]["judged"], role=role)
         return by_role
 
     by_role = section("scan", sample)
