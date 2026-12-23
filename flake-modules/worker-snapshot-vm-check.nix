@@ -36,10 +36,18 @@
                   privateUsers = 524288;
                   path = pkgs.emptyDirectory;
                 };
-                users.users.lukas = {
-                  isNormalUser = true;
-                  uid = 1000;
-                  group = "users";
+                users = {
+                  users.lukas = {
+                    isNormalUser = true;
+                    uid = 1000;
+                    group = "users";
+                  };
+                  users.vu-dev1-1000 = {
+                    isSystemUser = true;
+                    uid = 525288;
+                    group = "vg-dev1-100";
+                  };
+                  groups.vg-dev1-100.gid = 524388;
                 };
                 services.prometheus.exporters.node = {
                   enable = true;
