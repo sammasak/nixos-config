@@ -20,15 +20,17 @@ from typing import Any, NamedTuple
 AUTHOR = "sammasak"
 USER = "lukas"
 POOL = "agent:pool-"
-READY, RUNNING, PARKED = "agent:pool-ready", "agent:pool-running", "agent:pool-parked"
-STOP = {"agent:pool-hold", PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
+READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
+STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
 SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 FRESH = 20 * 60
 DEADLINE = 150
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
-CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)(?:\nHead: ([0-9a-f]{40}))?\s*")
+CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
+TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
+NEXT = re.compile(r"Next: (review|hold|parked|none)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+",.*\bpr="([^"]*)",repo="([^"]*)"',
                       re.MULTILINE)
@@ -64,7 +66,6 @@ class Claim(NamedTuple):
     id: int
     slot: str
     job: str
-    head: str | None
     item: Item
 
 
@@ -174,7 +175,25 @@ def is_night(now: datetime, night: str) -> bool:
 Step = dict[str, Any]
 
 
-def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool) -> list[list[Step]]:
+def close(c: Claim) -> tuple[list[str], list[str]] | None:
+    prefix = "Triage:" if c.job == "triage" else "Done:"
+    body = next((b for i, b in reversed(c.item.comments) if i > c.id and b.startswith(prefix)), None)
+    if body is None:
+        return None
+    lines = [line.rstrip() for line in body.split("\n")] + [""]
+    if c.job == "triage":
+        m = TRIAGE.fullmatch(lines[0])
+        if m is None:
+            raise Failed(f"{c.item.key}: closing comment {lines[0]!r} names no triage class")
+        cls = m.group(1)
+        return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], []
+    m = NEXT.fullmatch(lines[1])
+    if lines[0] != f"Done: {c.slot}" or m is None:
+        raise Failed(f"{c.item.key}: closing comment {lines[:2]} is not Done: {c.slot} with a known Next:")
+    return {"hold": [HOLD], "parked": [PARKED]}.get(m.group(1), []), [RUNNING] if c.job == "implement" else []
+
+
+def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool) -> tuple[list[list[Step]], int]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -186,7 +205,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 linked[pr.key] = issues[f"{pr.repo}#{int(n)}"]
                 prs.setdefault(linked[pr.key].key, []).append(pr)
                 break
-    claims = [Claim(i, m.group(1), m.group(2), m.group(3), it) for it in items for i, body in it.comments
+    claims = [Claim(i, m.group(1), m.group(2), it) for it in items for i, body in it.comments
               if (m := CLAIM.fullmatch(body))]
     busy = {f"{s['host']}-{s['slot']}" for s in slots
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])}
@@ -218,29 +237,36 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             return None
         return "park" if len(grades) >= ROUNDS else "fix"
 
-    def finished(c: Claim) -> bool:
-        after = [body for i, body in c.item.comments if i > c.id]
-        if c.job == "triage":
-            return (any(lb.startswith(POOL) or lb in ("duplicate", "wontfix") for lb in c.item.labels)
-                    or any(body.startswith("Triage:") for body in after))
-        if c.job == "implement":
-            return c.item.key in prs or bool(c.item.labels & STOP)
-        if c.job == "review":
-            return any(GRADE.search(body) for body in after)
-        return c.item.sha != c.head
-
     groups: list[list[Step]] = []
-    for s in slots:
-        sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
-        mine = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
-        if h is None or sid not in busy or mine is None or not finished(mine):
+    bad: set[str] = set()
+    named = {f"{s['host']}-{s['slot']}": s for s in slots}
+    for it in items:
+        c = latest(it)
+        try:
+            got = close(c) if c else None
+        except Failed as e:
+            log(f"{e}; nothing applied, not reaped")
+            bad.add(it.key)
             continue
-        on = h.runs[s["slot"]]
-        if len(on) != 1:
-            log(f"{sid}: {mine.item.key} is finished, but {len(on)} panes run it, not reaped")
+        if c is None or got is None:
             continue
-        groups.append([{"do": "reap", "slot": sid, "item": mine.item.key, "host": s["host"], "pane": on[0]}])
-    pool = sorted(((k, it) for it in items if (k := job(it))), key=lambda c: (c[1].created, c[1].repo, c[1].number))
+        adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
+        it.labels = (it.labels | set(adds)) - set(removes)
+        ctx = {"slot": c.slot, "job": "close", "item": it.key}
+        steps = [{**ctx, "do": "label", "label": lb} for lb in adds]
+        steps += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
+        h = hosts.get(s["host"]) if s else None
+        if s and h and c.slot in busy and last is c:
+            on = h.runs[s["slot"]]
+            if len(on) == 1:
+                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0]})
+            else:
+                log(f"{c.slot}: {it.key} is closed, but {len(on)} panes run it, not reaped")
+        if steps:
+            groups.append(steps)
+    pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
+                  key=lambda c: (c[1].created, c[1].repo, c[1].number))
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
@@ -261,7 +287,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         kind, it = pick
         taken.add(it.key)
         ctx = {"slot": sid, "job": kind, "item": it.key}
-        body = f"Slot: {sid}\nJob: {kind}" + (f"\nHead: {it.sha}" if kind == "fix" else "")
+        body = f"Slot: {sid}\nJob: {kind}"
         agent = "pi" if s["slot"].startswith("pi") else "claude"
         command = LAUNCH.format(agent=agent, user=USER, slot=s["slot"], start="" if kind == "triage" else START,
                                 cmd=CMD[agent], repo=it.repo, n=linked[it.key].number if it.pr else it.number,
@@ -270,7 +296,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
                        *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
                          if kind == "implement" else [])])
-    return groups
+    return groups, len(bad)
 
 
 def apply(step: dict[str, Any]) -> None:
@@ -339,7 +365,9 @@ def main() -> int:
     limited = count is None or count >= limit
     if limited:
         log(f"WIP {'unknown' if count is None else count} of {limit}: implement and fix skipped this tick")
-    for steps in plan(slots, hosts, items, limited):
+    groups, bad = plan(slots, hosts, items, limited)
+    rc = rc or int(bad > 0)
+    for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining claims skipped")
             return 1

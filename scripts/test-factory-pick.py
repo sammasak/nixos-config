@@ -2,12 +2,14 @@
 Every tick is derived from the open sammasak items, their sammasak comments and the hosts' panes: triage, implement,
 review and fix jobs, Pi slots first, oldest first; links, stop labels, in-flight claims and your own PR; parking after
 three rounds; the claim's comment, label swap and launch line; the reap's /exit; WIP by day and night; per-host and
-per-write failures. With a second argument, lenovo's factory-pick ExecStart, it also checks the unit.
-Run: python3 scripts/test-factory-pick.py FACTORY_PICK [EXECSTART_FILE]"""
+per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through.
+Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO]"""
 
+import argparse
 import json
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -93,8 +95,8 @@ def comment(i, body, user="sammasak"):
     return {"id": i, "body": body, "user": {"login": user}}
 
 
-def claim(i, sid, job, head=None):
-    return comment(i, f"Slot: acer-swift-{sid}\nJob: {job}" + (f"\nHead: {head}" if head else ""))
+def claim(i, sid, job):
+    return comment(i, f"Slot: acer-swift-{sid}\nJob: {job}")
 
 
 SHELL = [{"argv": ["fish"], "name": "fish", "pid": 2}]
@@ -223,9 +225,9 @@ def check_claims(tmp):
              "comments": {"o/r#21": [comment(1, f"Grade: 6/10 (head {HEAD[:7]})")]}}
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments",
-                                          f"body=Slot: acer-swift-dev1\nJob: fix\nHead: {HEAD}")]
+                                          "body=Slot: acer-swift-dev1\nJob: fix")]
           and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 20, 21)]],
-          f"fix: the claim names the head, the checkout is the linked issue's, the prompt the PR "
+          f"fix: the checkout is the linked issue's, the prompt the PR "
           f"({r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
     world["comments"] = {}
     r = run(tmp, world, slots=[slot("pi1")], args=APPLY)
@@ -331,10 +333,14 @@ def check_two_ticks(tmp):
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.plan == [] and not r.mutations(), f"tick 2: #20 is in flight, nothing to do ({r.plan})")
     world["pulls"] = {"o/r": [pull(21, 2, ref="pool/r-20", body="Closes #20")]}
+    world["comments"]["o/r#20"].append(comment(2, "Done: acer-swift-dev1\nNext: review\n-- acer-swift dev1"))
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]],
-          f"tick 3: the PR is open, dev1 is reaped, and the PR waits while dev1 still runs ({r.plan}, {r.herdrwrites()})")
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [("DELETE", "repos/o/r/issues/20/labels/agent%3Apool-running")]
+          and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]],
+          f"tick 3: dev1's Done: removes agent:pool-running and reaps dev1; the PR waits while dev1 still runs "
+          f"({r.plan}, {r.mutations()}, {r.err[-300:]})")
     world["herdr"] = {"acer-swift": herdr()}
+    world["issues"]["o/r"] = [issue(20, 1)]
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#21", "review")],
           f"tick 4: the PR is reviewed by another slot, and #20 is not triaged or implemented again ({r.claims()})")
@@ -350,7 +356,7 @@ def check_own_pr(tmp):
     check(r.rc == 0 and r.claims() == [], f"the slot whose only claim is the issue's implement claim does not review the PR ({r.claims()})")
     r = run(tmp, world, slots=[slot("dev1"), slot("dev2")])
     check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")], f"another slot does ({r.claims()})")
-    world["comments"] = {"o/r#21": [comment(1, f"Grade: 5/10 (head {OLD_HEAD[:7]})"), claim(2, "dev2", "fix", OLD_HEAD)]}
+    world["comments"] = {"o/r#21": [comment(1, f"Grade: 5/10 (head {OLD_HEAD[:7]})"), claim(2, "dev2", "fix")]}
     r = run(tmp, world, slots=[slot("dev2"), slot("dev1")])
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#21", "review")],
           f"nor does the slot that fixed it ({r.claims()})")
@@ -425,42 +431,108 @@ def check_busy(tmp):
     check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#7", "triage")], f"two panes on dev1 keep it busy ({r.claims()})")
 
 
-def check_reap(tmp):
-    pr = [pull(21, 2, body="Closes #20")]
-    cases = [
-        ("triage, labelled", {"issues": {"o/r": [issue(20, 1, "agent:pool-ready")]}, "comments": {"o/r#20": [claim(5, "dev1", "triage")]}}),
-        ("triage, wontfix", {"issues": {"o/r": [issue(20, 1, "wontfix")]}, "comments": {"o/r#20": [claim(5, "dev1", "triage")]}}),
-        ("triage, a Triage: comment", {"issues": {"o/r": [issue(20, 1)]},
-                                       "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: needs a split")]}}),
-        ("implement, a linked PR", {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": pr},
-                                    "comments": {"o/r#20": [claim(5, "dev1", "implement")]}}),
-        ("implement, a stop label", {"issues": {"o/r": [issue(20, 1, "agent:pool-running", "needs-owner")]},
-                                     "comments": {"o/r#20": [claim(5, "dev1", "implement")]}}),
-        ("review, a grade", {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": pr},
-                             "comments": {"o/r#21": [claim(5, "dev1", "review"), comment(6, f"Grade: 9/10 (head {HEAD})")]}}),
-        ("fix, a new head", {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": pr},
-                             "comments": {"o/r#21": [comment(4, f"Grade: 5/10 (head {OLD_HEAD[:7]})"), claim(5, "dev1", "fix", OLD_HEAD)]}})]
-    for what, world in cases:
-        world["issues"]["o/r"].append(issue(40, 9, "agent:pool-running"))
-        world["comments"]["o/r#40"] = [claim(7, "dev2", "implement")]
-        world["herdr"] = {"acer-swift": herdr(dev1="w1:p1", dev2="w3:p1")}
-        r = run(tmp, world, slots=[slot("dev1"), slot("dev2")], args=APPLY)
-        check(r.rc == 0 and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]],
-              f"reap on {what}: /exit goes to dev1's pane only ({r.herdrwrites()}, {r.err[-300:]})")
-    unfinished = [
-        ("triage", {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": [comment(4, "Triage: old"), claim(5, "dev1", "triage")]}}),
-        ("implement", {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "comments": {"o/r#20": [claim(5, "dev1", "implement")]}}),
-        ("review", {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": pr},
-                    "comments": {"o/r#21": [comment(4, f"Grade: 5/10 (head {HEAD})"), claim(5, "dev1", "review"),
-                                            comment(6, f"Grade: 9/10 (head {HEAD})", user="stranger")]}}),
-        ("fix", {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": pr},
-                 "comments": {"o/r#21": [claim(5, "dev1", "fix", HEAD)]}}),
-        ("an older finished claim", {"issues": {"o/r": [issue(20, 1, "agent:pool-ready"), issue(22, 1, "agent:pool-running")]},
-                                     "comments": {"o/r#20": [claim(5, "dev1", "triage")], "o/r#22": [claim(6, "dev1", "implement")]}})]
-    for what, world in unfinished:
-        world["herdr"] = {"acer-swift": herdr(dev1="w1:p1")}
-        r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
-        check(r.rc == 0 and not r.mutations(), f"no reap for an unfinished {what} ({r.mutations()}, {r.err[-300:]})")
+HOLD = "agent:pool-hold"
+
+
+def post(n, label):
+    return ("POST", f"repos/o/r/issues/{n}/labels", f"labels[]={label}")
+
+
+def delete(n, label):
+    return ("DELETE", f"repos/o/r/issues/{n}/labels/" + label.replace(":", "%3A"))
+
+
+EXIT = ["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]
+
+
+def closing(tmp, job, body, labels=(), busy=True, extra=None):
+    target = 21 if job in ("review", "fix") else 20
+    world = {"issues": {"o/r": [issue(20, 1, *(labels if target == 20 else ["agent:pool-running"]))]},
+             "pulls": {"o/r": [pull(21, 2, *(labels if target == 21 else []), body="Closes #20")]} if target == 21 else {},
+             "comments": {f"o/r#{target}": [claim(5, "dev1", job), comment(6, body), *(extra or [])]},
+             "herdr": {"acer-swift": herdr(dev1="w1:p1") if busy else herdr()}}
+    return run(tmp, world, slots=[slot("dev1")], args=APPLY, wip=prom([("x", "1", "a"), ("x", "2", "b")]))
+
+
+TRIAGE = [("duplicate", ["duplicate"]), ("wontfix", ["wontfix"]), ("tracking", [HOLD, "tracking"]),
+          ("needs-owner", [HOLD, "needs-owner"]), ("epic", [HOLD, "epic"]), ("blocked", [HOLD, "blocked"]),
+          ("question", [HOLD, "question"]), ("ready", ["agent:pool-ready"])]
+
+
+def check_close(tmp):
+    for cls, adds in TRIAGE:
+        r = closing(tmp, "triage", f"Triage: {cls}\ns, low: x\n-- acer-swift dev1")
+        check(r.rc == 0 and r.ghwrites() == [post(20, a) for a in adds] and r.herdrwrites() == [EXIT],
+              f"Triage: {cls} adds {adds}, then reaps the busy slot ({r.mutations()}, {r.err[-300:]})")
+        r = closing(tmp, "triage", f"Triage: {cls}\ns, low: x", labels=adds, busy=False)
+        check(r.rc == 0 and not r.mutations(), f"Triage: {cls} seen again, labels in place, slot free: no write ({r.mutations()})")
+    for nxt, writes in [("review", [delete(20, "agent:pool-running")]), ("none", [delete(20, "agent:pool-running")]),
+                        ("hold", [post(20, HOLD), delete(20, "agent:pool-running")]),
+                        ("parked", [post(20, "agent:pool-parked"), delete(20, "agent:pool-running")])]:
+        r = closing(tmp, "implement", f"Done: acer-swift-dev1\nNext: {nxt}\n-- acer-swift dev1", labels=["agent:pool-running"])
+        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
+              f"implement, Next: {nxt}: {writes}, add before remove, then the reap ({r.mutations()}, {r.err[-300:]})")
+    r = closing(tmp, "implement", "Done: acer-swift-dev1\nNext: hold", labels=[HOLD], busy=False)
+    check(r.rc == 0 and not r.mutations(), f"implement, Next: hold seen again: no write ({r.mutations()})")
+    for job in ("review", "fix"):
+        for nxt, writes in [("hold", [post(21, HOLD)]), ("parked", [post(21, "agent:pool-parked")]), ("review", []), ("none", [])]:
+            r = closing(tmp, job, f"Done: acer-swift-dev1\nNext: {nxt}")
+            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
+                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap ({r.mutations()}, {r.err[-300:]})")
+    for job, body, labels in [("triage", "Triage: Ready", ()), ("triage", "Triage: ready now", ()),
+                              ("triage", "Triage: needs-decision", ()),
+                              ("implement", "Done: acer-swift-dev2\nNext: review", ["agent:pool-running"]),
+                              ("implement", "Done: acer-swift-dev1\nNext: merged", ["agent:pool-running"]),
+                              ("implement", "Done: acer-swift-dev1", ["agent:pool-running"]),
+                              ("review", "Done: acer-swift-dev1\nNext: ready", ())]:
+        r = closing(tmp, job, body, labels=labels)
+        check(r.rc == 1 and not r.mutations() and "o/r#2" in r.err,
+              f"a malformed closing comment {body!r} on a {job} job writes nothing, does not reap, exits 1 "
+              f"({r.rc}, {r.mutations()}, {r.err[-200:]})")
+    r = closing(tmp, "triage", "Triage: ready", busy=False)
+    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
+          f"with the slot free, the labels are written and nothing is reaped ({r.mutations()}, {r.err[-200:]})")
+    r = closing(tmp, "triage", "Triage: ready", extra=[comment(7, "Triage: epic", user="stranger")])
+    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")], f"a stranger's closing comment is ignored ({r.ghwrites()})")
+    world = {"issues": {"o/r": [issue(20, 1), issue(22, 2, "agent:pool-running")]},
+             "comments": {"o/r#20": [comment(4, "Triage: ready"), claim(5, "dev1", "triage")],
+                          "o/r#22": [claim(1, "dev2", "implement"), comment(2, "Done: acer-swift-dev2\nNext: review"),
+                                     claim(3, "dev1", "implement")]},
+             "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.mutations(),
+          f"a closing comment before the latest claim is not one, and dev1's latest claim is open: no write, no reap "
+          f"({r.mutations()}, {r.err[-200:]})")
+    world["comments"]["o/r#20"] = [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]
+    world["comments"]["o/r#22"] = [claim(7, "dev1", "implement")]
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
+          f"a closed claim that is not the slot's latest applies its labels but reaps nothing ({r.mutations()}, {r.err[-200:]})")
+
+
+def fenced(skills):
+    out = []
+    for name in ("skills/factory-loop/prompts/triage.md", "skills/factory-loop/SKILL.md"):
+        text = pathlib.Path(skills, name).read_text()
+        out += [b for b in re.findall(r"^```\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
+                if b.startswith(("Triage: ", "Done: "))]
+    return out
+
+
+def check_contract(tmp, skills):
+    blocks = {b.split("\n", 1)[0]: b for b in fenced(skills)}
+    want = {"Triage: ready", "Triage: epic", "Triage: duplicate", "Triage: wontfix", "Done: acer-swift-dev1"}
+    check(want <= blocks.keys() and blocks.get("Done: acer-swift-dev1", "").split("\n")[1:2] == ["Next: review"],
+          f"the skill's closing-comment examples include {sorted(want)} with Next: review ({sorted(blocks)})")
+    for first, job, labels, writes in [("Triage: ready", "triage", (), [post(20, "agent:pool-ready")]),
+                                       ("Triage: epic", "triage", (), [post(20, HOLD), post(20, "epic")]),
+                                       ("Triage: duplicate", "triage", (), [post(20, "duplicate")]),
+                                       ("Triage: wontfix", "triage", (), [post(20, "wontfix")]),
+                                       ("Done: acer-swift-dev1", "implement", ["agent:pool-running"],
+                                        [delete(20, "agent:pool-running")])]:
+        r = closing(tmp, job, blocks.get(first, first + " missing from the skill"), labels=labels)
+        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
+              f"the skill's {first!r} example, verbatim, writes {writes} and reaps ({r.mutations()}, {r.err[-200:]})")
 
 
 def check_wip(tmp):
@@ -511,7 +583,7 @@ def check_failures(tmp):
     for kind, world2, item, prior in [
             ("implement", {"issues": {"o/r": [issue(7, 1, "agent:pool-ready")]}}, "o/r#7", [claim(1, "dev1", "implement")]),
             ("review", pr, "o/r#21", [claim(1, "dev1", "review")]),
-            ("fix", pr, "o/r#21", [comment(1, f"Grade: 5/10 (head {HEAD[:7]})"), claim(2, "dev1", "fix", HEAD)])]:
+            ("fix", pr, "o/r#21", [comment(1, f"Grade: 5/10 (head {HEAD[:7]})"), claim(2, "dev1", "fix")])]:
         if kind == "fix":
             world2 = {**pr, "comments": {"o/r#21": prior[:1]}}
         r = run(tmp, {**world2, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1")], args=APPLY)
@@ -544,7 +616,12 @@ def check_unit(tmp, path):
 
 def main():
     global EXE
-    EXE = sys.argv[1]
+    p = argparse.ArgumentParser()
+    p.add_argument("exe")
+    p.add_argument("--unit", help="a file holding lenovo's factory-pick ExecStart")
+    p.add_argument("--skills", help="the skills repository")
+    a = p.parse_args()
+    EXE = a.exe
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
         (tmp / "bin").mkdir()
@@ -553,10 +630,12 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_grades, check_third_party, check_busy, check_reap, check_wip, check_failures):
+                     check_own_pr, check_grades, check_third_party, check_busy, check_close, check_wip, check_failures):
             test(tmp)
-        if len(sys.argv) > 2:
-            check_unit(tmp, sys.argv[2])
+        if a.unit:
+            check_unit(tmp, a.unit)
+        if a.skills:
+            check_contract(tmp, a.skills)
     finish()
 
 

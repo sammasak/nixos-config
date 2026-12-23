@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  inputs,
+  ...
+}:
 let
   lenovo = config.flake.nixosConfigurations.lenovo.config;
 in
@@ -13,7 +18,7 @@ in
           cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
           python3 scripts/test-factory-pick.py ${
             lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
-          } ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} | tee log
+          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --skills ${inputs.skills} | tee log
           grep -c '^PASS' log > $out
         '';
       };

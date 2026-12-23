@@ -102,15 +102,28 @@ fails or answers garbage has its slots skipped, and the pass exits 1. Only alway
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
   the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
-- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` (and `Head: <sha>` for `fix`) on the item; then the
-  slot's workspace (labelled `<slot>`, created if missing) runs the launch line of
-  [the slot sessions above](#developer-environments-nspawn) for `OWNER/REPO N` (the linked issue's N for review and
-  fix) with the prompt `work on OWNER/REPO#M`; then, for `implement`, `agent:pool-running` added and
-  `agent:pool-ready` removed. Triage's line has no `worker-start` and starts in the guest's home. A failed launch
-  leaves the item as it was, with a claim naming a free slot, so the next pass takes it again.
-- **Reap.** A busy slot whose latest claim is finished gets `/exit` in its pane: triage once the issue has an
-  `agent:pool-*`, `duplicate` or `wontfix` label or a later `Triage:` comment, implement once a linked PR is open or
-  the issue has a stop label, review after a later `Grade:`, fix once the head moved past the claim's `Head:`.
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
+  `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
+  `OWNER/REPO N` (the linked issue's N for review and fix) with the prompt `work on OWNER/REPO#M`; then, for
+  `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start` and
+  starts in the guest's home. A failed launch leaves the item as it was, with a claim naming a free slot, so the next
+  pass takes it again.
+- **Close.** A worker writes no label (a guest may not edit an issue, #1780). It ends its job with one closing
+  comment on the claimed item, after the latest claim on it, in the grammar of the skills repository's factory-loop
+  skill (its triage prompt and the "An issue's state is a label" paragraph of the skill), and the picker
+  applies the labels:
+  - triage: a first line `Triage: <class>`. `duplicate` and `wontfix` add that label, `ready` adds
+    `agent:pool-ready`, and `tracking`, `needs-owner`, `epic`, `blocked` or `question` add `agent:pool-hold` and the
+    class.
+  - implement, review and fix: a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
+    `hold`, `parked` or `none`. On an implement issue `hold` and `parked` add `agent:pool-hold` or
+    `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
+    add their label and `review` and `none` add none.
+
+  Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
+  comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
+  `/exit`. A closing comment outside the grammar applies nothing, reaps nothing, keeps the item from new jobs and
+  makes the pass exit 1.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass. The unit runs the dry run, the default, for `sammasak/herman` alone: it prints each step as a JSON line to the
