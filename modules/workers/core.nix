@@ -580,7 +580,7 @@ in
               ExecCondition = lib.concatStringsSep " " [
                 "${pkgs.findutils}/bin/find"
                 "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
-                "-maxdepth 5 ( -name session-*.scope -o -name container-shell@*.service"
+                "( -name session-*.scope -o -name container-shell@*.service"
                 "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
                 "-exec ${pkgs.coreutils}/bin/false {} +"
               ];

@@ -260,7 +260,10 @@ IDLE = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
   msi = flake.nixosConfigurations.msi-ms7758.config;
-in builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
+  acer = flake.nixosConfigurations.acer-swift.config;
+in {
+  acer = builtins.mapAttrs (n: _: acer.systemd.services."container-idle-restart-${n}".enable) acer.services.devEnvironments.instances;
+  msi = builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
   inherit (u) restartTriggers wantedBy before;
   path = msi.containers.${n}.path;
   reload = msi.systemd.services."container@${n}".reloadIfChanged;
@@ -268,7 +271,8 @@ in builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart
   inherit (u.serviceConfig) Type RemainAfterExit ExecCondition ExecStart;
   work = "${msi.services.devEnvironments.stateDir}/${n}/home/work";
   uid = msi.services.devEnvironments.uid;
-}) msi.services.devEnvironments.instances
+}) msi.services.devEnvironments.instances;
+}
 """
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
 PULLS = ["/repos/sammasak/nixos-config/pulls", "/REPOS/sammasak/nixos-config/PULLS/", "/repos/SAMMASAK/skills/pulls"]
@@ -354,7 +358,9 @@ IDLE_TREE = ["system.slice/run-wrappers.mount", "user.slice/user-1000.slice/user
 BUSY = {"an open pane's session": "user.slice/user-1000.slice/session-c23.scope",
         "an open pane's shell": "system.slice/system-container\\x2dshell.slice/container-shell@2.service",
         "a detached systemd-run --user job": "user.slice/user-1000.slice/user@1000.service/app.slice/a14-probe.service",
-        "a background user scope": "user.slice/user-1000.slice/user@1000.service/background.slice/x.scope"}
+        "a background user scope": "user.slice/user-1000.slice/user@1000.service/background.slice/x.scope",
+        "a user unit one slice deeper": "user.slice/user-1000.slice/user@1000.service/app.slice/app-x.slice/x.service",
+        "a user scope two slices deeper": "user.slice/user-1000.slice/user@1000.service/app.slice/x.slice/y.slice/z.scope"}
 
 
 def guard_exit(argv, tree):
@@ -367,8 +373,12 @@ def guard_exit(argv, tree):
 
 def check_idle_restart():
     out = run_eval(IDLE % {"root": json.dumps(ROOT)})
-    slots = json.loads(out.stdout) if out.returncode == 0 else {}
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    slots, acer = got.get("msi", {}), got.get("acer", {})
     check(bool(slots), f"msi's slots each have an idle-restart unit ({out.stderr.strip()[-300:]})")
+    agents = {n: on for n, on in acer.items() if n.startswith("agent") or n.startswith("ticket")}
+    check(agents and not any(agents.values()) and any(on for n, on in acer.items() if n not in agents),
+          f"acer's ephemeral agent and ticket containers get no idle-restart unit, its dev slots do ({acer})")
     for n, u in slots.items():
         container = f"container@{n}.service"
         argv = u["ExecCondition"].split()
