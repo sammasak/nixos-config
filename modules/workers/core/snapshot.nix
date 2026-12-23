@@ -114,15 +114,28 @@ let
         NoNewPrivileges = true;
       };
     };
-  reset =
+  reset = name: {
+    description = "Fresh task scratch for worker slot ${name}: the slot frozen while worker-reset-checker@${name} discards its work dirs";
+    before = [ (container name) ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStartPre = "-${systemctl} freeze ${container name}";
+      ExecStart = "${systemctl} start worker-reset-checker@${name}.service";
+      ExecStopPost = [
+        "-${systemctl} stop worker-reset-checker@${name}.service"
+        "-${flock name} ${systemctl} thaw ${container name}"
+      ];
+      TimeoutStartSec = "11min";
+    };
+  };
+  checker =
     name:
     let
       base = config.containers.${name}.privateUsers;
       snapshot = "${snapshots}/${name}.tar.zst";
     in
     {
-      description = "Fresh task scratch for worker slot ${name}: its work dirs go only when its snapshot holds every byte";
-      before = [ (container name) ];
+      description = "The check and discard of worker slot ${name}'s work dirs, started by worker-reset@${name}, which freezes the slot first; it refuses a guest that is not frozen";
       path = [ pkgs.git ];
       environment = {
         GIT_CONFIG_NOSYSTEM = "1";
@@ -133,9 +146,7 @@ let
         Type = "oneshot";
         User = toString (base + cfg.uid);
         Group = toString (base + gid);
-        ExecStartPre = "+-${systemctl} freeze ${container name}";
         ExecStart = "${resetter} ${cfg.paths.home}/work ${snapshot} ${events name} ${lock name}";
-        ExecStopPost = "+-${flock name} ${systemctl} thaw ${container name}";
         TimeoutStartSec = "10min";
         TemporaryFileSystem = "/";
         BindReadOnlyPaths = [
@@ -177,6 +188,7 @@ in
       "worker-snapshot-${name}@" = snapshot name;
       "worker-snapshot-tar-${name}@" = tar name;
       "worker-reset@${name}" = reset name;
+      "worker-reset-checker@${name}" = checker name;
     }) cfg.instances;
     assertions = [
       {

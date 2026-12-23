@@ -62,6 +62,9 @@
             snap = "/var/lib/workers/snapshots/dev1.tar.zst"
             prom = "/run/node-exporter-textfile/worker-snapshot-dev1.prom"
             unit = f"worker-snapshot-dev1@{tid}.service"
+            reset = "worker-reset@dev1.service"
+            checker = "worker-reset-checker@dev1.service"
+            guest = "525288:524388"
             tar = f"worker-snapshot-tar-dev1@{tid}.service"
 
             def state(u, prop):
@@ -70,15 +73,15 @@
             def thawed():
                 return state("container@dev1.service", "FreezerState") == "running"
 
-            def run_sampled():
+            def run_sampled(start, watched):
                 return machine.succeed(f"""
-                  systemctl start --no-block {unit}
+                  systemctl start --no-block {start}
                   for i in $(seq 1 200); do
-                    [ "$(systemctl show -p ActiveState --value {unit})" = activating ] && break
+                    [ "$(systemctl show -p ActiveState --value {watched})" = activating ] && break
                     sleep 0.02
                   done
                   for i in $(seq 1 1200); do
-                    a=$(systemctl show -p ActiveState --value {unit})
+                    a=$(systemctl show -p ActiveState --value {watched})
                     echo "$a $(systemctl show -p FreezerState --value container@dev1.service)"
                     [ "$a" = activating ] || break
                     sleep 0.05
@@ -90,11 +93,12 @@
             machine.succeed(
                 f"mkdir -p {home}/work/{tid}/repo"
                 f" && echo '{{\"id\":\"{tid}\"}}' > {home}/work/{tid}/task.json"
+                f" && mkdir -p {home}/work/{tid}/repo/.git && echo 'ref: refs/heads/main' > {home}/work/{tid}/repo/.git/HEAD"
                 f" && head -c 400M /dev/urandom > {home}/work/{tid}/repo/blob"
-                f" && chown -R 1000:100 {home}"
+                f" && chown -R {guest} {home}"
             )
 
-            samples = run_sampled()
+            samples = run_sampled(unit, unit)
             print(samples)
             during = [s for s in samples if s.startswith("activating ")]
             assert during, f"the snapshot never showed as activating: {samples}"
@@ -141,6 +145,51 @@
             machine.fail("systemctl start worker-snapshot-dev1@absent.service")
             assert thawed(), "a task with no task.json froze container@dev1"
             assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no task.json changed the last good snapshot"
+
+
+            task = f"{home}/work/{tid}"
+            machine.succeed(f"echo late > {task}/repo/late && chown {guest} {task}/repo/late")
+            machine.fail(f"systemctl start {reset}")
+            assert thawed(), "a refused reset left container@dev1 frozen"
+            machine.succeed(f"test -f {task}/repo/late && test -f {task}/repo/blob && test -f {task}/repo/.git/HEAD")
+            machine.succeed(f"journalctl -u {checker} | grep -q 'work/{tid}: repo/late is not in the snapshot: refused'")
+            machine.succeed(f"rm {task}/repo/late")
+
+            samples = run_sampled(reset, checker)
+            print(samples)
+            during = [s for s in samples if s.startswith("activating ")]
+            assert during.count("activating frozen") >= 3, f"container@dev1 was never frozen while the reset checker ran: {during}"
+            machine.wait_until_succeeds(f"[ $(systemctl show -p ActiveState --value {reset}) = inactive ]")
+            assert state(reset, "Result") == "success" and state(checker, "Result") == "success"
+            assert thawed(), "container@dev1 is not thawed after the reset"
+            machine.succeed(f"[ -z \"$(ls -A {home}/work)\" ]")
+
+            holder = "systemd-run --unit=lock-holder ${pkgs.util-linux}/bin/flock /var/lib/workers/snapshots/dev1.lock ${pkgs.coreutils}/bin/sleep infinity"
+            def frozen_while_locked(start, stop, what):
+                machine.succeed(holder)
+                machine.wait_until_succeeds("systemctl is-active lock-holder.service")
+                machine.succeed(f"systemctl start --no-block {start}")
+                machine.wait_until_succeeds("[ $(systemctl show -p FreezerState --value container@dev1.service) = frozen ]")
+                if stop:
+                    machine.succeed(f"systemctl stop --no-block {stop}")
+                machine.sleep(3)
+                assert state("container@dev1.service", "FreezerState") == "frozen", f"{what} thawed the slot while the lock was held"
+                assert state(start, "ActiveState") == "deactivating", f"{what} is {state(start, 'ActiveState')}, not waiting in its thaw"
+                machine.succeed("systemctl stop lock-holder.service")
+                machine.wait_until_succeeds(f"[ $(systemctl show -p ActiveState --value {start}) != deactivating ]")
+                assert thawed(), f"{what} left the slot frozen once the lock was free"
+
+            machine.succeed(
+                f"mkdir -p {home}/work/t2/repo/.git && echo '{{\"id\":\"t2\"}}' > {home}/work/t2/task.json"
+                f" && echo 'ref: refs/heads/main' > {home}/work/t2/repo/.git/HEAD && chown -R {guest} {home}/work"
+            )
+            before = machine.succeed(f"sha256sum {snap}")
+            frozen_while_locked("worker-snapshot-dev1@t2.service", "worker-snapshot-dev1@t2.service", "a stopped snapshot")
+            assert state("worker-snapshot-tar-dev1@t2.service", "ActiveState") in ("inactive", "failed")
+            assert machine.succeed(f"sha256sum {snap}") == before, "a snapshot stopped while waiting for the lock changed the slot's snapshot"
+            frozen_while_locked(reset, None, "a reset refused for a held lock")
+            assert state(reset, "Result") != "success", "a reset ran while the slot's lock was held"
+            machine.succeed(f"test -f {home}/work/t2/task.json")
           '';
         };
       };

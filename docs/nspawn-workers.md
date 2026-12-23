@@ -264,7 +264,8 @@ ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
 
 Removing a declaration only stops the environment: nothing deletes its home.
 
-`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when the slot's snapshot holds it: take a
+`worker-reset@<slot>` freezes the guest, then its sandboxed `worker-reset-checker@<slot>` drops every `~/work/<id>`
+only when the slot's snapshot holds it: take a
 fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
 stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
 target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
@@ -280,12 +281,16 @@ existing path in the task the snapshot lacks (an object store moved into `target
 discard stops partway for want of permission. One blocked dir keeps them all and the unit fails naming it and why; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
-snapshot nor the reset sees it: it is in-container state that a restart drops too. It runs as the slot's mapped guest
+snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze
+and thaw run in the unsandboxed `worker-reset@<slot>`, which in ExecStopPost stops the checker before it thaws, so a
+stopped or timed-out reset never discards after the thaw; `checks.x86_64-linux.worker-snapshot-vm` reads
+`FreezerState=frozen` while the checker runs, and has it refuse a task with a file the snapshot lacks and discard
+the task once it matches. The checker runs as the slot's mapped guest
 user in an empty root with no network, devices or capabilities, since `git ls-files` reads a repo the guest wrote; it
 binds the slot's home, whose parent is root's, at the guest's own home path, so the guest's absolute symlinks resolve
 as they do in the guest, and refuses a symlinked `~/work`, so the guest cannot point it at another host dir. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
 unit's thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work, and a
-container start waits for the reset. The checker re-reads `cgroup.events` before each discard and stops, discarding
+container start waits for `worker-reset@<slot>`. The checker re-reads `cgroup.events` before each discard and stops, discarding
 nothing more, once the guest is neither frozen nor stopped. The reset's thaw also resumes a `usage_limit` pause. The
 freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a missing file is
 a stopped slot and counts as not running. The path follows the container's slice (the agent slots sit in
