@@ -12,6 +12,8 @@ let
   guestHome = "/home/${cfg.user}";
   cwdSlug = "${lib.replaceStrings [ "/" ] [ "-" ] guestHome}-work-%i-repo";
   systemctl = "${config.systemd.package}/bin/systemctl";
+  textfiles = "/run/node-exporter-textfile";
+  task = name: "${cfg.stateDir}/${name}/home/work/%i/task.json";
   resetter = lib.getExe (pkgs.callPackage ../../../pkgs/worker-reset/package.nix { });
   lock = name: "${snapshots}/${name}.lock";
   flock = name: "${lib.getExe' pkgs.util-linux "flock"} ${lock name}";
@@ -29,7 +31,29 @@ let
         lib.range 1 (lib.length parts)
       )
     }/${container name}/cgroup.events";
-  snapshot =
+  snapshot = name: {
+    description = "Snapshot of task %i in worker slot ${name}, the slot frozen while worker-snapshot-tar-${name}@%i reads it";
+    unitConfig.AssertPathExists = task name;
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStartPre = "${systemctl} freeze ${container name}";
+      ExecStart = lib.concatStringsSep " " [
+        "${pkgs.python3}/bin/python3 -I ${../../../scripts/worker-snapshot.py}"
+        systemctl
+        name
+        "%i"
+        config.networking.hostName
+        "${snapshots}/${name}.tar.zst"
+        textfiles
+      ];
+      ExecStopPost = [
+        "-${systemctl} stop worker-snapshot-tar-${name}@%i.service"
+        "${flock name} ${systemctl} thaw ${container name}"
+      ];
+      TimeoutStartSec = "6min";
+    };
+  };
+  tar =
     name:
     let
       part = "${snapshots}/${name}.%i.tar.zst.part";
@@ -37,11 +61,10 @@ let
       sessions = "/tmp/sessions";
     in
     {
-      description = "Snapshot of task %i in worker slot ${name}, frozen while tar reads it";
-      unitConfig.AssertPathExists = "${home'}/work/%i/task.json";
+      description = "The tar of task %i in worker slot ${name}, started by worker-snapshot-${name}@%i, which freezes the slot first; it refuses a guest that is not frozen";
+      unitConfig.AssertPathExists = task name;
       serviceConfig = {
         Type = "oneshot";
-        ExecStartPre = "+${systemctl} freeze ${container name}";
         WorkingDirectory = home';
         PrivateTmp = true;
         ExecStart = [
@@ -54,7 +77,7 @@ let
           ])
           (lib.concatStringsSep " " [
             (flock name)
-            "${resetter} --frozen ${events name} ${home'}/work/%i ${snapshots}/${name}.tar.zst"
+            "${resetter} --frozen ${events name} ${home'}/work/%i ${part} ${snapshots}/${name}.tar.zst"
             "${pkgs.gnutar}/bin/tar"
             "--zstd"
             "--xattrs"
@@ -74,13 +97,8 @@ let
             "-T"
             sessions
           ])
-          "${pkgs.coreutils}/bin/sync ${part}"
-          "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];
-        ExecStopPost = [
-          "+${flock name} ${systemctl} thaw ${container name}"
-          "${pkgs.coreutils}/bin/rm -f ${part}"
-        ];
+        ExecStopPost = "${pkgs.coreutils}/bin/rm -f ${part}";
         TimeoutStartSec = "5min";
         Environment = "PATH=${lib.getBin pkgs.zstd}/bin";
         TemporaryFileSystem = "/";
@@ -96,15 +114,28 @@ let
         NoNewPrivileges = true;
       };
     };
-  reset =
+  reset = name: {
+    description = "Fresh task scratch for worker slot ${name}: the slot frozen while worker-reset-checker@${name} discards its work dirs";
+    before = [ (container name) ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStartPre = "-${systemctl} freeze ${container name}";
+      ExecStart = "${systemctl} start worker-reset-checker@${name}.service";
+      ExecStopPost = [
+        "-${systemctl} stop worker-reset-checker@${name}.service"
+        "-${flock name} ${systemctl} thaw ${container name}"
+      ];
+      TimeoutStartSec = "11min";
+    };
+  };
+  checker =
     name:
     let
       base = config.containers.${name}.privateUsers;
       snapshot = "${snapshots}/${name}.tar.zst";
     in
     {
-      description = "Fresh task scratch for worker slot ${name}: its work dirs go only when its snapshot holds every byte";
-      before = [ (container name) ];
+      description = "The check and discard of worker slot ${name}'s work dirs, started by worker-reset@${name}, which freezes the slot first; it refuses a guest that is not frozen";
       path = [ pkgs.git ];
       environment = {
         GIT_CONFIG_NOSYSTEM = "1";
@@ -115,9 +146,7 @@ let
         Type = "oneshot";
         User = toString (base + cfg.uid);
         Group = toString (base + gid);
-        ExecStartPre = "+-${systemctl} freeze ${container name}";
         ExecStart = "${resetter} ${cfg.paths.home}/work ${snapshot} ${events name} ${lock name}";
-        ExecStopPost = "+-${flock name} ${systemctl} thaw ${container name}";
         TimeoutStartSec = "10min";
         TemporaryFileSystem = "/";
         BindReadOnlyPaths = [
@@ -157,7 +186,17 @@ in
     ++ lib.mapAttrsToList (name: _: "f ${lock name} 0644 root root -") cfg.instances;
     systemd.services = lib.concatMapAttrs (name: _: {
       "worker-snapshot-${name}@" = snapshot name;
+      "worker-snapshot-tar-${name}@" = tar name;
       "worker-reset@${name}" = reset name;
+      "worker-reset-checker@${name}" = checker name;
     }) cfg.instances;
+    assertions = [
+      {
+        assertion =
+          config.services.prometheus.exporters.node.enable
+          && lib.elem "--collector.textfile.directory=${textfiles}" config.services.prometheus.exporters.node.extraFlags;
+        message = "worker-snapshot-<slot>@ writes its metrics to ${textfiles}; a host with worker slots needs node-exporter reading it (modules/homelab/monitoring/node-exporter.nix).";
+      }
+    ];
   };
 }

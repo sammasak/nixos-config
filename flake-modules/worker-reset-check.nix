@@ -3,8 +3,10 @@ let
   acer = config.flake.nixosConfigurations.acer-swift.config;
   workers = acer.services.devEnvironments;
   slots = lib.attrNames workers.instances;
-  unit = slot: acer.systemd.services."worker-reset@${slot}" or null;
+  outer = slot: acer.systemd.services."worker-reset@${slot}" or null;
+  unit = slot: acer.systemd.services."worker-reset-checker@${slot}" or null;
   sc = slot: (unit slot).serviceConfig;
+  oc = slot: (outer slot).serviceConfig;
   expect = name: ok: lib.assertMsg ok "worker-reset: ${name}";
   every = f: slots != [ ] && lib.all f slots;
   systemctl = "${acer.systemd.package}/bin/systemctl";
@@ -16,6 +18,7 @@ let
     s: prefix: line:
     builtins.match "${lib.escapeRegex prefix}/nix/store/[^ ]+/bin/flock ${lib.escapeRegex (lock s)} (.*)" line;
   snapshotSc = s: acer.systemd.services."worker-snapshot-${s}@".serviceConfig;
+  tarSc = s: acer.systemd.services."worker-snapshot-tar-${s}@".serviceConfig;
   buildDirs = lib.filter (x: builtins.match "[^ ,()]+" x != null) (
     lib.splitString "\"" (
       lib.findFirst (lib.hasPrefix "BUILD_DIRS = ") "" (
@@ -55,8 +58,8 @@ in
       gated =
         s:
         let
-          m = locked s "" (lib.elemAt (lib.toList (snapshotSc s).ExecStart) 1);
-          gate = "${lib.getExe resetter} --frozen ${events s} ${home s}/work/%i ${snapshot s} ";
+          m = locked s "" (lib.elemAt (lib.toList (tarSc s).ExecStart) 1);
+          gate = "${lib.getExe resetter} --frozen ${events s} ${home s}/work/%i ${workers.stateDir}/snapshots/${s}.%i.tar.zst.part ${snapshot s} ";
         in
         if m != null && lib.hasPrefix gate (lib.head m) then lib.removePrefix gate (lib.head m) else "";
       snapshotTar = gated (lib.head slots);
@@ -67,16 +70,18 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         worker-reset =
-          assert expect "every slot on acer (${toString slots}) has a worker-reset@<slot> unit" (
-            every (s: unit s != null)
-          );
           assert expect
-            "a oneshot with no script, running the checker on the slot's work, snapshot, cgroup.events and lock"
+            "every slot on acer (${toString slots}) has a worker-reset@<slot> unit and its worker-reset-checker@<slot>"
+            (every (s: outer s != null && unit s != null));
+          assert expect
+            "both oneshots with no script, the checker running worker-reset on the slot's work, snapshot, cgroup.events and lock"
             (
               every (
                 s:
                 (sc s).Type == "oneshot"
+                && (oc s).Type == "oneshot"
                 && (unit s).script or "" == ""
+                && (outer s).script or "" == ""
                 && events s != null
                 &&
                   (sc s).ExecStart
@@ -100,27 +105,37 @@ in
               )
             );
           assert expect
-            "the freeze and thaw run privileged and may fail on a stopped guest; the checker reads the freeze itself"
+            "the unsandboxed worker-reset@<slot> freezes the slot (systemctl in the checker's empty root would ignore it, as #1773 found for the snapshot), starts the checker, and in ExecStopPost stops the checker and then thaws under the slot's lock; both may fail on a stopped guest, and the checker reads the freeze itself (worker-snapshot-vm proves the freeze and the locked thaw)"
             (
               every (
                 s:
-                lib.toList (sc s).ExecStartPre == [ "+-${systemctl} freeze ${container s}" ]
+                lib.toList (oc s).ExecStartPre == [ "-${systemctl} freeze ${container s}" ]
+                && (oc s).ExecStart == "${systemctl} start worker-reset-checker@${s}.service"
+                && lib.length (lib.toList (oc s).ExecStopPost) == 2
                 &&
-                  map (locked s "+-") (lib.toList (sc s).ExecStopPost) == [ [ "${systemctl} thaw ${container s}" ] ]
+                  lib.head (lib.toList (oc s).ExecStopPost) == "-${systemctl} stop worker-reset-checker@${s}.service"
+                &&
+                  locked s "-" (lib.last (lib.toList (oc s).ExecStopPost)) == [ "${systemctl} thaw ${container s}" ]
+                && lib.all (k: !((oc s) ? ${k})) (
+                  lib.subtractLists [ "Type" "ExecStart" "TimeoutStartSec" ] (lib.attrNames (sc s))
+                )
+                && (outer s).path or [ ] == [ ]
+                && !((sc s) ? ExecStartPre)
+                && !((sc s) ? ExecStopPost)
               )
             );
           assert expect
-            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar runs only through the checker's --frozen gate on the reset's cgroup.events, the task dir and the slot's snapshot, so a thaw that won the lock first, a task.json gone or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy; a container start waits for the reset"
+            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar unit runs tar only through the checker's --frozen gate on the reset's cgroup.events, the task dir, its .part and the slot's snapshot, so a thaw that won the lock first, a repo/.git/HEAD gone (the reset unlinks it first) or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy, and the .part replaces the snapshot inside the lock; a container start waits for the reset"
             (
               every (
                 s:
                 gated s != ""
                 &&
-                  locked s "+" (lib.head (lib.toList (snapshotSc s).ExecStopPost)) == [
+                  locked s "" (lib.last (lib.toList (snapshotSc s).ExecStopPost)) == [
                     "${systemctl} thaw ${container s}"
                   ]
                 && lib.elem "f ${lock s} 0644 root root -" acer.systemd.tmpfiles.rules
-                && lib.elem (container s) (unit s).before
+                && lib.elem (container s) (outer s).before
               )
             );
           assert expect
@@ -169,6 +184,7 @@ in
                 pkgs.gnutar
                 pkgs.zstd
                 pkgs.util-linux
+                pkgs.strace
               ];
             }
             ''

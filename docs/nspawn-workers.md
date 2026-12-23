@@ -212,22 +212,37 @@ build in an environment spikes to 4 to 5G.
 | Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all |
 | Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then `worker-assign` (#1720); `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units |
 
-`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
+`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
+sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, its gate refuses an unfrozen guest), which tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
 and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
-It keeps modes and `user.*` xattrs and leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays near its measured size (16M
-median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
-parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
-the `mv`, so the slot's last good snapshot stays and that run's own `.part` (`<slot>.<id>.tar.zst.part`) is removed;
-the `.part` is synced to disk before the `mv`. tar runs as root but sees only the
-store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
-guest is frozen for the whole tar: under the slot's lock tar starts only through `worker-reset --frozen`, which
-fails the snapshot unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/task.json` is still there and
-the slot's snapshot holds this task or one whose `task.json` is still in `work/`. So a reset's thaw that won the lock first never yields an
-archive of a running guest, a reset that stopped partway never yields one of its remnant, and a snapshot never
-replaces the only copy of a task a reset discarded. After a reset, move the slot's snapshot (below) or remove it
-before the next `worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
+The freeze and thaw run in the unsandboxed outer unit: `systemctl` inside the tar unit's empty root finds no `/proc`,
+takes itself to be in a chroot and ignores both, which the first live move showed (#1688 gap 7). Stopping the outer
+unit, or its timeout, stops the tar unit before the thaw, so a cut-short tar never replaces the last good snapshot;
+`checks.x86_64-linux.worker-snapshot-vm` reads `FreezerState=frozen` while the tar runs. After a good snapshot the
+outer unit (`scripts/worker-snapshot.py`) writes `worker_snapshot_bytes`, `worker_snapshot_seconds` (the tar unit's
+run) and `worker_snapshot_last_timestamp_seconds`, labelled `slot` and `host`, to
+`/run/node-exporter-textfile/worker-snapshot-<slot>.prom`; a failed one leaves the last good snapshot's file, and a good
+one whose metrics cannot be written logs that and still succeeds.
+It keeps modes and `user.*` xattrs and leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays
+near its measured size (16M median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist,
+entering only their parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails
+the start, so the slot's last good snapshot stays and that run's own `.part` (`<slot>.<id>.tar.zst.part`) is removed.
+tar runs as root but sees only the store, `/bin/sh`, the slot's home, the snapshots directory and, read-only, the
+environments' cgroups, so a symlink in a guest's home leads nowhere else. The guest is frozen for the whole tar: tar
+starts only under the slot's lock (`snapshots/<slot>.lock`) through `worker-reset --frozen`, which fails the snapshot
+unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/repo/.git/HEAD` is still there (a regular file,
+with no symlink on the way) and the slot's snapshot holds this task or one whose `repo/.git/HEAD` is still in `work/`.
+The gate reads no `task.json`: a task is its GitHub issue (its `agent:pool-*` labels, `Slot:` comment and branch
+`pool/<repo>-<N>`), and its id is the `~/work/<repo>-<N>` dir that holds the issue's checkout at `repo`, so the
+checkout's `HEAD` marks the task as present. Only after tar succeeds does the gate, still under the
+lock, sync the `.part`, rename it over `<slot>.tar.zst` and sync the snapshots directory, so a reset that takes the
+lock next reads the new archive whole and a failed or killed tar never replaces the last good one. The outer unit's
+thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
+reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
+reset discarded. After a reset, move the slot's snapshot (below) or remove it before the next
+`worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/task.json` names the task and `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
@@ -253,7 +268,8 @@ ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
 
 Removing a declaration only stops the environment: nothing deletes its home.
 
-`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when the slot's snapshot holds it: take a
+`worker-reset@<slot>` freezes the guest, then its sandboxed `worker-reset-checker@<slot>` drops every `~/work/<id>`
+only when the slot's snapshot holds it: take a
 fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
 stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
 target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
@@ -266,15 +282,21 @@ loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules 
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
 that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
 existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no
-discard stops partway for want of permission. One blocked dir keeps them all and the unit fails naming it and why; a
+discard stops partway for want of permission. Before it removes a task dir the checker unlinks its
+`repo/.git/HEAD`, never through a symlink, so a discard that stops partway leaves a remnant the snapshot's gate
+refuses, and the slot's snapshot stays that task's only full copy. One blocked dir keeps them all and the unit fails naming it and why; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
-snapshot nor the reset sees it: it is in-container state that a restart drops too. It runs as the slot's mapped guest
+snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze
+and thaw run in the unsandboxed `worker-reset@<slot>`, which in ExecStopPost stops the checker before it thaws, so a
+stopped or timed-out reset never discards after the thaw; `checks.x86_64-linux.worker-snapshot-vm` reads
+`FreezerState=frozen` while the checker runs, and has it refuse a task with a file the snapshot lacks and discard
+the task once it matches. The checker runs as the slot's mapped guest
 user in an empty root with no network, devices or capabilities, since `git ls-files` reads a repo the guest wrote; it
 binds the slot's home, whose parent is root's, at the guest's own home path, so the guest's absolute symlinks resolve
 as they do in the guest, and refuses a symlinked `~/work`, so the guest cannot point it at another host dir. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
 unit's thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work, and a
-container start waits for the reset. The checker re-reads `cgroup.events` before each discard and stops, discarding
+container start waits for `worker-reset@<slot>`. The checker re-reads `cgroup.events` before each discard and stops, discarding
 nothing more, once the guest is neither frozen nor stopped. The reset's thaw also resumes a `usage_limit` pause. The
 freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a missing file is
 a stopped slot and counts as not running. The path follows the container's slice (the agent slots sit in

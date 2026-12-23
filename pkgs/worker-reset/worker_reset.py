@@ -2,8 +2,9 @@
 """Give a worker slot a fresh task scratch area without losing work (#1688, worker-reset@SLOT).
 
 worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md, under worker-reset.
-worker-reset --frozen EVENTS TASK SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest, with
-TASK's task.json in place and SNAPSHOT holding TASK or a task still in work/.
+worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
+with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/; PART, synced, then replaces
+SNAPSHOT only after COMMAND succeeds, and the rename is synced too.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ BUILD_DIRS = ("target", ".devenv", ".direnv", "node_modules")
 Entry = tuple[str, str, int, tuple[tuple[str, bytes], ...]]
 ALTERNATES = ("objects", "info", "alternates")
 HEX = set("0123456789abcdef")
+MARKER = ("repo", ".git", "HEAD")
 
 
 def guest_busy(events: Path) -> str | None:
@@ -181,6 +183,30 @@ def writable(func: Callable[..., object], path: str, exc: BaseException) -> None
     func(path)
 
 
+def marker(task: Path) -> Path | None:
+    chain = [task.joinpath(*MARKER[:i]) for i in range(len(MARKER) + 1)]
+    try:
+        modes = [os.lstat(p).st_mode for p in chain]
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return chain[-1] if all(map(stat.S_ISDIR, modes[:-1])) and stat.S_ISREG(modes[-1]) else None
+
+
+def present(task: Path) -> bool:
+    try:
+        return marker(task) is not None
+    except OSError:
+        return False
+
+
+def unmark(task: Path) -> None:
+    if head := marker(task):
+        try:
+            head.unlink()
+        except PermissionError as e:
+            writable(os.unlink, str(head), e)
+
+
 def refuse(why: str) -> int:
     print(f"worker-reset: {why}: refused, nothing discarded", file=sys.stderr)
     return 1
@@ -194,21 +220,42 @@ def replaces(task: Path, snapshot: Path) -> str | None:
         return None
     except Exception as e:
         return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
-    if prior == task.name or (task.parent / prior / "task.json").is_file():
+    if present(task.parent / prior):
         return None
     return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
 
 
+def fsync(path: Path, flags: int = os.O_RDONLY) -> None:
+    fd = os.open(path, flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[str]) -> int:
+    if why := (guest_busy(events) or (None if present(task) else f"{task.joinpath(*MARKER)} is gone")
+               or replaces(task, snapshot)):
+        print(f"worker-reset: {why}: {command[0]} does not run", file=sys.stderr)
+        return 1
+    if code := subprocess.run(command, check=False).returncode:
+        print(f"worker-reset: {command[0]} failed ({code}): {snapshot} is kept", file=sys.stderr)
+        return 1
+    try:
+        fsync(part)
+        os.replace(part, snapshot)
+        fsync(snapshot.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        print(f"worker-reset: {part} did not become {snapshot} ({e.strerror})", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
-    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 5:
-        task, snapshot = Path(sys.argv[3]), Path(sys.argv[4])
-        if why := (guest_busy(Path(sys.argv[2])) or (None if (task / "task.json").is_file() else
-                                                     f"{task}/task.json is gone") or replaces(task, snapshot)):
-            print(f"worker-reset: {why}: {sys.argv[5]} does not run", file=sys.stderr)
-            return 1
-        os.execv(sys.argv[5], sys.argv[5:])
+    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 6:
+        return frozen(*(Path(a) for a in sys.argv[2:6]), sys.argv[6:])
     if len(sys.argv) != 5:
-        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK SNAPSHOT COMMAND...",
+        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK PART SNAPSHOT COMMAND...",
               file=sys.stderr)
         return 2
     work, snapshot, events, lock = (Path(a) for a in sys.argv[1:])
@@ -237,6 +284,7 @@ def main() -> int:
             print(f"worker-reset: {busy} before work/{d.name} went: refused, nothing more discarded", file=sys.stderr)
             return 1
         try:
+            unmark(d)
             shutil.rmtree(d, onexc=writable)
         except OSError as e:
             print(f"worker-reset: work/{d.name}: discard failed partway ({e.filename}: {e.strerror}): refused, the "
