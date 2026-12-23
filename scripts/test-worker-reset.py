@@ -207,13 +207,14 @@ def _(name, home):
     gone(name, home)
 
 
-@case("a read-only dir and file in a snapshotted task are discarded")
+@case("a read-only dir and file, and a read-only .git, in a snapshotted task are discarded")
 def _(name, home):
     repo = task(home / "work")
     (repo / "ro").mkdir()
     (repo / "ro" / "f").write_text("x\n")
     (repo / "ro" / "f").chmod(0o444)
     (repo / "ro").chmod(0o555)
+    (repo / ".git").chmod(0o555)
     snapshot(home, "t1")
     gone(name, home)
 
