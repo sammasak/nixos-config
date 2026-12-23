@@ -5,8 +5,9 @@
 any deletion, an unknown slot and an unreadable body leave the remote as it was.
 A pull request it opens (`POST /repos/o/r/pulls`) reaches the API only from a `pool/` branch of that repository; an
 edit (`PATCH .../pulls/<n>`) passes unread. GraphQL is refused.
-An issue write (open, edit, label, comment, assign) reaches the API only when no label it names is `approved` or
-`needs-live`, in any of GitHub's label shapes and any case.
+An issue write (open, label, comment, assign) reaches the API only when no label it names is `approved`,
+`needs-live` or `agent:*`, in any of GitHub's label shapes and any case. An issue edit (`PATCH .../issues/<n>`) is
+refused: a guest adds labels and never replaces them or closes an issue.
 A push into a repository not on the slot's own list is refused before its body is read.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
@@ -417,9 +418,9 @@ def issues(port, fsock, prom):
     Backend.api.clear()
     before = counts(prom, ISSUES)
     routes = [("POST", "/repos/o/r/issues", lambda labels: {"title": "t", "body": "b", "labels": labels}),
-              ("PATCH", "/repos/o/r/issues/7", lambda labels: {"labels": labels}),
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: {"labels": labels}),
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: labels)]
+    patch = ("PATCH", "/repos/o/r/issues/7", lambda labels: {"labels": labels})
     passed = 0
     for method, path, body in routes:
         for labels in (["bug"], [{"name": "pool"}], []):
@@ -429,7 +430,6 @@ def issues(port, fsock, prom):
                   f"{method} {path} with labels {labels} reaches the API as sent ({status} {got})")
     for what, method, path, body in [
         ("an issue without labels", "POST", "/repos/O/R/issues/", {"title": "t", "body": "labels: approved"}),
-        ("an issue or pull request closed", "PATCH", "/repos/o/r/issues/7", {"state": "closed"}),
         ("a comment", "POST", "/repos/o/r/issues/7/comments", {"body": "approved"}),
         ("an assignment", "POST", "/repos/o/r/issues/7/assignees", {"assignees": ["o"]}),
     ]:
@@ -438,13 +438,13 @@ def issues(port, fsock, prom):
         check(status in (200, 201) and Backend.api[-1][1] == path, f"{what} reaches the API unread ({status} {got})")
     sent = len(Backend.api)
     refused = 0
-    for label in ("approved", "needs-live"):
+    for label in ("approved", "needs-live", "agent:pi-ready", "agent:pool-running"):
         for shape, labels in [("by name", [label]), ("as an object", [{"name": label}]), ("in other case", [label.upper()]),
                               ("padded", [f" {label} "]), ("beside another", ["bug", label]),
                               ("with a zero-width space", [label[:3] + "\u200b" + label[3:]]),
                               ("in fullwidth letters", ["".join(chr(ord(ch) + 0xfee0) for ch in label)]),
                               ("with a combining mark", [label + "\u0301"])]:
-            for method, path, body in routes:
+            for method, path, body in [*routes, patch]:
                 status, got = api(port, path, body(labels), method=method)
                 refused += 1
                 check(status == 403 and len(Backend.api) == sent and "issue refused by the pool's filter" in got.get("message", ""),
@@ -455,6 +455,11 @@ def issues(port, fsock, prom):
         status, got = api(port, "/repos/o/r/pulls/3", {"title": "t", "labels": [label]}, method="PATCH")
         check(status == 403 and len(Backend.api) == sent, f"(c) a pull request edit naming {label} is refused ({status} {got})")
     for what, method, path, body in [
+        ("an issue edit", "PATCH", "/repos/o/r/issues/7", {"title": "t", "body": "b"}),
+        ("labels replaced by PATCH", "PATCH", "/repos/o/r/issues/7", {"labels": ["bug"]}),
+        ("no labels left by PATCH", "PATCH", "/repos/o/r/issues/7", {"labels": []}),
+        ("an issue or pull request closed", "PATCH", "/repos/o/r/issues/7", {"state": "closed"}),
+        ("a closed issue reopened", "PATCH", "/repos/o/r/issues/7", {"title": "t", "state": "open"}),
         ("a label by id", "POST", "/repos/o/r/issues/7/labels", {"labels": [{"id": 1}]}),
         ("a label object with more than a name", "PATCH", "/repos/o/r/issues/7", {"labels": [{"name": "bug", "id": 1}]}),
         ("labels that are no list", "POST", "/repos/o/r/issues", {"title": "t", "labels": {"name": "approved"}}),
