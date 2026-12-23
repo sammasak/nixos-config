@@ -101,7 +101,8 @@
             start_all()
             machine.wait_for_unit("container@dev1.service")
             machine.succeed(
-                f"mkdir -p {home}/work/{tid}/repo/.git && echo 'ref: refs/heads/main' > {home}/work/{tid}/repo/.git/HEAD"
+                f"mkdir -p {home}/work/{tid}/repo/.git"
+                f" && echo head > {home}/work/{tid}/repo/.git/HEAD"
                 f" && head -c 400M /dev/urandom > {home}/work/{tid}/repo/blob"
                 f" && chown -R {guest} {home}"
             )
