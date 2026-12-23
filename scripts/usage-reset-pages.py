@@ -1,127 +1,112 @@
 #!/usr/bin/env python3
-"""Pages the owner on homelab-owner once per usage-limit window that is at 95 % or more, so a limit reset is spent in
-time. Claude's windows come from the file the Claude Code statusline writes (its rate_limits object), Codex's from the
-last token_count event with limit_id "codex" of the newest ~/.codex/sessions rollout that has one (a model's own
-bucket, such as "premium", is not the account's 5-hour or weekly window). A window is paged once per reset: the
-state file keeps the resets_at last paged for each product and window until it passes, and a reading pages again only
-when its resets_at is over DRIFT seconds later, a new window rather than the same one reported a little differently.
-
-Usage: usage-reset-pages.py --claude FILE --codex DIR --state FILE --url URL"""
+"""Pages the owner on homelab-owner once per weekly Claude limit window that is 95 to 99 % used, with its reset time,
+so a weekly reset is spent in time. The windows come from the file the Claude Code statusline writes (its rate_limits
+object). The owner resets only weekly limits and has no Codex reset left: a 5-hour window is logged, never paged, and
+Codex is not read. A window is paged once per reset: the state file keeps the resets_at last paged for each window
+until it passes, and a reading pages again only when its resets_at is over DRIFT seconds later, a new window rather
+than the same one reported a little differently. Each run logs what it read, or why it read nothing."""
 import argparse
 import json
+import math
 import sys
 import time
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 THRESHOLD = 95.0
+CEILING = 100.0
 DRIFT = 600
-NEWEST_ROLLOUTS = 20
+LAST_RESET = 2**32
 CLAUDE_WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
-CODEX_WINDOWS = {"primary": "5-hour", "secondary": "weekly"}
-CODEX_MINUTES = {300: "5-hour", 10080: "weekly"}
+PAGED = "seven_day"
 
 
 @dataclass(frozen=True)
 class Window:
-    product: str
-    window: str
+    key: str
     used: float
     resets_at: int
 
     @property
-    def slot(self) -> str:
-        return f"{self.product}/{self.window}"
+    def name(self) -> str:
+        return CLAUDE_WINDOWS[self.key]
 
 
-def window(product: str, name: str, raw: object, used_field: str) -> Window | None:
+def number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def window(key: str, raw: object) -> Window | None:
     if not isinstance(raw, dict):
         return None
-    used, resets = raw.get(used_field), raw.get("resets_at")
-    if not isinstance(used, (int, float)) or not isinstance(resets, (int, float)):
+    used, resets = number(raw.get("used_percentage")), number(raw.get("resets_at"))
+    if used is None or resets is None or not 0 < resets < LAST_RESET:
         return None
-    return Window(product, name, float(used), int(resets))
+    return Window(key, used, int(resets))
 
 
-def claude(path: Path) -> list[Window]:
+def claude(path: Path) -> list[Window] | str:
+    """The windows the statusline wrote, or why the file gave none."""
     try:
-        limits = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        return f"cannot be read ({e.strerror or e})"
+    try:
+        limits = json.loads(text)
+    except ValueError:
+        limits = None
     if not isinstance(limits, dict):
-        return []
-    found = (window("Claude", name, limits.get(key), "used_percentage") for key, name in CLAUDE_WINDOWS.items())
+        return "is not a JSON object"
+    found = (window(key, limits.get(key)) for key in CLAUDE_WINDOWS)
     return [w for w in found if w]
 
 
-def mtime(path: Path) -> float:
+def local(ts: int, fmt: str = "%Y-%m-%d %H:%M %Z") -> str:
+    return time.strftime(fmt, time.localtime(ts))
+
+
+def reading(path: Path, windows: list[Window] | str, now: int) -> str:
     try:
-        return path.stat().st_mtime
+        age = f"{max(now - int(path.stat().st_mtime), 0) // 60}m old"
     except OSError:
-        return 0.0
-
-
-def last_limits(path: Path) -> dict[str, object] | None:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    limits = None
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        payload = event.get("payload") if isinstance(event, dict) else None
-        found = payload.get("rate_limits") if isinstance(payload, dict) else None
-        if isinstance(found, dict) and found.get("limit_id") == "codex":
-            limits = found
-    return limits
-
-
-def codex(sessions: Path) -> list[Window]:
-    rollouts = sorted(sessions.glob("*/*/*/*.jsonl"), key=mtime, reverse=True)[:NEWEST_ROLLOUTS]
-    limits = next((found for found in map(last_limits, rollouts) if found is not None), None)
-    if limits is None:
-        return []
-    found = []
-    for key, name in CODEX_WINDOWS.items():
-        raw = limits.get(key)
-        minutes = raw.get("window_minutes") if isinstance(raw, dict) else None
-        found.append(window("Codex", CODEX_MINUTES.get(minutes, name) if isinstance(minutes, int) else name, raw,
-                            "used_percent"))
-    return [w for w in found if w]
+        return f"usage-reset-pages: no Claude reading: {path} is missing (no session's statusline has written it yet)"
+    if isinstance(windows, str):
+        return f"usage-reset-pages: no Claude reading: {path} {windows} ({age})"
+    found = ", ".join(f"{w.name} {w.used:g}% resets {local(w.resets_at)}" for w in windows)
+    return f"usage-reset-pages: Claude {found or 'no window'} ({path.name} {age})"
 
 
 def due(windows: list[Window], sent: dict[str, int], now: int) -> list[Window]:
-    picked: dict[str, Window] = {}
-    for w in windows:
-        if w.used >= THRESHOLD and w.resets_at > now and w.resets_at > sent.get(w.slot, 0) + DRIFT:
-            picked.setdefault(w.slot, w)
-    return list(picked.values())
+    return [w for w in windows if w.key == PAGED and THRESHOLD <= w.used < CEILING
+            and w.resets_at > max(now, sent.get(w.key, 0) + DRIFT)]
 
 
 def page(w: Window, now: int) -> tuple[dict[str, str], str]:
     left = max(w.resets_at - now, 0)
-    at = time.strftime("%a %Y-%m-%d %H:%M %Z", time.localtime(w.resets_at))
+    at = local(w.resets_at, "%a %Y-%m-%d %H:%M %Z")
     headers = {
-        "Title": f"Reset needed: {w.product} {w.window} limit at {int(w.used)}%",
+        "Title": f"Reset needed: Claude {w.name} limit at {int(w.used)}%",
         "Priority": "high",
         "Tags": "warning",
     }
-    body = (f"{w.product}'s {w.window} limit is {int(w.used)}% used and resets at {at} "
+    body = (f"Claude's {w.name} limit is {int(w.used)}% used and resets at {at} "
             f"(in {left // 3600}h {left % 3600 // 60}m). Use your reset now.")
     return headers, body
 
 
-def publish(url: str, headers: dict[str, str], body: str) -> bool:
-    request = urllib.request.Request(url, data=body.encode(), headers=headers, method="POST")
+def publish(url: str, headers: dict[str, str], body: str) -> str | None:
+    """None once ntfy accepted the page, else why it did not. The HTTP modules load here: most runs page nothing."""
+    import http.client
+    import urllib.request
     try:
+        request = urllib.request.Request(url, data=body.encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=10) as response:
-            return 200 <= response.status < 300 and "id" in json.loads(response.read() or b"{}")
-    except (OSError, ValueError):
-        return False
+            reply = json.loads(response.read() or b"{}")
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return f"{type(e).__name__}: {e}"
+    return None if isinstance(reply, dict) and "id" in reply else "no message id in ntfy's reply"
 
 
 def load(path: Path) -> dict[str, int]:
@@ -140,22 +125,27 @@ def save(path: Path, state: dict[str, int]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--claude", type=Path, required=True)
-    parser.add_argument("--codex", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--url", required=True)
     args = parser.parse_args()
     now = int(time.time())
     sent = {k: v for k, v in load(args.state).items() if v > now}
+    windows = claude(args.claude)
+    print(reading(args.claude, windows, now))
     failed = 0
-    for w in due(claude(args.claude) + codex(args.codex), sent, now):
-        if publish(args.url, *page(w, now)):
-            sent[w.slot] = w.resets_at
-        else:
-            failed += 1
-            print(f"usage-reset-pages: publishing {w.slot} at {w.resets_at} failed; retried next run", file=sys.stderr)
-    save(args.state, sent)
+    try:
+        for w in due(windows if isinstance(windows, list) else [], sent, now):
+            why = publish(args.url, *page(w, now))
+            if why is None:
+                sent[w.key] = w.resets_at
+            else:
+                failed += 1
+                print(f"usage-reset-pages: publishing {w.name} at {w.resets_at} failed ({why}); retried next run",
+                      file=sys.stderr)
+    finally:
+        save(args.state, sent)
     return 1 if failed else 0
 
 

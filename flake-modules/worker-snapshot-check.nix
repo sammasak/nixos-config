@@ -3,8 +3,10 @@ let
   acer = config.flake.nixosConfigurations.acer-swift.config;
   workers = acer.services.devEnvironments;
   slots = lib.attrNames workers.instances;
-  unit = slot: acer.systemd.services."worker-snapshot-${slot}@" or null;
+  outer = slot: acer.systemd.services."worker-snapshot-${slot}@" or null;
+  unit = slot: acer.systemd.services."worker-snapshot-tar-${slot}@" or null;
   sc = slot: (unit slot).serviceConfig;
+  oc = slot: (outer slot).serviceConfig;
   snapshots = "${workers.stateDir}/snapshots";
   expect = name: ok: lib.assertMsg ok "worker-snapshot: ${name}";
   every = f: slots != [ ] && lib.all f slots;
@@ -17,8 +19,8 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         worker-snapshot =
           assert expect
-            "every slot on acer (${toString slots}) has a worker-snapshot-<slot>@<task id> template"
-            (every (s: unit s != null));
+            "every slot on acer (${toString slots}) has a worker-snapshot-<slot>@<task id> template and its worker-snapshot-tar-<slot>@ unit"
+            (every (s: outer s != null && unit s != null));
           assert expect "a oneshot with no script: plain argv, no shell" (
             every (
               s:
@@ -31,21 +33,36 @@ in
             "a task id with no work/<id>/task.json fails the start before the freeze, so it never replaces the slot's snapshot with an empty tar"
             (
               every (
-                s: (unit s).unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json"
+                s:
+                lib.all
+                  (u: u.unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json")
+                  [
+                    (outer s)
+                    (unit s)
+                  ]
               )
             );
           assert expect
-            "ExecStartPre freezes the slot's container and ExecStopPost thaws it (#1688 PR 6) and drops a failed run's .part"
+            "the unsandboxed worker-snapshot-<slot>@ freezes the slot's container, runs the tar unit through scripts/worker-snapshot.py, and in ExecStopPost stops the tar unit (a stopped or timed-out snapshot never finishes after the thaw) and then thaws; the sandboxed tar unit only drops a failed run's .part (worker-snapshot-vm proves the freeze)"
             (
               every (
                 s:
-                lib.toList (sc s).ExecStartPre
-                == [ "+${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
+                let
+                  run = builtins.unsafeDiscardStringContext "worker-snapshot.py ${acer.systemd.package}/bin/systemctl ${s} %i acer-swift ${snapshots}/${s}.tar.zst /run/node-exporter-textfile";
+                in
+                lib.toList (oc s).ExecStartPre
+                == [ "${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
                 &&
-                  lib.toList (sc s).ExecStopPost == [
-                    "+${acer.systemd.package}/bin/systemctl thaw container@${s}.service"
-                    "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.tar.zst.part"
+                  lib.toList (oc s).ExecStopPost == [
+                    "-${acer.systemd.package}/bin/systemctl stop worker-snapshot-tar-${s}@%i.service"
+                    "${acer.systemd.package}/bin/systemctl thaw container@${s}.service"
                   ]
+                && lib.hasInfix run (oc s).ExecStart
+                && !((oc s) ? TemporaryFileSystem)
+                && (sc s) ? TemporaryFileSystem
+                && !((sc s) ? ExecStartPre)
+                &&
+                  lib.toList (sc s).ExecStopPost == [ "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.tar.zst.part" ]
               )
             );
           assert expect
@@ -103,9 +120,13 @@ in
               nativeBuildInputs = [
                 pkgs.gnutar
                 (lib.getBin pkgs.zstd)
+                pkgs.ruff
+                pkgs.mypy
               ];
             }
             ''
+              ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../scripts/worker-snapshot.py}
+              mypy --strict --cache-dir="$TMPDIR/mypy" ${../scripts/worker-snapshot.py}
               state=$TMPDIR/state
               run() {
                 set -f
