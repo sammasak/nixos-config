@@ -91,7 +91,7 @@ lint-comments:
 
 check-builder := env("CHECK_BUILDER", "acer-swift")
 
-[doc("Build checks.x86_64-linux.NAME of the pushed commit SHA (40 hex) on CHECK_BUILDER and post one check/NAME commit status each")]
+[doc("Copy the flake's inputs of the pushed commit SHA (40 hex) to CHECK_BUILDER (nix flake archive: its private git+ssh inputs by narHash, the builder has no GitHub key), build checks.x86_64-linux.NAME there and post one check/NAME commit status each")]
 [positional-arguments]
 check-commit SHA +NAMES:
     #!/usr/bin/env bash
@@ -101,6 +101,15 @@ check-commit SHA +NAMES:
     for n in "$@"; do
       [[ $n =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad check name: $n" >&2; exit 2; }
     done
+    if ! NIX_SSHOPTS="-o BatchMode=yes -o ConnectTimeout=5" nix flake archive --to "ssh-ng://deploy@{{check-builder}}" "github:sammasak/nixos-config/$sha" 2>"$err"; then
+      cat "$err" >&2
+      desc=$(grep -E '^error:' "$err" | tail -n1)
+      for n in "$@"; do
+        echo "check/$n: error"
+        gh api "repos/sammasak/nixos-config/statuses/$sha" -f state=error -f context="check/$n" -f description="flake archive to {{check-builder}}: ${desc:0:110}" --silent
+      done
+      exit 1
+    fi
     for n in "$@"; do
       out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 deploy@{{check-builder}} "d=/var/cache/nix-check; { [ -d \$d ] && [ -O \$d ] && [ ! -L \$d ]; } || { d=/tmp/nix-check-cache; mkdir -m 700 -p \$d && [ -O \$d ] && [ ! -L \$d ]; } && XDG_CACHE_HOME=\$d nix build --no-link --print-out-paths github:sammasak/nixos-config/$sha#checks.x86_64-linux.$n" 2>"$err"); s=$?
       if [ $s -eq 0 ]; then

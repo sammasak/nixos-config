@@ -12,7 +12,6 @@
 - `nixos-configurations.nix` — transforms declarations into `nixosConfigurations`
 - `rf-hwsim-test.nix` — the rf-lab hwsim test package
 - `runtime-host-vm-test.nix`: the QEMU tests (x86_64-linux only), `runtime-host-role-vm` (the base and runtime-host roles with msi-ms7758's role list), as a flake check only (the gate boots them; `just role-vm-test` builds the check and its `.broken`; not packages too)
-- `templates.nix`: devShell flake templates (with `.envrc`) stamped by `dev-init`
 - `loki-check.nix`: the `loki-config-msi-ms7758` check (x86_64-linux), homelab.loki on a seeded msi: `loki -verify-config` on the rendered file and the module's assertions, held and failing; `loki-ruler-black-pi`, black-pi's ruler config verified and run on loopback (`scripts/test-loki-ruler.py`)
 - `authentik-backup-check.nix`: Authentik's off-host copy spans acer (dump, `latest`) and lenovo (pull); neither host's evaluation sees both halves
 - `grafana-dashboards-check.nix`: black-pi's dashboards against the metrics the fleet exports, with seeded failing dashboards
