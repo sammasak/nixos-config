@@ -72,6 +72,7 @@
             prom = "/run/node-exporter-textfile/worker-snapshot-dev1.prom"
             unit = f"worker-snapshot-dev1@{tid}.service"
             reset = "worker-reset@dev1.service"
+            tomb = "/var/lib/workers/snapshots/dev1.discarded"
             checker = "worker-reset-checker@dev1.service"
             guest = "525288:524388"
             tar = f"worker-snapshot-tar-dev1@{tid}.service"
@@ -100,9 +101,7 @@
             start_all()
             machine.wait_for_unit("container@dev1.service")
             machine.succeed(
-                f"mkdir -p {home}/work/{tid}/repo"
-                f" && echo '{{\"id\":\"{tid}\"}}' > {home}/work/{tid}/task.json"
-                f" && mkdir -p {home}/work/{tid}/repo/.git && echo 'ref: refs/heads/main' > {home}/work/{tid}/repo/.git/HEAD"
+                f"mkdir -p {home}/work/{tid}/repo/.git && echo 'ref: refs/heads/main' > {home}/work/{tid}/repo/.git/HEAD"
                 f" && head -c 400M /dev/urandom > {home}/work/{tid}/repo/blob"
                 f" && chown -R {guest} {home}"
             )
@@ -114,7 +113,7 @@
             assert during.count("activating frozen") >= 3, f"container@dev1 was never frozen while the snapshot ran: {during}"
             assert state(unit, "Result") == "success"
             assert thawed(), "container@dev1 is not thawed after the snapshot"
-            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -x $t/task.json > /dev/null")
+            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -x $t/repo/.git/HEAD > /dev/null")
 
             size = int(machine.succeed(f"stat -c %s {snap}"))
             text = machine.succeed(f"cat {prom}")
@@ -152,8 +151,8 @@
             machine.succeed(f"rm -r {drop} && systemctl daemon-reload")
 
             machine.fail("systemctl start worker-snapshot-dev1@absent.service")
-            assert thawed(), "a task with no task.json froze container@dev1"
-            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no task.json changed the last good snapshot"
+            assert thawed(), "a task with no checkout froze container@dev1"
+            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no checkout changed the last good snapshot"
 
 
             task = f"{home}/work/{tid}"
@@ -172,6 +171,18 @@
             assert state(reset, "Result") == "success" and state(checker, "Result") == "success"
             assert thawed(), "container@dev1 is not thawed after the reset"
             machine.succeed(f"[ -z \"$(ls -A {home}/work)\" ]")
+            assert machine.succeed(f"stat -c '%u:%g %a' {tomb}").strip() == f"{guest} 600", "the slot's .discarded is not the checker's own 0600 file"
+            assert machine.succeed(f"cat {tomb}").split() == [machine.succeed(f"sha256sum {snap}").split()[0]], "the sandboxed checker did not record the discarded snapshot"
+
+            before = machine.succeed(f"sha256sum {snap}")
+            machine.succeed(
+                f"mkdir -p {task}/repo/.git && echo 'ref: refs/heads/main' > {task}/repo/.git/HEAD && chown -R {guest} {home}/work"
+            )
+            machine.fail(f"systemctl start {unit}")
+            assert thawed(), "a refused snapshot of a re-dispatched task left container@dev1 frozen"
+            assert machine.succeed(f"sha256sum {snap}") == before, "a re-dispatched task id replaced the only copy of the discarded task"
+            machine.succeed(f"journalctl -u {tar} | grep 'holds a task a reset discarded' > /dev/null")
+            machine.succeed(f"rm -r {task}")
 
             holder = "systemd-run --unit=lock-holder ${pkgs.util-linux}/bin/flock /var/lib/workers/snapshots/dev1.lock ${pkgs.coreutils}/bin/sleep infinity"
             def frozen_while_locked(start, stop, what):
@@ -189,7 +200,7 @@
                 assert thawed(), f"{what} left the slot frozen once the lock was free"
 
             machine.succeed(
-                f"mkdir -p {home}/work/t2/repo/.git && echo '{{\"id\":\"t2\"}}' > {home}/work/t2/task.json"
+                f"mkdir -p {home}/work/t2/repo/.git"
                 f" && echo 'ref: refs/heads/main' > {home}/work/t2/repo/.git/HEAD && chown -R {guest} {home}/work"
             )
             before = machine.succeed(f"sha256sum {snap}")
@@ -198,7 +209,7 @@
             assert machine.succeed(f"sha256sum {snap}") == before, "a snapshot stopped while waiting for the lock changed the slot's snapshot"
             frozen_while_locked(reset, None, "a reset refused for a held lock")
             assert state(reset, "Result") != "success", "a reset ran while the slot's lock was held"
-            machine.succeed(f"test -f {home}/work/t2/task.json")
+            machine.succeed(f"test -f {home}/work/t2/repo/.git/HEAD")
           '';
         };
       };

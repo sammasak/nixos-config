@@ -3,8 +3,10 @@
 
 worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md, under worker-reset.
 worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
-with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/; PART, synced, then replaces
-SNAPSHOT only after COMMAND succeeds, and the rename is synced too.
+with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/ and no task a reset discarded;
+PART, synced, then replaces SNAPSHOT only after COMMAND succeeds with the guest still frozen or stopped, and the rename
+is synced too. Before its first discard the reset appends SNAPSHOT's sha256 to SNAPSHOT's sibling <slot>.discarded,
+which must exist, and syncs it; the gate refuses to replace an archive whose sha256 is listed there.
 """
 
 from __future__ import annotations
@@ -212,6 +214,24 @@ def refuse(why: str) -> int:
     return 1
 
 
+def tombstone(snapshot: Path) -> Path:
+    return snapshot.with_name(snapshot.name.removesuffix(".tar.zst") + ".discarded")
+
+
+def bury(snapshot: Path) -> str | None:
+    tomb = tombstone(snapshot)
+    try:
+        with open(snapshot, "rb") as f:
+            line = f"{digest(f)}\n".encode()
+        with os.fdopen(os.open(tomb, os.O_WRONLY | os.O_APPEND), "ab") as t:
+            t.write(line)
+            t.flush()
+            os.fsync(t.fileno())
+    except OSError as e:
+        return f"{e.filename or tomb} could not record the discard ({e.strerror})"
+    return None
+
+
 def replaces(task: Path, snapshot: Path) -> str | None:
     try:
         with tarfile.open(snapshot, "r|zst") as t:
@@ -220,6 +240,17 @@ def replaces(task: Path, snapshot: Path) -> str | None:
         return None
     except Exception as e:
         return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
+    tomb = tombstone(snapshot)
+    try:
+        buried = set(tomb.read_bytes().split())
+        with open(snapshot, "rb") as f:
+            buried &= {digest(f).encode()} if buried else set()
+    except FileNotFoundError:
+        buried = set()
+    except OSError as e:
+        return f"{e.filename or tomb} is unreadable ({e.strerror})"
+    if buried:
+        return f"{snapshot} holds a task a reset discarded ({tomb} lists it): move it off the slot first"
     if present(task.parent / prior):
         return None
     return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
@@ -240,6 +271,10 @@ def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[s
         return 1
     if code := subprocess.run(command, check=False).returncode:
         print(f"worker-reset: {command[0]} failed ({code}): {snapshot} is kept", file=sys.stderr)
+        return 1
+    if why := guest_busy(events):
+        part.unlink(missing_ok=True)
+        print(f"worker-reset: {why} once {command[0]} ended: {part} dropped, {snapshot} is kept", file=sys.stderr)
         return 1
     try:
         fsync(part)
@@ -279,11 +314,14 @@ def main() -> int:
     if refused:
         print("worker-reset: nothing discarded", file=sys.stderr)
         return 1
-    failed = False
+    failed = buried = False
     for d in tasks:
         if busy := guest_busy(events):
             print(f"worker-reset: {busy} before work/{d.name} went: refused, nothing more discarded", file=sys.stderr)
             return 1
+        if not buried and (why := bury(snapshot)):
+            return refuse(why)
+        buried = True
         try:
             unmark(d)
             shutil.rmtree(d, onexc=writable)

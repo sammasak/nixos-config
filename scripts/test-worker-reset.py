@@ -1,14 +1,15 @@
 """worker-reset discards a slot's task dirs only when the slot's snapshot holds every byte of each.
 
 test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos, a snapshot made by TAR, the tar line
-of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock) and runs
-PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 1 and leave every file in place, byte for byte.
+of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock and its
+slot.discarded) and runs PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 1, leave every file in place, byte for
+byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first.
 """
 
 from __future__ import annotations
 
 import fcntl
-import json
+import hashlib
 import mmap
 import os
 import shlex
@@ -61,7 +62,6 @@ def task(work: Path, tid: str = "t1") -> Path:
     git(work, "init", "-q", "-b", "main", str(repo))
     (repo / "a.txt").write_text("one\n")
     commit(repo, "a.txt")
-    (work / tid / "task.json").write_text(json.dumps({"id": tid}) + "\n")
     (work / tid / "HANDOFF.md").write_text("# Handoff\n")
     return repo
 
@@ -101,6 +101,14 @@ def snapshot(home: Path, *tids: str, later: float = 0, wrap: tuple[str, ...] = (
         os.utime(home / "slot.tar.zst", (time.time() + later,) * 2)
 
 
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def buried(home: Path) -> list[str]:
+    return (home / "slot.discarded").read_text().split()
+
+
 def held(home: Path) -> str:
     return subprocess.run(["tar", "--zstd", "-tf", str(home / "slot.tar.zst")], capture_output=True, text=True).stdout
 
@@ -131,12 +139,15 @@ def run(home: Path, events: str | None = FROZEN, wrap: tuple[str, ...] = (), env
 def kept(name: str, home: Path, *needles: str, events: str | None = FROZEN, wrap: tuple[str, ...] = (),
          env: dict[str, str] | None = None) -> None:
     rc, out, before, after = run(home, events, wrap, env)
-    check(rc == 1 and before == after and all(n in out for n in needles), f"{name} ({rc}, {out!r})")
+    check(rc == 1 and before == after and all(n in out for n in needles) and buried(home) == [],
+          f"{name} ({rc}, {out!r}, {buried(home)})")
 
 
 def gone(name: str, home: Path, events: str | None = FROZEN) -> None:
     rc, out, before, after = run(home, events)
-    check(rc == 0 and after == [] and (home / "work").is_dir(), f"{name} ({rc}, {out!r}, {after})")
+    want = [sha(home / "slot.tar.zst")] if before else []
+    check(rc == 0 and after == [] and (home / "work").is_dir() and buried(home) == want,
+          f"{name} ({rc}, {out!r}, {after}, {buried(home)})")
 
 
 def write_at(p: Path, offset: int, data: bytes) -> None:
@@ -151,6 +162,7 @@ def case(name: str):
             home = Path(t)
             (home / "work").mkdir()
             (home / "slot.lock").touch()
+            (home / "slot.discarded").touch()
             fn(name, home)
         return fn
     return wrap
@@ -523,18 +535,19 @@ def events_fifo(home: Path, *texts: str, hook=None) -> None:
     threading.Thread(target=feed, daemon=True).start()
 
 
-for what, texts, left in (("thawed while the checker scans", (FROZEN, THAWED), {"t1", "t2"}),
-                          ("running unfrozen at the scan, though frozen by the discard", (THAWED, FROZEN),
-                           {"t1", "t2"}),
-                          ("thawed after the first discard", (FROZEN, FROZEN, THAWED), {"t2"})):
-    @case(f"a guest {what} keeps every task not yet discarded")
-    def _(name, home, texts=texts, left=left):
+for what, texts, left, records in (("thawed while the checker scans", (FROZEN, THAWED), {"t1", "t2"}, 0),
+                                   ("running unfrozen at the scan, though frozen by the discard", (THAWED, FROZEN),
+                                    {"t1", "t2"}, 0),
+                                   ("thawed after the first discard", (FROZEN, FROZEN, THAWED), {"t2"}, 1)):
+    @case(f"a guest {what} keeps every task not yet discarded, and records the snapshot only for a discard")
+    def _(name, home, texts=texts, left=left, records=records):
         task(home / "work", "t1")
         task(home / "work", "t2")
         snapshot(home, "t1", "t2")
         events_fifo(home, *texts)
         rc, out, before, after = run(home, None)
-        check(rc == 1 and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out, f"{name} ({rc}, {out!r})")
+        check(rc == 1 and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out
+              and buried(home) == [sha(home / "slot.tar.zst")] * records, f"{name} ({rc}, {out!r}, {buried(home)})")
 
 
 for what, plant in (("an untracked file named docs/target", lambda repo: (repo / "docs").mkdir() or (
@@ -773,9 +786,9 @@ def _(name, home):
     kept(name, home, "HOME/work is a symlink")
 
 
-def gate(home: Path, *command: str, wrap: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([*wrap, PROGRAM, "--frozen", str(home / "cgroup.events"), str(home / "work" / "t2"),
-                           str(home / "t2.part"), str(home / "slot.tar.zst"), *command],
+def gate(home: Path, *command: str, wrap: tuple[str, ...] = (), tid: str = "t2") -> subprocess.CompletedProcess[str]:
+    return subprocess.run([*wrap, PROGRAM, "--frozen", str(home / "cgroup.events"), str(home / "work" / tid),
+                           str(home / f"{tid}.part"), str(home / "slot.tar.zst"), *command],
                           capture_output=True, text=True, timeout=60)
 
 
@@ -808,14 +821,10 @@ for what, events, setup, ran, needle in (
          "work/t2/repo/.git/HEAD is gone"),
         ("a task whose repo cannot be searched", FROZEN, lambda home: (home / "work" / "t2" / "repo").chmod(0), False,
          "work/t2/repo/.git/HEAD is gone"),
-        ("a task with repo/.git/HEAD and no task.json", FROZEN, lambda home: (home / "work" / "t2" / "task.json").unlink(),
-         True, ""),
         ("a slot snapshot of a task since discarded", FROZEN, discarded, False,
          "holds work/t1, which is no longer in work/: move or remove it first"),
         ("a slot snapshot of a task still in work/", FROZEN, kept_t1, True, ""),
-        ("a slot snapshot of a task still in work/ with repo/.git/HEAD and no task.json", FROZEN,
-         lambda home: kept_t1(home) or (home / "work" / "t1" / "task.json").unlink(), True, ""),
-        ("a slot snapshot of a task whose remnant kept its task.json but not repo/.git/HEAD", FROZEN,
+        ("a slot snapshot of a task whose remnant kept its files but not repo/.git/HEAD", FROZEN,
          lambda home: discarded(home) or (task(home / "work", "t1") / ".git" / "HEAD").unlink(), False, "holds work/t1, which is no longer in work/"),
         ("a slot snapshot of a task a partway reset left as work/t1/repo", FROZEN,
          lambda home: discarded(home) or (home / "work" / "t1" / "repo").mkdir(parents=True), False,
@@ -823,6 +832,8 @@ for what, events, setup, ran, needle in (
         ("a slot snapshot of a task left as an empty work/t1", FROZEN,
          lambda home: discarded(home) or (home / "work" / "t1").mkdir(), False, "holds work/t1, which is no longer in work/"),
         ("a slot snapshot of the same task", FROZEN, lambda home: snapshot(home, "t2"), True, ""),
+        ("a slot snapshot beside an unreadable slot.discarded", FROZEN,
+         lambda home: kept_t1(home) or (home / "slot.discarded").chmod(0), False, "slot.discarded is unreadable"),
         ("an unreadable slot snapshot", FROZEN, lambda home: (home / "slot.tar.zst").write_bytes(b"junk"), False,
          "is unreadable (ReadError): move or remove it first")):
     @case(f"the snapshot's gate {'runs' if ran else 'refuses'} tar on {what}")
@@ -897,6 +908,113 @@ def _(name, home):
     check(rc == 1 and "work/t1: discard failed partway" in out and (t1 / "repo" / "a.txt").is_file()
           and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == 1 and "repo/.git/HEAD is gone" in p.stderr
           and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
+
+
+BURIED = "holds a task a reset discarded"
+
+
+def regate(home: Path, tid: str) -> subprocess.CompletedProcess[str]:
+    (home / "cgroup.events").write_text(FROZEN)
+    return gate(home, "sh", "-c", 'echo new > "$1"', "sh", str(home / f"{tid}.part"), tid=tid)
+
+
+@case("a task id dispatched again to the slot after its reset never replaces the snapshot that holds the discarded "
+      "task's only copy, until slot.discarded is emptied")
+def _(name, home):
+    task(home / "work", "repo-7")
+    snapshot(home, "repo-7")
+    good = (home / "slot.tar.zst").read_bytes()
+    rc, out, before, after = run(home)
+    tomb = buried(home)
+    task(home / "work", "repo-7")
+    p = regate(home, "repo-7")
+    kept_good = (home / "slot.tar.zst").read_bytes() == good and not (home / "repo-7.part").exists()
+    (home / "slot.discarded").write_bytes(b"")
+    q = regate(home, "repo-7")
+    check(rc == 0 and after == [] and tomb == [hashlib.sha256(good).hexdigest()] and p.returncode == 1 and BURIED in p.stderr and kept_good
+          and q.returncode == 0 and (home / "slot.tar.zst").read_text() == "new\n",
+          f"{name} ({rc}, {out!r}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode})")
+
+
+@case("a reset that stops partway records the snapshot first, so a git init in the remnant's repo does not let the gate "
+      "replace the slot's snapshot")
+def _(name, home):
+    t1 = home / "work" / "t1"
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    good = (home / "slot.tar.zst").read_bytes()
+    events_fifo(home, FROZEN, FROZEN, hook=lambda: t1.chmod(0o300))
+    rc, out, before, after = run(home, None)
+    t1.chmod(0o755)
+    (home / "cgroup.events").unlink()
+    git(home, "init", "-q", str(t1 / "repo"))
+    p = regate(home, "t1")
+    check(rc == 1 and "discard failed partway" in out and (t1 / "repo" / ".git" / "HEAD").is_file()
+          and buried(home) == [sha(home / "slot.tar.zst")] and p.returncode == 1 and BURIED in p.stderr
+          and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
+
+
+@case("a discarded task's snapshot moved off the slot frees it: a new task snapshots and snapshots again though "
+      "slot.discarded still names the old archive, and a copy of that archive put back is refused again")
+def _(name, home):
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    rc, out, before, after = run(home)
+    (home / "slot.tar.zst").rename(home / "moved.tar.zst")
+    task(home / "work", "t2")
+    snapshot(home, "t2")
+    p = regate(home, "t2")
+    shutil.copyfile(home / "moved.tar.zst", home / "slot.tar.zst")
+    q = regate(home, "t2")
+    check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == 1 and BURIED in q.stderr
+          and sha(home / "slot.tar.zst") == buried(home)[0],
+          f"{name} ({rc}, {p.returncode}, {p.stderr!r}, {q.returncode}, {q.stderr!r})")
+
+
+@case("a missing slot.discarded keeps every task, and the reset does not create it")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    (home / "slot.discarded").unlink()
+    rc, out, before, after = run(home)
+    check(rc == 1 and before == after and "slot.discarded" in out and "nothing discarded" in out
+          and not (home / "slot.discarded").exists(), f"{name} ({rc}, {out!r})")
+
+
+@case("the reset appends to slot.discarded, never creating it, and syncs it before it unlinks anything")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    strace = shutil.which("strace")
+    if not strace or subprocess.run([strace, "-o", "/dev/null", "true"], capture_output=True).returncode:
+        print(f"SKIP: {name}: strace cannot trace here")
+        return
+    log = home / "strace"
+    rc, out, before, after = run(home, wrap=(strace, "-qq", "-o", str(log), "-e", "trace=openat,fsync,unlink,unlinkat"))
+    seq: list[str] = []
+    fds: set[str] = set()
+    for line in log.read_text().splitlines():
+        if line.startswith("openat(") and "slot.discarded" in line and "= " in line:
+            fds.add(line.rsplit("= ", 1)[1].split()[0])
+            seq.append("open" if "O_APPEND" in line and "O_CREAT" not in line and "O_TRUNC" not in line else line)
+        elif line.startswith("fsync(") and line[6:line.index(")")] in fds:
+            seq.append("fsync")
+        elif line.startswith(("unlink(", "unlinkat(")):
+            seq.append("unlink")
+    check(rc == 0 and after == [] and seq[:3] == ["open", "fsync", "unlink"] and buried(home) == [sha(home / "slot.tar.zst")],
+          f"{name} ({rc}, {seq[:4]})")
+
+
+@case("a guest thawed while the tar ran fails the gate after the tar: the .part is dropped and the snapshot kept")
+def _(name, home):
+    task(home / "work", "t2")
+    snapshot(home, "t2")
+    good = (home / "slot.tar.zst").read_bytes()
+    (home / "cgroup.events").write_text(FROZEN)
+    p = gate(home, "sh", "-c", 'echo new > "$1"; printf "populated 1\\nfrozen 0\\n" > "$2"', "sh",
+             str(home / "t2.part"), str(home / "cgroup.events"))
+    check(p.returncode == 1 and "the guest runs unfrozen" in p.stderr and (home / "slot.tar.zst").read_bytes() == good
+          and not (home / "t2.part").exists(), f"{name} ({p.returncode}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 
 @case("a task whose repo is a symlink to a checkout elsewhere in the home goes without touching that checkout's HEAD")

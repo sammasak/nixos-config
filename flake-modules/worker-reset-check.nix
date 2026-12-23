@@ -14,6 +14,7 @@ let
   home = s: "${workers.stateDir}/${s}/home";
   snapshot = s: "${workers.stateDir}/snapshots/${s}.tar.zst";
   lock = s: "${workers.stateDir}/snapshots/${s}.lock";
+  tombstone = s: "${workers.stateDir}/snapshots/${s}.discarded";
   locked =
     s: prefix: line:
     builtins.match "${lib.escapeRegex prefix}/nix/store/[^ ]+/bin/flock ${lib.escapeRegex (lock s)} (.*)" line;
@@ -138,12 +139,21 @@ in
               )
             );
           assert expect
-            "sandboxed: an empty root with the store, the slot's home at the guest's own home path (so the guest's absolute symlinks resolve as in the guest), its snapshot and lock and the slice's cgroups; the home's parent is root's, so the guest cannot swap the bind source, and the checker refuses a symlinked ~/work"
+            "sandboxed: an empty root with the store, the slot's home at the guest's own home path (so the guest's absolute symlinks resolve as in the guest), its snapshot and lock and the slice's cgroups; the home's parent is root's, so the guest cannot swap the bind source, and the checker refuses a symlinked ~/work; the one other writable path is snapshots/<slot>.discarded, a file tmpfiles makes for the checker's uid in the root-only snapshots dir the guest never sees, bound without a leading -, so a missing one fails the start instead of the checker recording a discard on its empty root"
             (
               every (
                 s:
+                let
+                  base = acer.containers.${s}.privateUsers;
+                in
                 (sc s).TemporaryFileSystem == "/"
-                && (sc s).BindPaths == [ "-${home s}:${workers.paths.home}" ]
+                &&
+                  (sc s).BindPaths == [
+                    "-${home s}:${workers.paths.home}"
+                    (tombstone s)
+                  ]
+                && lib.elem "d ${workers.stateDir}/snapshots 0700 root root -" acer.systemd.tmpfiles.rules
+                && lib.elem "f ${tombstone s} 0600 ${toString (base + workers.uid)} ${toString (base + acer.users.groups.users.gid)} -" acer.systemd.tmpfiles.rules
                 && lib.elem "d ${workers.stateDir}/${s} 0700 root root -" acer.systemd.tmpfiles.rules
                 &&
                   (sc s).BindReadOnlyPaths == [
