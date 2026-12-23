@@ -42,20 +42,40 @@ let
       m = builtins.match "(.*) [0-9]{2}:[0-9]{2}" spec;
     in
     if m == null then null else lib.head m;
-  outsideWindow = lib.filterAttrs (
-    h: hc:
+  builderWindow = config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or null;
+  builderOnDuty = fleet.hosts.${fleet.builder}.alwaysOnUntilOwnerSays != null;
+  builderOpensLate = builderWindow != null && !builderOnDuty;
+  builderOpens =
     let
-      power = fleet.hosts.${fleetName h}.power or null;
-      at = minutes hc.calendar;
+      starts = lib.filter (m: m != null) (map minutes (lib.toList builderWindow));
     in
-    power != null
-    && (
-      at == null
-      || days hc.calendar != days power.wake
-      || at < minutes power.wake
-      || at + timeout * 60 + 120 > minutes power.off
-    )
-  ) cfg.hosts;
+    if starts == [ ] then null else lib.foldl' lib.min (lib.head starts) (lib.tail starts);
+  early =
+    h: n: wake: at:
+    at < minutes wake
+    || (
+      n != h
+      && fleetName n == fleet.builder
+      && builderOpensLate
+      && (builderOpens == null || at <= builderOpens)
+    );
+  outside =
+    h: hc:
+    lib.filter (
+      n:
+      let
+        power = fleet.hosts.${fleetName n}.power or null;
+        at = minutes hc.calendar;
+      in
+      power != null
+      && (
+        at == null
+        || days hc.calendar != days power.wake
+        || early h n power.wake at
+        || at + timeout * 60 + 120 > minutes power.off
+      )
+    ) ([ h ] ++ hc.needs);
+  outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
 in
 {
   options.homelab.deployUnits = {
@@ -110,10 +130,19 @@ in
         message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it has a deploy unit without a timer (just deploy ${toString deployerAttr}), never its own timer.";
       }
       {
+        assertion = !builderOpensLate || builderOpens != null;
+        message = "homelab.deployUnits: nix-builder-window's OnCalendar (${toString (lib.toList builderWindow)}) has no HH:MM time, so no deploy that needs the fleet builder can be placed after it opens.";
+      }
+      {
         assertion = outsideWindow == { };
         message = "homelab.deployUnits: ${
-          lib.concatStringsSep ", " (lib.mapAttrsToList (h: hc: "${h} at ${hc.calendar}") outsideWindow)
-        } is not inside its power window with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+          lib.concatStringsSep ", " (
+            lib.mapAttrsToList (
+              h: hc:
+              "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
+            ) outsideWindow
+          )
+        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
       }
     ];
 
@@ -141,7 +170,13 @@ in
             ExecCondition = [
               "${due} --reachable ${target h}"
             ]
-            ++ map (n: "${due} --reachable ${target n}") hc.needs
+            ++ lib.concatMap (
+              n:
+              lib.optional (
+                fleetName n == fleet.builder && builderWindow != null
+              ) "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet nix-builder-window.service"
+              ++ [ "${due} --reachable ${target n}" ]
+            ) hc.needs
             ++ [
               "${due} --repo ${remote} ${h}"
               "${due} --healthy ${target h}"

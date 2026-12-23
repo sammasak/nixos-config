@@ -4,7 +4,7 @@ more on one line, the same shell commands joined, a renamed file that grows, one
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
 Nix writer and an inline-shell Exec with flags, exceptions (at and over the ceiling, malformed, citing an ADR, staged
-or not), a syntax error."""
+or not, a line main dropped coming back), a syntax error."""
 
 import importlib.util
 import os
@@ -260,6 +260,23 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "scripts/a.py: python 4, 3 at" in r.stderr,
            f"glue, a grown file past its ceiling fails: {r.returncode} {r.stderr}")
+    reset()
+    allow.write_text("")
+    git(repo, "commit", "-qam", "main drops the a.py line")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/a.py python is not in" in r.stderr and "grants nothing" in r.stderr,
+           f"glue, a line main dropped comes back for an unchanged file at its count: {r.returncode} {r.stderr}")
+    git(repo, "add", str(allow))
+    r = glue(staged=True)
+    expect(r.returncode == 1 and "scripts/a.py python is not in" in r.stderr,
+           f"glue, the hook on a line main dropped coming back: {r.returncode} {r.stderr}")
+    allow.write_text("scripts/a.py\tpython\t4\t#1116\twhen a.py goes\n")
+    (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\nq = 4\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a line main lacks that raises a ceiling: {r.returncode} {r.stderr}")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
     reset()
     (repo / "scripts" / "a.py").write_text("x = (\n")
     r = glue()

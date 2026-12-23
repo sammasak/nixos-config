@@ -381,7 +381,9 @@ Work leaves an environment only by `git push` from inside it.
   instance's identity (ADR 0067). No guest binds a host socket; the proxy's one unix socket is the push filter's
   callback, `/run/dev-env-egress-push/push.sock` (its own runtime directory, since the filter has no network). `anthropic` adds the Claude login
   to `/v1/*`; the guest holds a placeholder and
-  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`.
+  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`. On a `nativeOtel` host, `otel` passes a claude instance's
+  `POST /v1/metrics` and `/v1/logs` to the host's native-otel-relay stamped `X-Otel-Worker: <name>`, so the guest's
+  Claude Code and Codex export to `http://10.233.<i>.1:4117` with no token.
   With `egress.github.repos`, `github` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.

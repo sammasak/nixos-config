@@ -57,8 +57,15 @@ if not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submit
     sys.exit(1)
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
 after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
+states = [a.split("=", 1)[1] for a in args if a.startswith("states[]=")]
+since = [a.split("=", 1)[1] for a in args if a.startswith("since=")]
+issues = any("issues(" in a for a in args)
+if issues:
+    name += "-issues-" + "".join(states).lower()
 f = pathlib.Path(os.environ["FIXTURE_DIR"], name + ("@" + after[0] if after else "") + ".json")
-if args[:2] != ["api", "graphql"] or not f.exists():
+window = since == (["2026-12-07T12:00:00Z"] if "CLOSED" in states else [])
+owner = any("createdBy: $owner" in a for a in args) and "owner=sammasak" in args
+if args[:2] != ["api", "graphql"] or not f.exists() or (issues and not (window and owner)):
     print(f"gh: no fixture for {args}", file=sys.stderr)
     sys.exit(1)
 sys.stdout.write(f.read_text())
@@ -66,11 +73,13 @@ sys.stdout.write(f.read_text())
 LOGGED = r'''
 import os, sys, time
 args = sys.argv[1:]
-words = args[2:3] if args[:1] == ["-C"] else [a for a in args if a.startswith(("name=", "after="))]
+words = args[2:3] if args[:1] == ["-C"] else [a for a in args if a.startswith(("name=", "after=", "states[]="))]
 with open(os.environ["CALL_LOG"], "a") as log:
     log.write(" ".join([repr(time.time()), os.path.basename(sys.argv[0]), *words]) + "\n")
 '''
-SLOW_GH = LOGGED + 'time.sleep(float(os.environ.get("GH_SLEEP", "0")))\n' + FAKE_GH
+SLOW_GH = LOGGED + '''sleep = os.environ.get("GH_SLEEP", "0")
+time.sleep(float(os.environ.get("GH_SLEEP_ISSUES", sleep) if any("issues(" in a for a in args) else sleep))
+''' + FAKE_GH
 SLOW_GIT = LOGGED + '''if set(args) & set(os.environ.get("GIT_SLOW", "fetch").split(",")):
     time.sleep(float(os.environ.get("GIT_SLEEP", "0")))
 os.execv(REAL_GIT, ["git", *args])
@@ -83,7 +92,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timest
                 "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
-                "factory_outcomes_last_run_timestamp_seconds"}
+                "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
+                "factory_issue_rework_rounds", "factory_triage_relabels"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -314,6 +324,7 @@ def check_run(exe, tmp, src, shas):
           f"awaiting live only for a PR merged since --live-since: nixos-config's 102 on each scheduled host (not lenovo) while Prometheus does not answer, skills' 7 while it has no Live: marker; not 101 (marked), 104 or 110 (merged before), an open or closed one ({awaiting})")
     check(not any(k.startswith("factory_pr_verified_live_timestamp_seconds") for k in rows),
           f"a Prometheus that does not answer verifies nothing ({[k for k in rows if 'verified' in k]})")
+    check_issues(rows)
 
     record("acer-swift", c3, 1797850000)
     record("lenovo", c4, 1797860000)
@@ -334,11 +345,13 @@ def check_run(exe, tmp, src, shas):
     check(r.returncode == 0 and got == 1797850000, f"a deploy's time is kept after the record is rewritten ({got}, {r.stderr[-300:]})")
 
     capped = tmp / "out" / "capped.prom"
-    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "nixos-config", "--max-pages", "1")
+    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "nixos-config,skills", "--max-pages", "1")
     rows = series(capped.read_text() if capped.exists() else "")
     check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="nixos-config")) == 1
-          and not any('pr="110"' in k for k in rows),
-          f"a page cap that stops before the window's end marks the repository truncated ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
+          and not any('pr="110"' in k for k in rows)
+          and rows.get(key("factory_outcomes_source_truncated", source="skills-issues")) == 1
+          and not any('issue="3"' in k for k in rows),
+          f"a page cap that stops before the window's end marks the repository truncated, and skills' issues before their second open page ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
 
     window = tmp / "out" / "window.prom"
     r = run(exe, tmp, deploy, clone, tmp / "state", window, "pi-harness", "--max-pages", "1")
@@ -348,6 +361,52 @@ def check_run(exe, tmp, src, shas):
           and any('pr="31"' in k for k in rows) and not any('pr="30"' in k for k in rows),
           f"a page reaching past the window's start ends the read: no next page is asked for and the page cap does not mark it"
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+
+
+def check_issues(rows):
+    """skills' issues (scripts/fixtures/factory-outcomes/skills-issues-*.json, NOW 2026-12-21T12:00Z, window from
+    2026-12-07T12:00Z), every open one on two pages, then the open and closed ones of the window, the later read
+    winning (#2 read open, then closed). #1 ready, running, back to ready
+    and running again (one rework round), then ready to hold after running (no relabel); #2 held as needs-owner, then
+    needs-owner swapped for question in one group (a relabel), closed at 10:00; #3 closed for a day and reopened, running,
+    hold and resumed (no rework), then unblocked (no relabel); #4 no state label, question added before blocked
+    (question, first of CLASSES, wins) and an event after NOW; #5 ready to hold before running and epic swapped for
+    tracking (two relabels); #6 a timeline past 100 items, left out; #7 opened on 11-01, its class swapped on 11-02
+    before the window (no relabel), ready to hold on 12-14 (a relabel), clipped to the window's 14 days; #8 a class
+    swap before any pool label, then epic and needs-owner added over the held class (no relabel, herman#27's shape);
+    #9 twice ready, unlabelled a while, then hold (two relabels); #10 closed in November after a rework round before the
+    window (no rework series); #11 ready since 11-05, 14 days of ready."""
+    h = 3600
+    sk = {"repo": "skills"}
+    seconds = {(c, s): v * h for c, s, v in [
+        ("none", "unlabelled", 1 + 1 + 2 + 1 + 1 + 2.5), ("none", "ready", 4 + 16 + 1.5 + 14 * 24), ("none", "running", 6 + 2),
+        ("none", "hold", 1 + 2), ("needs-owner", "hold", 1), ("question", "hold", 8), ("question", "unlabelled", 3),
+        ("blocked", "running", 2 + 1), ("blocked", "hold", 1), ("blocked", "unlabelled", 0.5),
+        ("tracking", "unlabelled", 0.5), ("epic", "hold", 2 + 10), ("epic", "ready", 3),
+        ("tracking", "hold", 4 + 7 * 24), ("tracking", "ready", 7 * 24)]}
+    want = {key("factory_issue_state_seconds", **sk, **{"class": c, "state": s}): v for (c, s), v in seconds.items()}
+    open_now = {("none", "ready"): 1, ("none", "hold"): 2, ("none", "running"): 1, ("question", "unlabelled"): 1, ("tracking", "hold"): 2,
+                ("epic", "hold"): 1}
+    want |= {key("factory_issues", **sk, **{"class": c, "state": s}): open_now.get((c, s), 0)
+             for c in ("epic", "question", "needs-owner", "blocked", "tracking", "none")
+             for s in ("ready", "running", "hold", "parked", "unlabelled")}
+    want |= {key("factory_issue_rework_rounds", **sk, issue="1"): 1,
+             key("factory_issue_rework_rounds", **sk, issue="3"): 0,
+             key("factory_triage_relabels", **sk): 6,
+             key("factory_outcomes_source_failed", source="skills-issues"): 0,
+             key("factory_outcomes_source_truncated", source="skills-issues"): 0,
+             key("factory_outcomes_source_truncated", source="skills-issue-timeline"): 1,
+             key("factory_outcomes_source_failed", source="nixos-config-issues"): 1,
+             key("factory_outcomes_source_failed", source="herman-issues"): 1}
+    got = {k: v for k, v in rows.items() if k.startswith(("factory_issue", "factory_triage")) or "-issue" in k}
+    check(got == want, "issue states from the label timeline: seconds per (class, state) at each moment within the "
+          "window, none after a close; the latest-added state label winning an overlap, unlabelled without one; open "
+          "counts by current class and state, 0 where empty; rework as ready to running after the first entry, in the "
+          "window; a relabel, in the window, as one class label swapped for another in one group after a pool label, "
+          "or ready to hold before running; a failed issues query leaves its series out and is marked failed, a "
+          "timeline past 100 items marks <repo>-issue-timeline truncated and leaves its issue out "
+          f"(extra {sorted(set(got) - set(want))}, wrong "
+          f"{ {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v} })")
 
 
 def check_host_git_config(exe, tmp, src):
@@ -421,7 +480,7 @@ def check_clone_paths(fo, tmp, src):
 
 def check_deadline(exe, tmp):
     """--deadline-seconds on the CLI, over check_run's fixtures, records and clone: a fake gh and git on PATH log each
-    call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page or GIT_SLEEP per git call whose op
+    call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page (GH_SLEEP_ISSUES, if set, per issues page) or GIT_SLEEP per git call whose op
     GIT_SLOW names (fetch unless set). A run's time counts from its first call (from its launch when it makes none), so
     the interpreter's start-up is not charged to the deadline."""
     (tmp / "slowbin").mkdir()
@@ -446,13 +505,15 @@ def check_deadline(exe, tmp):
     check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="nixos-config")) == 1
           and rows.get(key(failed, source="skills")) == 1 and not any('repo="skills"' in k for k in rows)
           and not {key(truncated, source="nixos-config"), key(truncated, source="skills")} & rows.keys()
-          and [c for c in calls if c.startswith("gh")] == ["gh name=nixos-config"] and calls[-1:] == ["gh name=nixos-config"],
+          and rows.get(key(failed, source="nixos-config-issues")) == 1 and rows.get(key(failed, source="skills-issues")) == 1
+          and [c for c in calls if c.startswith("gh")] == ["gh name=nixos-config states[]=OPEN"]
+          and calls[-1:] == ["gh name=nixos-config states[]=OPEN"],
           f"a gh that sleeps 20 s past a 6 s deadline is cut at the deadline: the run exits by the deadline plus 5 s, writes"
-          f" the textfile with nixos-config failed and skills, never read, failed too (neither truncated), and starts no"
-          f" later gh (skills) or git call ({took:.1f} s, rc {r.returncode},"
+          f" the textfile with nixos-config's issues cut and failed, its PRs and skills, never read, failed too (neither"
+          f" truncated), and starts no later gh (nixos-config's PRs, skills) or git call ({took:.1f} s, rc {r.returncode},"
           f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
-    r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5)
-    gh = [c for c in calls if c.startswith("gh")]
+    r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5, GH_SLEEP_ISSUES=0)
+    gh = [c for c in calls if c.startswith("gh") and "states[]=" not in c]
     check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 1
           and not any('repo="nixos-config"' in k for k in rows)
           and key(truncated, source="nixos-config") not in rows
@@ -499,6 +560,8 @@ def check_deadline(exe, tmp):
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
+        | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
+        | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
           and own == want,

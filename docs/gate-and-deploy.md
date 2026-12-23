@@ -6,8 +6,15 @@ The detail behind CLAUDE.md's command list (Build & Deploy Commands). The schedu
 ## Checks before a merge
 
 The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
-<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
-a commit status each; a host's toplevel is `deploy-activate-<host>`.
+<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer and posts a commit status
+each; a host's toplevel is `deploy-activate-<host>`. It first copies the commit's flake inputs to the builder with
+`nix flake archive --to ssh-ng://deploy@<builder>`: the builder's deploy user has no GitHub key, so a private `git+ssh`
+input pinned to a rev no store has yet (paddock after #1724) could not be fetched there. The recipe takes no work lock:
+it runs `nix build` over ssh as `deploy`. The check `checks.x86_64-linux.pre-push` (`just check-commit <sha> pre-push`)
+runs three of the pre-push hook's steps on the commit's own tree: the format check, `nixos-lint-nix` (statix and
+deadnix) and `nixos-lint-shell` (shellcheck). Statix, deadnix and shellcheck come from devenv.lock's nixpkgs, as in the
+hook; the formatter is the flake's own, as in `nix fmt`. The hook's other steps, secrets-verify among them, and the
+commit-msg rules are not in it (#1754).
 
 ## Hooks
 
@@ -87,11 +94,12 @@ same caps and lane.
 
 `nixpkgs-weekly-lane.service` on lenovo (`modules/homelab/nixpkgs-weekly-lane.nix`, Mon 11:00, no catch-up, skipped
 while msi or acer does not answer ssh) runs as lukas with lukas's own `gh` login: `nixos-config-flake-update` pushes
-`pool/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
+`lane/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
 `nixpkgs-weekly-pull@<sha>` on acer start over the `deploy` login, and the PR opens (or its body is replaced) with a
 row per host: drvPath, outPath, acer's cache, kernel and systemd, closure change, predicted mode, and a watchlist
-(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR with the journal's tail, class Review, and fails
-the unit, which pages.
+(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR, class Review, naming the step, its exit
+code and the `journalctl` command to read it (never the output: the repo is public, some inputs are not), and fails
+the unit, which pages. The lane builds only a head it validated as one commit on main moving only its lock.
 
 ### The wake timers
 
