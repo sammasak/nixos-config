@@ -9,8 +9,9 @@ at most once an hour; each query may take 20 s, no more; rows for a listed repo'
 window are pruned; a Loki that fails, answers garbage or hangs marks
 source="loki" failed, keeps the known values and still writes the file in time; with no --loki nothing is queried.
 The factory-loop skill's work prompt asks for whole Harness:, Model: and Session: lines and names each harness's
-session variable, and its PR body template, filled in for claude, pi and codex, gives each PR its harness, its model
-and its session's tokens (#1797).
+session variable, keeps the worker on pool/<repo>-<N>, the only branch it names, pushes only that branch and never
+asks for a credential, and the lines it asks for, filled in for claude, pi and codex, give each PR its harness, its
+model and its session's tokens, with LF or CRLF line ends (#1797).
 Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES FACTORY_LOOP_SKILL_DIR"""
 
 import json
@@ -43,7 +44,11 @@ LOKI = {S1: {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 5000
 VARIABLES = {"claude": "CLAUDE_CODE_SESSION_ID", "pi": "PI_SESSION_ID", "codex": "CODEX_THREAD_ID"}
 BRIEFED = {301: ("claude", "claude-opus-5-5", "6b0e3c1a-5d2f-4e8a-9b7c-1d2e3f4a5b6c"),
            302: ("pi", "homelab/local", "019b4c7e-2f1a-7c3d-9e8f-0a1b2c3d4e5f"),
-           303: ("codex", "gpt-5-codex", "019b4c80-1a2b-7c3d-8e9f-a0b1c2d3e4f5")}
+           303: ("codex", "gpt-5-codex", "019b4c80-1a2b-7c3d-8e9f-a0b1c2d3e4f5"),
+           304: ("claude", "claude-opus-5-5", "6b0e3c1a-5d2f-4e8a-9b7c-1d2e3f4a5b6d")}
+CRLF = 304
+STAY = (r"stay on pool/<repo>-<N>, the branch worker-start prepared", r"push only that branch",
+        r"never ask for a token or any other credential")
 FAKE_GH = r'''
 import os, pathlib, sys
 sys.stdout.write(pathlib.Path(os.environ["FIXTURE"]).read_text())
@@ -144,26 +149,34 @@ def world(tmp, page):
 
 
 def check_brief(exe, loki, skills, tmp):
-    skill, template = skills / "SKILL.md", skills / "templates" / "PR_BODY.md"
-    found = re.search(r"^Work prompt.*?^```text\n(.+?)\n```", skill.read_text() if skill.exists() else "",
+    skill = skills / "SKILL.md"
+    found = re.search(r"^## Work prompt\n.*?^```text\n(.+?)\n```", skill.read_text() if skill.exists() else "",
                       re.MULTILINE | re.DOTALL)
     work = found.group(1) if found else ""
     check(all(f"{k}:" in work for k in ("Harness", "Model", "Session")) and all(v in work for v in VARIABLES.values()),
           f"the work prompt asks for whole Harness:, Model: and Session: lines and names {sorted(VARIABLES.values())}")
-    body = template.read_text() if template.exists() else ""
-    nodes = [pr(n, "MERGED", body.replace("<claude|codex|pi>", h).replace("<model>", m).replace("<session>", s))
-             for n, (h, m, s) in BRIEFED.items()]
+    branches = set(re.findall(r"pool/[^\s,.:;]+", work))
+    check(branches == {"pool/<repo>-<N>"} and all(re.search(p, work, re.IGNORECASE) for p in STAY),
+          f"the work prompt keeps the worker on pool/<repo>-<N>, the branch worker-start prepared, pushes only that "
+          f"branch and never asks for a credential ({sorted(branches)})")
+    keys = re.findall(r"\b([A-Z][a-z]+): <[^>]+>", work)
+    filled = {n: {"Author": "acer-swift-dev1", "Harness": h, "Model": m, "Session": s}
+              for n, (h, m, s) in BRIEFED.items()}
+    bodies = {n: "What changed.\n\n" + "".join(f"{k}: {v.get(k, k)}\n" for k in keys) for n, v in filled.items()}
+    bodies[CRLF] = bodies[CRLF].replace("\n", "\r\n")
     world(tmp, {"data": {"repository": {"pullRequests": {
-        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}})
+        "pageInfo": {"hasNextPage": False, "endCursor": None},
+        "nodes": [pr(n, "MERGED", body) for n, body in bodies.items()]}}}})
     LOKI.update({s: LOKI[S2] for _, _, s in BRIEFED.values()})
     r, rows = run(exe, tmp, "--loki", loki)
-    labelled = {n: any(k.startswith("factory_pr_merged_timestamp_seconds{")
-                       and f'harness="{h}",model="{m}",pr="{n}",' in k for k in rows)
-                for n, (h, m, _) in BRIEFED.items()}
-    known = {n: rows.get(f'factory_pr_tokens_unknown{{pr="{n}",repo="nixos-config"}}') for n in BRIEFED}
-    check(r.returncode == 0 and all(labelled.values()) and set(known.values()) == {0},
-          f"the skill's PR body template, filled in for each harness, gives its harness, model and session's tokens "
-          f"(rc {r.returncode}, {labelled}, {known})")
+    good = {n: any(k.startswith("factory_pr_merged_timestamp_seconds{")
+                   and f'harness="{h}",model="{m}",pr="{n}",' in k for k in rows)
+            and rows.get(f'factory_pr_tokens_unknown{{pr="{n}",repo="nixos-config"}}') == 0
+            for n, (h, m, _) in BRIEFED.items()}
+    check(r.returncode == 0 and all(ok for n, ok in good.items() if n != CRLF),
+          f"the work prompt's {keys} lines, filled in for each harness, give its harness, model and session's tokens "
+          f"(rc {r.returncode}, {good})")
+    check(good[CRLF], f"the same lines with CRLF line ends give them too ({good})")
 
 
 def main(exe, skills):
