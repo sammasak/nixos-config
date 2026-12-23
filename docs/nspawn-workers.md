@@ -40,8 +40,9 @@ then in that pane, for issue `N` of `OWNER/REPO`,
 `worker-start OWNER/REPO N -- CMD [ARG...]`
 (`pkgs/worker-start`, in every guest) makes `~/work/<repo>-<N>/repo` a checkout of `https://github.com/OWNER/REPO` on
 `pool/<repo>-<N>` (cloned if missing, origin fetched, the local branch fast-forwarded to origin's pool branch and refused if
-it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code, then replaces itself with `CMD ARG... "work on OWNER/REPO#N"` in that
-root, so the session starts with its cwd in the task's checkout, the busy signal of the slot task metric (#1761);
+it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code, then replaces itself with `CMD ARG... PROMPT` in that
+root, where PROMPT is the skills input's factory-loop work prompt, fixed at build time, with `<owner>`, `<repo>`
+and `<N>` replaced by the validated names (#1855), so the session starts with its cwd in the task's checkout, the busy signal of the slot task metric (#1761);
 without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
 `worker-start`. The names reach the guest's fish as `$argv` and the harness as argv, never re-parsed by a shell
 (no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish

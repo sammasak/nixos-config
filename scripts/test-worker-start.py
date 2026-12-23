@@ -11,6 +11,7 @@ import tempfile
 
 EXE, DOC = sys.argv[1], pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 GUEST_GITCONFIG = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
+WORK = pathlib.Path(sys.argv[4]).read_text(encoding="utf-8").rstrip("\n")
 FISH = shutil.which("fish") or sys.exit("test-worker-start: no fish on PATH")
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -56,6 +57,10 @@ def remote(remotes: pathlib.Path, owner: str, repo: str, branches: tuple[str, ..
 def start(home: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = {"PATH": str(home.parent / "nogit"), "HOME": str(home), **GIT_ENV}
     return subprocess.run([EXE, *args], env=env, capture_output=True, text=True, check=False, timeout=120)
+
+
+def prompt(owner: str, repo: str, n: str) -> str:
+    return WORK.replace("<owner>", owner).replace("<repo>", repo).replace("<N>", n)
 
 
 def trusted(home: pathlib.Path) -> dict[str, object]:
@@ -262,11 +267,14 @@ def main() -> int:
         def launched() -> list[str] | None:
             return log.read_text().splitlines() if log.exists() else None
 
+        check("the work prompt has the <owner>, <repo> and <N> placeholders worker-start fills",
+              all(f"<{k}>" in WORK for k in ("owner", "repo", "N")), WORK[:200])
         fresh = home / "work/r-15/repo"
         r = run("o/r", "15", "--", "claude", "--dangerously-skip-permissions")
-        check("with -- CMD, runs CMD from PATH in the repo root with its arguments and the prompt last, nothing on stdout",
+        check("with -- CMD, runs CMD from PATH in the repo root with its arguments and, last, the skills' work.md with"
+              " <owner>, <repo> and <N> filled, nothing on stdout",
               r.returncode == 0 and r.stdout == "" and launched() == [str(fresh), "--dangerously-skip-permissions",
-                                                                       "work on o/r#15"],
+                                                                       prompt("o", "r", "15")],
               (r.returncode, r.stdout, launched(), r.stderr[-300:]))
         check("with -- CMD on a fresh issue, checks out pool/r-15 and trusts that root before CMD starts",
               git("rev-parse", "--abbrev-ref", "HEAD", cwd=fresh) == "pool/r-15"
@@ -301,7 +309,7 @@ def main() -> int:
                       " login fish, the script and the task as arguments",
                       argv == ["shell", f"lukas@{slot[:-3]}1", "/run/current-system/sw/bin/fish", "-l", "-c", script,
                                *args.split()], (argv, r.returncode, r.stderr[-300:]))
-                want = [str(root), *flags, "work on o/r#3"] if ok else None
+                want = [str(root), *flags, prompt("o", "r", "3")] if ok else None
                 check(f"the documented {slot} launch with {args} "
                       + ("runs " + harness + " in the repo root with the prompt as its last argument" if ok
                          else "never launches"),

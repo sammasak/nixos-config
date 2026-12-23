@@ -11,6 +11,7 @@ import tempfile
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
+WORK_PROMPT = pathlib.Path("@workPrompt@")
 
 
 class Refused(Exception):
@@ -98,8 +99,10 @@ def main(argv: list[str]) -> int:
     if cmd is None:
         print(root)
         return 0
+    prompt = WORK_PROMPT.read_text(encoding="utf-8").rstrip("\n")
+    prompt = prompt.replace("<owner>", owner).replace("<repo>", repo).replace("<N>", argv[2])
     os.chdir(root)
-    os.execvp(cmd[0], [*cmd, f"work on {owner}/{repo}#{argv[2]}"])
+    os.execvp(cmd[0], [*cmd, prompt])
 
 
 if __name__ == "__main__":
