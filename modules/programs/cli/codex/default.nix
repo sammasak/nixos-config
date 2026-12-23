@@ -3,13 +3,13 @@ skillsSrc:
   config,
   lib,
   pkgs,
-  osConfig,
   ...
 }:
 let
   # a host's Codex follows nativeOtel even with Claude's telemetry off (acer, msi); an environment has no
   # nativeOtel (no relay, no secret), so its Codex follows the sam.claude.telemetry its host sets
-  nativeOtel = osConfig.sam.profile.nativeOtel || osConfig.sam.claude.telemetry.enable;
+  nativeOtel = config.sam.profile.nativeOtel || config.sam.claude.telemetry.enable;
+  home = config.users.users.${config.sam.profile.username}.home;
   portableSkillNames = [
     "credentials"
     "knowledge-vault"
@@ -84,7 +84,7 @@ let
           hooks = [
             {
               type = "command";
-              command = "bash '${config.home.homeDirectory}/.codex/herdr-agent-state.sh' session";
+              command = "bash '${home}/.codex/herdr-agent-state.sh' session";
               timeout = 10;
             }
           ];
@@ -126,18 +126,6 @@ let
     [features]
     hooks = true
 
-    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:pre_tool_use:0:0"]
-    trusted_hash = "sha256:af3156a6627ffb5207c371775dea1c7c3494fc1654e9b8383746d01d1bb7c16b"
-
-    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:session_start:0:0"]
-    trusted_hash = "sha256:d03a79642237168a30d6e6e9d1daf66d925946b94233b73769c9a867b01f2dbb"
-
-    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:session_start:1:0"]
-    trusted_hash = "sha256:a5eac408208223c9cc7cc75f813366bb92fe4d6236dc0b6622e99c0953e1395a"
-
-    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:user_prompt_submit:0:0"]
-    trusted_hash = "sha256:bb9d12c3fc8dd4e96ee194cffde4ff43bfe64b3fe37887267677231e3ee5939e"
-
     ${lib.optionalString nativeOtel ''
       [shell_environment_policy.filters]
       "OTEL_EXPORTER_OTLP_HEADERS" = "exclude"
@@ -168,54 +156,64 @@ let
   '';
 in
 {
-  home = {
-    packages = [ pkgs.codex ];
+  config = lib.mkIf config.sam.profile.devTools {
+    environment.etc."codex/hooks.json".text = hooksConfig;
 
-    file =
-      (mkSkillLinks ".agents/skills")
-      // (mkSkillLinks ".codex/skills")
-      // {
-        ".agents/skills/workspace-routing" = workspaceRoutingSkill;
-        ".codex/skills/workspace-routing" = workspaceRoutingSkill;
-        ".codex/config.toml".text = codexConfig;
-        ".codex/hooks.json".text = hooksConfig;
-        ".codex/AGENTS.md".text = ''
-          # Personal Codex Defaults
+    home-manager.sharedModules = [
+      (
+        { lib, ... }:
+        {
+          home = {
+            packages = [ pkgs.codex ];
 
-          - Treat `~/knowledge` as the active knowledge graph and route through `~/knowledge/CLAUDE.md` when a task references your projects or rooms.
-          - Prefer the shared skills in `~/.agents/skills`, then the Codex-local overlay in `~/.codex/skills` for knowledge workflows.
-          - When working inside `~/knowledge`, load the nearest room `CONTEXT.md`; use `INDEX.md` only when `CONTEXT.md` is absent.
-          - When a task names a workflow, `skills`, or `claude-code-skills`, route through `~/knowledge/CLAUDE.md` and load the owning room `CONTEXT.md`.
-          - Keep Codex and Claude aligned on bash safety: avoid force pushes, avoid encrypting SOPS payloads from `/tmp`, and follow the knowledge guardrails.
-        '';
-      };
+            file =
+              (mkSkillLinks ".agents/skills")
+              // (mkSkillLinks ".codex/skills")
+              // {
+                ".agents/skills/workspace-routing" = workspaceRoutingSkill;
+                ".codex/skills/workspace-routing" = workspaceRoutingSkill;
+                ".codex/config.toml".text = codexConfig;
+                ".codex/AGENTS.md".text = ''
+                  # Personal Codex Defaults
 
-    activation.syncCodexSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${codexSkillSync}/bin/codex-sync-skills
-    '';
+                  - Treat `~/knowledge` as the active knowledge graph and route through `~/knowledge/CLAUDE.md` when a task references your projects or rooms.
+                  - Prefer the shared skills in `~/.agents/skills`, then the Codex-local overlay in `~/.codex/skills` for knowledge workflows.
+                  - When working inside `~/knowledge`, load the nearest room `CONTEXT.md`; use `INDEX.md` only when `CONTEXT.md` is absent.
+                  - When a task names a workflow, `skills`, or `claude-code-skills`, route through `~/knowledge/CLAUDE.md` and load the owning room `CONTEXT.md`.
+                  - Keep Codex and Claude aligned on bash safety: avoid force pushes, avoid encrypting SOPS payloads from `/tmp`, and follow the knowledge guardrails.
+                '';
+              };
 
-    activation.cleanCodexSkills = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-      skill_dir="$HOME/.codex/skills"
-      manifest_file="$skill_dir/.codex-generated.manifest"
-      set -e
-      mkdir -p "$skill_dir"
-      for name in ${lib.concatStringsSep " " portableSkillNames}; do
-        target="$skill_dir/$name"
-        if [ -e "$target" ]; then
-          rm -rf "$target"
-        fi
-      done
-      if [ -f "$manifest_file" ]; then
-        while IFS= read -r name; do
-          target="$skill_dir/$name"
-          if [ -d "$target" ] && [ ! -L "$target" ]; then
-            rm -rf "$target"
-          fi
-        done < "$manifest_file"
-        rm -f "$manifest_file"
-      fi
-    '';
+            activation.syncCodexSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              run ${codexSkillSync}/bin/codex-sync-skills
+            '';
+
+            activation.cleanCodexSkills = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+              skill_dir="$HOME/.codex/skills"
+              manifest_file="$skill_dir/.codex-generated.manifest"
+              set -e
+              mkdir -p "$skill_dir"
+              for name in ${lib.concatStringsSep " " portableSkillNames}; do
+                target="$skill_dir/$name"
+                if [ -e "$target" ]; then
+                  rm -rf "$target"
+                fi
+              done
+              if [ -f "$manifest_file" ]; then
+                while IFS= read -r name; do
+                  target="$skill_dir/$name"
+                  if [ -d "$target" ] && [ ! -L "$target" ]; then
+                    rm -rf "$target"
+                  fi
+                done < "$manifest_file"
+                rm -f "$manifest_file"
+              fi
+            '';
+          };
+
+          programs.bash.enable = true;
+        }
+      )
+    ];
   };
-
-  programs.bash.enable = true;
 }
