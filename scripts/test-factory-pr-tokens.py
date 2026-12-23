@@ -154,10 +154,8 @@ def world(tmp, page):
 
 
 def check_brief(exe, loki, skills, tmp):
-    skill = skills / "SKILL.md"
-    found = re.search(r"^## Work prompt\n.*?^```text\n(.+?)\n```", skill.read_text() if skill.exists() else "",
-                      re.MULTILINE | re.DOTALL)
-    work = found.group(1) if found else ""
+    prompt = skills / "prompts" / "work.md"
+    work = prompt.read_text() if prompt.exists() else ""
     check(all(f"{k}:" in work for k in ("Harness", "Model", "Session")) and all(v in work for v in VARIABLES.values()),
           f"the work prompt asks for whole Harness:, Model: and Session: lines and names {sorted(VARIABLES.values())}")
     branches = set(re.findall(r"pool/[^\s,.:;]+", work))

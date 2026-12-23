@@ -53,7 +53,7 @@ let
     inputs.sops-nix.nixosModules.sops
     inputs.home-manager.nixosModules.home-manager
     inputs.disko.nixosModules.disko
-    ../modules/workers
+    (import ../modules/workers inputs.skills)
     (import ../modules/programs/cli/claude-code/hooks-generation.nix inputs.skills)
     (import ../modules/homelab/monitoring/nixpkgs-lock.nix inputs.nixpkgs.lastModified)
     (os: {
