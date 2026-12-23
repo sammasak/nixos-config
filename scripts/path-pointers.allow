@@ -36,3 +36,6 @@ scripts/shadowed-user-units.sh scripts/post-deploy-check.sh
 # a guest home at runtime, behind systemd's %i (the task id)
 modules/workers/core/snapshot.nix i/task.json
 flake-modules/worker-snapshot-check.nix i/task.json
+# the owner's Codex API key, encrypted once the owner mints it (#1688 assignment 12); the openai site is inert until then
+modules/workers/default.nix ../../secrets/codex/api-key.yaml
+modules/workers/default.nix secrets/codex/api-key.yaml
