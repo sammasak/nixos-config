@@ -168,7 +168,6 @@
   "scripts/fixtures/seventh-host/configuration.nix": 2,
   "scripts/gate-probe.nix": 35,
   "scripts/gate_probe.py": 3,
-  "scripts/hosts-table.sh": 8,
   "scripts/monitoring-baseline.py": 2,
   "scripts/monitoring-exposition.sh": 13,
   "scripts/nav-metrics.py": 25,

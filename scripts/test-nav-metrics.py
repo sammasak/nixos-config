@@ -296,6 +296,29 @@ with tempfile.TemporaryDirectory() as tmp:
           and t.get(f"agent_nav_repo_nav_calls{{{W}}}") == 0,
           f"a thin window writes the sample sizes (0 included) and the collector series only ({sorted(names)})")
 
+    loops = projects.parent / "loops"
+    lp = Session(str(home))
+    lp.call("Skill", {"skill": "factory-loop"}, hours_ago=30)
+    lp.prompt("PROMPT-SECRET-loop")
+    lp.api("msg_loop", 500)
+    lp.write(loops / "-home/loop.jsonl")
+    side = Session(str(home))
+    side.call("Skill", {"skill": "factory-loop"}, sidechain=True)
+    side.api("msg_side", 40)
+    side.write(loops / "-home/side.jsonl")
+    _, _, t = run(f"{tmp}/loops.prom", "--projects", str(loops))
+    check(t.get(f"agent_nav_api_calls{{{C}}}") == 1 and t.get(f"agent_nav_cache_read_tokens{{{C}}}") == 500
+          and t.get(f"agent_nav_api_calls{{{W}}}") == 1 and t.get(f"agent_nav_cache_read_tokens{{{W}}}") == 40,
+          "an unnamed main session that loaded factory-loop, even before the window, is the coordinator; a subagent's "
+          f"factory-loop call does not make its session one ({t.get(f'agent_nav_api_calls{{{C}}}')}, "
+          f"{t.get(f'agent_nav_api_calls{{{W}}}')})")
+
+    alone = projects.parent / "alone"
+    w.write(alone / "-home-nixos-config/worker.jsonl")
+    _, _, t = run(f"{tmp}/alone.prom", "--projects", str(alone))
+    check(not [k for k in t if C in k] and t.get(f"agent_nav_repo_nav_calls{{{W}}}") == 57,
+          f"no coordinator transcript writes no coordinator sample, the worker's as before ({[k for k in t if C in k]})")
+
     # a section that raises: its series are left out, its last success timestamp is kept
     before = m
     good, nm.misses = nm.misses, lambda *a: 1 / 0
