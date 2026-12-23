@@ -174,10 +174,12 @@ login gone, the unit's MemoryMax, a hung `gh api`).
 
 Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
 boot query failed or lacked a probe or node of `--probes`, so nothing new is verified live) or
-`factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start) is 1 for one `source`. That
-repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
+`factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start; for `<repo>-issue-timeline`,
+an issue's label timeline passed the 100 items the exporter reads, and that issue is left out) is 1 for one `source`.
+That repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
-modules/homelab/factory-outcomes.nix or shorten `--days`.
+modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
+and reopen events; it is left out of the series.
 
 ## LocalLaneRescueHigh
 

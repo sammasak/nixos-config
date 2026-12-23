@@ -52,7 +52,7 @@ groups:
           team: shipping
         annotations:
           summary: "factory-outcomes does not read {{ $labels.source }} in full"
-          description: "The factory-outcomes exporter on {{ $labels.node }} has failed to read {{ $labels.source }}, or stopped at its page cap before the window's end, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, or raise --max-pages."
+          description: "The factory-outcomes exporter on {{ $labels.node }} has failed to read {{ $labels.source }}, stopped at its page cap before the window's end, or (a <repo>-issue-timeline source) left out an issue whose label timeline passed the 100 items it reads, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, raise --max-pages, or for a timeline cut find the issue with over 100 label events."
           query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
       - alert: LocalLaneRescueHigh

@@ -18,6 +18,9 @@ sample (PROBES, read from --prometheus) passing and later than both the record a
 those samples is the stamp, kept from then on. Until then it awaits live on each scheduled host; a Live: FAIL or a
 text-only `Live: PASS (<sha>) none` marker settles it by hand.
 
+The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
+their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
+
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
        [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import itertools
 import json
 import os
 import pathlib
@@ -39,7 +43,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 HARNESSES = ("claude", "codex", "pi")
@@ -63,6 +67,30 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }"""
+POOL = "agent:pool-"
+STATES = ("ready", "running", "hold", "parked")
+POOLS = {f"{POOL}{s}" for s in STATES}
+CLASSES = ("epic", "question", "needs-owner", "blocked", "tracking")
+ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number createdAt
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
+          pageInfo { hasNextPage }
+          nodes {
+            __typename
+            ... on LabeledEvent { createdAt label { name } }
+            ... on UnlabeledEvent { createdAt label { name } }
+            ... on ClosedEvent { createdAt }
+            ... on ReopenedEvent { createdAt }
+          }
+        }
+      }
+    }
+  }
+}"""
 METRICS = {
     "factory_pr_opened_timestamp_seconds": "Unix time the pull request was opened (open, merged or closed).",
     "factory_pr_closed_timestamp_seconds": "Unix time a pull request was closed without a merge.",
@@ -77,11 +105,18 @@ METRICS = {
     "scheduled host for the deploy repository, else while it has no Live: marker.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
+    "factory_issues": "Open issues by current class and state.",
+    "factory_issue_state_seconds": "Seconds the issues spent open in each class and state in the last --days days.",
+    "factory_issue_rework_rounds": "Returns from ready to running after the first run, in the last --days days, for an "
+    "issue that ran (not review fix rounds).",
+    "factory_triage_relabels": "Triage verdicts corrected in the last --days days: a class label swapped for another "
+    "after a pool label, or ready to hold before running.",
     "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki up to its merge, by type.",
     "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
     "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
-    "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
+    "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
+    "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
     "factory_outcomes_last_run_timestamp_seconds": "Unix time of the run that wrote this file.",
 }
@@ -99,6 +134,15 @@ class Review:
     first: int
     rounds: int
     reached: bool
+
+
+@dataclass(frozen=True)
+class Timeline:
+    seconds: dict[tuple[str, str], float]
+    now: tuple[str, str]
+    open: bool
+    rework: int | None
+    relabels: int
 
 
 @dataclass(frozen=True)
@@ -226,24 +270,120 @@ def refresh(clone: pathlib.Path, remote: str) -> bool:
     return r.returncode == 0
 
 
+def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) -> dict[str, Any]:
+    argv = ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={repo}"]
+    for f in (*fields, *([f"after={after}"] if after else [])):
+        argv += ["-f", f]
+    r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 120))
+    if r.returncode != 0:
+        raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
+    repository: dict[str, Any] = json.loads(r.stdout)["data"]["repository"]
+    return repository
+
+
 def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
     """The PRs updated since `since`, newest first, page by page; True when the page cap stopped short of it."""
     nodes: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(max_pages):
-        argv = ["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={repo}"]
-        if after:
-            argv += ["-f", f"after={after}"]
-        r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 120))
-        if r.returncode != 0:
-            raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
-        page = json.loads(r.stdout)["data"]["repository"]["pullRequests"]
+        page = graphql(QUERY, owner, repo, after)["pullRequests"]
         nodes += page["nodes"]
         recent = [n for n in nodes if epoch(n["updatedAt"]) >= since]
         if not page["pageInfo"]["hasNextPage"] or len(recent) < len(nodes) or not page["nodes"]:
             return recent, False
         after = page["pageInfo"]["endCursor"]
     return [n for n in nodes if epoch(n["updatedAt"]) >= since], True
+
+
+def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
+    """Every open issue `owner` opened, then the open and closed ones updated since `since` (filterBy.since alone drops
+    an open issue not updated since), page by page, the later read winning so that one closed or reopened between the
+    passes is read as it is now; True when the page cap stopped short."""
+    found: dict[int, dict[str, Any]] = {}
+    truncated = False
+    for fields in (["states[]=OPEN"], ["states[]=OPEN", "states[]=CLOSED", f"since={since}"]):
+        after: str | None = None
+        for _ in range(max_pages):
+            page = graphql(ISSUES, owner, repo, after, *fields)["issues"]
+            found |= {n["number"]: n for n in page["nodes"]}
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            after = page["pageInfo"]["endCursor"]
+        else:
+            truncated = True
+    return list(found.values()), truncated
+
+
+def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
+    """The issue's label timeline replayed from its creation, the events of one timestamp applied together as a group.
+    Its state is the most recently added agent:pool-* label it holds, else unlabelled; its class the first of CLASSES it
+    holds, else none. Each interval while open counts to the (class, state) of its start, clipped to [start, now]; `now`
+    is the (class, state) at the end. Only groups at or after `start` count rework and relabels, each comparing with the
+    last pool state before the group, unlabelled gaps skipped. Rework is an entry into running from ready after the
+    first entry into running (a resume from hold is none), None when it was not running inside [start, now]. A
+    relabel is triage's verdict corrected: once a pool label was held, one group taking a class label off and adding a
+    different one, or the state going from ready to hold before the first entry into running."""
+    held: list[str] = []
+    seconds: dict[tuple[str, str], float] = {}
+    at, is_open, ran, rework, relabels = epoch(issue["createdAt"]), True, False, 0, 0
+    cls, state, last = "none", "unlabelled", ""
+    for stamp, group in itertools.groupby(issue["timelineItems"]["nodes"], key=lambda e: e["createdAt"]):
+        t = epoch(stamp)
+        span = min(t, now) - max(at, start)
+        if is_open and span > 0:
+            seconds[cls, state] = seconds.get((cls, state), 0.0) + span
+        at = max(at, t)
+        came: set[str] = set()
+        gone: set[str] = set()
+        for e in group:
+            kind, name = e["__typename"], (e.get("label") or {}).get("name", "")
+            if name in held:
+                held.remove(name)
+            if kind == "LabeledEvent":
+                held.append(name)
+            if name in CLASSES:
+                (came if kind == "LabeledEvent" else gone).add(name)
+            is_open = kind != "ClosedEvent" and (is_open or kind == "ReopenedEvent")
+        cls = next((c for c in CLASSES if c in held), "none")
+        state = next((n.removeprefix(POOL) for n in reversed(held) if n in POOLS), "unlabelled")
+        if t >= start:
+            relabels += bool(last and gone and came - gone) + (last == "ready" and state == "hold" and not ran)
+            rework += ran and last == "ready" and state == "running"
+        ran = ran or state == "running"
+        last = last if state == "unlabelled" else state
+    span = now - max(at, start)
+    if is_open and span > 0:
+        seconds[cls, state] = seconds.get((cls, state), 0.0) + span
+    return Timeline(seconds, (cls, state), is_open, rework if any(s == "running" for _, s in seconds) else None,
+                    relabels)
+
+
+def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, now: float) -> bool:
+    """The issue series of one repository, written only once all are read; True when an issue's timeline was cut short
+    (that issue left out)."""
+    counts = {(c, s): 0 for c in (*CLASSES, "none") for s in (*STATES, "unlabelled")}
+    seconds: dict[tuple[str, str], float] = {}
+    rework: list[tuple[str, int]] = []
+    relabels, cut = 0, False
+    for issue in nodes:
+        if issue["timelineItems"]["pageInfo"]["hasNextPage"]:
+            cut = True
+            continue
+        tl = timeline(issue, start, now)
+        for k, v in tl.seconds.items():
+            seconds[k] = seconds.get(k, 0.0) + v
+        counts[tl.now] += tl.open
+        if tl.rework is not None:
+            rework.append((str(issue["number"]), tl.rework))
+        relabels += tl.relabels
+    for (c, s), n in counts.items():
+        out.add("factory_issues", n, repo=repo, state=s, **{"class": c})
+    for (c, s), v in seconds.items():
+        out.add("factory_issue_state_seconds", v, repo=repo, state=s, **{"class": c})
+    for number, rounds in rework:
+        out.add("factory_issue_rework_rounds", rounds, repo=repo, issue=number)
+    out.add("factory_triage_relabels", relabels, repo=repo)
+    return cut
 
 
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
@@ -423,7 +563,18 @@ def main(argv: list[str] | None = None) -> int:
     merged: list[tuple[str, str, float, list[str]]] = []
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
+    window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     for repo in a.repos.split(","):
+        try:
+            found, capped = issues(a.owner, repo, window, a.max_pages)
+            cut = emit_issues(out, repo, found, since, now.timestamp())
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+            print(f"factory-outcomes: {repo} issues: {e}", file=sys.stderr)
+            out.add("factory_outcomes_source_failed", 1, source=f"{repo}-issues")
+        else:
+            out.add("factory_outcomes_source_failed", 0, source=f"{repo}-issues")
+            out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-issues")
+            out.add("factory_outcomes_source_truncated", 1 if cut else 0, source=f"{repo}-issue-timeline")
         try:
             nodes, truncated = pulls(a.owner, repo, since, a.max_pages)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
