@@ -5,9 +5,9 @@ worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md,
 worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
 with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/ and no task a reset discarded;
 PART, synced, then replaces SNAPSHOT only after COMMAND succeeds with the guest still frozen or stopped, and the rename
-is synced too. Before its first discard the reset appends SNAPSHOT's sha256, on its own line, to SNAPSHOT's sibling <slot>.discarded,
-which must exist, and syncs it; the gate refuses to replace an archive while that file is missing, unreadable, holds
-a token that is no sha256 or lists the archive's. Either side refuses a SNAPSHOT bound before a rename replaced it.
+is synced too. Before its first discard the reset appends SNAPSHOT's sha256, on its own line, to SNAPSHOT's sibling
+<slot>.discarded, which must exist, and syncs it; the gate refuses to replace an archive while that file is missing,
+unreadable, holds a token that is no sha256 or lists the archive's. The reset refuses a SNAPSHOT a rename replaced.
 """
 
 from __future__ import annotations
