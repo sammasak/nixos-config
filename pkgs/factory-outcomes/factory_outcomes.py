@@ -6,11 +6,13 @@ repository: opened, merged, or closed without a merge, its closing issue's open 
 <sha>)` verdict (the last one in an issue comment or a submitted, undismissed PR review, in time order, naming
 one of the PR's commits, indented or relayed inline, never quoted), the
 rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
-the newest `Live: PASS|FAIL (<sha>) <host>` marker, the merge time of a PR merged since --live-since with no marker
-(awaiting live), and for the deploy repository the time a host's deploy record first contained its merge commit (`git
+the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy repository the merge time of a PR merged since
+--live-since that awaits live on a host and the time a host's deploy record first contained its merge commit (`git
 merge-base --is-ancestor` in a cached clone); a merge already in the record when the host is first seen is unknown, not
-stamped. Labels: repo, task (closing issue or none), pr, harness and model (whole `Harness:` and `Model:` lines of the
-PR body, else unknown), and host where one applies. A repository whose query fails leaves its series out and is marked
+stamped. For each other repository the deploy repository's main pins as a root input of its flake.lock, the age of
+the oldest merged PR read that is not the pinned commit and merged after its lastModified, 0 when none. Labels: repo,
+task (closing issue or none), pr, harness and model (whole `Harness:` and `Model:` lines of the PR body, else unknown),
+and host where one applies. A repository whose query fails leaves its series out and is marked
 failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
 
 The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
@@ -103,10 +105,12 @@ METRICS = {
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
-    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since and not yet live: by "
-    "scheduled host for the deploy repository, else while it has no Live: marker.",
+    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --live-since and "
+    "not yet live on a scheduled host.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
+    "factory_pin_behind_seconds": "Age of the oldest merged PR of a repository the deploy repository's flake.lock "
+    "on main does not pin yet, 0 when it pins them all.",
     "factory_issues": "Open issues by current class and state.",
     "factory_issue_state_seconds": "Seconds the issues spent open in each class and state in the last --days days.",
     "factory_issue_rework_rounds": "Returns from ready to running after the first run, in the last --days days, for an "
@@ -270,6 +274,39 @@ def refresh(clone: pathlib.Path, remote: str) -> bool:
     if r.returncode != 0:
         print(f"factory-outcomes: git {op}: rc {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
     return r.returncode == 0
+
+
+PIN_URL = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def pins(clone: pathlib.Path, owner: str) -> dict[str, tuple[str, float]] | None:
+    """(rev, lastModified) of each of `owner`'s repositories a root input of flake.lock on main pins, the older when two
+    do; None when the lock is unread."""
+    r = git(clone, "show", "main:flake.lock")
+    if r.returncode != 0:
+        return None
+    try:
+        nodes = json.loads(r.stdout)["nodes"]
+        found: dict[str, tuple[str, float]] = {}
+        for ref in nodes["root"]["inputs"].values():
+            lock = nodes[ref]["locked"] if isinstance(ref, str) else {}
+            m = PIN_URL.search(lock.get("url", ""))
+            who, repo = m.groups() if m else ("", "")
+            if lock.get("type") == "github":
+                who, repo = lock.get("owner"), lock.get("repo")
+            if who == owner and repo and lock.get("rev"):
+                pin = (lock["rev"].lower(), float(lock["lastModified"]))
+                found[repo] = min(found.get(repo, pin), pin, key=lambda x: x[1])
+        return found
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"factory-outcomes: flake.lock: {e!r}", file=sys.stderr)
+        return None
+
+
+def behind(pin: tuple[str, float], merges: list[tuple[str, float]], now: float) -> float:
+    """Seconds since the oldest merge after the pinned commit's time that is not that commit, 0 when there is none."""
+    late = [t for oid, t in merges if t > pin[1] and oid.lower() != pin[0]]
+    return now - min(late) if late else 0.0
 
 
 def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) -> dict[str, Any]:
@@ -501,10 +538,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         return
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     recent = epoch(pr["mergedAt"]) >= live_since
-    if deploys is None:
-        if marker is None and recent:
-            out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
-    elif recent:
+    if deploys is not None and recent:
         settled = marker is not None and (marker.result == "fail" or marker.host == "none")
         for host, t in loop.targets.items():
             key, rec = f"{repo}#{pr['number']}@{host}", deploys.get(host)
@@ -566,6 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
     loop = Loop(hosts, passed, boot, pathlib.Path(a.deploy_dir))
     merged: list[tuple[str, str, float, list[str]]] = []
+    unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -588,10 +623,19 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=repo)
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
+        if repo != a.deploy_repo:
+            unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
+                              for n in nodes if n.get("mergedAt")]
         for pr in nodes:
             emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state, epoch(a.live_since), loop)
             if pr.get("mergedAt"):
                 merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
+    if unpinned:
+        locked = pins(clone, a.owner)
+        out.add("factory_outcomes_source_failed", 0 if locked is not None else 1, source="flake-lock")
+        for repo, done in unpinned.items():
+            if locked and repo in locked:
+                out.add("factory_pin_behind_seconds", behind(locked[repo], done, now.timestamp()), repo=repo)
     if a.loki:
         whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())

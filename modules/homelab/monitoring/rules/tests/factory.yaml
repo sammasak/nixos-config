@@ -51,26 +51,6 @@ tests:
         alertname: FactoryPrReadyToMerge
         exp_alerts: []
 
-  - interval: 1m
-    input_series:
-      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1688",pr="1694",harness="claude",model="claude-opus-5-5"}'
-        values: '0x200'
-      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",task="none",pr="261",harness="unknown",model="unknown"}'
-        values: '0x100 _x100'
-    alert_rule_test:
-      - eval_time: 119m
-        alertname: FactoryMergedNotLive
-        exp_alerts: []
-      - eval_time: 121m
-        alertname: FactoryMergedNotLive
-        exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "1688", pr: "1694", harness: claude, model: claude-opus-5-5}
-            exp_annotations:
-              summary: "nixos-config#1694 merged with no Live marker"
-              description: "nixos-config#1694 was merged 2h 1m 0s ago and carries no Live: marker. Deploy it if it is not deployed, run its live acceptance (verify-service) and post Live: PASS|FAIL (<sha>) <host> <command> on the PR."
-              query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""}'
-              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergednotlive"
-
   - interval: 1h
     input_series:
       - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1730",host="acer-swift"}'
@@ -84,9 +64,6 @@ tests:
     alert_rule_test:
       - eval_time: 2h
         alertname: FactoryNotLiveOnHost
-        exp_alerts: []
-      - eval_time: 4h
-        alertname: FactoryMergedNotLive
         exp_alerts: []
       - eval_time: 4h
         alertname: FactoryNotLiveOnHost
@@ -174,7 +151,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
             exp_annotations:
               summary: "factory-outcomes has not run for 21m 0s"
-              description: "The factory-outcomes exporter on lenovo-21CB001PMX last wrote its textfile 21m 0s ago (every 5 min when well): FactoryPrReadyToMerge and FactoryMergedNotLive read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
+              description: "The factory-outcomes exporter on lenovo-21CB001PMX last wrote its textfile 21m 0s ago (every 5 min when well): FactoryPrReadyToMerge and FactoryNotLiveOnHost read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
               query: 'time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesstale"
 
@@ -255,3 +232,40 @@ tests:
               description: "0% of the pi-ticket local-lane tasks on ten-none in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
               query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-none"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-none"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pin_behind_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman"}'
+        values: '0+3600x100'
+      - series: 'factory_pin_behind_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills"}'
+        values: '0+3600x74 0x30'
+      - series: 'factory_pin_behind_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="devenv-platform"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: FactoryPinBehind
+        exp_alerts: []
+      - eval_time: 73h
+        alertname: FactoryPinBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman}
+            exp_annotations:
+              summary: "nixos-config does not pin a herman merge after 3d 1h 0m 0s"
+              description: "herman has a merged PR 3d 1h 0m 0s old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+              query: 'factory_pin_behind_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills}
+            exp_annotations:
+              summary: "nixos-config does not pin a skills merge after 3d 1h 0m 0s"
+              description: "skills has a merged PR 3d 1h 0m 0s old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+              query: 'factory_pin_behind_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
+      - eval_time: 80h
+        alertname: FactoryPinBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman}
+            exp_annotations:
+              summary: "nixos-config does not pin a herman merge after 3d 8h 0m 0s"
+              description: "herman has a merged PR 3d 8h 0m 0s old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+              query: 'factory_pin_behind_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
