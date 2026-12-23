@@ -172,7 +172,6 @@
   "scripts/monitoring-baseline.py": 2,
   "scripts/monitoring-exposition.sh": 13,
   "scripts/nav-metrics.py": 25,
-  "scripts/night-quiet.sh": 7,
   "scripts/nix-audit-candidate.sh": 5,
   "scripts/rf-analyze-test.sh": 7,
   "scripts/rf-beacons-table.sh": 11,
