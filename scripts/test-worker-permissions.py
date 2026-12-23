@@ -71,10 +71,18 @@ def git_checkout(path):
                     "-m", "init"], check=True, env=env)
 
 
-def task_trust(home, task_id, task=None, env_extra=None):
-    """Run the guest's worker-task-trust in HOME, as the resume run sheet does after a restore."""
-    return subprocess.run([P[WORKER]["taskTrust"], task_id], env={"PATH": os.environ["PATH"], "HOME": str(home), **(env_extra or {})},
-                          capture_output=True, text=True, check=False, timeout=30)
+def worker_start(home, owner_repo, n):
+    remotes = home / "remotes"
+    (home / "gitconfig").write_text(f'[url "file://{remotes}/"]\n\tinsteadOf = "https://github.com/"\n')
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
+           "GIT_CONFIG_NOSYSTEM": "1"}
+    bare = remotes / owner_repo
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True, env=env)
+    with tempfile.TemporaryDirectory() as d:
+        git_checkout(pathlib.Path(d))
+        subprocess.run(["git", "-C", d, "push", "-q", str(bare), "main"], check=True, env=env)
+    return subprocess.run([P[WORKER]["workerStart"], owner_repo, n], env=env, capture_output=True, text=True,
+                          check=False, timeout=60)
 
 
 MODE_DIALOGS = ("Yes,Iaccept", "setautomode", "automodeon")
@@ -187,58 +195,6 @@ def main():
     check(found, f"the pinned Claude Code ({wrapped.name}) recognises crossSessionInbound; if this fails a Claude Code "
                  "upgrade dropped or renamed the setting and peer messages across permission modes are held again")
 
-    with tempfile.TemporaryDirectory() as d:
-        home = pathlib.Path(d)
-        repo = home / "work/t2/repo"
-        repo.mkdir(parents=True)
-        git_checkout(repo)
-        (home / "work/t3").mkdir()
-        (home / "work/t3/repo").symlink_to(repo)
-        (home / "work/t4/repo").mkdir(parents=True)
-        (home / "work/t6/repo/.git").mkdir(parents=True)
-        state = home / ".claude.json"
-        for task_id, why in (("t3", "a repo that is a symlink"), ("t4", "a repo that is no git checkout"),
-                             ("t6", "a repo whose .git is an empty directory"), ("t9", "no task dir"), ("..", "an id that is a path")):
-            state.write_text('{"projects": {}}')
-            r = task_trust(home, task_id)
-            check(r.returncode != 0 and json.loads(state.read_text()) == {"projects": {}},
-                  f"worker-task-trust refuses {why} and trusts nothing ({r.returncode}: {r.stderr.strip()[:120]})")
-        state.write_text("[]")
-        r = task_trust(home, "t2")
-        check(r.returncode == 1 and state.read_text() == "[]",
-              f"worker-task-trust leaves a ~/.claude.json that is not Claude Code's state object alone ({r.stderr.strip()[:120]})")
-        state.write_text(json.dumps({"theme": "dark", "projects": {"/x": {"hasTrustDialogAccepted": True}}}))
-        r = task_trust(home, "t2")
-        got = json.loads(state.read_text())
-        check(r.returncode == 0 and got == {"theme": "dark", "projects": {"/x": {"hasTrustDialogAccepted": True},
-                                                                       str(repo): {"hasTrustDialogAccepted": True}}}
-              and sorted(p.name for p in home.iterdir()) == [".claude.json", "work"],
-              f"worker-task-trust adds the root's trust and keeps the rest of ~/.claude.json, leaving no temp file ({got})")
-
-    doc = pathlib.Path("docs/nspawn-workers.md").read_text()
-    recipe = re.search(r"```fish\n(set -l root \(worker-task-trust .*?)```", doc, re.S).group(1)
-    with tempfile.TemporaryDirectory() as d:
-        home, bin_dir = pathlib.Path(d, "home"), pathlib.Path(d, "bin")
-        bin_dir.mkdir()
-        repo = home / "work/t7/repo"
-        repo.mkdir(parents=True)
-        git_checkout(repo)
-        (home / "work/t8/repo").mkdir(parents=True)
-        (home / ".claude.json").write_text('{"projects": {}}')
-        log = pathlib.Path(d, "launched")
-        (bin_dir / "claude").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$PWD\" \"$*\" >> {log}\n")
-        (bin_dir / "claude").chmod(0o755)
-        (bin_dir / "worker-task-trust").symlink_to(P[WORKER]["taskTrust"])
-        for task_id, launches in (("t9", None), ("t8", None), ("t7", f"{repo} --resume sid-{'t7'}")):
-            log.unlink(missing_ok=True)
-            r = subprocess.run(["fish", "--no-config", "-c", recipe], cwd=home, capture_output=True, text=True, timeout=60,
-                               env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), "ID": task_id,
-                                    "SID": f"sid-{task_id}"})
-            got = log.read_text().strip() if log.exists() else None
-            check(got == launches and (r.returncode == 0) == (launches is not None),
-                  f"the documented fish resume recipe for {task_id} {'launches claude in the repo root' if launches else 'refuses and never launches claude'}"
-                  f" (rc {r.returncode}, launched {got!r})")
-
     home, got = trusted_after_activation(WORKER)
     want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt", "work")), "/tmp"}
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
@@ -256,16 +212,17 @@ def main():
     # the three startups wait out their timeout, so they run side by side
     trusted_roots = []
 
-    def restored(home):
-        r = task_trust(home, "t1")
-        trusted_roots.append((r.returncode, r.stdout.strip(), str(home / "work/t1/repo"), r.stderr.strip()))
+    def started(home):
+        (home / "work/r-1/repo").rmdir()
+        r = worker_start(home, "o/r", "1")
+        trusted_roots.append((r.returncode, r.stdout, f"{home / 'work/r-1/repo'}\n", r.stderr.strip()))
 
     with ThreadPoolExecutor() as pool:
         worker_screen, coordinator_screen, restored_screen, moved_screen, untrusted_screen, parent_screen = (f.result() for f in [
             pool.submit(startup_screen, WORKER, worker_extra), pool.submit(startup_screen, COORDINATOR),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False),
-            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
-                        git=True, prepare=restored, activated=True),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/r-1/repo",
+                        prepare=started, activated=True),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
                         git=True, activated=True),
             pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo", git=True,
@@ -276,10 +233,10 @@ def main():
           f"{WORKER}: a git checkout in ~/work/<id>/repo with only ~/work trusted still stops at the folder-trust dialog, so the"
           f" resume must trust the exact root: {parent_screen[-160:]}")
     check(trusted_roots and trusted_roots[0][0] == 0 and trusted_roots[0][1] == trusted_roots[0][2],
-          f"{WORKER}: worker-task-trust t1 after the restore trusts and prints the task's repo root ({trusted_roots})")
+          f"{WORKER}: worker-start o/r 1 clones the task's checkout, trusts it and prints exactly its root ({trusted_roots})")
     check("trustthisfolder" not in moved_screen and not any(d in moved_screen for d in MODE_DIALOGS)
           and "bypasspermissionson" in moved_screen,
-          f"{WORKER}: `claude` in the restored git checkout ~/work/t1/repo, after worker-task-trust t1 and with nothing else"
+          f"{WORKER}: `claude` in the git checkout ~/work/r-1/repo, after worker-start o/r 1 and with nothing else"
           f" trusted beyond the guest's activation state, reaches its prompt in bypassPermissions with no trust dialog and no mode"
           f" dialog ({', '.join(MODE_DIALOGS)}) (#1688 R2): {moved_screen[-160:]}")
     print(f"{WORKER} restored-pane screen: {restored_screen[-160:]}")
