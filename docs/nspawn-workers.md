@@ -102,11 +102,12 @@ fails or answers garbage has its slots skipped, and the pass exits 1. Only alway
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
   the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
-- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` (and `Head: <sha>` for `fix`) on the item; for
-  `implement`, `agent:pool-running` added, then `agent:pool-ready` removed; then the slot's workspace (labelled
-  `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
-  `OWNER/REPO N` (the linked issue's N for review and fix) with the prompt `work on OWNER/REPO#M`. Triage's line
-  has no `worker-start` and starts in the guest's home.
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` (and `Head: <sha>` for `fix`) on the item; then the
+  slot's workspace (labelled `<slot>`, created if missing) runs the launch line of
+  [the slot sessions above](#developer-environments-nspawn) for `OWNER/REPO N` (the linked issue's N for review and
+  fix) with the prompt `work on OWNER/REPO#M`; then, for `implement`, `agent:pool-running` added and
+  `agent:pool-ready` removed. Triage's line has no `worker-start` and starts in the guest's home. A failed launch
+  leaves the item as it was, with a claim naming a free slot, so the next pass takes it again.
 - **Reap.** A busy slot whose latest claim is finished gets `/exit` in its pane: triage once the issue has an
   `agent:pool-*`, `duplicate` or `wontfix` label or a later `Triage:` comment, implement once a linked PR is open or
   the issue has a stop label, review after a later `Grade:`, fix once the head moved past the claim's `Head:`.

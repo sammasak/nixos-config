@@ -215,9 +215,10 @@ def check_claims(tmp):
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: implement"),
                                          ("POST", "repos/o/r/issues/7/labels", "labels[]=agent:pool-running"),
                                          ("DELETE", "repos/o/r/issues/7/labels/agent%3Apool-ready")]
-          and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 7, 7)]],
-          f"implement: comment, add agent:pool-running before removing agent:pool-ready and nothing else, then launch "
-          f"with worker-start ({r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
+          and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 7, 7)]]
+          and [c[0] for c in r.mutations()] == ["gh", "herdr", "gh", "gh"],
+          f"implement: comment, launch with worker-start, then add agent:pool-running before removing agent:pool-ready "
+          f"and nothing else ({r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
              "comments": {"o/r#21": [comment(1, f"Grade: 6/10 (head {HEAD[:7]})")]}}
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
@@ -506,6 +507,21 @@ def check_failures(tmp):
     r = run(tmp, world, slots=[slot("dev1")])
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "triage")],
           f"the next tick, with no session on the slot, takes the item again ({r.claims()}, {r.err[-300:]})")
+    pr = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]}}
+    for kind, world2, item, prior in [
+            ("implement", {"issues": {"o/r": [issue(7, 1, "agent:pool-ready")]}}, "o/r#7", [claim(1, "dev1", "implement")]),
+            ("review", pr, "o/r#21", [claim(1, "dev1", "review")]),
+            ("fix", pr, "o/r#21", [comment(1, f"Grade: 5/10 (head {HEAD[:7]})"), claim(2, "dev1", "fix", HEAD)])]:
+        if kind == "fix":
+            world2 = {**pr, "comments": {"o/r#21": prior[:1]}}
+        r = run(tmp, {**world2, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 1 and r.claims() == [("acer-swift-dev1", item, kind)] and [c[0] for c in r.mutations()] == ["gh", "herdr"],
+              f"a failed {kind} launch stops its claim after the comment: no label write ({r.mutations()}, {r.err[-200:]})")
+        again = {**world2, "comments": {**world2.get("comments", {}), item: prior}}
+        r = run(tmp, again, slots=[slot("dev1")])
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev1", item, kind)],
+              f"the next tick takes the {kind} job again{', still agent:pool-ready' if kind == 'implement' else ''} "
+              f"({r.claims()}, {r.err[-300:]})")
     for needle in ["o/r/pulls", "issues/8/comments"]:
         r = run(tmp, {**world, "fail": {"gh": [needle]}}, slots=[slot("dev1")], args=APPLY)
         check(r.rc == 1 and not r.mutations() and "factory-pick" in r.err,

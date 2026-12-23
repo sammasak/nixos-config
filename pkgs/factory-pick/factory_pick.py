@@ -262,14 +262,14 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         taken.add(it.key)
         ctx = {"slot": sid, "job": kind, "item": it.key}
         body = f"Slot: {sid}\nJob: {kind}" + (f"\nHead: {it.sha}" if kind == "fix" else "")
-        steps = [{**ctx, "do": "comment", "body": body}]
-        if kind == "implement":
-            steps += [{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
         agent = "pi" if s["slot"].startswith("pi") else "claude"
         command = LAUNCH.format(agent=agent, user=USER, slot=s["slot"], start="" if kind == "triage" else START,
                                 cmd=CMD[agent], repo=it.repo, n=linked[it.key].number if it.pr else it.number,
                                 m=it.number)
-        groups.append([*steps, {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command}])
+        groups.append([{**ctx, "do": "comment", "body": body},
+                       {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
+                       *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
+                         if kind == "implement" else [])])
     return groups
 
 
