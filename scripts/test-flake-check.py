@@ -3,7 +3,9 @@ skip and retry decisions; one capped unit per check, host and devenv task, seria
 and no swap, as the owner; the worktree removed only when it exists; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/deploy-due's
 schema and the gate-step and gate records (mode=scheduled); a check's `same-toplevel HOST PATH` passes only when
 check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel); a failed git ls-remote skips with a
-line on stderr; the module stops the check units with the service. An --in-window host (asus's CUDA closure) while the
+line on stderr; the module stops the check units with the service. With --lock, each unit runs holding the heavy-work
+lock and the lock is free between units, so a review blocked meanwhile runs next, and each gate-step record carries its
+wait_seconds; ExecStart no longer wraps the whole run in flock. An --in-window host (asus's CUDA closure) while the
 builder window's machines file is absent: built only when its dry run fetches everything, else deferred (exit 3,
 result=deferred, green_deferred, deferred=1) and never built here, its same-toplevel claim deferred, not red; with the
 window open, or for a host only evaluated, no dry run; a failed dry run fails the host. A green head with a host
@@ -23,7 +25,7 @@ from gate_probe import check, finish
 HEAD, OTHER = "a" * 40, "b" * 40
 SCHEMA = {"head", "result", "finished", "seconds", "step", "check", "green", "behind_since", "green_at",
           "green_deferred", "retried", "failed"}
-FAKE = r'''import json, os, pathlib, subprocess, sys
+FAKE = r'''import fcntl, json, os, pathlib, subprocess, sys, time
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 log = os.environ["FAKE_LOG"]
 with open(log, "a") as f:
@@ -33,6 +35,26 @@ if name == "systemd-run":
     opts, cmd = args[:cut], args[cut + 1:]
     cwd = next(o.split("=", 1)[1] for o in opts if o.startswith("--working-directory="))
     mark = pathlib.Path(os.environ["FAKE_MARK"])
+    lock = os.environ.get("FAKE_LOCK")
+    if lock:
+        with open(lock) as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with open(log, "a") as f:
+                    f.write(json.dumps(["unlocked"]) + "\n")
+            except BlockingIOError:
+                pass
+    unit = next(o.split("=", 1)[1] for o in opts if o.startswith("--unit="))
+    if lock and unit == os.environ.get("FAKE_REVIEW_AFTER"):
+        subprocess.Popen([sys.executable, "-c", (
+            "import fcntl, json, sys, time\n"
+            "f = open(sys.argv[1])\n"
+            "fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "a = time.time()\n"
+            "time.sleep(2)\n"
+            "open(sys.argv[2], 'a').write(json.dumps(['review', a, time.time()]) + '\\n')\n"), lock, log],
+            start_new_session=True)
+        time.sleep(0.3)
     try:
         fd = os.open(mark, os.O_CREAT | os.O_EXCL)
         os.close(fd)
@@ -167,6 +189,23 @@ def main():
               f"green run: one gate record, mode=scheduled ({gates})")
 
         sf.unlink()
+        lock = pathlib.Path(t, "heavy-work.lock")
+        lock.touch()
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
+                              FAKE_LOCK=str(lock), FAKE_REVIEW_AFTER="check-alpha")
+        check(rc == 0 and units(log)[:5] == want[:5] and not any(e[0] == "unlocked" for e in log),
+              f"--lock: every unit runs while the runner holds the lock ({rc}, {[e for e in log if e[0] == 'unlocked'][:1]}, {err[-300:]!r})")
+        review = [e for e in log if e[0] == "review"]
+        steps = {s["check"]: s for s in records(log, "gate-step")}
+        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run" and "--unit=check-beta" in e]
+        check(len(review) == 1 and starts and log.index(review[0]) < starts[0],
+              f"--lock: the lock is free between units, so a review blocked during alpha runs before beta ({review})")
+        check(bool(steps) and all("wait_seconds" in s for s in steps.values())
+              and steps.get("alpha", {}).get("wait_seconds") == "0"
+              and int(steps.get("beta", {}).get("wait_seconds", "0")) >= 1,
+              f"--lock: each gate-step record carries its lock wait, beta's the review's hold ({steps})")
+
+        sf.unlink(missing_ok=True)
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner",
                               FAKE_CLAIM_beta="same-toplevel pc /nix/store/pc-toplevel\n")
         same = [s for s in records(log, "gate-step") if s["step"] == "same-toplevel"]
@@ -274,6 +313,9 @@ def main():
               "without --in-window nothing changes: no dry run, every host of the system built")
     check("ExecStopPost = \"-${config.systemd.package}/bin/systemctl stop 'check-*.service'\";" in module,
           "a stopped or timed-out flake-check.service stops its check units (ExecStopPost; PartOf misses a start timeout)")
+    start = module.split("ExecStart = ", 1)[1].split(");", 1)[0]
+    check("flock" not in start and '"--lock"' in start and '"/run/work-locks/heavy-work.lock"' in start,
+          "ExecStart does not wrap the whole run in flock; the runner takes the heavy-work lock per unit (--lock)")
     check("unitCaps" not in module and "--unit-cap" not in module,
           "the module sets no per-unit cap: every check unit runs under 7G, one host's evaluation each")
     finish()
