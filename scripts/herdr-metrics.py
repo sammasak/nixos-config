@@ -84,8 +84,8 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
         status = str(agent.get("agent_status") or "unknown")
         harness = str(agent.get("agent") or "")
         seq = agent.get("state_change_seq")
-        tail = "\n".join([line for line in read(pane).splitlines() if line.strip()][-TAIL_LINES:]) \
-            if status != "working" else ""
+        text = read(pane) if status != "working" else ""
+        tail = "\n".join([line for line in text.splitlines() if line.strip()][-TAIL_LINES:])
         reason = next((name for name, pattern in REASONS if pattern.search(tail)), "")
         if status != "blocked" and reason != "usage_limit":
             reason = ""
