@@ -35,8 +35,15 @@ call to acer's fleet listener `github-egress` (port 4190, admitting msi and asus
 which signs it with acer's token and sends pushes, pull requests and issue writes through acer's push filter as
 slot `msi-ms7758` or `asus-b460m`, named by the caller's address. Start one with `systemctl start container@dev<n>` on its host. The
 pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
-then in that pane
-`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`
+then in that pane, for issue `N` of `OWNER/REPO`,
+`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "set -l root (worker-start \$argv[1] \$argv[2]); and cd -- \$root; and exec claude --dangerously-skip-permissions \$argv[3]" "$@"' bash OWNER/REPO N '<work prompt>'`
+(the work prompt of the factory-loop skill, a single-quoted fish word, so `'` inside it is written `\'`). `worker-start OWNER/REPO N`
+(`pkgs/worker-start`, in every guest) makes `~/work/<repo>-<N>/repo` a checkout of `https://github.com/OWNER/REPO` on
+`pool/<repo>-<N>` (cloned if missing, origin fetched, the local branch, else origin's tracked, else a new one from
+`origin/main`), trusts exactly that root for Claude Code and prints it, so the session starts with its cwd in the task's
+checkout, the busy signal of the slot task metric (#1761); a refused name or issue prints nothing and launches
+nothing (a bare `cd (worker-start ...)` would go home and still launch). Triage makes no checkout and calls no
+`worker-start`. The prompt and names reach the guest's fish as `$argv`, never re-parsed by a shell
 (no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
 `ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`.
@@ -52,7 +59,7 @@ the local compaction override, the spill and subagent extensions); its homelab p
 with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `held-by-the-host`. Start it with
 `systemctl start container@pi<n>`, then from acer's Herdr:
 `herdr --machine acer-swift workspace create --label pi<n> --cwd /home/lukas --no-focus`, and in that pane
-`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "pi --model homelab/local"'`
+`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "set -l root (worker-start \$argv[1] \$argv[2]); and cd -- \$root; and exec pi --model homelab/local \$argv[3]" "$@"' bash OWNER/REPO N '<work prompt>'`
 (`pi` is Herdr's canonical executable for its `pi` agent kind; `pi1` and `pi2` set `shell = true`, so the rule lists them too).
 `homelab/local` is Paddock on asus, so it answers only in asus's window; `homelab/auto` does not need it.
 
@@ -230,14 +237,14 @@ the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar
 store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
 guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
-a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/task.json` names the task and `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
+a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
 
-In the guest's fish, with `ID` and `SID` set, the resume launches only when the trust step succeeded (a refused task
+In the guest's fish, with `REPO` (`OWNER/REPO`), `N` and `SID` set, the resume launches only when `worker-start` succeeded (a refused task
 prints nothing, and a bare `cd` would go home and still launch):
 
 ```fish
-set -l root (worker-task-trust "$ID")
+set -l root (worker-start "$REPO" "$N")
 and cd -- "$root"
 and claude --resume "$SID"
 ```
