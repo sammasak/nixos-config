@@ -346,7 +346,6 @@ let
           theme = "dark";
           env = {
             DISABLE_UPDATES = "1";
-            DISABLE_TELEMETRY = "1";
             DISABLE_ERROR_REPORTING = "1";
             CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1";
           };
@@ -608,6 +607,33 @@ in
               home-manager.users.${user}.sam.pi = {
                 gatewayUrl = "http://${devEnvironment.hostAddress}:${toString dev.egress.gateway.port}";
                 apiKey = "held-by-the-host";
+              };
+            };
+        };
+        otel = {
+          for = i: profile.nativeOtel && headless "claude" i;
+          site = w: ''
+            ${refuseOddPath}
+            @other {
+              not {
+                method POST
+                path_regexp ^/v1/(metrics|logs)$
+              }
+            }
+            respond @other 403
+            reverse_proxy ${config.sam.claude.telemetry.endpoint} {
+              header_up X-Otel-Worker ${w.name}
+            }
+          '';
+          port = 4117;
+          missing = "";
+          guest.config =
+            { devEnvironment, ... }:
+            {
+              sam.claude.telemetry = {
+                enable = true;
+                endpoint = "http://${devEnvironment.hostAddress}:${toString dev.egress.otel.port}";
+                resourceAttributes."host.name" = lib.toLower profile.hostname;
               };
             };
         };
