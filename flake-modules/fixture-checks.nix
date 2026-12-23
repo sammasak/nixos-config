@@ -176,6 +176,11 @@ in
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/rotate-secret.py
             ${test "rotate-secret"}
           '';
+          prove-pr = run "prove-pr" [ pkgs.ruff pkgs.mypy pkgs.git pkgs.util-linux ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/prove-pr.py ${self}/scripts/test-prove-pr.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/prove-pr.py
+            ${test "prove-pr"}
+          '';
           rgb-off-asus-b460m = run "rgb-off-asus-b460m" [
             pkgs.bash
             pkgs.coreutils
