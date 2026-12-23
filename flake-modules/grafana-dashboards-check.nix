@@ -473,7 +473,7 @@ in
                         exp_samples = [
                           {
                             labels = "{}";
-                            value = 0.75;
+                            value = 0.5;
                           }
                         ];
                       }
@@ -484,6 +484,26 @@ in
                           (row "dev1" "nixos-config" "1761")
                           (row "dev1" "herman" "13")
                           (row "dev2" "herman" "12")
+                        ];
+                      }
+                    ];
+                  }
+                  {
+                    interval = "1m";
+                    input_series = [
+                      (up "acer-swift" "dev1" "1")
+                      (task "acer-swift" "dev1" "nixos-config" "1761")
+                      (task "acer-swift" "dev1" "herman" "13")
+                    ];
+                    promql_expr_test = [
+                      {
+                        expr = utilisation;
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = "{}";
+                            value = 1;
+                          }
                         ];
                       }
                     ];

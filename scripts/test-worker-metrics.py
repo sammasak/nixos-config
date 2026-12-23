@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
+import atexit
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Self
 
 HERE = Path(__file__).resolve().parent
 FAILED: list[str] = []
+CHILDREN: list[int] = []
+GONE_PID = 4194400
 
 UNITS = {
     "dev1": "ActiveState=active\nFreezerState=running\nActiveEnterTimestamp=@1797509564\nMemoryCurrent=113999872\n",
@@ -17,6 +22,7 @@ UNITS = {
     "pi1": "ActiveState=inactive\nFreezerState=running\nActiveEnterTimestamp=@1797400000\nMemoryCurrent=[not set]\n",
     "dev4": "ActiveState=deactivating\nFreezerState=running\nActiveEnterTimestamp=@1797450000\nMemoryCurrent=8192\n",
     "dev3": "ActiveState=active\nFreezerState=freezing\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
+    **{s: "ActiveState=active\nActiveEnterTimestamp=\nMemoryCurrent=[not set]\n" for s in ("crowd", "pids", "cgroups", "deep")},
 }
 FAKE_SYSTEMCTL = r"""import sys
 names = [a.removeprefix("container@") for a in sys.argv[2:] if a.startswith("container@")]
@@ -29,7 +35,7 @@ for name in names:
     elif name == "gone":
         blocks.append(f"Id=container@{name}.service\nLoadState=not-found\nActiveState=inactive\n")
     else:
-        blocks.append(f"Id=container@{name}.service\nLoadState=loaded\n" + units.get(name, "ActiveState=inactive\nActiveEnterTimestamp=\nMemoryCurrent=[not set]\n"))
+        blocks.append(f"Id=container@{name}.service\nLoadState=loaded\nControlGroup=/{name}.service\n" + units.get(name, "ActiveState=inactive\nActiveEnterTimestamp=\nMemoryCurrent=[not set]\n"))
 sys.stdout.write("\n".join(blocks))
 """
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -83,6 +89,32 @@ def head(work: Path | bytes, name: str | bytes, body: bytes) -> Path:
     return git_dir / "HEAD"
 
 
+def sleeper(cwd: Path) -> int:
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(r)
+            os.chdir(cwd)
+            os.write(w, b"x")
+            time.sleep(600)
+        finally:
+            os._exit(0)
+    os.close(w)
+    ready = os.read(r, 1)
+    os.close(r)
+    CHILDREN.append(pid)
+    if not ready:
+        raise OSError(f"sleeper could not enter {cwd}")
+    return pid
+
+
+def in_cgroup(cgroup: Path, *pids: int) -> None:
+    cgroup.mkdir(parents=True, exist_ok=True)
+    with (cgroup / "cgroup.procs").open("a") as f:
+        f.writelines(f"{pid}\n" for pid in pids)
+
+
 def task_rows(rows: dict[str, str], slot: str) -> list[str]:
     return sorted(k for k in rows if k.startswith(f'worker_task_info{{slot="{slot}"'))
 
@@ -91,8 +123,16 @@ def info(slot: str, repo: str, issue: str) -> str:
     return f'worker_task_info{{slot="{slot}",repo="{repo}",issue="{issue}"}}'
 
 
+@atexit.register
+def reap() -> None:
+    for pid in CHILDREN:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
+    cg = root / "cgroup"
     fake = root / "systemctl"
     fake.write_text("#!" + sys.executable + "\nunits = " + repr(UNITS) + "\n" + FAKE_SYSTEMCTL)
     fake.chmod(0o755)
@@ -110,6 +150,13 @@ with tempfile.TemporaryDirectory() as tmp:
     git("-C", detached, "worktree", "add", "-q", "-b", "pool/worktree-5", work1 / "worktree" / "repo")
     (work1 / "plain").mkdir()
     (work1 / "notes.log").write_text("ref: refs/heads/pool/notes-1\n")
+    checkout(work1, "leftover-9", "pool/leftover-9")
+    deep_cwd = work1 / "nixos-config-1761" / "repo" / "a" / "b" / "c"
+    deep_cwd.mkdir(parents=True)
+    in_cgroup(cg / "dev1.service" / "payload", GONE_PID, sleeper(root))
+    in_cgroup(cg / "dev1.service" / "payload" / "user.slice" / "session", sleeper(deep_cwd), sleeper(work1 / "herman-12" / "repo"))
+    in_cgroup(cg / "dev1.service" / "payload" / "system.slice", sleeper(work1 / "copy" / "repo" / ".git"),
+           *(sleeper(work1 / n / "repo") for n in ("on-main", "a3-pi-pickup", "feature", "detached", "worktree")))
     hostile = state / "dev2" / "home" / "work"
     hostile.mkdir(parents=True)
     host = root / "host"
@@ -157,16 +204,38 @@ with tempfile.TemporaryDirectory() as tmp:
     }
     for name, body in malformed.items():
         head(hostile, name, body)
+    (hostile / "jump").symlink_to(work1 / "herman-12" / "repo")
+    in_cgroup(cg / "dev2.service" / "payload", *(sleeper(d) for d in sorted(hostile.glob("*/repo"))), sleeper(hostile / "jump"))
     work3 = state / "dev3" / "home" / "work"
     head(work3, "longest", b"ref: refs/heads/pool/" + b"r" * 100 + b"-" + b"9" * 10 + b"\n")
     head(work3, "dashes", b"ref: refs/heads/pool/a-b--c-42\n")
     head(work3, "dots", b"ref: refs/heads/pool/a.b_c-9\n")
     head(work3, "d" * 200, b"ref: refs/heads/pool/name200-5\n")
+    in_cgroup(cg / "dev3.service" / "payload", *(sleeper(d) for d in sorted(work3.glob("*/repo"))),
+           sleeper(work1 / "nixos-config-1761" / "repo"))
     crowd = state / "crowd" / "home" / "work"
     for i in (j * 77 % 200 for j in range(200)):
         head(crowd, f"t{i:03}", f"ref: refs/heads/pool/r-{i + 100}\n".encode())
     for i in reversed(range(10)):
         head(crowd, f"a{i:02}", b"ref: refs/heads/pool/same-1\n")
+    in_cgroup(cg / "crowd.service" / "payload", *(sleeper(d) for d in sorted(crowd.glob("*/repo"))))
+    in_cgroup(cg / "dev4.service" / "payload", sleeper(checkout(state / "dev4" / "home" / "work", "stopped-3", "pool/stopped-3")))
+    in_cgroup(cg / "pi1.service" / "payload", sleeper(work1 / "herman-12" / "repo"))
+    work_p = state / "pids" / "home" / "work"
+    in_cgroup(cg / "pids.service", sleeper(checkout(work_p, "early-3", "pool/early-3")))
+    in_cgroup(cg / "pids.service" / "a", *[GONE_PID] * 1022)
+    in_cgroup(cg / "pids.service" / "b", sleeper(checkout(work_p, "late-4", "pool/late-4")),
+           sleeper(checkout(work_p, "later-5", "pool/later-5")))
+    work_c = state / "cgroups" / "home" / "work"
+    for i in range(300):
+        (cg / "cgroups.service" / f"g{i:03}").mkdir(parents=True)
+    in_cgroup(cg / "cgroups.service" / "g254", sleeper(checkout(work_c, "first-1", "pool/first-1")))
+    in_cgroup(cg / "cgroups.service" / "g255", sleeper(checkout(work_c, "last-2", "pool/last-2")))
+    work_d = state / "deep" / "home" / "work"
+    for name, depth in (("near-6", 60), ("far-7", 61)):
+        below = checkout(work_d, name, f"pool/{name}").joinpath(*["x"] * depth)
+        below.mkdir(parents=True)
+        in_cgroup(cg / "deep.service" / "payload", sleeper(below))
     stall = state / "stall" / "home" / "work" / "fifo" / "repo" / ".git"
     stall.mkdir(parents=True)
     os.mkfifo(stall / "HEAD")
@@ -177,8 +246,9 @@ with tempfile.TemporaryDirectory() as tmp:
     head(state / "broken" / "home" / "work", "t", b"ref: refs/heads/pool/broken-1\n")
     head(state / "gone" / "home" / "work", "t", b"ref: refs/heads/pool/gone-1\n")
     out = root / "worker.prom"
-    run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake]
-    done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias"])
+    run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake,
+           "--cgroup-root", cg, "--proc", "/proc"]
+    done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias", "pids", "cgroups", "deep"])
     os.close(fifo)
     check("a run over hostile slots exits 0 and writes worker.prom", (done.returncode, done.stderr[-400:], "written" if out.exists() else "missing"),
           (0, done.stderr[-400:], "written"))
@@ -207,7 +277,24 @@ with tempfile.TemporaryDirectory() as tmp:
     check("an unknown slot is named on stderr",
           [u for u in ("container@broken", "container@gone") if u not in done.stderr], [])
     check("a unit with no FreezerState has no frozen series", rows.get('worker_frozen{slot="crowd"}'), None)
-    check("one info series per git checkout on a pool/<repo>-<N> branch, by slot, repo and issue, each value 1",
+    check("a finished task's leftover checkout, a pool branch no process in the slot works in, gives no series",
+          [k for k in rows if 'repo="leftover"' in k], [])
+    check("a checkout is busy while a process in the slot's cgroup tree has its cwd in it or below it (repo/a/b/c,"
+          " repo/.git), a vanished pid skipped",
+          [k for k in task_rows(rows, "dev1") if 'repo="nixos-config"' in k or 'repo="herman"' in k],
+          [info("dev1", "herman", "12"), info("dev1", "nixos-config", "1761")])
+    check("a stopped or stopping slot reports no task, even with a process in its checkout",
+          task_rows(rows, "dev4") + task_rows(rows, "pi1"), [])
+    check("a process whose cwd is outside the slot, in another slot's checkout or reached through a symlink in this"
+          " slot, makes no task here",
+          [k for k in task_rows(rows, "dev2") + task_rows(rows, "dev3") if 'repo="herman"' in k or 'repo="nixos-config"' in k], [])
+    check("a slot's cgroup tree is read for at most 1024 pids, the 1024th counted and the 1025th not",
+          task_rows(rows, "pids"), [info("pids", "early", "3"), info("pids", "late", "4")])
+    check("a slot's cgroup tree is read for at most 256 cgroups, its own included, in name order",
+          task_rows(rows, "cgroups"), [info("cgroups", "first", "1")])
+    check("a cwd 63 directories below the slot's home counts and one 64 below does not",
+          task_rows(rows, "deep"), [info("deep", "near", "6")])
+    check("one info series per busy git checkout on a pool/<repo>-<N> branch, by slot, repo and issue, each value 1",
           {k: rows[k] for k in task_rows(rows, "dev1")},
           {info("dev1", "herman", "12"): "1", info("dev1", "nixos-config", "1761"): "1"})
     check("two checkouts on the same pool branch are one series, one line in the textfile",
@@ -269,10 +356,10 @@ with tempfile.TemporaryDirectory() as tmp:
     edge_fd = os.open(edge, os.O_RDONLY | os.O_DIRECTORY)
     try:
         check("a HEAD of exactly MAX_HEAD bytes is read and one byte more raises, so no guest file is read whole",
-              [attempt(lambda n=n: len(wm.read_head(edge_fd, n))) for n in ("exact", "over")],
+              [attempt(lambda n=n: len(wm.read_head(edge_fd, n)[1])) for n in ("exact", "over")],
               [wm.MAX_HEAD, "raised ValueError"])
         check("a HEAD of 256 bytes is read and one of 257 bytes raises, whatever MAX_HEAD says",
-              [attempt(lambda n=n: len(wm.read_head(edge_fd, n))) for n in ("256", "257")], [256, "raised ValueError"])
+              [attempt(lambda n=n: len(wm.read_head(edge_fd, n)[1])) for n in ("256", "257")], [256, "raised ValueError"])
     finally:
         os.close(edge_fd)
     check("MAX_HEAD holds the longest pool ref the pattern accepts", wm.MAX_HEAD >= len("ref: refs/heads/pool/") + 100 + 1 + 10 + 1,
@@ -289,6 +376,7 @@ with tempfile.TemporaryDirectory() as tmp:
           (attempt(lambda: wm.write(str(blocked), "x")), Path(f"{blocked}.tmp").exists()), ("raised IsADirectoryError", False))
     scan = state / "scan" / "home" / "work"
     scan.mkdir(parents=True)
+    in_cgroup(cg / "scan.service", sleeper(scan))
     for i in range(wm.MAX_SCAN + 100):
         (scan / f"n{i:04}").touch()
         (scan / f"x?{i:04}").touch()
@@ -298,6 +386,7 @@ with tempfile.TemporaryDirectory() as tmp:
     class CountingScandir:
         def __init__(self, fd: int) -> None:
             self.entries = real_scandir(fd)
+            self.counted = os.fstat(fd).st_ino == scan.stat().st_ino
 
         def __enter__(self) -> Self:
             return self
@@ -310,15 +399,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
         def __next__(self) -> os.DirEntry[str]:
             entry = next(self.entries)
-            scanned[0] += 1
+            scanned[0] += self.counted
             return entry
 
     os.scandir = CountingScandir
     try:
-        wm.tasks(state / "scan" / "home")
+        wm.tasks(state / "scan" / "home", str(cg / "scan.service"), "/proc")
     finally:
         os.scandir = real_scandir
-    check("a slot's home/work is read for at most 1024 entries, plain names or not", scanned[0], 1024)
-    check("no temp file left behind", sorted(p.name for p in root.iterdir()), ["host", "systemctl", "workers"])
+    check("a busy slot's home/work is read for at most 1024 entries, plain names or not", scanned[0], 1024)
+    check("no temp file left behind", sorted(p.name for p in root.iterdir()), ["cgroup", "host", "systemctl", "workers"])
 
 sys.exit(1 if FAILED else 0)
