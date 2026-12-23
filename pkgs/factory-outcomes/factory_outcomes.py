@@ -417,13 +417,74 @@ def load_state(path: pathlib.Path) -> State:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return State({}, set())
+    # Validate the state file structure; on any malformed content treat as empty and log.
     if not isinstance(data, dict):
+        print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
     if "deployed" not in data:
-        return State({str(k): float(v) for k, v in data.items()}, {str(k).rsplit("@", 1)[-1] for k in data})
-    deployed = {str(k): None if v is None else float(v) for k, v in data["deployed"].items()}
-    live = {str(k): float(v) for k, v in (data.get("live") or {}).items()}
-    return State(deployed, {str(h) for h in data.get("hosts", [])}, live)
+        # Old flat form – validate each entry is a number (int or float).
+        flat_deployed: dict[str, float | None] = {}
+        for k, v in data.items():
+            if not isinstance(k, str):
+                print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+                return State({}, set())
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                try:
+                    flat_deployed[str(k)] = float(v)
+                except (ValueError, OverflowError):
+                    print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+                    return State({}, set())
+            else:
+                print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+                return State({}, set())
+        flat_hosts = {str(k).rsplit("@", 1)[-1] for k in data}
+        return State(flat_deployed, flat_hosts)
+    # New structured form – ensure correct types.
+    deployed_raw = data.get("deployed")
+    if not isinstance(deployed_raw, dict):
+        print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+        return State({}, set())
+    deployed: dict[str, float | None] = {}
+    for k, v in deployed_raw.items():
+        if not isinstance(k, str):
+            print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+            return State({}, set())
+        if v is None:
+            deployed[str(k)] = None
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            try:
+                deployed[str(k)] = float(v)
+            except (ValueError, OverflowError):
+                print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+                return State({}, set())
+        else:
+            print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+            return State({}, set())
+    live_raw = data.get("live", {})
+    if not isinstance(live_raw, dict):
+        print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+        return State({}, set())
+    live: dict[str, float] = {}
+    for k, v in live_raw.items():
+        if not isinstance(k, str) or not isinstance(v, (int, float)) or isinstance(v, bool):
+            print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+            return State({}, set())
+        try:
+            live[str(k)] = float(v)
+        except (ValueError, OverflowError):
+            print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+            return State({}, set())
+    hosts_raw = data.get("hosts", [])
+    if not isinstance(hosts_raw, list):
+        print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+        return State({}, set())
+    hosts: set[str] = set()
+    for h in hosts_raw:
+        if not isinstance(h, str):
+            print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+            return State({}, set())
+        hosts.add(str(h))
+    return State(deployed, hosts, live)
 
 
 PROBES = 'min by (name) (timestamp(probe_success{job="inside-names"}) * (probe_success{job="inside-names"} == bool 1))'
