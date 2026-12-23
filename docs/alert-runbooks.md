@@ -181,6 +181,30 @@ First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a trunca
 modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
 and reopen events; it is left out of the series.
 
+## LocalLaneRescueHigh
+
+Fires: for 30 min, one served model's share is under 30 % with at least 10 tasks in 7 days (#807). The served model is
+the model Paddock reported for the run (the `served_model` field, the arm `modules/homelab/paddock-arms.nix` serves).
+The share is `served_model:pi_ticket_local_reviewed:count7d` over `served_model:pi_ticket_local_tasks:count7d`, both
+recorded by Loki's ruler on black-pi from pi-ticket's `issue_outcome` events. It resolves only once that model's 7-day
+count is under 10 or its share is 30 % or more, up to 7 days after its last local task: stopping the lane does not
+clear it, and the `team: shipping` route repeats it every 12 h by day. Once the lane is off, silence it for 7 days in
+black-pi's Alertmanager, matching `alertname` and `served_model`.
+Counted: events with `lane=local` and a served model. Left out: outcome `later` (the runner was unavailable and the
+issue was requeued), records without a served model (blocked before Pi ran), blocks at gates `stale`, `push`, `pr` and
+`internal` (pi-ticket, git or GitHub failures after a green G3, not the model's), and `pi-ticket --on pool` runs
+(`lane=pool`). G2 is the runner's check inside the guest and G3 is acer's independent check of the parked branch. The
+local lane never falls back to hosted inference, so outcome `review` or `review-flaky` (G2 and G3 green, a draft PR)
+is a task finished without rescue, and a task blocked at G2 or G3 needs a hosted agent. `status` is only the runner's
+G2 result: a task blocked at G3 carries `status=passed`. #807 defines the share on merged tasks, but `issue_outcome`
+has no merge field, so the share counts drafts, not merges (devenv-platform#199). pi-ticket pushes each outcome once,
+best effort (acer's `runs.jsonl` marks a failed push `outcome_push: false`), so both counts are lower bounds.
+First: the LLM dashboard's local-lane table, which counts the last 7 days and shows every gate the model's blocked
+tasks stopped at. If most blocks are at G2 or G3, stop dispatching `pi-ticket --local` while that arm serves: set
+`sam.pi.pollRepos = [ ]` to stop the timers (docs/pi.md) and run no manual `--local` ticket. If most are at `stale`,
+`push`, `pr` or `internal`, fix that cause instead. Keep a model on the lane while its 7-day share holds 50 % after 20
+tasks; that is a review rule, and no alert holds it.
+
 ## NodeSystemdCollectorFailed
 
 Fires: the host's node-exporter answers but `node_scrape_collector_success{collector="systemd"}` is 0 for 10

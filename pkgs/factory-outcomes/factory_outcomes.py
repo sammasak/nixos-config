@@ -23,7 +23,7 @@ their read, <repo>-issue-timeline truncated when an issue's timeline was cut and
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
-       [--remote URL] [--days N] [--now ISO8601] [--max-pages N]
+       [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
        factory-outcomes --list   (the metric names it can write, one per line)"""
 
 from __future__ import annotations
@@ -222,12 +222,20 @@ def labels(body: str | None) -> tuple[str, str]:
 
 GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 SHA = re.compile(r"[0-9a-f]{7,40}")
+DEADLINE = [float("inf")]
+
+
+def budget(cmd: list[str], cap: float) -> float:
+    left = min(cap, DEADLINE[0] - time.monotonic())
+    if left <= 0:
+        raise subprocess.TimeoutExpired(cmd, 0)
+    return left
 
 
 def git(cwd: pathlib.Path, *argv: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
     cmd = ["git", "-C", str(cwd), *argv]
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout,
+        return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, timeout),
                               env={**os.environ, **GIT_ENV})
     except (subprocess.TimeoutExpired, OSError) as e:
         return subprocess.CompletedProcess(cmd, -1, "", str(e))
@@ -266,7 +274,7 @@ def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) 
     argv = ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={repo}"]
     for f in (*fields, *([f"after={after}"] if after else [])):
         argv += ["-f", f]
-    r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
+    r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 120))
     if r.returncode != 0:
         raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
     repository: dict[str, Any] = json.loads(r.stdout)["data"]["repository"]
@@ -508,6 +516,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import pr_tokens
 
     started = time.monotonic()
@@ -525,7 +534,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
     p.add_argument("--max-pages", type=int, default=20)
+    p.add_argument("--deadline-seconds", type=float, default=220)
     a = p.parse_args(argv)
+    DEADLINE[0] = started + a.deadline_seconds
     now = datetime.fromisoformat(a.now) if a.now else datetime.now().astimezone()
     since = (now - timedelta(days=a.days)).timestamp()
     clone, state_file = pathlib.Path(a.clone), pathlib.Path(a.state) / "deployed.json"
