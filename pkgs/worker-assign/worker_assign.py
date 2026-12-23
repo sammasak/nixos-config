@@ -4,9 +4,10 @@
 worker-assign SLOT [--wait SECONDS] [--config PATH] < task.json
     checks task.json against the task contract (sammasak/skills factory-loop/task.schema.json: its 14 fields, branch
     pool/<id>, slot SLOT, paused_reason exactly when paused) and writes it to the slot's work/<id>/task.json as the
-    slot's own uid. While another task in the slot is not done (or its task.json is unreadable), or another
-    assignment holds the slot's lock, it waits up to SECONDS (default 600), then exits 75 naming the holder and
-    writes nothing. A task that is itself live in the slot
+    slot's own uid. A new assignment whose harness SLOT does not run headless (the config maps each slot to its
+    headlessAgents) exits 1 naming the slot's agents and writes nothing. While another task in the slot is not done
+    (or its task.json is unreadable), or another assignment holds the slot's lock, it waits up to SECONDS (default
+    600), then exits 75 naming the holder and writes nothing. A task that is itself live in the slot
     may always be rewritten (a state change is an update, not a competing assignment), and a write marking a task
     done always goes through, since it adds no live task; a done one coming back is a new assignment. Run as root
     (sudo -n from the coordinator); root only opens the slot's home (refusing one owned by root) and the slot's
@@ -174,10 +175,10 @@ def main() -> int:
     try:
         config = json.loads(args.config.read_text())
         slots, home, locks = config["slots"], Path(config["stateDir"], args.slot, "home"), Path(config["lockDir"])
-        known = args.slot in slots
-    except (OSError, ValueError, KeyError, TypeError) as e:
+        agents = slots.get(args.slot)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         return fail(f"{args.config} is not a readable worker-assign config: {e}")
-    if not known:
+    if agents is None:
         return fail(f"{args.slot} is not a slot here ({', '.join(map(str, slots))})")
     body = sys.stdin.buffer.read(MAX_TASK + 1)
     if len(body) > MAX_TASK:
@@ -226,7 +227,11 @@ def main() -> int:
             time.sleep(0.1)
         try:
             own = state_of(work, tid)
-            held = [] if task["state"] == "done" or own in STATES - {"done"} else holders(work, tid)
+            update = task["state"] == "done" or own in STATES - {"done"}
+            if not update and task["harness"] not in agents:
+                return fail(f"task.json harness: {args.slot} runs {', '.join(agents) or 'no agent'} headless, not "
+                            f"{task['harness']}: nothing written")
+            held = [] if update else holders(work, tid)
             if not held:
                 write(work, tid, body)
         except OSError as e:

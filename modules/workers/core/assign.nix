@@ -12,7 +12,7 @@ in
     environment.systemPackages = [ (pkgs.callPackage ../../../pkgs/worker-assign/package.nix { }) ];
     environment.etc."worker-assign.json".text = builtins.toJSON {
       inherit (cfg) stateDir;
-      slots = lib.attrNames cfg.instances;
+      slots = lib.mapAttrs (_: i: i.headlessAgents) cfg.instances;
       lockDir = "/run/worker-assign";
     };
   };

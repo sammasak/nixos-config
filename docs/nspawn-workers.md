@@ -18,7 +18,7 @@ the host (`just deploy acer-swift`).
 | Option | Default | Effect |
 |--------|---------|--------|
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Pushes create or move only `refs/heads/pool/*` branches, never delete, through `exec-pool-push-filter`. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
-| `headlessAgents` | `[ ]` | `claude`: gets its egress route |
+| `headlessAgents` | `[ ]` | `claude`, `pi`: each gets its egress route, and worker-assign assigns the instance only tasks of these harnesses |
 | `shell` | `false` | the host user may `machinectl shell` into it as that user (polkit) |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
 | `bindMounts` | `{ }` | further host paths bound into the guest |
@@ -259,14 +259,15 @@ daemon, so anything one environment or the host built is there for the next.
 `worker-assign <slot>` (`pkgs/worker-assign`, #1688 assignment 3) is the one way a `task.json` (the factory-loop
 skill's task contract) enters a slot: it checks the contract's 14 fields and their rules (`branch` = `pool/<id>`,
 `slot` = the slot, a Claude session is a UUID, `paused_reason` exactly when paused, a `pr` when done), then writes
-`~/work/<id>/task.json` as the slot's own uid, mode 0644. One task per slot: while another task there is not `done`
-(or its `task.json` is unreadable) a competing assignment waits, `--wait` seconds (600 by default), then exits 75
-naming the holder and writes nothing. A task that is itself live in the slot may always be rewritten (a state
-change), and marking a task done always goes through; a done one coming back is a new assignment and waits like any
-other. Root only reads the slot's home and takes a per-slot lock in `/run/worker-assign`; every guest path is opened
-after dropping to the slot's uid, relative to its home and never through a symlink; another task's `task.json` is
-read only when it is a regular file of at most 64 KiB, so a FIFO or a link the guest planted holds the slot rather
-than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
+`~/work/<id>/task.json` as the slot's own uid, mode 0644. A new assignment whose `harness` is not among the slot's
+`headlessAgents` exits 1 and writes nothing, so codex goes to no slot. One task per slot: while another task there
+is not `done` (or its `task.json` is unreadable) a competing assignment waits, `--wait` seconds (600 by default),
+then exits 75 naming the holder and writes nothing. A task that is itself live in the slot may always be rewritten
+(a state change), and marking a task done always goes through, whatever its harness; a done one coming back is a new
+assignment and waits like any other. Root only reads the slot's home and takes a per-slot lock in
+`/run/worker-assign`; every guest path is opened after dropping to the slot's uid, relative to its home and never
+through a symlink; another task's `task.json` is read only when it is a regular file of at most 64 KiB, so a FIFO or
+a link the guest planted holds the slot rather than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
 `checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
 
 ## Alerts

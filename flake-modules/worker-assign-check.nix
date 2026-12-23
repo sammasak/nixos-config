@@ -4,6 +4,7 @@ let
   workers = acer.services.devEnvironments;
   expect = name: ok: lib.assertMsg ok "worker-assign: ${name}";
   assigners = lib.filter (p: (p.pname or "") == "worker-assign") acer.environment.systemPackages;
+  rendered = builtins.fromJSON acer.environment.etc."worker-assign.json".text;
 in
 {
   perSystem =
@@ -18,14 +19,20 @@ in
             "acer, a host with slots, puts worker-assign on PATH for `ssh deploy@acer-swift sudo -n worker-assign <slot>`"
             (workers.instances != { } && lib.length assigners == 1);
           assert expect
-            "its config names every slot acer declares, the slots' state dir and a root lock dir under /run"
+            "its config maps every slot acer declares to its headless agents, with the slots' state dir and a root lock dir under /run"
             (
-              builtins.fromJSON acer.environment.etc."worker-assign.json".text == {
+              rendered == {
                 inherit (workers) stateDir;
-                slots = lib.attrNames workers.instances;
+                slots = lib.mapAttrs (_: i: i.headlessAgents) workers.instances;
                 lockDir = "/run/worker-assign";
               }
             );
+          assert expect "acer's pi1 takes only pi tasks and its dev1 only claude ones" (
+            lib.getAttrs [ "dev1" "pi1" ] rendered.slots == {
+              dev1 = [ "claude" ];
+              pi1 = [ "pi" ];
+            }
+          );
           pkgs.runCommand "worker-assign"
             {
               nativeBuildInputs = [
