@@ -41,6 +41,20 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
+def _recorded(lines: list[str], line: int, name: str) -> bool:
+    start = end = line - 1
+    while start and lines[start - 1].strip():
+        start -= 1
+    while end + 1 < len(lines) and lines[end + 1].strip():
+        end += 1
+    text = " ".join(lines[start:end + 1])
+    lo = len(" ".join(lines[start:line - 1])) + (line - 1 > start)
+    hi = lo + len(lines[line - 1])
+    cuts = [0] + [m.end() for m in re.finditer(r"[.!?](?=\s|$)", text)] + [len(text)]
+    said = [text[a:b] for a, b in zip(cuts, cuts[1:]) if a < hi and b > lo and name in text[a:b]]
+    return bool(said) and all(_RECORDED_RE.search(x) for x in said)
+
+
 def _grep(*args: str) -> str | None:
     r = _git("grep", *args)
     if r.returncode > 1:
@@ -63,7 +77,7 @@ def main(argv: list[str]) -> int:
         print(diff.stderr, end="", file=sys.stderr)
         return 2
     names = removed_names(diff.stdout)
-    left = []
+    left, docs = [], {}
     for name in sorted(names):
         code = _grep("-l", "-w", "-F", "-e", name, "HEAD", "--", ":!*.md")
         hits = _grep("-n", "-w", "-F", "-e", name, "HEAD", "--", "*.md", ":!docs/records/")
@@ -72,8 +86,8 @@ def main(argv: list[str]) -> int:
         if code:
             continue
         for hit in hits.splitlines():
-            _, path, line, text = hit.split(":", 3)
-            if not _RECORDED_RE.search(text):
+            _, path, line, _ = hit.split(":", 3)
+            if not _recorded(docs.setdefault(path, _git("show", f"HEAD:{path}").stdout.splitlines()), int(line), name):
                 left.append(f"{path}:{line}: removed name {name}")
     if left:
         print("\n".join(sorted(left)))

@@ -157,6 +157,20 @@ class DocsCheck(unittest.TestCase):
         r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
         self.assertEqual((r.returncode, r.stdout), (1, "docs/hosts.md:3: removed name jumpHosts\n"), r.stderr)
 
+    def test_a_wrapped_sentence_that_records_the_removal(self):
+        adr = ("`storeCacheKey`, every host with `storeCacheCaller`. A host sets at\n"
+               "most one of the two; fleet.nix asserts it. A sleeping cache admits `sam.fleet.storeUploadReceiver`\n"
+               "alone. The receiver is a typed fleet fact, read by store-upload.nix (deleted). fleet.nix asserts it.\n"
+               "\n"
+               "store-upload and `just prebuild` are deleted: black-pi deploys with `remoteBuild = false`, and lenovo\n"
+               "sends its aarch64 build to `sam.fleet.builder` (msi) inside msi's window. `sam.fleet.storeUploadReceiver`,\n"
+               "`aarch64Builder` and `prebuilt` are gone; a sleeping cache now admits no host.\n")
+        base = {"m.nix": "{\n  options.sam.fleet = {\n    storeUploadReceiver = lib.mkOption { };\n  };\n}\n",
+                "docs/adr/0085.md": adr}
+        r = self.run_check(self.repo(base, {"m.nix": "{ }\n"}), "HEAD~1")
+        self.assertEqual((r.returncode, r.stdout), (1, "docs/adr/0085.md:2: removed name storeUploadReceiver\n"),
+                         r.stderr)
+
     def test_git_grep_error_exits_2(self):
         repo = self.repo(self.BASE, self.HEAD)
         real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
