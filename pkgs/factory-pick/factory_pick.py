@@ -37,9 +37,9 @@ LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+",.*\bpr="([^"]*)",repo="([^"]*)"',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
-LAUNCH = ("bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
-          "\"{start}exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'")
-START = "set -l root (worker-start \\$argv[1] \\$argv[2]); and cd -- \\$root; and "
+SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
+TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
+LAUNCH = SHELL + "\"exec worker-start \\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -238,16 +238,18 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     def latest(it: Item) -> Claim | None:
         return max((c for c in claims if c.item is it), key=lambda c: c.id, default=None)
 
-    def own(it: Item) -> set[str]:
-        return {c.slot for c in claims if c.job in LIMITED and any(c.item is x for x in group(it))}
+    def own(it: Item, before: float = math.inf) -> set[str]:
+        return {c.slot for c in claims if c.job in LIMITED and c.id < before and any(c.item is x for x in group(it))}
 
-    def grades(pr: Item) -> list[tuple[int, str]]:
-        out: list[tuple[int, str]] = []
-        for c in (c for c in claims if c.item is pr and c.job == "review" and c.slot not in own(pr)):
-            end = next((i for i, b in pr.comments if i > c.id and (b.startswith("Done:") or CLAIM.fullmatch(b))),
-                       math.inf)
-            out += [(int(g), head) for i, b in pr.comments if c.id < i < end for g, head in GRADE.findall(b)]
-        return out
+    def graded(c: Claim) -> list[tuple[int, str]]:
+        if c.job != "review" or c.slot in own(c.item, c.id):
+            return []
+        end = next((i for i, b in c.item.comments if i > c.id and (b.startswith("Done:") or CLAIM.fullmatch(b))),
+                   math.inf)
+        return [(int(g), head) for i, b in c.item.comments if c.id < i < end for g, head in GRADE.findall(b)]
+
+    def grades(pr: Item, before: float = math.inf) -> list[tuple[int, str]]:
+        return [g for c in claims if c.item is pr and c.id < before for g in graded(c)]
 
     def fruitless(it: Item) -> list[Claim]:
         held = max((i for i, b in it.comments if b.startswith("Held: ")), default=0)
@@ -259,7 +261,14 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 got = close(c, math.inf if last else mine[k + 1].id)
             except Failed:
                 got = None
-            if (got is None and not (last and c.slot in busy)) or (got and c.job == "implement" and got[2] == "none"):
+            if got is None:
+                if not (last and c.slot in busy):
+                    out.append(c)
+            elif c.job == "implement" and (got[2] == "none" or (got[2] == "review" and it.key not in prs)):
+                out.append(c)
+            elif c.job == "review" and not graded(c):
+                out.append(c)
+            elif c.job == "fix" and (before := grades(it, c.id)) and it.sha.startswith(before[-1][1]):
                 out.append(c)
         return out
 
@@ -353,9 +362,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         ctx = {"slot": sid, "job": kind, "item": it.key}
         body = f"Slot: {sid}\nJob: {kind}"
         agent = "pi" if s["slot"].startswith("pi") else "claude"
-        command = LAUNCH.format(agent=agent, user=USER, slot=s["slot"], start="" if kind == "triage" else START,
-                                cmd=CMD[agent], repo=it.repo, n=linked[it.key].number if it.pr else it.number,
-                                m=it.number)
+        command = (TRIAGE_LAUNCH if kind == "triage" else LAUNCH).format(
+            agent=agent, user=USER, slot=s["slot"], cmd=CMD[agent], repo=it.repo,
+            n=linked[it.key].number if it.pr else it.number, m=it.number)
         groups.append([{**ctx, "do": "comment", "body": body},
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
                        *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]

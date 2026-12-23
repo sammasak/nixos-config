@@ -216,9 +216,10 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
 
 def launch(sid, repo, n, m, agent="claude", start=True):
     cmd = "claude --dangerously-skip-permissions" if agent == "claude" else "pi --model homelab/local"
-    root = "set -l root (worker-start \\$argv[1] \\$argv[2]); and cd -- \\$root; and " if start else ""
-    return (f"bash -c 'exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
-            f"\"{root}exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'")
+    head = f"bash -c 'exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
+    if start:
+        return head + f"\"exec worker-start \\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
+    return head + f"\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
 
 
 APPLY = ("--repo", "o/r", "--apply")
@@ -259,7 +260,7 @@ def check_claims(tmp):
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments",
                                           "body=Slot: acer-swift-dev1\nJob: fix")]
           and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 20, 21)]],
-          f"fix: the checkout is the linked issue's, the prompt the PR "
+          f"fix: worker-start's checkout and prompt are the linked issue's "
           f"({r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
     world["comments"] = {}
     r = run(tmp, world, slots=[slot("pi1")], args=APPLY)
@@ -420,6 +421,13 @@ def check_grades(tmp):
               f"{what} ({r.claims()}, {r.err[-300:]})")
     three = [x for c in [comment(1, f"Grade: 5/10 (head {OLD_HEAD[:8]})"), comment(2, f"Grade: 6/10 (head {OLD_HEAD[:8]})"),
                          comment(3, f"Grade: 7/10 (head {HEAD[:7]})")] for x in reviewed(c)]
+    four = [x for k in range(1, 5) for x in reviewed(comment(k, f"Grade: 5/10 (head {HEAD[:7]})"), sid="dev2")]
+    for extra, what in [([], "four grades by one review slot park the PR"),
+                        ([claim(60, "dev2", "fix")], "a later fix claim by that slot keeps its earlier grades: still parked")]:
+        r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
+                      "comments": {"o/r#21": [*four, *extra]}}, slots=[slot("dev1")])
+        check(r.rc == 0 and r.claims() == [] and [p for p in r.plan if p["do"] == "label"] ==
+              [{"do": "label", "job": "park", "item": "o/r#21", "label": "agent:pool-parked"}], f"{what} ({r.plan}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": three}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [("POST", "repos/o/r/issues/21/labels", "labels[]=agent:pool-parked")]
@@ -475,6 +483,26 @@ def check_bound(tmp):
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, ["acer-swift-dev1"] * 3),
           f"triage ready, implement, Next: none, three times, holds the issue ({r.ghwrites()}, {r.err[-200:]})")
+    rounds = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "review"), comment(10 * k + 2, "Done: acer-swift-pi1\nNext: review"))]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
+                  "comments": {"o/r#21": rounds}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3),
+          f"three reviews closed with no counted grade hold the PR ({r.ghwrites()}, {r.err[-200:]})")
+    fixes = [*reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})")),
+             *[x for k in range(3) for x in (claim(20 + 2 * k, "dev1", "fix"), comment(21 + 2 * k, "Done: acer-swift-dev1\nNext: review"))]]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
+                  "comments": {"o/r#21": fixes}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-dev1"] * 3),
+          f"three fixes closed with the head unchanged hold the PR ({r.ghwrites()}, {r.err[-200:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
+                  "comments": {"o/r#21": fixes}}, slots=[slot("dev2")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review")],
+          f"fixes that moved the head are not fruitless: the new head is reviewed ({r.claims()}, {r.ghwrites()}, {r.err[-200:]})")
+    loop = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "triage"), comment(10 * k + 2, "Triage: ready"),
+                                          claim(10 * k + 3, "dev1", "implement"), comment(10 * k + 4, "Done: acer-swift-dev1\nNext: review"))]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, ["acer-swift-dev1"] * 3),
+          f"implement closed Next: review with no linked PR, three times, holds the issue ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead[:2]}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")], f"two fruitless claims still claim ({r.claims()})")
     after = [*dead, comment(4, "Held: 3 claims ended with no result\nSlots: x")]

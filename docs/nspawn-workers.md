@@ -102,19 +102,21 @@ must be 0, and a missing series or a failed query skips the slot and makes the p
   `implement` an `agent:pool-ready` issue; `review` a linked PR with no grade on its head, never by a slot holding
   an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9 on its head after fewer than
   three grades. A grade is a `Grade: N/10 (head <sha>)` line only inside a review job: after a `Job: review` claim
-  on the PR by such a slot, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
+  on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
   the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
 - **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
-  in flight, or when it is an implement claim closed with `Next: none`. At three fruitless claims on an item since
+  in flight; an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
+  claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
+  it. At three fruitless claims on an item since
   its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
   `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
 - **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
-  `OWNER/REPO N` (the linked issue's N for review and fix) with the prompt `work on OWNER/REPO#M`; then, for
-  `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start` and
-  starts in the guest's home. A failed launch leaves the item as it was, with a claim naming a free slot, so the next
+  `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
+  `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start`,
+  starts in the guest's home and passes the prompt `work on OWNER/REPO#M` itself. A failed launch leaves the item as it was, with a claim naming a free slot, so the next
   pass takes it again.
 - **Close.** A worker writes no label (a guest may not edit an issue, #1780). It ends its job with one closing
   comment on the claimed item, after the latest claim on it, in the grammar of the skills repository's factory-loop
