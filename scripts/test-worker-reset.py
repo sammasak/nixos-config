@@ -140,14 +140,14 @@ def kept(name: str, home: Path, *needles: str, events: str | None = FROZEN, wrap
          env: dict[str, str] | None = None) -> None:
     rc, out, before, after = run(home, events, wrap, env)
     check(rc == 1 and before == after and all(n in out for n in needles) and buried(home) == [],
-          f"{name} ({rc}, {out!r}, {buried(home)})")
+          f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
 def gone(name: str, home: Path, events: str | None = FROZEN) -> None:
     rc, out, before, after = run(home, events)
     want = [sha(home / "slot.tar.zst")] if before else []
     check(rc == 0 and after == [] and (home / "work").is_dir() and buried(home) == want,
-          f"{name} ({rc}, {out!r}, {after}, {buried(home)})")
+          f"{name} ({rc}, {out!r}, {after}, {len(buried(home))} recorded)")
 
 
 def write_at(p: Path, offset: int, data: bytes) -> None:
@@ -547,7 +547,7 @@ for what, texts, left, records in (("thawed while the checker scans", (FROZEN, T
         events_fifo(home, *texts)
         rc, out, before, after = run(home, None)
         check(rc == 1 and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out
-              and buried(home) == [sha(home / "slot.tar.zst")] * records, f"{name} ({rc}, {out!r}, {buried(home)})")
+              and buried(home) == [sha(home / "slot.tar.zst")] * records, f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
 for what, plant in (("an untracked file named docs/target", lambda repo: (repo / "docs").mkdir() or (
@@ -968,7 +968,7 @@ def _(name, home):
     q = regate(home, "t2")
     check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == 1 and BURIED in q.stderr
           and sha(home / "slot.tar.zst") == buried(home)[0],
-          f"{name} ({rc}, {p.returncode}, {p.stderr!r}, {q.returncode}, {q.stderr!r})")
+          f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode}, {q.stderr.replace(str(home), 'HOME')!r})")
 
 
 @case("a missing slot.discarded keeps every task, and the reset does not create it")
