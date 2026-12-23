@@ -119,7 +119,6 @@ in
                 && lib.all (k: !((oc s) ? ${k})) (
                   lib.subtractLists [ "Type" "ExecStart" "TimeoutStartSec" ] (lib.attrNames (sc s))
                 )
-                && (outer s).path or [ ] == [ ]
                 && !((sc s) ? ExecStartPre)
                 && !((sc s) ? ExecStopPost)
               )

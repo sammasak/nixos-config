@@ -10,8 +10,6 @@
             { pkgs, ... }:
             {
               imports = [ ../modules/workers/core/snapshot.nix ];
-              disabledModules = [ "virtualisation/nixos-containers.nix" ];
-              options.containers = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
               options.services.devEnvironments = {
                 instances = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
                 stateDir = lib.mkOption { type = lib.types.str; };
@@ -34,7 +32,10 @@
                     cgroup = "/sys/fs/cgroup/environments.slice";
                   };
                 };
-                containers.dev1.privateUsers = 524288;
+                containers.dev1 = {
+                  privateUsers = 524288;
+                  path = pkgs.emptyDirectory;
+                };
                 users.users.lukas = {
                   isNormalUser = true;
                   uid = 1000;
@@ -45,7 +46,7 @@
                   extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
                 };
                 systemd.tmpfiles.rules = [ "d /run/node-exporter-textfile 0755 root root -" ];
-                systemd.services."container@dev1" = {
+                systemd.services."container@dev1" = lib.mkForce {
                   wantedBy = [ "multi-user.target" ];
                   serviceConfig = {
                     ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
