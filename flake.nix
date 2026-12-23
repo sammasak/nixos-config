@@ -42,6 +42,9 @@
     herman.url = "git+ssh://git@github.com/sammasak/herman?rev=f2129a88aeaa987254582f0bc68a2e470034d430";
     herman.flake = false;
 
+    pi-harness.url = "git+ssh://git@github.com/sammasak/pi-harness?rev=176ea6c4de2ac31627d37cc5e990533f7a4ef588";
+    pi-harness.flake = false;
+
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
     paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-28f7234&rev=28f72341279f5cb8e86e40b3df6bf568be8146a7";

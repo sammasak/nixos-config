@@ -78,8 +78,6 @@
   "modules/hardware/video/intel.nix": 1,
   "modules/hardware/windows-dual-boot.nix": 4,
   "modules/home/default.nix": 1,
-  "modules/home/pi-harness/default.nix": 6,
-  "modules/home/pi-harness/pi-harness.bundle.mjs": 15,
   "modules/homelab/acme.nix": 8,
   "modules/homelab/adguardhome.nix": 26,
   "modules/homelab/alloy.nix": 3,

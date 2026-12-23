@@ -489,6 +489,23 @@
         "url": "ssh://git@github.com/sammasak/paddock"
       }
     },
+    "pi-harness": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797853770,
+        "narHash": "sha256-hwQlAd30CqAH69bJNYrKaSpmQwwg/B1IjSVMfs6JE5A=",
+        "ref": "refs/heads/main",
+        "rev": "176ea6c4de2ac31627d37cc5e990533f7a4ef588",
+        "revCount": 55,
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/pi-harness"
+      },
+      "original": {
+        "rev": "176ea6c4de2ac31627d37cc5e990533f7a4ef588",
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/pi-harness"
+      }
+    },
     "root": {
       "inputs": {
         "deploy-rs": "deploy-rs",
@@ -506,6 +523,7 @@
         "nur": "nur",
         "paddock": "paddock",
         "paddock-serve": "paddock-serve",
+        "pi-harness": "pi-harness",
         "rust-overlay": "rust-overlay_2",
         "skills": "skills",
         "sops-nix": "sops-nix",
