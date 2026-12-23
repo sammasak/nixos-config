@@ -267,8 +267,8 @@ either side is only reported.
   For a selected check, record its exact attribute, admitted builder, result and elapsed on the session head;
   without capacity mark it owed/UNTESTED and name the owner/constraint. A drvPath or debug session is not PASS.
   Before `gh pr merge`, the coordinator proves the PR with current main on acer: `refs/pull/N/merge` with parents
-  origin/main and the head, the PR's narrow check on it and the toplevel drvPath eval of each host it touches. A
-  main-only delta needs no re-grade; the scheduled gate is unchanged.
+  origin/main and the head, the PR's narrow check on it and the toplevel drvPath eval of each host it touches.
+  Whether the grade survives that main merge is skills `global-context.md` rule 2; the scheduled gate is unchanged.
 
 ## Adding a New Host
 
