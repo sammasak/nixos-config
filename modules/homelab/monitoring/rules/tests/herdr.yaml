@@ -136,6 +136,31 @@ tests:
         exp_alerts: []
   - interval: 1m
     input_series:
+      - series: 'herdr_pane_idle_seconds{node="acer-swift",pane="w12K:p1",name="",harness="claude",status="done",role="worker",shells="1",job="node-exporter"}'
+        values: '0+60x130'
+      - series: 'shipping_queue_issue_age_days{repo="sammasak/nixos-config",issue="1704",label="approved",node="lenovo-21CB001PMX",job="node-exporter"}'
+        values: '2x130'
+    alert_rule_test:
+      - alertname: HerdrPaneIdle
+        eval_time: 119m
+        exp_alerts: []
+      - alertname: HerdrPaneIdle
+        eval_time: 123m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: shipping
+              node: acer-swift
+              pane: "w12K:p1"
+              harness: claude
+              status: done
+            exp_annotations:
+              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
+              query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
+              description: "The claude pane w12K:p1 () on acer-swift has been done for 2h 3m 0s while approved issues wait in the queue. On that host, herdr agent read w12K:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+  - interval: 1m
+    input_series:
       - series: 'node_textfile_mtime_seconds{node="msi-ms7758",file="/var/lib/herdr-metrics/herdr.prom",job="node-exporter"}'
         values: '0x30'
       - series: 'node_textfile_mtime_seconds{node="acer-swift",file="/var/lib/herdr-metrics/herdr.prom",job="node-exporter"}'

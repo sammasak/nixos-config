@@ -5,7 +5,9 @@ says so, or when its tail shows a usage limit (Claude's limit dialog leaves the 
 usage_limit, permission_prompt, question or other, from fixed patterns on that tail; no pane text leaves the process.
 How long a pane has been blocked, or idle or done, comes from a state file keyed on the agent's state_change_seq, since
 Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
-that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
+that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. An
+idle or done pane whose status bar still counts background shells ("2 shells · ↓ to manage") is waiting on its own work,
+not on a brief: its idle series carries shells="1", which HerdrPaneIdle gives two hours instead of 15 minutes. A run
 whose `herdr agent list` fails writes up 0 and leaves the state file as it was. Each clocked pane has a role: coordinator
 for a pane in the workspace labelled coordinator, viewer for a pi agent pane titled "pi: ..." (pi-offload's pi-view),
 worker otherwise, also when `herdr workspace list` fails or lists a workspace malformed (that one only); the pane alerts
@@ -27,12 +29,13 @@ METRICS = {
     "herdr_server_up": "1 when this host's Herdr server answered `herdr agent list`, else 0.",
     "herdr_panes": "Herdr agent panes on this host by harness, Herdr status and, for a blocked pane, its reason.",
     "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq, by role (worker, coordinator or viewer).",
-    "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way, by role.",
+    "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way, by role and by shells (1 while its status bar counts background shells still running).",
 }
 HARNESSES = frozenset({"claude", "codex", "pi"})
 COORDINATOR_WORKSPACE = "coordinator"
 VIEWER_TITLE = "pi: "
 TAIL_LINES = 15
+SHELLS = re.compile(r"\b\d+ shells? · ↓ to manage")
 REASONS = (
     ("usage_limit", re.compile(
         r"(?:hit|reached) your (?:\w+ )?(?:usage )?limit|usage limit reached|limit will reset|out of extra usage",
@@ -54,6 +57,7 @@ class Pane:
     seq: int
     reason: str
     role: str = "worker"
+    shells: bool = False
 
     @property
     def blocked(self) -> bool:
@@ -64,9 +68,12 @@ class Pane:
         return self.status in ("idle", "done") and not self.blocked
 
 
+def tail_of(text: str) -> str:
+    return "\n".join([line for line in text.splitlines() if line.strip()][-TAIL_LINES:])
+
+
 def reason_of(text: str) -> str:
-    lines = [line for line in text.splitlines() if line.strip()][-TAIL_LINES:]
-    tail = "\n".join(lines)
+    tail = tail_of(text)
     return next((name for name, pattern in REASONS if pattern.search(tail)), "")
 
 
@@ -86,7 +93,8 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
         status = str(agent.get("agent_status") or "unknown")
         harness = str(agent.get("agent") or "")
         seq = agent.get("state_change_seq")
-        reason = reason_of(read(pane)) if status != "working" else ""
+        text = read(pane) if status != "working" else ""
+        reason = reason_of(text)
         if status != "blocked" and reason != "usage_limit":
             reason = ""
         elif not reason:
@@ -94,7 +102,7 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
                           seq=seq if isinstance(seq, int) else -1, reason=reason,
-                          role=role_of(agent, workspaces or {})))
+                          role=role_of(agent, workspaces or {}), shells=bool(SHELLS.search(tail_of(text)))))
     return panes
 
 
@@ -132,7 +140,7 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}",status="{label(p.status)}",role="{p.role}"}} '
+                    f'harness="{label(p.harness)}",status="{label(p.status)}",role="{p.role}",shells="{int(p.shells)}"}} '
                     f'{now - clocks[p.pane]["idle"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.idle and p.pane in clocks]
     return "\n".join(out) + "\n"
