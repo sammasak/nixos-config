@@ -58,6 +58,14 @@ if TOOL == "gh":
         pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query)
     else:
         sys.exit(2)
+elif TOOL == "ssh":
+    host, slot = args[0], args[3]
+    machines = world.get("machines")
+    state = "running" if machines is None else machines.get(f"{host}/{slot}")
+    if state is None:
+        print(f"Could not get path to machine: No machine '{slot}' known", file=sys.stderr)
+        sys.exit(1)
+    print(state)
 else:
     host = args[args.index("--machine") + 1]
     rest = args[args.index("--machine") + 2:]
@@ -753,6 +761,19 @@ def check_failures(tmp):
               f"a failing gh read ({needle}) exits 1 with no write ({r.rc}, {r.mutations()}, {r.err[-200:]})")
 
 
+def check_machines(tmp):
+    world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready")]}}
+    for what, machines in [("absent", {}), ("closing", {"acer-swift/dev1": "closing"})]:
+        r = run(tmp, {**world, "machines": machines}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.plan == [] and not r.mutations() and "dev1" in r.err
+              and ["ssh", "acer-swift", "machinectl", "show", "dev1", "-p", "State", "--value"] in r.calls,
+              f"a slot whose machine is {what}: no comment, no label, no launch, logged "
+              f"({r.rc}, {r.plan}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "machines": {"acer-swift/dev2": "running"}}, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#7", "implement")],
+          f"a stopped dev1 leaves the job to a running dev2 ({r.claims()}, {r.err[-300:]})")
+
+
 def check_unit(tmp, path):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -790,12 +811,13 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         PROM = f"http://127.0.0.1:{server.server_port}"
-        for tool in ("gh", "herdr"):
+        for tool in ("gh", "herdr", "ssh"):
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures):
+                     check_own_pr, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_machines):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)
