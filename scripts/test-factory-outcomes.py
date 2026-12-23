@@ -25,11 +25,19 @@ untouched, and raise their OSError, not wrapped, to the caller (the rename's own
 exits 1 with its state file still written, mode 0644; a successful write, under umask 077 and over a 0600 target, leaves
 only the target, mode 0644, with the exact text. A failing chmod is not exercised (#1749's goal names it, no criterion
 does).
+A state file whose deployed is not an object, whose deployed, old flat form or live stamps are strings (numeric ones
+too), booleans, lists or objects, or whose non-empty hosts or live has the wrong type loads as an empty State with one
+`factory-outcomes: <path> malformed, read as empty` line on stderr, and a run from it exits 0 and writes what a run
+from an empty state dir writes; well-formed files, the old flat form included, and a missing one load as before, silently.
+load_state never raises: not on a null, zero, empty or false hosts or live, a stamp that is a JSON integer too large
+for a float, or a null stamp in live or in the old flat form.
 Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
 
 import errno
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -851,6 +859,144 @@ def check_write_atomic(exe, tmp):
           f" (rc {r.returncode}, {r.stderr[-300:]!r}, left {got})")
 
 
+def check_state_file(fo, tmp):
+    """load_state on hand-written files under tmp/state-file: each malformed one keeps valid entries beside its bad part,
+    so an empty State differs from a partial load or from dropping just the bad entry."""
+    d = tmp / "state-file"
+    d.mkdir()
+
+    def read(name, data):
+        path = d / f"{name.replace(' ', '-')}.json"
+        if data is not None:
+            path.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                s = fo.load_state(path)
+            got = ({k: (type(v).__name__, v) for k, v in s.deployed.items()}, type(s.hosts).__name__,
+                   sorted((type(h).__name__, h) for h in s.hosts), {k: (type(v).__name__, v) for k, v in s.live.items()})
+        except BaseException as e:
+            got = f"raised {type(e).__name__}: {e}"
+        return got, out.getvalue(), err.getvalue(), f"factory-outcomes: {path} malformed, read as empty"
+
+    a, b, n, live_key = "nixos-config#101@acer-swift", "nixos-config#110@lenovo", "nixos-config#104@lenovo", "nixos-config#102@lenovo"
+    deployed, hosts, live = {a: 1797850000, b: None}, ["acer-swift", "lenovo"], {live_key: 1797850500}
+    whole = {"deployed": deployed, "hosts": hosts, "live": live}
+    empty = ({}, "set", [], {})
+    shaped = ({a: ("float", 1797850000.0), b: ("NoneType", None)}, "set", [("str", h) for h in hosts],
+              {live_key: ("float", 1797850500.0)})
+    values = (("a numeric string", "1797860000"), ("a word", "soon"), ("true", True), ("false", False), ("a list", [1797860000]),
+              ("an object", {"at": 1797860000}))
+    groups = {
+        "deployed is not an object": [(f"deployed {w}", {**whole, "deployed": v}) for w, v in
+                                      (("a list", [[a, 1797850000]]), ("a string", a), ("a number", 1797850000), ("null", None))],
+        "deployed, old flat form or live stamps are strings (numeric ones too), booleans, lists or objects, not numbers":
+            [(f"deployed value {w}", {**whole, "deployed": {**deployed, n: v}}) for w, v in values]
+            + [(f"flat value {w}", {a: 1797850000, n: v}) for w, v in values]
+            + [(f"live value {w}", {**whole, "live": {**live, n: v}}) for w, v in values]
+            + [("deployed with three bad values", {**whole, "deployed": {**deployed, n: "soon", "x#1@lenovo": True, "x#2@lenovo": [1]}}),
+               ("every part bad", {"deployed": [], "hosts": "acer-swift", "live": 5})],
+        "hosts or live has the wrong type": [(f"hosts {w}", {**whole, "hosts": v}) for w, v in
+                                             (("a string", "acer-swift"), ("an object", dict.fromkeys(hosts, 1)), ("a number", 5), ("true", True))]
+            + [(f"live {w}", {**whole, "live": v}) for w, v in
+               (("a list", [[live_key, 1797850500]]), ("a string", live_key), ("a number", 1797850500), ("true", True))],
+    }
+    logged = {}
+    for what, cases in groups.items():
+        wrong = {}
+        for name, data in cases:
+            got, out, err, line = read(name, data)
+            if got != empty:
+                wrong[name] = got
+            if out or err.splitlines() != [line]:
+                logged[name] = (out[-120:], err[-200:])
+        check(not wrong, f"a state file whose {what} yields an empty State, not a partial load, the bad entry dropped or an"
+              f" error ({wrong})")
+    check(not logged, f"each malformed state file, one with several bad values included, prints exactly one"
+          f" `factory-outcomes: <path> malformed, read as empty` line to stderr and nothing to stdout ({logged})")
+
+    well = [("old flat form", {a: 1797850000, n: 1797860000.5},
+             ({a: ("float", 1797850000.0), n: ("float", 1797860000.5)}, "set", [("str", "acer-swift"), ("str", "lenovo")], {})),
+            ("empty flat form", {}, empty),
+            ("deployed and hosts", {"deployed": deployed, "hosts": [*hosts, "msi-ms7758"]},
+             (shaped[0], "set", [*shaped[2], ("str", "msi-ms7758")], {})),
+            ("deployed, hosts and live", whole, shaped),
+            ("empty current form", {"deployed": {}, "hosts": [], "live": {}}, empty)]
+    wrong = {}
+    for name, data, want in well:
+        got, out, err, _ = read(name, data)
+        if (got, out, err) != (want, "", ""):
+            wrong[name] = (got, out[-120:], err[-200:])
+    check(not wrong, f"well-formed state files, the old flat form included, load exactly as before (int stamps as floats,"
+          f" null kept in deployed, hosts a set of str) and print nothing ({wrong})")
+    got, out, err, _ = read("missing", None)
+    check((got, out, err) == (empty, "", ""), f"a missing state file, as on every first run, reads as empty and prints nothing"
+          f" ({got}, {out[-120:]!r}, {err[-200:]!r})")
+
+    wrong = {}
+    for part, absent in (("hosts", (shaped[0], "set", [], shaped[3])), ("live", (*shaped[:3], {}))):
+        for w, v in (("null", None), ("an empty string", ""), ("0", 0), ("false", False),
+                     ("an empty list" if part == "live" else "an empty object", [] if part == "live" else {})):
+            got, out, err, line = read(f"{part} {w}", {**whole, part: v})
+            if not ((got, out, err.splitlines()) == (empty, "", [line]) or (got, out, err) == (absent, "", "")):
+                wrong[f"{part} {w}"] = (got, out[-120:], err[-200:])
+    check(not wrong, f"load_state never raises: a falsy hosts or live of the wrong type reads either as empty with the line"
+          f" or, silently, as if the key were absent ({wrong})")
+    wrong = {}
+    for name, data in (("huge in deployed", {**whole, "deployed": {**deployed, n: 10 ** 400}}),
+                       ("huge in the flat form", {a: 1797850000, n: 10 ** 400}),
+                       ("null in live", {**whole, "live": {**live, n: None}}), ("null in the flat form", {a: 1797850000, n: None})):
+        got, out, _, _ = read(f"stamp {name}", data)
+        if isinstance(got, str) or out:
+            wrong[name] = (got, out[-120:])
+    check(not wrong, f"load_state never raises on a stamp that is a JSON integer too large for a float (1 and 400 zeros), in"
+          f" deployed or in the old flat form, or on a null stamp in live or in the old flat form, and prints nothing on"
+          f" stdout; what it then yields and whether it logs are left open ({wrong})")
+    wrong = {}
+    for name, data in (("an empty file", b""), ("cut-off JSON", b'{"deployed": {'), ("not JSON", b"soon"),
+                       ("not UTF-8", b'\xff\xfe{"deployed": {}}'), ("a top-level list", json.dumps([[a, 1797850000]]).encode()),
+                       ("a top-level string", b'"soon"'), ("a top-level number", b"1797850000"), ("top-level null", b"null")):
+        got, out, err, _ = read(name, data)
+        if (got, out) != (empty, ""):
+            wrong[name] = (got, out[-120:])
+    check(not wrong, f"a state file that is not a JSON object reads as empty, never raising, with nothing on stdout ({wrong})")
+
+
+def check_state_file_run(exe, tmp):
+    """A run over check_run's fixtures, records and clone from a state dir whose deployed.json is malformed, beside the
+    same run from an empty state dir: reading it as empty means the same textfile and the same rewritten state."""
+    deploy, clone = tmp / "deploy", tmp / "clone.git"
+
+    def go(name, data=None):
+        state, out = tmp / f"badstate-run-{name}", tmp / "out" / f"badstate-run-{name}.prom"
+        state.mkdir()
+        if data is not None:
+            (state / "deployed.json").write_text(json.dumps(data))
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills")
+        saved = state / "deployed.json"
+        line = f"factory-outcomes: {saved} malformed, read as empty"
+        return r, out.read_text() if out.exists() else None, saved.read_text() if saved.exists() else None, line
+
+    r0, text0, saved0, _ = go("empty")
+    check(r0.returncode == 0 and text0 is not None and saved0 is not None and "malformed, read as empty" not in r0.stderr,
+          f"a run from an empty state dir exits 0, writes the textfile and the state, and logs nothing malformed"
+          f" (rc {r0.returncode}, {r0.stderr[-300:]!r})")
+    hosts = ["acer-swift", "lenovo", "msi-ms7758"]
+    for name, data in (("deployed-list", {"deployed": [["nixos-config#101@acer-swift", 1797850000]], "hosts": hosts, "live": {}}),
+                       ("numeric-string", {"deployed": {"nixos-config#101@acer-swift": "1797850000",
+                                                        "nixos-config#104@lenovo": 1797860000}, "hosts": hosts, "live": {}}),
+                       ("hosts-string", {"deployed": {"nixos-config#101@acer-swift": 1797850000}, "hosts": "acer-swift",
+                                         "live": {}})):
+        r, text, saved, line = go(name, data)
+        lines = r.stderr.splitlines()
+        check(r.returncode == 0 and text is not None and text == text0 and saved == saved0 and r.stdout == r0.stdout
+              and lines.count(line) == 1 and not [x for x in lines if "malformed, read as empty" in x and x != line],
+              f"a run whose deployed.json is malformed ({name}) completes: exit 0, one malformed line on stderr, and the"
+              f" same textfile and rewritten state as the run from an empty state dir (rc {r.returncode}, same textfile"
+              f" {text == text0}, same state {saved == saved0}, saved {(saved or '')[:200]!r}, stdout {r.stdout[-120:]!r},"
+              f" stderr {r.stderr[-400:]!r})")
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
@@ -875,6 +1021,8 @@ def main():
         check_clone_paths(fo, tmp, src)
         check_default_deadline(exe, fo, tmp)
         check_write_atomic(exe, tmp)
+        check_state_file(fo, tmp)
+        check_state_file_run(exe, tmp)
     finish()
 
 
