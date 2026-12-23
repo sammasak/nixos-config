@@ -22,7 +22,7 @@ let
   inherit (entry) quiet;
   inherit (config.sam.fleet) night;
   both = lib.attrNames (lib.filterAttrs (_: h: h.power != null && h.quiet != null) hosts);
-  nightQuiet = "${pkgs.bash}/bin/bash ${../../scripts/night-quiet.sh} ${night.start} ${night.end} ${
+  nightQuiet = "${pkgs.python3}/bin/python3 -I ${../../scripts/night-quiet.py} ${night.start} ${night.end} ${
     toString (if quiet == null then 100 else quiet.maxPerfPct)
   }";
   awake = lib.filter (n: !hosts.${n}.sleeps) (lib.attrNames windowed);
@@ -39,7 +39,7 @@ in
     quiet.enable = lib.mkOption {
       type = lib.types.bool;
       default = quiet != null;
-      description = "This host's night throttle (scripts/night-quiet.sh) from its fleet quiet entry.";
+      description = "This host's night throttle (scripts/night-quiet.py) from its fleet quiet entry.";
     };
   };
 
@@ -73,7 +73,7 @@ in
               && pkgs.stdenv.hostPlatform.isx86_64
               && !lib.elem "intel_pstate=disable" config.boot.kernelParams
             );
-          message = "${host} is quiet through the night with driver intel_pstate (modules/core/fleet.nix), so it must be an x86_64 Intel host that keeps intel_pstate (no intel_pstate=disable in boot.kernelParams); scripts/night-quiet.sh writes its no_turbo and max_perf_pct.";
+          message = "${host} is quiet through the night with driver intel_pstate (modules/core/fleet.nix), so it must be an x86_64 Intel host that keeps intel_pstate (no intel_pstate=disable in boot.kernelParams); scripts/night-quiet.py writes its no_turbo and max_perf_pct.";
         }
         {
           assertion = lib.length prefixes == lib.length (lib.unique prefixes);

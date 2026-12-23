@@ -363,10 +363,10 @@ let
         in
         claudeOf guest
         // {
-          taskTrust = lib.getExe (
+          workerStart = lib.getExe (
             lib.findFirst (
-              p: (p.pname or p.name or "") == "worker-task-trust"
-            ) (throw "worker-permissions: the guest has no worker-task-trust") guest.environment.systemPackages
+              p: (p.pname or p.name or "") == "worker-start"
+            ) (throw "worker-permissions: the guest has no worker-start") guest.environment.systemPackages
           );
         };
       lenovo = claudeOf lenovo // {
@@ -632,7 +632,6 @@ in
                   pkgs.util-linux
                   pkgs.bash
                   pkgs.git
-                  pkgs.fish
                 ];
                 facts = builtins.toJSON sections.worker-permissions;
                 passAsFile = [ "facts" ];

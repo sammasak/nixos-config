@@ -134,8 +134,7 @@
   "issues": {
     "parkedRepos": {
       "value": [
-        "herman",
-        "karta"
+        "herman"
       ],
       "tunedBy": "sum(shipping_issues_open{class=\"parked\"})"
     }

@@ -192,7 +192,7 @@ runbook above — never rotate the authkey while an auth URL is pending.
 
 ### Key Inputs
 
-See `flake.nix`. factum, nix-audit, llm-gateway and herman are pinned by `?rev=` in their URL, so `nix flake update`
+See `flake.nix`. factum, nix-audit, llm-gateway, herman and pi-harness are pinned by `?rev=` in their URL, so `nix flake update`
 does not move them: edit the rev.
 
 ## Comment Ban
@@ -266,7 +266,9 @@ either side is only reported.
   Prefer native nspawn for new service tests; keep legacy runtime assertions until equivalent native proof.
   For a selected check, record its exact attribute, admitted builder, result and elapsed on the session head;
   without capacity mark it owed/UNTESTED and name the owner/constraint. A drvPath or debug session is not PASS.
-  No extra current-main merge check or change to the scheduled gate.
+  Before `gh pr merge`, the coordinator proves the PR with current main on acer: `refs/pull/N/merge` with parents
+  origin/main and the head, the PR's narrow check on it and the toplevel drvPath eval of each host it touches.
+  Whether the grade survives that main merge is skills `global-context.md` rule 2; the scheduled gate is unchanged.
 
 ## Adding a New Host
 
@@ -296,7 +298,5 @@ dual boot: `docs/new-host.md`.
 
 ## Further Documentation
 
-The vault (`~/knowledge`) owns concepts, runbooks, and ADRs for everything
-this repo touches — route via `~/knowledge/CLAUDE.md`; start at `nix/` for
-NixOS concepts and `homelab/` for runbooks and decisions (ADR-025 kernel choice is referenced
-from code here; ADR-024's rebuild trigger was deleted by #1514).
+Decisions are ADRs in `docs/adr/`, runbooks and reference are in `docs/`; the vault (`~/knowledge`) holds private
+reference only (ADR-025, the kernel choice that `modules/core/boot.nix` links, is still there).

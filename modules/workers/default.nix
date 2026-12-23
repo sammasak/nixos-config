@@ -262,10 +262,6 @@ let
     '';
   };
 
-  workerTaskTrust = pkgs.writers.writePython3Bin "worker-task-trust" { doCheck = false; } (
-    builtins.readFile ../../scripts/worker-task-trust.py
-  );
-
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
     runtimeInputs = [
@@ -329,7 +325,7 @@ let
       environment.systemPackages = [
         pkgs.time
         pkgs.bc
-        workerTaskTrust
+        (pkgs.callPackage ../../pkgs/worker-start/package.nix { })
       ];
       networking.firewall.enable = false;
       programs = {
@@ -399,7 +395,6 @@ in
   imports = [
     ../core/work-locks.nix
     ./core.nix
-    ./task-pane.nix
   ];
 
   options.services.devEnvironments.instances = mkOption {
@@ -417,7 +412,6 @@ in
       default = map (r: "sammasak/${r}") [
         "nixos-config"
         "skills"
-        "alert-bridge"
         "factum"
         "nix-audit"
         "llm-gateway"
@@ -605,6 +599,7 @@ in
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
+            PICODE_MAX_TASK_CHARS = "0";
           };
           guest.config =
             { devEnvironment, ... }:

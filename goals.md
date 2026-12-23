@@ -23,8 +23,8 @@ Goal 3 is reached by deleting. It is the one place platform work gets time.
 - After each host-changing merge, deploy acer alone and read it live. Other hosts follow one at a time.
 - A performance change names its live before-reading first.
 - No new pool or platform features. Delete, or use standard Nix pieces.
-- A review is by a non-author on the exact head: Fable grade 8.5 or more, then an Evidence line with one command run
-  on that head and its result. At most two rounds; after that, findings not about secrets, exposure, permissions or
+- A review is by a non-author on the exact head, at the bar and with the Evidence line that skills `global-context.md`
+  rule 2 names. At most two rounds; after that, findings not about secrets, exposure, permissions or
   data become follow-up issues.
 
 ## Next 24 hours, in order
