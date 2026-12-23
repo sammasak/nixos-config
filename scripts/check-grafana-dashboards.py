@@ -5,7 +5,8 @@ logcli's parser; every metric name in an exporter's own output, a rule file's re
 literals or the OTLP allow-list; every `job` a query selects scraped by Prometheus or written to Loki by the repo; every variable
 defined; no host named by hand in a query; and each host label matched on the node variable reaching, for every
 option, a value its source writes (SPEC label_values: the OTLP pipeline's lower-cased hosts, the deploy records' node
-names; any other host label carries the fleet's hosts).
+names; any other host label carries the fleet's hosts), and each literal value of a label a source declares (SPEC
+label_values with literal, such as factory-outcomes' result) one it writes.
 Black-pi's alert and recording rules (SPEC alert_rules, YAML: run with PyYAML) are held to the same names and jobs.
 A name selected with a literal job="X" must come from that job: X's expositions or X's name literals (a record, a
 builtin series, or a job the check has no vocabulary for, is not held to it).
@@ -154,6 +155,8 @@ def check_expr(where, expr, variables, loki):
         if not re.fullmatch(r"\(\?i:\$\{?\w+\}?\)|\$\{?\w+\}?|[.*+]*", value):
             fail(where, f"host literal {m.group(1)}{m.group(2)}{value!r}: use the fleet variable")
     check_node_matchers(where, expr, loki)
+    if not loki:
+        check_literal_matchers(where, expr)
     jobs = loki_jobs if loki else set(spec["scrape_jobs"])
     for m in re.finditer(r"\bjob\s*=\s*(?:" + QUOTED + ")", expr):
         value = next(g for g in m.groups() if g is not None)
@@ -209,6 +212,15 @@ def check_node_matchers(where, expr, loki):
             pattern = NODE.sub(lambda _: re.escape(h) if op == "=~" else h, value)
             if not (any(re.fullmatch(pattern, x) for x in values) if op == "=~" else pattern in values):
                 fail(where, f"{label}{op}{value!r} matches no {label} value {source} for node option {h!r}")
+
+
+def check_literal_matchers(where, expr):
+    for sel in re.finditer(r"([A-Za-z_:][\w:]*)?\s*\{([^}]*)\}", expr):
+        for label, op, value in re.findall(r'(\w+)\s*(=~|=)\s*"([^"$]*)"', sel.group(2)):
+            for v in spec.get("label_values", []):
+                if v.get("literal") and v["label"] == label and (sel.group(1) or "").startswith(tuple(v["prefixes"])):
+                    if not (any(re.fullmatch(value, x) for x in v["values"]) if op == "=~" else value in v["values"]):
+                        fail(where, f"{label}{op}{value!r} matches no {label} value {v['source']}")
 
 
 def check_rule(where, expr):

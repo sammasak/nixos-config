@@ -12,21 +12,33 @@ stamped. Labels: repo, task (closing issue or none), pr, harness and model (whol
 PR body, else unknown), and host where one applies. A repository whose query fails leaves its series out and is marked
 failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
 
+The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
+--probes when its record contains it, no <host>.boot is pending and each of the host's inside probes has its latest
+sample (PROBES, read from --prometheus) passing and later than both the record and the host's boot; the earliest of
+those samples is the stamp, kept from then on. Until then it awaits live on each scheduled host; a Live: FAIL or a
+text-only `Live: PASS (<sha>) none` marker settles it by hand.
+
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
-       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601] [--max-pages N]
+       --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
+       [--remote URL] [--days N] [--now ISO8601] [--max-pages N]
        factory-outcomes --list   (the metric names it can write, one per line)"""
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -34,8 +46,8 @@ HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
 LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+(\S+)", re.MULTILINE)
-HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
-MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
+HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
+MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
 QUERY = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 50, after: $after, states: [OPEN, MERGED, CLOSED],
@@ -61,8 +73,13 @@ METRICS = {
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
-    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since with no Live: marker.",
+    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since and not yet live: by "
+    "scheduled host for the deploy repository, else while it has no Live: marker.",
+    "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
+    "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki up to its merge, by type.",
+    "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
+    "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
@@ -159,28 +176,46 @@ def labels(body: str | None) -> tuple[str, str]:
     return harness, m.group(1) if m else UNKNOWN
 
 
-def git(clone: pathlib.Path, *argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(clone), *argv], capture_output=True, text=True, check=False, timeout=120)
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+SHA = re.compile(r"[0-9a-f]{7,40}")
+
+
+def git(cwd: pathlib.Path, *argv: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    cmd = ["git", "-C", str(cwd), *argv]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout,
+                              env={**os.environ, **GIT_ENV})
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return subprocess.CompletedProcess(cmd, -1, "", str(e))
 
 
 def has(clone: pathlib.Path, sha: str) -> bool:
-    return git(clone, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+    return SHA.fullmatch(sha) is not None and git(clone, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
 def contained(clone: pathlib.Path, merge: str, deployed: str) -> bool | None:
     """Whether `deployed` has `merge`; None when the clone lacks either commit or git fails."""
     if not (has(clone, merge) and has(clone, deployed)):
         return None
-    rc = git(clone, "merge-base", "--is-ancestor", merge, deployed).returncode
-    return {0: True, 1: False}.get(rc)
+    return {0: True, 1: False}.get(git(clone, "merge-base", "--is-ancestor", merge, deployed).returncode)
 
 
 def refresh(clone: pathlib.Path, remote: str) -> bool:
-    if not clone.exists():
-        r = subprocess.run(["git", "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(clone)],
-                           capture_output=True, text=True, check=False, timeout=300)
-        return r.returncode == 0
-    return git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main").returncode == 0
+    if clone.exists():
+        op, r = "fetch", git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main")
+    else:
+        part = clone.resolve().with_name(f"{clone.name}.part")
+        shutil.rmtree(part, ignore_errors=True)
+        op, r = "clone", git(part.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part),
+                             timeout=150)
+        if r.returncode == 0:
+            try:
+                part.rename(clone)
+            except OSError as e:
+                r = subprocess.CompletedProcess(r.args, -1, "", f"rename {part}: {e}")
+    if r.returncode != 0:
+        print(f"factory-outcomes: git {op}: rc {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
+    return r.returncode == 0
 
 
 def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
@@ -217,6 +252,15 @@ def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
 class State:
     deployed: dict[str, float | None]
     hosts: set[str]
+    live: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Loop:
+    targets: dict[str, Any]
+    passed: dict[str, float]
+    boot: dict[str, float]
+    deploy_dir: pathlib.Path
 
 
 def load_state(path: pathlib.Path) -> State:
@@ -230,7 +274,25 @@ def load_state(path: pathlib.Path) -> State:
     if "deployed" not in data:
         return State({str(k): float(v) for k, v in data.items()}, {str(k).rsplit("@", 1)[-1] for k in data})
     deployed = {str(k): None if v is None else float(v) for k, v in data["deployed"].items()}
-    return State(deployed, {str(h) for h in data.get("hosts", [])})
+    live = {str(k): float(v) for k, v in (data.get("live") or {}).items()}
+    return State(deployed, {str(h) for h in data.get("hosts", [])}, live)
+
+
+PROBES = 'min by (name) (timestamp(probe_success{job="inside-names"}) * (probe_success{job="inside-names"} == bool 1))'
+BOOT = 'max by (node) (node_boot_time_seconds{job="node-exporter"})'
+
+
+def query(url: str, promql: str) -> dict[str, float]:
+    """An instant vector aggregated to one label, as {that label's value: sample value}."""
+    with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}", timeout=20) as r:
+        return {next(iter(s["metric"].values())): float(s["value"][1]) for s in json.loads(r.read())["data"]["result"]}
+
+
+def live_at(t: dict[str, Any], loop: Loop, record: float) -> float | None:
+    """The earliest of the host's probe samples when each passed later than the record and the boot, else None."""
+    times = [loop.passed.get(n, 0.0) for n in t["probes"]]
+    boot = loop.boot.get(t["node"])
+    return min(times) if boot is not None and all(s > max(record, boot) for s in times) else None
 
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
@@ -251,7 +313,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade]) -> float | None:
 
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
-         clone: pathlib.Path, state: State, live_since: float) -> None:
+         clone: pathlib.Path, state: State, live_since: float, loop: Loop) -> None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -279,8 +341,23 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if not pr.get("mergedAt") or not merge:
         return
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
-    if marker is None and epoch(pr["mergedAt"]) >= live_since:
-        out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    recent = epoch(pr["mergedAt"]) >= live_since
+    if deploys is None:
+        if marker is None and recent:
+            out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    elif recent:
+        settled = marker is not None and (marker.result == "fail" or marker.host == "none")
+        for host, t in loop.targets.items():
+            key, rec = f"{repo}#{pr['number']}@{host}", deploys.get(host)
+            if (key not in state.live and rec and not (loop.deploy_dir / f"{host}.boot").exists()
+                    and contained(clone, merge.lower(), rec[0])):
+                at = live_at(t, loop, rec[1])
+                if at is not None:
+                    state.live[key] = at
+            if key in state.live:
+                out.add("factory_pr_verified_live_timestamp_seconds", state.live[key], **lab, host=host)
+            elif t["scheduled"] and not settled:
+                out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
         if key not in state.deployed and contained(clone, merge.lower(), sha):
@@ -291,13 +368,20 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
+    import pr_tokens
+
+    started = time.monotonic()
+
     if (sys.argv[1:] if argv is None else argv) == ["--list"]:
         print("\n".join(METRICS))
         return 0
     p = argparse.ArgumentParser()
     for opt in ("--out", "--state", "--deploy-dir", "--clone", "--owner", "--repos", "--deploy-repo", "--live-since"):
         p.add_argument(opt, required=True)
+    p.add_argument("--prometheus", required=True)
+    p.add_argument("--probes", required=True)
     p.add_argument("--remote")
+    p.add_argument("--loki")
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
     p.add_argument("--max-pages", type=int, default=20)
@@ -309,6 +393,16 @@ def main(argv: list[str] | None = None) -> int:
     git_ok = refresh(clone, a.remote or f"https://github.com/{a.owner}/{a.deploy_repo}.git")
     out.add("factory_outcomes_source_failed", 0 if git_ok else 1, source="git")
     deploys = records(pathlib.Path(a.deploy_dir))
+    hosts = json.loads(pathlib.Path(a.probes).read_text())
+    try:
+        passed, boot = query(a.prometheus, PROBES), query(a.prometheus, BOOT)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException) as e:
+        print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
+        passed, boot = {}, {}
+    whole = all(t["node"] in boot and all(n in passed for n in t["probes"]) for t in hosts.values())
+    out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
+    loop = Loop(hosts, passed, boot, pathlib.Path(a.deploy_dir))
+    merged: list[tuple[str, str, float, list[str]]] = []
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     for repo in a.repos.split(","):
@@ -321,11 +415,18 @@ def main(argv: list[str] | None = None) -> int:
         out.add("factory_outcomes_source_failed", 0, source=repo)
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
         for pr in nodes:
-            emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state, epoch(a.live_since))
+            emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state, epoch(a.live_since), loop)
+            if pr.get("mergedAt"):
+                merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
+    if a.loki:
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, started + 200,
+                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
+        out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
-        write_atomic(state_file, json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts)}, sort_keys=True))
+        saved = {"deployed": state.deployed, "hosts": sorted(state.hosts), "live": state.live}
+        write_atomic(state_file, json.dumps(saved, sort_keys=True))
         write_atomic(pathlib.Path(a.out), out.text())
     except OSError as e:
         print(f"factory-outcomes: cannot write: {e}", file=sys.stderr)
