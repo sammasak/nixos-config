@@ -73,8 +73,11 @@ def load(kept: pathlib.Path) -> dict[tuple[str, str], list[str]]:
 def export(add: Callable[..., None], loki: str, prs: list[tuple[str, str, float, list[str]]], days: int,
            deadline: float, kept: pathlib.Path, now: float) -> bool:
     whole = True
-    rows = load(kept)
-    changed = False
+    listed = {(repo, pr) for repo, pr, _, _ in prs}
+    repos = {repo for repo, _ in listed}
+    loaded = load(kept)
+    rows = {key: row for key, row in loaded.items() if key[0] not in repos or key in listed}
+    changed = len(rows) < len(loaded)
     for repo, pr, merged, ss in prs:
         if not ss:
             continue
