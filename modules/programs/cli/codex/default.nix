@@ -150,7 +150,7 @@ let
       [otel]
       environment = "prod"
       exporter = "none"
-      metrics_exporter = { "otlp-http" = { endpoint = "http://127.0.0.1:4319/v1/metrics", protocol = "binary" } }
+      metrics_exporter = { "otlp-http" = { endpoint = "${config.sam.claude.telemetry.endpoint}/v1/metrics", protocol = "binary" } }
       trace_exporter = "none"
     ''}
   '';

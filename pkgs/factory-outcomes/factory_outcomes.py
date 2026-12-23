@@ -3,7 +3,8 @@
 
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
 repository: opened, merged, or closed without a merge, its closing issue's open time, the first `Grade: N/10 (head
-<sha>)` verdict (a comment's last one naming one of the PR's commits, indented or relayed inline, never quoted), the
+<sha>)` verdict (the last one in an issue comment or a submitted, undismissed PR review, in time order, naming
+one of the PR's commits, indented or relayed inline, never quoted), the
 rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
 the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy repository the merge time of a PR merged since
 --live-since that awaits live on a host and the time a host's deploy record first contained its merge commit (`git
@@ -63,6 +64,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
         closingIssuesReferences(first: 1) { nodes { number createdAt } }
         commits(last: 100) { nodes { commit { oid } } }
         comments(last: 100) { nodes { body createdAt } }
+        reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) { nodes { body createdAt: submittedAt } }
       }
     }
   }
@@ -432,7 +434,8 @@ BOOT = 'max by (node) (node_boot_time_seconds{job="node-exporter"})'
 
 def query(url: str, promql: str) -> dict[str, float]:
     """An instant vector aggregated to one label, as {that label's value: sample value}."""
-    with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}", timeout=20) as r:
+    with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}",
+                                timeout=budget([url, promql], 20)) as r:
         return {next(iter(s["metric"].values())): float(s["value"][1]) for s in json.loads(r.read())["data"]["result"]}
 
 
@@ -445,10 +448,17 @@ def live_at(t: dict[str, Any], loop: Loop, record: float) -> float | None:
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def ready(pr: dict[str, Any], verdicts: list[Grade]) -> float | None:
@@ -471,7 +481,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_pr_closed_timestamp_seconds", epoch(pr["closedAt"]), **lab)
     if issues:
         out.add("factory_task_opened_timestamp_seconds", epoch(issues[0]["createdAt"]), **lab)
-    comments = (pr.get("comments") or {}).get("nodes") or []
+    comments = sorted(((pr.get("comments") or {}).get("nodes") or []) + ((pr.get("reviews") or {}).get("nodes") or []),
+                      key=lambda c: c.get("createdAt") or "")
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
     verdicts = grades(comments, commits)
     r = review(verdicts)
@@ -544,7 +555,8 @@ def main(argv: list[str] | None = None) -> int:
     hosts = json.loads(pathlib.Path(a.probes).read_text())
     try:
         passed, boot = query(a.prometheus, PROBES), query(a.prometheus, BOOT)
-    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException) as e:
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException,
+            subprocess.TimeoutExpired) as e:
         print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
         passed, boot = {}, {}
     whole = all(t["node"] in boot and all(n in passed for n in t["probes"]) for t in hosts.values())
@@ -578,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
             if pr.get("mergedAt"):
                 merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
     if a.loki:
-        whole = pr_tokens.export(out.add, a.loki, merged, a.days, started + 200,
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}

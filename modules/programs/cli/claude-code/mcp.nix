@@ -51,7 +51,7 @@ let
   otel = telemetry.enable;
   hostPosture =
     osConfig.sam.profile.nativeOtel && !lib.elem "runtime-host" osConfig.sam.profile.roles;
-  relay = "http://127.0.0.1:4319";
+  relay = telemetry.endpoint;
   resourceAttributes = lib.concatStringsSep "," (
     lib.mapAttrsToList (k: v: "${k}=${v}") telemetry.resourceAttributes
   );

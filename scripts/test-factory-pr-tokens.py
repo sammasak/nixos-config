@@ -8,11 +8,16 @@ merged more than 15 min ago, and never queried again, while an unknown one gets 
 at most once an hour; each query may take 20 s, no more; rows for a listed repo's PRs no longer in the --days
 window are pruned; a Loki that fails, answers garbage or hangs marks
 source="loki" failed, keeps the known values and still writes the file in time; with no --loki nothing is queried.
-Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES"""
+The factory-loop skill's work prompt asks for whole Harness:, Model: and Session: lines and names each harness's
+session variable, keeps the worker on pool/<repo>-<N>, the only branch it names, pushes only that branch and never
+asks for a credential, and the lines it asks for, filled in for claude, pi and codex, give each PR its harness, its
+model and its session's tokens, with LF or CRLF line ends (#1797).
+Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES FACTORY_LOOP_SKILL_DIR"""
 
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,6 +41,14 @@ LOKI = {S1: {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 5000
         S2: {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3, "cache_creation_tokens": 4, "cost_usd": 0.5},
         S3: {"input_tokens": 7, "output_tokens": 7, "cache_read_tokens": 7, "cache_creation_tokens": 7, "cost_usd": 7},
         S5: {"input_tokens": 9, "output_tokens": 9, "cache_read_tokens": 9, "cache_creation_tokens": 9}}
+VARIABLES = {"claude": "CLAUDE_CODE_SESSION_ID", "pi": "PI_SESSION_ID", "codex": "CODEX_THREAD_ID"}
+BRIEFED = {301: ("claude", "claude-opus-5-5", "6b0e3c1a-5d2f-4e8a-9b7c-1d2e3f4a5b6c"),
+           302: ("pi", "homelab/local", "019b4c7e-2f1a-7c3d-9e8f-0a1b2c3d4e5f"),
+           303: ("codex", "gpt-5-codex", "019b4c80-1a2b-7c3d-8e9f-a0b1c2d3e4f5"),
+           304: ("claude", "claude-opus-5-5", "6b0e3c1a-5d2f-4e8a-9b7c-1d2e3f4a5b6d")}
+CRLF = 304
+STAY = (r"stay on pool/<repo>-<N>, the branch worker-start prepared", r"push only that branch",
+        r"never ask for a token or any other credential")
 FAKE_GH = r'''
 import os, pathlib, sys
 sys.stdout.write(pathlib.Path(os.environ["FIXTURE"]).read_text())
@@ -125,20 +138,55 @@ def run(exe, tmp, *extra, timeout=120, now=NOW):
     return r, series(out.read_text()) if out.exists() else {}
 
 
-def main(exe):
+def world(tmp, page):
+    for sub in ("bin", "state", "deploy", "out"):
+        (tmp / sub).mkdir(parents=True)
+    (tmp / "page.json").write_text(json.dumps(page))
+    (tmp / "probes.json").write_text(json.dumps(TARGETS))
+    gh = tmp / "bin" / "gh"
+    gh.write_text(f"#!{sys.executable}" + FAKE_GH)
+    gh.chmod(0o755)
+
+
+def check_brief(exe, loki, skills, tmp):
+    skill = skills / "SKILL.md"
+    found = re.search(r"^## Work prompt\n.*?^```text\n(.+?)\n```", skill.read_text() if skill.exists() else "",
+                      re.MULTILINE | re.DOTALL)
+    work = found.group(1) if found else ""
+    check(all(f"{k}:" in work for k in ("Harness", "Model", "Session")) and all(v in work for v in VARIABLES.values()),
+          f"the work prompt asks for whole Harness:, Model: and Session: lines and names {sorted(VARIABLES.values())}")
+    branches = set(re.findall(r"pool/[^\s,.:;]+", work))
+    check(branches == {"pool/<repo>-<N>"} and all(re.search(p, work, re.IGNORECASE) for p in STAY),
+          f"the work prompt keeps the worker on pool/<repo>-<N>, the branch worker-start prepared, pushes only that "
+          f"branch and never asks for a credential ({sorted(branches)})")
+    keys = re.findall(r"\b([A-Z][a-z]+): <[^>]+>", work)
+    filled = {n: {"Author": "acer-swift-dev1", "Harness": h, "Model": m, "Session": s}
+              for n, (h, m, s) in BRIEFED.items()}
+    bodies = {n: "What changed.\n\n" + "".join(f"{k}: {v.get(k, k)}\n" for k in keys) for n, v in filled.items()}
+    bodies[CRLF] = bodies[CRLF].replace("\n", "\r\n")
+    world(tmp, {"data": {"repository": {"pullRequests": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None},
+        "nodes": [pr(n, "MERGED", body) for n, body in bodies.items()]}}}})
+    LOKI.update({s: LOKI[S2] for _, _, s in BRIEFED.values()})
+    r, rows = run(exe, tmp, "--loki", loki)
+    good = {n: any(k.startswith("factory_pr_merged_timestamp_seconds{")
+                   and f'harness="{h}",model="{m}",pr="{n}",' in k for k in rows)
+            and rows.get(f'factory_pr_tokens_unknown{{pr="{n}",repo="nixos-config"}}') == 0
+            for n, (h, m, _) in BRIEFED.items()}
+    check(r.returncode == 0 and all(ok for n, ok in good.items() if n != CRLF),
+          f"the work prompt's {keys} lines, filled in for each harness, give its harness, model and session's tokens "
+          f"(rc {r.returncode}, {good})")
+    check(good[CRLF], f"the same lines with CRLF line ends give them too ({good})")
+
+
+def main(exe, skills):
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLoki)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     loki = f"http://127.0.0.1:{server.server_port}"
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)
-        for sub in ("bin", "state", "deploy", "out"):
-            (tmp / sub).mkdir()
-        (tmp / "page.json").write_text(json.dumps(PAGE))
-        (tmp / "probes.json").write_text(json.dumps(TARGETS))
-        gh = tmp / "bin" / "gh"
-        gh.write_text(f"#!{sys.executable}" + FAKE_GH)
-        gh.chmod(0o755)
+        world(tmp, PAGE)
 
         r, rows = run(exe, tmp, "--loki", loki)
         check(r.returncode == 0, f"a run with --loki writes the file (rc {r.returncode}: {r.stderr[-400:]})")
@@ -226,6 +274,16 @@ def main(exe):
               f"a Loki hanging 60 s costs at most 20 s per unknown PR (3 x 20 s), inside the unit's 240 s "
               f"({took:.0f} s, rc {r.returncode})")
 
+        FakeLoki.queries.clear()
+        FakeLoki.mode = "ok"
+        r, rows = run(exe, tmp, "--loki", loki, "--deadline-seconds", "15", now=later(340))
+        tokens = [k for k in rows if k.startswith(("factory_pr_tokens{", "factory_pr_cost_usd{"))
+                  and lab(201) not in k and lab(208) not in k]
+        check(r.returncode == 0 and not FakeLoki.queries and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
+              and not tokens and all(unknown(n) == 1 for n in (204, 206, 207)) and toks(201) == first,
+              f"a 15 s run deadline leaves Loki no budget (it ends 20 s before the deadline): no query, source loki "
+              f"failed, every PR not yet known unknown and no zeros ({FakeLoki.queries[:1]}, {tokens}, {r.stderr[-300:]})")
+
         kept.write_text("nixos-config 150 1 1 1 1 1\nnixos-config 151 tried 1\nother-repo 7 1 1 1 1 1\n")
         FakeLoki.queries.clear()
         FakeLoki.mode = "ok"
@@ -246,9 +304,10 @@ def main(exe):
 
         listed = subprocess.run([sys.executable, exe, "--list"], capture_output=True, text=True, timeout=30).stdout.split()
         check({"factory_pr_tokens", "factory_pr_cost_usd"} <= set(listed), "--list names both new metrics")
+        check_brief(exe, loki, pathlib.Path(skills), tmp / "brief")
     server.shutdown()
     finish()
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2])

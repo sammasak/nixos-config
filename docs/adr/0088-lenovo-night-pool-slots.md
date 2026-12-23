@@ -10,7 +10,7 @@ plane: AdGuard (the fleet's DNS), the coordinator's sessions and the deploys; it
 `homelab.execPool.claimWindow` (start, end) adds two daily timers, `exec-pool-claims-open` and
 `exec-pool-claims-close`. The runner claims while the close timer fires before the open one next (a host booted inside
 the window finds it open), and uses the close timer as a power window's off timer: claims stop 900 s before it and the
-running attempt is drained 600 s before it, as before msi's poweroff (ADR 0036). No timer stops a unit.
+running attempt is drained 600 s before it, as before msi's poweroff. No timer stops a unit.
 
 `services.devEnvironments.pool.expendable = 500` (modules/workers/core.nix) puts lenovo's whole worker tree in
 `environments.slice` at OOMScoreAdjust 500: every container of the pool and every service named dev-env-*,
