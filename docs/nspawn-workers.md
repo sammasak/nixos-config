@@ -80,6 +80,68 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
+## Picking the next job (factory-pick)
+
+`factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
+`pkgs/factory-pick/factory_pick.py` every five minutes: one pass, no daemon and no state of its own. Each pass reads
+the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak` (an item or
+comment with a null or login-less author is dropped), each slot host's Herdr panes, and `worker_work_entries` from
+Prometheus (`--prometheus`). A slot is busy while a pane on its host runs `machinectl shell lukas@<slot>`; a host whose herdr
+fails or answers garbage has its slots skipped, and the pass exits 1. Only always-on hosts get slots (`power` null or
+`alwaysOnUntilOwnerSays` set in `modules/core/fleet.nix`), so a power-windowed host is never contacted. A slot
+takes a new job only after its work dir is emptied, by worker-reset: its `worker_work_entries{node="<host>",slot="<slot>"}`
+must be 0, and a missing series or a failed query skips the slot and makes the pass exit 1.
+
+- **Link.** A PR is linked to issue N of its repository by a `Closes`, `Fixes`, `Resolves` or `Refs #N` in its body
+  or by its head `pool/<repo>-<N>`. A PR with no link to an open sammasak issue is never a job.
+- **Stop labels.** `agent:pool-hold`, `agent:pool-parked`, `epic`, `question`, `needs-owner`, `blocked`, `tracking`,
+  `duplicate` and `wontfix`: an item, or a PR's linked issue, carrying one is never a job.
+- **In flight.** An item is in flight while the latest `Slot: <host>-<slot>` claim on it, or on its linked issue or
+  PR, names a busy slot. A failed launch or an exited worker frees it on the next pass.
+- **Jobs**, oldest first (then repository, then number): `triage` an issue with no `agent:pool-*` label;
+  `implement` an `agent:pool-ready` issue; `review` a linked PR with no grade on its head, never by a slot holding
+  an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9 on its head after fewer than
+  three grades. A grade is a `Grade: N/10 (head <sha>)` line only inside a review job: after a `Job: review` claim
+  on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
+  `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
+  `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
+  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+- **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
+  in flight; an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
+  claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
+  it. At three fruitless claims on an item since
+  its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
+  `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
+  `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
+  `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
+  `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start`,
+  starts in the guest's home and passes the prompt `work on OWNER/REPO#M` itself. A failed launch leaves the item as it was, with a claim naming a free slot, so the next
+  pass takes it again.
+- **Close.** A worker writes no label (a guest may not edit an issue, #1780). It ends its job with one closing
+  comment on the claimed item, after the latest claim on it, in the grammar of the skills repository's factory-loop
+  skill (its triage prompt and the "An issue's state is a label" paragraph of the skill), and the picker
+  applies the labels:
+  - triage: a first line `Triage: <class>`. `duplicate` and `wontfix` add that label, `ready` adds
+    `agent:pool-ready`, and `tracking`, `needs-owner`, `epic`, `blocked` or `question` add `agent:pool-hold` and the
+    class.
+  - implement, review and fix: a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
+    `hold`, `parked` or `none`. On an implement issue `hold` and `parked` add `agent:pool-hold` or
+    `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
+    add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
+    reason label, and `Next: none` on an implement issue with no linked PR leaves it with no pool label, so the next
+    tick triages it again, until the bound holds it.
+
+  Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
+  comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
+  `/exit`. A closing comment outside the grammar applies nothing, reaps nothing, keeps the item from new jobs and
+  makes the pass exit 1.
+
+A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
+pass. The unit runs the dry run, the default, for `sammasak/herman` alone: it prints each step as a JSON line to the
+journal (`journalctl --user -u factory-pick`) and changes nothing until `--dry-run` is replaced by `--apply`. The
+`factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
+
 ## Run a task
 
 On acer:
