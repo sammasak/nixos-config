@@ -171,6 +171,14 @@ class DocsCheck(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (1, "docs/adr/0085.md:2: removed name storeUploadReceiver\n"),
                          r.stderr)
 
+    def test_list_items_and_table_rows_are_their_own_sentences(self):
+        head = {**self.HEAD, "docs/hosts.md": "# Hosts\n\n- the old relay was removed\n- set jumpHosts per host\n"
+                "  on every relay\n", "README.md": "| unit | state |\n| repo-sweep | nightly |\n| old-relay | gone |\n"}
+        r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["README.md:2: removed name repo-sweep", "docs/hosts.md:4: removed name jumpHosts"])
+
     def test_git_grep_error_exits_2(self):
         repo = self.repo(self.BASE, self.HEAD)
         real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()

@@ -12,6 +12,7 @@ _UNIT_RE = re.compile(
     r"^\s*(?:config\.)?systemd\.(?:services|timers|sockets|paths)\.(?:\"([^\"]+)\"|([a-zA-Z0-9_-]+))(?:\.[a-zA-Z0-9_\"-]+)*\s*="
 )
 
+_ITEM_RE = re.compile(r"\s*[-*|]")
 _RECORDED_RE = re.compile(r"\b(?:removed|deleted|gone|dropped|retired|replaced|renamed|undone)\b", re.I)
 
 
@@ -43,9 +44,9 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
 
 def _recorded(lines: list[str], line: int, name: str) -> bool:
     start = end = line - 1
-    while start and lines[start - 1].strip():
+    while start and lines[start - 1].strip() and not _ITEM_RE.match(lines[start]):
         start -= 1
-    while end + 1 < len(lines) and lines[end + 1].strip():
+    while end + 1 < len(lines) and lines[end + 1].strip() and not _ITEM_RE.match(lines[end + 1]):
         end += 1
     text = " ".join(lines[start:end + 1])
     lo = len(" ".join(lines[start:line - 1])) + (line - 1 > start)
