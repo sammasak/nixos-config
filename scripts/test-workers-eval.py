@@ -276,6 +276,7 @@ in {
   msi = builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
   inherit (u) restartTriggers wantedBy before;
   reload = msi.systemd.services."container@${n}".reloadIfChanged;
+  container = { inherit (msi.systemd.services."container@${n}") wantedBy restartTriggers; };
   condition = u.unitConfig.ConditionDirectoryNotEmpty or null;
   inherit (u.serviceConfig) Type ExecCondition ExecStart;
   RemainAfterExit = u.serviceConfig.RemainAfterExit or false;
@@ -398,6 +399,8 @@ def check_idle_restart():
               and argv[0].endswith("/bin/find") and argv[1] == f"/sys/fs/cgroup/environments.slice/{container}/payload",
               f"{n}: every start and every switch restart it, so a second start runs again, only while work/ is empty, judged from the host's "
               f"cgroup tree, and a slot with a checkout keeps reloadIfChanged ({u})")
+        check("machines.target" in u["container"]["wantedBy"] and u["container"]["restartTriggers"] == [],
+              f"{n}: machines.target starts it at boot and a switch never reloads it into a new guest system ({u['container']})")
         busy = {what: guard_exit(argv, IDLE_TREE + [rel]) for what, rel in BUSY.items()}
         check(guard_exit(argv, IDLE_TREE) == 0 and all(busy.values()) and guard_exit(argv, None) != 0,
               f"{n}: the guard passes a lingering user manager alone, skips {', '.join(BUSY)}, and skips when the "
