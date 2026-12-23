@@ -208,11 +208,21 @@ build in an environment spikes to 4 to 5G.
 | Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
+| Resume a moved task | in the destination guest, after the move: the fish recipe below |
 
-`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
+`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
+sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, it would tar an unfrozen guest), which tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
 and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
+The freeze and thaw run in the unsandboxed outer unit: `systemctl` inside the tar unit's empty root finds no `/proc`,
+takes itself to be in a chroot and ignores both, which the first live move showed (#1688 gap 7). Stopping the outer
+unit, or its timeout, stops the tar unit before the thaw, so a cut-short tar never replaces the last good snapshot;
+`checks.x86_64-linux.worker-snapshot-vm` reads `FreezerState=frozen` while the tar runs. After a good snapshot the
+outer unit (`scripts/worker-snapshot.py`) writes `worker_snapshot_bytes`, `worker_snapshot_seconds` (the tar unit's
+run) and `worker_snapshot_last_timestamp_seconds`, labelled `slot` and `host`, to
+`/run/node-exporter-textfile/worker-snapshot-<slot>.prom`; a failed one leaves the last good snapshot's file, and a good
+one whose metrics cannot be written logs that and still succeeds.
 It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
 median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
 parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
@@ -220,8 +230,17 @@ the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar
 store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
 guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
-a typo never replaces the slot's snapshot with an empty archive. The thaw is unconditional: snapshotting a slot that
+a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/task.json` names the task and `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
+
+In the guest's fish, with `ID` and `SID` set, the resume launches only when the trust step succeeded (a refused task
+prints nothing, and a bare `cd` would go home and still launch):
+
+```fish
+set -l root (worker-task-trust "$ID")
+and cd -- "$root"
+and claude --resume "$SID"
+```
 
 The move extracts inside the destination guest as its own user, which maps the owners and never writes under a guest
 root from the host. The guest's transient unit has no `tar` or `zstd` on its PATH, hence the absolute path and the

@@ -262,6 +262,10 @@ let
     '';
   };
 
+  workerTaskTrust = pkgs.writers.writePython3Bin "worker-task-trust" { doCheck = false; } (
+    builtins.readFile ../../scripts/worker-task-trust.py
+  );
+
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
     runtimeInputs = [
@@ -316,6 +320,7 @@ let
               "knowledge"
               "nixos-config"
               ".cache/wt"
+              "work"
             ]
             ++ [ "/tmp" ];
         };
@@ -324,6 +329,7 @@ let
       environment.systemPackages = [
         pkgs.time
         pkgs.bc
+        workerTaskTrust
       ];
       networking.firewall.enable = false;
       programs = {
