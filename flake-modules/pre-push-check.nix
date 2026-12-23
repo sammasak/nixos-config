@@ -9,7 +9,7 @@
     }:
     let
       formatCheck = config.formatter.check;
-      devenvLock = lib.importJSON "${self}/devenv.lock";
+      devenvLock = lib.importJSON ../devenv.lock;
       hookNixpkgs = devenvLock.nodes.${devenvLock.nodes.root.inputs.nixpkgs};
       hookPkgs = import (builtins.fetchTree hookNixpkgs.locked) { inherit system; };
       treeOf =
@@ -41,7 +41,7 @@
             ''
               cd ${self}
               statix check
-              find . -name '*.nix' -type f -print0 | xargs -0 deadnix --fail
+              find . -name '*.nix' ! -type d -print0 | xargs -0 deadnix --fail
               shellcheck scripts/*.sh
               touch $out
             ''
