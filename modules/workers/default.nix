@@ -1,3 +1,4 @@
+skillsSrc:
 {
   config,
   lib,
@@ -325,7 +326,9 @@ let
       environment.systemPackages = [
         pkgs.time
         pkgs.bc
-        (pkgs.callPackage ../../pkgs/worker-start/package.nix { })
+        (pkgs.callPackage ../../pkgs/worker-start/package.nix {
+          workPrompt = "${skillsSrc}/skills/factory-loop/prompts/work.md";
+        })
       ];
       networking.firewall.enable = false;
       programs = {
