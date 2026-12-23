@@ -2,19 +2,47 @@
 let
   acer = config.flake.nixosConfigurations.acer-swift.config;
   workers = acer.services.devEnvironments;
-  snapshotSc = acer.systemd.services."worker-snapshot-dev1@".serviceConfig;
-  resetArgv = lib.splitString " " acer.systemd.services."worker-reset@dev1".serviceConfig.ExecStart;
-  events = "${workers.paths.cgroup}/container@dev1.service/cgroup.events";
-  fixture =
-    lib.replaceStrings
-      [ events workers.stateDir "%i" " /tmp/sessions" "( " " )" ]
-      [ "$events" "$state" "$id" " $TMPDIR/sessions" "\\( " " \\)" ];
+  services = acer.systemd.services;
+  outer = services."worker-snapshot-dev1@";
+  tarSc = services."worker-snapshot-tar-dev1@".serviceConfig;
+  resetSc = services."worker-reset@dev1".serviceConfig;
+  checker = services."worker-reset-checker@dev1".serviceConfig.ExecStart;
+  checkerArgv = lib.splitString " " checker;
+  gateArgv = lib.splitString " " (lib.elemAt (lib.toList tarSc.ExecStart) 1);
+  events = lib.elemAt gateArgv (lib.lists.findFirstIndex (a: a == "--frozen") (-2) gateArgv + 1);
+  lines =
+    lib.toList tarSc.ExecStart
+    ++ lib.toList tarSc.ExecStopPost
+    ++ [
+      outer.unitConfig.AssertPathExists
+      checker
+    ];
+  subst = {
+    ${events} = "$events";
+    ${workers.stateDir} = "$state";
+    "${workers.paths.home}/" = "$src/";
+    "/tmp/sessions" = "$TMPDIR/sessions";
+    "%i" = "$id";
+  };
+  word =
+    token:
+    lib.concatMapStrings (
+      p:
+      if lib.isList p then
+        ''"${subst.${lib.head p}}"''
+      else
+        lib.optionalString (p != "") (lib.escapeShellArg p)
+    ) (builtins.split "(${lib.concatMapStringsSep "|" lib.escapeRegex (lib.attrNames subst)})" token);
+  argv = line: lib.concatMapStringsSep " " word (lib.filter (t: t != "") (lib.splitString " " line));
   shellLine =
     line:
-    let
-      argv = fixture line;
-    in
-    if lib.hasPrefix "-" argv then "  ${lib.removePrefix "-" argv} || true" else "  ${argv} || exit 1";
+    if lib.hasPrefix "-" line then
+      "  ${argv (lib.removePrefix "-" line)} || true"
+    else
+      "  ${argv line} || exit 1";
+  plain =
+    line:
+    builtins.match ".*([\"'\\\\$;`]|%[^i]).*" line == null && builtins.match "[+!@:|].*" line == null;
 in
 {
   perSystem =
@@ -27,16 +55,24 @@ in
         worker-reassign =
           assert lib.assertMsg
             (
-              resetArgv == [
+              checkerArgv == [
                 (lib.getExe resetter)
                 "${workers.paths.home}/work"
                 "${workers.stateDir}/snapshots/dev1.tar.zst"
                 events
                 "${workers.stateDir}/snapshots/dev1.lock"
               ]
-              && lib.hasInfix " --frozen ${events} " (lib.elemAt (lib.toList snapshotSc.ExecStart) 1)
+              && lib.elem "--frozen" gateArgv
+              && lib.hasSuffix "/bin/systemctl freeze container@dev1.service" (
+                lib.head (lib.toList outer.serviceConfig.ExecStartPre)
+              )
+              && lib.hasSuffix "/bin/systemctl freeze container@dev1.service" (
+                lib.head (lib.toList resetSc.ExecStartPre)
+              )
             )
-            "worker-reassign: worker-reset@dev1 checks the guest's work dir against the snapshot worker-snapshot-dev1@ writes, on the lock and cgroup.events the snapshot's gate reads";
+            "worker-reassign: worker-reset@dev1 freezes the slot and its checker reads the guest's work dir against the snapshot worker-snapshot-dev1@ freezes the slot for and worker-snapshot-tar-dev1@ writes, on the lock and cgroup.events the tar's gate reads";
+          assert lib.assertMsg (lib.all plain lines)
+            "worker-reassign: the replayed lines (${toString lines}) hold only plain words, %i and an optional leading -, which is all the replay models";
           pkgs.runCommand "worker-reassign"
             {
               nativeBuildInputs = [
@@ -44,6 +80,7 @@ in
                 pkgs.gnutar
                 (lib.getBin pkgs.zstd)
               ];
+              units = lines;
             }
             ''
               export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
@@ -55,20 +92,29 @@ in
               snap=$state/snapshots/dev1.tar.zst
               events=$TMPDIR/cgroup.events
               fail() { echo "worker-reassign: $*" >&2; exit 1; }
+              freeze() { printf 'populated 1\nfrozen 1\n' > $events; }
+              thaw() { printf 'populated 1\nfrozen 0\n' > $events; }
               snapshot() {
                 local id=''${1:-t1}
+                test -e ${argv outer.unitConfig.AssertPathExists} || return 1
+                freeze
                 set -f
                 ( cd $src
-              ${lib.concatMapStringsSep "\n" shellLine (lib.toList snapshotSc.ExecStart)}
+              ${lib.concatMapStringsSep "\n" shellLine (lib.toList tarSc.ExecStart)}
                 )
                 local rc=$?
-              ${lib.concatMapStringsSep "\n" (line: "  ${fixture line}") (
-                lib.filter (line: !(lib.hasPrefix "+" line)) (lib.toList snapshotSc.ExecStopPost)
-              )}
+              ${lib.concatMapStringsSep "\n" (line: "  ${argv line}") (lib.toList tarSc.ExecStopPost)}
                 set +f
+                thaw
                 return $rc
               }
-              reset() { ${lib.head resetArgv} $src/work $snap $events $state/snapshots/dev1.lock; }
+              reset() {
+                freeze
+                ${argv checker}
+                local rc=$?
+                thaw
+                return $rc
+              }
               task() {
                 mkdir -p $src/work/$1 $src/.claude/projects/-home-lukas-work-$1-repo
                 echo "{\"id\":\"$1\"}" > $src/work/$1/task.json
@@ -79,7 +125,7 @@ in
                 rm -rf $state $TMPDIR/remote.git $TMPDIR/dst $TMPDIR/moved
                 mkdir -p $state/snapshots
                 touch $state/snapshots/dev1.lock
-                printf 'populated 0\nfrozen 0\n' > $events
+                thaw
                 task t1
                 git init -q --bare -b main $TMPDIR/remote.git
                 git clone -q $TMPDIR/remote.git $src/work/t1/repo 2>/dev/null
@@ -169,15 +215,16 @@ in
               reset || fail "a task its snapshot fully holds was refused"
               cp $snap $TMPDIR/t1.tar.zst
               task t2
+              git init -q -b main $src/work/t2/repo
               snapshot t2 && fail "the snapshot of t2 replaced the slot's only copy of the discarded t1"
               cmp -s $snap $TMPDIR/t1.tar.zst || fail "a refused snapshot of t2 changed the slot's snapshot"
               mv $snap $TMPDIR/moved
               snapshot t2 || fail "the snapshot of t2 failed once t1's snapshot was moved off the slot"
               other=work/t2
-              tar --zstd -tf $snap | grep -x "$other/task.json" > /dev/null || fail "the slot's snapshot does not hold t2"
+              tar --zstd -tf $snap | grep -x "$other/repo/.git/HEAD" > /dev/null || fail "the slot's snapshot does not hold t2's checkout"
               cmp -s $TMPDIR/moved $TMPDIR/t1.tar.zst || fail "the moved snapshot is not t1's"
-              echo "PASS: reassign order: after t1's reset, the snapshot of t2 refuses and keeps t1's snapshot until it is moved off the slot, then snapshots t2"
-              echo "worker-reassign: dev1's snapshot ExecStart and ExecStopPost and worker-reset@dev1's ExecStart, as evaluated, joined on one fixture" > $out
+              echo "PASS: reassign order: after t1's reset, the snapshot of t2's checkout refuses and keeps t1's snapshot until it is moved off the slot, then snapshots t2"
+              echo "worker-reassign: worker-snapshot-tar-dev1@'s ExecStart and ExecStopPost, worker-snapshot-dev1@'s AssertPathExists, freeze and thaw, and worker-reset-checker@dev1's ExecStart between worker-reset@dev1's freeze and thaw, as evaluated, joined on one fixture" > $out
             '';
       };
     };
