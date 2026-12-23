@@ -3,10 +3,11 @@
 Four areas: the personal host, the app platform, the nspawn sandboxes with their harnesses, and the delivery and
 review loop that builds them. Targets live as data in `metrics/targets.json`; this page says what each metric is
 for. `nixos:measurement-test` (`scripts/test-measurement.py`, in `nixos:qa`) fails when the two disagree.
-Coordinator reports, the weekly and daily ones, are described once in the skills repo:
-https://github.com/sammasak/skills/blob/main/docs/measurement.md.
 
-## The one path
+## Two paths
+
+An event (a merge, a review, a deploy) is a record and takes the first path; a gauge a unit computes on its host
+takes the second.
 
 `event -> platform record line -> journal -> Alloy -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
 
@@ -17,7 +18,12 @@ black-pi, kept 30 days; a guest's records stay in its own journal, which nothing
 The journal is the only buffer while Loki is away, and Alloy reads it back at most 72 hours (`max_age`): a black-pi
 outage longer than that loses the records written during it (accepted on #1514). A new kind is a `platformKinds`
 entry; a kind gets a max age once its writer is live.
-Dashboards are in `modules/homelab/monitoring/dashboards/`. No second stack.
+A host gauge is a node-exporter textfile in `/run/node-exporter-textfile`
+(`modules/homelab/monitoring/node-exporter.nix`), scraped with its host: `scripts/nav-metrics.py`, `scripts/shunt-metrics.py`, `scripts/herdr-metrics.py`,
+`scripts/backup-metrics.py`, `scripts/adguard-textfile.py`, `pkgs/journal-metrics`, `pkgs/factory-outcomes` and
+`pkgs/nixos-textfile` write one each; the shipping-metrics exporter at the end of the first path writes one too.
+A worker host adds `scripts/worker-metrics.py`, `scripts/worker-snapshot.py` and `pkgs/exec-pool-push-filter`.
+Dashboards are in `modules/homelab/monitoring/dashboards/`. No third stack.
 
 `devenv tasks run platform:scorecard` (`pkgs/scorecard/scorecard.py`) reads every metric from Prometheus and Loki
 and prints the four tables below as metric, reading, target and verdict, then each record kind's freshness. Verdicts:

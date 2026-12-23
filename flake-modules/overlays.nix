@@ -35,6 +35,10 @@ let
           src = inputs.nix-audit;
           inherit (inputs.nix-audit) rev;
         };
+        piHarness = final.callPackage ../pkgs/pi-harness/package.nix {
+          src = inputs.pi-harness;
+          inherit (inputs.pi-harness) rev;
+        };
         piOffload = final.callPackage ../pkgs/pi-offload/package.nix {
           src = inputs.devenv-platform;
         };

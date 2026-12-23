@@ -23,6 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 module = (ROOT / "modules/core/systemd-verify.nix").read_text()
 m = re.search(r'\(pkgs\.runCommandLocal "systemd-verify" \{[^}]*\} \'\'\n(.*?)\n    \'\'\)', module, re.DOTALL)
 check(m is not None, "systemd-verify.nix has the systemd-verify runCommand")
+paths = re.findall(r'SYSTEMD_UNIT_PATH="?([^"\s]*)', module)
+check(paths and not any(p.endswith(":") for p in paths),
+      f"no SYSTEMD_UNIT_PATH ends in ':', which would append the runner's own unit dirs ({paths})")
 if m is None:
     sys.exit(1)
 body = m.group(1).replace("''${", "${")
@@ -32,9 +35,13 @@ true = shutil.which("true")
 HM_CLEAN = {"lukas": {"tray.target": "[Unit]\nDescription=tray\n"}}
 
 
-def run(extra, script=body, dropins={}, hm=HM_CLEAN):
+def run(extra: dict[str, str], script: str = body, dropins: dict[str, str] | None = None,
+        hm: dict[str, dict[str, str]] | None = None, home: dict[str, str] | None = None) -> tuple[int, str, bool]:
     """extra: {unit name: text}, each wanted by multi-user.target; dropins: {path under the unit dir: text};
-    hm: {user: {path under systemd/user: text}} -> (rc, output, out written)"""
+    hm: {user: {path under systemd/user: text}}; home: {path under the build dir's home: text}, planted before the
+    body runs -> (rc, output, out written)"""
+    dropins = dropins or {}
+    hm = HM_CLEAN if hm is None else hm
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         system = tmp / "etc/systemd/system"
@@ -59,19 +66,26 @@ def run(extra, script=body, dropins={}, hm=HM_CLEAN):
             trees.append(f"{user}={tmp / 'hm' / user}")
         work = tmp / "build"
         work.mkdir()
+        for rel, text in (home or {}).items():
+            p = work / "home" / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
         script = (script.replace("${config.system.build.etc}", str(tmp)).replace("${trueBin}", true)
                   .replace("${hmTrees}", " ".join(trees)))
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=work, capture_output=True, text=True, check=False,
-                           env=dict(os.environ, out=str(tmp / "out")))
+                           env={"PATH": os.environ["PATH"], "out": str(tmp / "out")})
         return r.returncode, r.stdout + r.stderr, (tmp / "out").exists()
 
 
-if shutil.which("systemd-analyze") is None:
+analyze = shutil.which("systemd-analyze")
+if analyze is None:
     check(False, "systemd-analyze is on PATH")
     sys.exit(1)
 
+version = subprocess.run(["systemd-analyze", "--version"], capture_output=True, text=True, check=False).stdout.split("\n")[0]
 rc, out, made = run({})
-check(rc == 0 and made, f"a clean tree passes, the fixture cycle and Restartsec= reported first ({rc}, {out.strip()!r})")
+check(rc == 0 and made, f"a clean tree passes under {analyze} ({version}), the fixture cycle and "
+      f"Restartsec= reported first ({rc}, {out.strip()!r})")
 for what, text, line in [
     ("an unknown key", "[Service]\nRestartsec=5\nExecStart=/bin/true\n", "Unknown key 'Restartsec'"),
     ("an unknown section", "[Servce]\nExecStart=/bin/true\n", "Unknown section 'Servce'"),
@@ -129,6 +143,10 @@ check(rc != 0 and not made and re.search(r"herdr\.service\.d/x\.conf:\d+: Failed
 rc, out, made = run({}, hm={})
 check(rc != 0 and not made and "no Home Manager user unit on this host" in out,
       f"a host without any Home Manager unit fails as not this host's ({rc}, {out.strip()!r})")
+sweep = {"lukas": {"repo-sweep.service": f"[Service]\nExecStart={true}\n"}}
+rc, out, made = run({}, hm=sweep, home={".config/systemd/user/repo-sweep.service.d/x.conf": "[Service]\nRestartSec=5x\n"})
+check(rc == 0 and made, "seeded: a bad drop-in on the default user path (the runner's own units) is not read: the Home "
+      f"Manager units are verified against their own tree only ({rc}, {out.strip()!r})")
 skips = body.replace("hmverify hm/fixture-c.service", "hmverify hm/tray.target")
 check(skips != body, "the user fixture's verify is found to skip it")
 rc, out, made = run({}, skips)
