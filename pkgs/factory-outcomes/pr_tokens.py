@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import pathlib
 import re
 import sys
 import time
@@ -45,26 +46,61 @@ def usage(loki: str, ids: list[str], days: int, at: float, deadline: float) -> d
     return got
 
 
+def text(v: float) -> str:
+    return str(int(v)) if v.is_integer() else str(v)
+
+
+def load(kept: pathlib.Path) -> dict[tuple[str, str], list[float]]:
+    try:
+        lines = kept.read_text().splitlines()
+    except FileNotFoundError:
+        return {}
+    rows = [line.split() for line in lines]
+    return {(r[0], r[1]): [float(v) for v in r[2:]] for r in rows if len(r) == 2 + len(FIELDS)}
+
+
 def export(add: Callable[..., None], loki: str, prs: list[tuple[str, str, float, list[str]]], days: int,
-           deadline: float) -> bool:
+           deadline: float, kept: pathlib.Path) -> bool:
     whole = True
+    known = load(kept)
+    new = False
     for repo, pr, merged, ss in prs:
         if not ss:
             continue
+        if (repo, pr) not in known:
+            try:
+                found = usage(loki, ss, days, merged, deadline)
+            except FAILED as e:
+                print(f"factory-outcomes: loki {repo}#{pr}: {e}", file=sys.stderr)
+                whole = False
+                found = {}
+            totals: dict[str, float] = {}
+            for kind in FIELDS:
+                got = [found[s][kind] for s in ss if kind in found.get(s, {})]
+                if len(got) == len(ss):
+                    totals[kind] = sum(got)
+            if len(totals) < len(FIELDS):
+                for kind, total in totals.items():
+                    put(add, repo, pr, kind, total)
+                add("factory_pr_tokens_unknown", 1, repo=repo, pr=pr)
+                continue
+            known[repo, pr] = [totals[kind] for kind in FIELDS]
+            new = True
+        for kind, value in zip(FIELDS, known[repo, pr], strict=True):
+            put(add, repo, pr, kind, value)
+        add("factory_pr_tokens_unknown", 0, repo=repo, pr=pr)
+    if new:
+        tmp = kept.with_suffix(".tmp")
         try:
-            found = usage(loki, ss, days, merged, deadline)
-        except FAILED as e:
-            print(f"factory-outcomes: loki {repo}#{pr}: {e}", file=sys.stderr)
-            whole = False
-            found = {}
-        known = True
-        for kind in FIELDS:
-            values = [found.get(s, {}).get(kind) for s in ss]
-            if None in values:
-                known = False
-            elif kind == "cost":
-                add("factory_pr_cost_usd", sum(values), repo=repo, pr=pr)
-            else:
-                add("factory_pr_tokens", sum(values), repo=repo, pr=pr, type=kind)
-        add("factory_pr_tokens_unknown", 0 if known else 1, repo=repo, pr=pr)
+            tmp.write_text("".join(f"{r} {p} {' '.join(text(v) for v in vs)}\n" for (r, p), vs in known.items()))
+            tmp.replace(kept)
+        except OSError as e:
+            print(f"factory-outcomes: cannot keep {kept}: {e}", file=sys.stderr)
     return whole
+
+
+def put(add: Callable[..., None], repo: str, pr: str, kind: str, value: float) -> None:
+    if kind == "cost":
+        add("factory_pr_cost_usd", value, repo=repo, pr=pr)
+    else:
+        add("factory_pr_tokens", value, repo=repo, pr=pr, type=kind)

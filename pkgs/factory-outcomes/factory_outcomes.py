@@ -419,7 +419,8 @@ def main(argv: list[str] | None = None) -> int:
             if pr.get("mergedAt"):
                 merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
     if a.loki:
-        whole = pr_tokens.export(out.add, a.loki, merged, a.days, started + 200)
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, started + 200,
+                                 pathlib.Path(a.state) / "pr-tokens.txt")
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
