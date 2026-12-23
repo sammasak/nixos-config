@@ -181,7 +181,7 @@ def main() -> int:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         return fail(f"{args.config} is not a readable worker-assign config: {e}")
     if agents is None:
-        return fail(f"{args.slot} is not a slot here ({', '.join(map(str, slots))})")
+        return fail(f"{args.slot} is not a slot here ({', '.join(slots)})")
     body = sys.stdin.buffer.read(MAX_TASK + 1)
     if len(body) > MAX_TASK:
         return fail(f"task.json is over {MAX_TASK} bytes: nothing written")

@@ -267,24 +267,25 @@ for label, slot, over, says in [
     ("a pi task to a slot that runs only claude headless", "dev1", {"harness": "pi", "session": None},
      "dev1 runs claude headless, not pi"),
     ("a claude task to a slot that runs only pi headless", "pi1", {}, "pi1 runs pi headless, not claude"),
-    ("a codex task to a slot that runs claude and pi headless", "dev2", {"harness": "codex", "session": None},
-     "dev2 runs claude, pi headless, not codex"),
-    ("a claude task to a slot that runs no agent headless", "ticket1", {},
-     "ticket1 runs no agent headless, not claude"),
+    ("a moving codex task to a slot that runs claude and pi headless", "dev2",
+     {"harness": "codex", "session": None, "state": "moving"}, "dev2 runs claude, pi headless, not codex"),
+    ("a paused claude task to a slot that runs no agent headless", "ticket1",
+     {"state": "paused", "paused_reason": "operator"}, "ticket1 runs no agent headless, not claude"),
 ]:
-    @case(f"{label} is refused, naming the slot's agents, and nothing is written", slot)
+    @case(f"{label} is refused, naming the slot's agents, and nothing is written, not even the slot's lock", slot)
     def _(name, s, over=over, says=says):
         rc, out = s.run(json.dumps(task("t1", slot=s.name, **over)))
-        check(rc == 1 and says in out and list(s.work.iterdir()) == [], f"{name} ({rc}, {out!r})")
+        check(rc == 1 and says in out and list(s.work.iterdir()) == [] and not (s.root / "locks").exists(),
+              f"{name} ({rc}, {out!r})")
 
 
 @case("a pi task a move left in a claude-only slot is refused there until a done write frees the slot")
 def _(name, s):
     moved = json.dumps(task("t1", harness="pi", session=None, slot="pi1"))
     s.plant("t1", moved)
-    again = s.run(json.dumps(task("t1", harness="pi", session=None, host="msi-ms7758")))
+    again = s.run(json.dumps(task("t1", harness="pi", session=None)))
     kept = (s.work / "t1" / "task.json").read_text() == moved
-    done = s.run(json.dumps(task("t1", harness="pi", session=None, host="msi-ms7758", state="done", pr=5)))
+    done = s.run(json.dumps(task("t1", harness="pi", session=None, state="done", pr=5)))
     rc, out = s.run(json.dumps(task("t2")))
     check(again[0] == 1 and "dev1 runs claude headless, not pi" in again[1] and kept and done[0] == 0 and rc == 0
           and (s.work / "t2" / "task.json").exists(), f"{name} ({again}, {done}, {rc}, {out!r})")

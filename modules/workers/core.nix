@@ -272,7 +272,7 @@ let
           ]
         );
         default = [ ];
-        description = "Agents started in the instance: each gets its egress route, and worker-assign gives the instance only tasks of these harnesses, so [ ] takes none.";
+        description = "Agents started in the instance: each gets its egress route, and worker-assign gives the instance only tasks of these harnesses (or one marked done), so [ ] takes no live task.";
       };
       bindMounts = mkOption {
         type = types.attrsOf (

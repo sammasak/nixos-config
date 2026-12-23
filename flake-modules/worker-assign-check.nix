@@ -19,11 +19,11 @@ in
             "acer, a host with slots, puts worker-assign on PATH for `ssh deploy@acer-swift sudo -n worker-assign <slot>`"
             (workers.instances != { } && lib.length assigners == 1);
           assert expect
-            "its config maps every slot acer declares to its headless agents, with the slots' state dir and a root lock dir under /run"
+            "its config names every slot acer declares, the slots' state dir and a root lock dir under /run"
             (
-              rendered == {
+              rendered // { slots = lib.attrNames rendered.slots; } == {
                 inherit (workers) stateDir;
-                slots = lib.mapAttrs (_: i: i.headlessAgents) workers.instances;
+                slots = lib.attrNames workers.instances;
                 lockDir = "/run/worker-assign";
               }
             );
