@@ -110,9 +110,10 @@ Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
 
 ## FlakeCheckStuck
 
-Fires: `flake-check.service` has been activating for 6 hours. It waits up to 6 hours for the heavy-work lock, then
-runs its check units one at a time; `TimeoutStartSec` kills it at 12 hours, and its `ExecStopPost` stops the check
-units with it.
+Fires: `flake-check.service` has been activating for 6 hours. It runs its check units one at a time, each holding
+the heavy-work lock only while it runs (up to 6 hours' wait per unit, each wait in its gate-step record's
+`wait_seconds`), so reviews interleave and stretch the run; `TimeoutStartSec` kills it at 12 hours, and its
+`ExecStopPost` stops the check units with it.
 First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
 and `journalctl -u flake-check -n 50`.
 
