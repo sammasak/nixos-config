@@ -1,20 +1,18 @@
-"""worker-start (pkgs/worker-start) against file:// fixture remotes, and the launch lines of docs/nspawn-workers.md.
-
-Usage: test-worker-start.py WORKER_START_EXE DOCS_MD
-"""
-
 from __future__ import annotations
 
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 EXE, DOC = sys.argv[1], pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
-GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+GUEST_GITCONFIG = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
+FISH = shutil.which("fish") or sys.exit("test-worker-start: no fish on PATH")
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 failed: list[str] = []
 
@@ -30,13 +28,24 @@ def git(*args: str, cwd: pathlib.Path | None = None) -> str:
                           text=True).stdout.strip()
 
 
-def remote(remotes: pathlib.Path, owner: str, repo: str, branches: tuple[str, ...] = ()) -> pathlib.Path:
+def push(bare: pathlib.Path, branch: str, message: str) -> str:
+    with tempfile.TemporaryDirectory() as w:
+        git("clone", "-q", "-b", branch, str(bare), w)
+        git("commit", "-q", "--allow-empty", "-m", message, cwd=pathlib.Path(w))
+        git("push", "-q", "origin", branch, cwd=pathlib.Path(w))
+    return git("rev-parse", branch, cwd=bare)
+
+
+def remote(remotes: pathlib.Path, owner: str, repo: str, branches: tuple[str, ...] = (), head: str = "main") -> pathlib.Path:
     bare = remotes / owner / repo
-    git("init", "-q", "--bare", "-b", "main", str(bare))
+    git("init", "-q", "--bare", "-b", head, str(bare))
     with tempfile.TemporaryDirectory() as d:
         git("clone", "-q", str(bare), d)
-        git("commit", "-q", "--allow-empty", "-m", "main", cwd=pathlib.Path(d))
-        git("push", "-q", "origin", "main", cwd=pathlib.Path(d))
+        pathlib.Path(d, "f").write_text("main\n")
+        git("symbolic-ref", "HEAD", f"refs/heads/{head}", cwd=pathlib.Path(d))
+        git("add", "f", cwd=pathlib.Path(d))
+        git("commit", "-q", "-m", head, cwd=pathlib.Path(d))
+        git("push", "-q", "origin", head, cwd=pathlib.Path(d))
         for b in branches:
             git("switch", "-q", "-c", b, cwd=pathlib.Path(d))
             git("commit", "-q", "--allow-empty", "-m", b, cwd=pathlib.Path(d))
@@ -44,8 +53,8 @@ def remote(remotes: pathlib.Path, owner: str, repo: str, branches: tuple[str, ..
     return bare
 
 
-def start(home: pathlib.Path, base: str, *args: str, path: str | None = None) -> subprocess.CompletedProcess[str]:
-    env = {"PATH": path or os.environ["PATH"], "HOME": str(home), "WORKER_START_BASE_URL": base, **GIT_ENV}
+def start(home: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {"PATH": str(home.parent / "nogit"), "HOME": str(home), **GIT_ENV}
     return subprocess.run([EXE, *args], env=env, capture_output=True, text=True, check=False, timeout=120)
 
 
@@ -54,34 +63,51 @@ def trusted(home: pathlib.Path) -> dict[str, object]:
     return json.loads(state.read_text()) if state.exists() else {}
 
 
+def refused(name: str, r: subprocess.CompletedProcess[str], home: pathlib.Path, before: str, ok: bool = True) -> None:
+    check(f"refuses {name}: non-zero, nothing on stdout, ~/.claude.json byte for byte the same",
+          ok and r.returncode != 0 and r.stdout == "" and "Traceback" not in r.stderr
+          and (home / ".claude.json").read_text() == before,
+          (r.returncode, r.stdout, r.stderr[-200:]))
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as d:
         home, remotes = pathlib.Path(d, "home"), pathlib.Path(d, "remotes")
         home.mkdir()
-        base = f"file://{remotes}"
+        pathlib.Path(d, "nogit").mkdir()
+        config, rewrites = re.subn(r'\[url "http://[0-9.]+:[0-9]+/"\]', f'[url "file://{remotes}/"]', GUEST_GITCONFIG)
+        check("the guest's gitconfig rewrites https://github.com/ to its egress proxy",
+              rewrites == 1 and re.search(r'insteadOf = "?https://github\.com/"?\n', GUEST_GITCONFIG) is not None,
+              GUEST_GITCONFIG)
+        pathlib.Path(d, "gitconfig").write_text(config)
+        GIT_ENV["GIT_CONFIG_GLOBAL"] = str(pathlib.Path(d, "gitconfig"))
         bare = remote(remotes, "o", "r", ("pool/r-7",))
         remote(remotes, "o2", "r")
+        trunk = remote(remotes, "o", "t", head="trunk")
         (home / ".claude.json").write_text(json.dumps({"theme": "dark", "projects": {"/x": {"hasTrustDialogAccepted": True}}}))
         before = (home / ".claude.json").read_text()
 
         for args, why in ((["o/r"], "one argument"), (["o/r", "3", "x"], "three arguments"), (["o", "3"], "no slash"),
                           (["o/r/x", "3"], "two slashes"), (["o/", "3"], "an empty repo"), (["/r", "3"], "an empty owner"),
                           (["o/.", "3"], "repo ."), (["o/..", "3"], "repo .."), (["o/.r", "3"], "a leading dot"),
-                          (["o/-r", "3"], "a leading dash"), (["o/r", "0"], "issue 0"), (["o/r", "07"], "a leading zero"),
+                          (["o/-r", "3"], "a leading dash"), (["../r", "3"], "owner .."), ([".o/r", "3"], "an owner's leading dot"),
+                          (["o;x/r", "3"], "a semicolon in the owner"), (["o/r", "0"], "issue 0"), (["o/r", "07"], "a leading zero"),
                           (["o/r", "12345678901"], "eleven digits"), (["o/r", "-3"], "a negative issue"),
                           (["o/r", "3 "], "a trailing space"), (["o/r\n", "3"], "a trailing newline"),
                           (["o/r;x", "3"], "a semicolon"), (["o/" + "r" * 101, "3"], "a 101-character repo"),
                           (["o/r..s", "3"], "a branch name git refuses")):
-            r = start(home, base, *args)
-            check(f"refuses {why}: non-zero, nothing on stdout, no ~/work, trust unchanged",
-                  r.returncode != 0 and r.stdout == "" and not (home / "work").exists()
-                  and (home / ".claude.json").read_text() == before, (r.returncode, r.stdout, r.stderr[-200:]))
+            r = start(home, *args)
+            refused(why + ", no ~/work", r, home, before, not (home / "work").exists())
 
         root = home / "work/r-3/repo"
-        r = start(home, base, "o/r", "3")
-        check("clones a missing checkout, exit 0", r.returncode == 0 and (root / ".git").is_dir(), r.stderr[-300:])
+        r = start(home, "o/r", "3")
+        check("clones a missing checkout through the guest's rewrite with no git on PATH, exit 0",
+              r.returncode == 0 and (root / ".git").is_dir(), r.stderr[-300:])
         check("stdout is exactly the absolute repo root and a newline", r.stdout == f"{root}\n", repr(r.stdout))
-        check("a new branch pool/r-3 starts at origin/main",
+        check("origin stays https://github.com/o/r while git resolves it through the rewrite",
+              git("config", "--get", "remote.origin.url", cwd=root) == "https://github.com/o/r"
+              and git("remote", "get-url", "origin", cwd=root) == f"file://{remotes}/o/r")
+        check("a new branch pool/r-3 starts at origin's HEAD",
               git("rev-parse", "--abbrev-ref", "HEAD", cwd=root) == "pool/r-3"
               and git("rev-parse", "HEAD", cwd=root) == git("rev-parse", "main", cwd=bare))
         upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=root, capture_output=True,
@@ -91,38 +117,70 @@ def main() -> int:
         check("trusts exactly that root and keeps the rest of ~/.claude.json", trusted(home) == want, trusted(home))
         check("leaves no temp file in HOME", sorted(p.name for p in home.iterdir()) == [".claude.json", "work"],
               sorted(p.name for p in home.iterdir()))
-        first = (home / ".claude.json").read_text()
+
+        t4 = home / "work/t-4/repo"
+        r = start(home, "o/t", "4")
+        check("a new branch starts at origin's default branch when it is not main",
+              r.returncode == 0 and git("rev-parse", "HEAD", cwd=t4) == git("rev-parse", "trunk", cwd=trunk),
+              (r.returncode, r.stderr[-200:]))
+        git("switch", "-q", "--detach", cwd=t4)
+        git("branch", "-q", "-D", "pool/t-4", cwd=t4)
+        git("branch", "trunk2", "trunk", cwd=trunk)
+        git("symbolic-ref", "HEAD", "refs/heads/trunk2", cwd=trunk)
+        newer_trunk = push(trunk, "trunk2", "newer trunk2")
+        r = start(home, "o/t", "4")
+        check("a reused checkout starts a new branch at origin's default branch after origin changed it",
+              r.returncode == 0 and git("rev-parse", "HEAD", cwd=t4) == newer_trunk, (r.returncode, r.stderr[-200:]))
 
         git("commit", "-q", "--allow-empty", "-m", "local work", cwd=root)
         local = git("rev-parse", "HEAD", cwd=root)
-        with tempfile.TemporaryDirectory() as w:
-            git("clone", "-q", str(bare), w)
-            git("commit", "-q", "--allow-empty", "-m", "newer main", cwd=pathlib.Path(w))
-            git("push", "-q", "origin", "main", cwd=pathlib.Path(w))
+        newer_main = push(bare, "main", "newer main")
         git("switch", "-q", "--detach", cwd=root)
-        r = start(home, base, "o/r", "3")
+        (root / "f").write_text("uncommitted\n")
+        (root / "u").write_text("untracked\n")
+        seeded = trusted(home)
+        seeded["projects"][str(root)]["allowedTools"] = ["Bash"]
+        (home / ".claude.json").write_text(json.dumps(seeded))
+        r = start(home, "o/r", "3")
         check("reuses an existing checkout: exit 0, the path, back on pool/r-3 with its local commit",
               r.returncode == 0 and r.stdout == f"{root}\n" and git("rev-parse", "--abbrev-ref", "HEAD", cwd=root) == "pool/r-3"
               and git("rev-parse", "HEAD", cwd=root) == local, (r.returncode, r.stdout, r.stderr[-200:]))
-        check("fetches origin on a reused checkout",
-              git("rev-parse", "origin/main", cwd=root) == git("rev-parse", "main", cwd=bare))
-        check("a second run leaves ~/.claude.json byte for byte the same", (home / ".claude.json").read_text() == first)
+        check("keeps an uncommitted change and an untracked file",
+              (root / "f").read_text() == "uncommitted\n" and (root / "u").read_text() == "untracked\n")
+        check("fetches origin on a reused checkout", git("rev-parse", "origin/main", cwd=root) == newer_main)
+        check("keeps the other keys of the root's project entry", trusted(home)["projects"][str(root)]
+              == {"allowedTools": ["Bash"], "hasTrustDialogAccepted": True}, trusted(home))
+        second = (home / ".claude.json").read_text()
+        r = start(home, "o/r", "3")
+        check("a third run leaves ~/.claude.json byte for byte the same",
+              r.returncode == 0 and (home / ".claude.json").read_text() == second)
 
-        r = start(home, base, "o2/r", "3")
-        check("refuses a checkout whose origin is another repository, nothing on stdout, trust unchanged",
-              r.returncode != 0 and r.stdout == "" and (home / ".claude.json").read_text() == first, (r.returncode, r.stdout))
+        refused("a checkout whose origin is another repository", start(home, "o2/r", "3"), home, second)
+        bare.rename(bare.with_name("r.gone"))
+        refused("a reused checkout whose fetch fails", start(home, "o/r", "3"), home, second)
+        bare.with_name("r.gone").rename(bare)
 
         tracked = home / "work/r-7/repo"
-        r = start(home, base, "o/r", "7")
+        r = start(home, "o/r", "7")
         check("tracks origin's existing pool/r-7 at its head, stdout exactly the path",
               r.returncode == 0 and r.stdout == f"{tracked}\n"
               and git("rev-parse", "HEAD", cwd=tracked) == git("rev-parse", "pool/r-7", cwd=bare)
               and git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=tracked) == "origin/pool/r-7",
               (r.returncode, r.stdout, r.stderr[-200:]))
         check("trusts the second root as well, nothing else",
-              set(trusted(home)["projects"]) == {"/x", str(root), str(tracked)}, trusted(home))
-
+              set(trusted(home)["projects"]) == {"/x", str(root), str(t4), str(tracked)}, trusted(home))
+        ahead = push(bare, "pool/r-7", "pushed elsewhere")
+        r = start(home, "o/r", "7")
+        check("fast-forwards a reused branch to its upstream",
+              r.returncode == 0 and r.stdout == f"{tracked}\n" and git("rev-parse", "HEAD", cwd=tracked) == ahead,
+              (r.returncode, r.stderr[-200:]))
+        git("commit", "-q", "--allow-empty", "-m", "local on r-7", cwd=tracked)
+        diverged = git("rev-parse", "HEAD", cwd=tracked)
+        push(bare, "pool/r-7", "pushed elsewhere again")
         state = (home / ".claude.json").read_text()
+        r = start(home, "o/r", "7")
+        refused("a branch that diverged from its upstream", r, home, state, git("rev-parse", "HEAD", cwd=tracked) == diverged)
+
         (home / "work/r-8").mkdir()
         (home / "work/r-8/repo").symlink_to(root)
         (home / "work/r-9/repo").mkdir(parents=True)
@@ -130,21 +188,34 @@ def main() -> int:
         git("init", "-q", str(home / "work/r-10"))
         for n, why in (("8", "a repo that is a symlink"), ("9", "a repo that is no git checkout"),
                        ("10", "a repo inside another checkout"), ("11", "a remote that does not exist")):
-            r = start(home, base, "o/r" if n != "11" else "o/missing", n)
-            check(f"refuses {why}: non-zero, nothing on stdout, trust unchanged",
-                  r.returncode != 0 and r.stdout == "" and (home / ".claude.json").read_text() == state,
-                  (r.returncode, r.stdout, r.stderr[-200:]))
-        (home / ".claude.json").write_text("[]")
-        r = start(home, base, "o/r", "3")
-        check("refuses a ~/.claude.json that is not Claude Code's state object and leaves it alone",
-              r.returncode == 1 and r.stdout == "" and (home / ".claude.json").read_text() == "[]", r.stderr[-200:])
+            refused(why, start(home, "o/r" if n != "11" else "o/missing", n), home, state)
+        bad_entry = json.loads(state)
+        bad_entry["projects"][str(root)] = "yes"
+        for text, why in (("[]", "a ~/.claude.json that is not Claude Code's state object"),
+                          (state[: len(state) // 2], "a truncated ~/.claude.json"),
+                          (json.dumps(bad_entry), "a project entry for the root that is not an object")):
+            (home / ".claude.json").write_text(text)
+            refused(why, start(home, "o/r", "3"), home, text)
+        real = pathlib.Path(d, "real.json")
+        real.write_text(state)
+        (home / ".claude.json").unlink()
+        (home / ".claude.json").symlink_to(real)
+        r = start(home, "o/r", "3")
+        refused("a ~/.claude.json that is a symlink, neither writing through nor replacing it", r, home, state,
+                (home / ".claude.json").is_symlink() and real.read_text() == state)
+        (home / ".claude.json").unlink()
         (home / ".claude.json").write_text(state)
 
         bin_dir = pathlib.Path(d, "bin")
         bin_dir.mkdir()
         log = pathlib.Path(d, "launched")
         (bin_dir / "worker-start").symlink_to(EXE)
-        (bin_dir / "machinectl").write_text(f"#!/bin/sh\necho \"$2\" > {log}.machine\nshift 4\nexec fish --no-config \"$@\"\n")
+        (bin_dir / "machinectl").write_text(
+            f"#!{sys.executable} -I\nimport json, os, sys\n"
+            f"open({str(log) + '.machine'!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+            f"script = sys.argv[6].replace('(worker-start ', '({bin_dir}/worker-start ')"
+            f".replace('and exec claude ', 'and exec {bin_dir}/claude ').replace('and exec pi ', 'and exec {bin_dir}/pi ')\n"
+            f"os.execv({FISH!r}, [{FISH!r}, '--no-config', '-c', script, *sys.argv[7:]])\n")
         for name in ("claude", "pi"):
             (bin_dir / name).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" > {log}\n")
         for name in ("machinectl", "claude", "pi"):
@@ -154,16 +225,25 @@ def main() -> int:
               sorted((h, s) for _, h, s in lines) == [("claude", "dev<n>"), ("pi", "pi<n>")], lines)
         prompt = "Work on o/r#3. Say \"Progress (head <sha>):\", it's $HOME"
         for line, harness, slot in lines:
+            flags = {"claude": ["--dangerously-skip-permissions"], "pi": ["--model", "homelab/local"]}[harness]
+            script = (f"set -l root (worker-start $argv[1] $argv[2]); and cd -- $root; and exec {harness} {' '.join(flags)}"
+                      " $argv[3]")
             for args, ok in (("o/r 3", True), ("o/r 0", False)):
                 log.unlink(missing_ok=True)
+                pathlib.Path(f"{log}.machine").unlink(missing_ok=True)
                 cmd = line.replace(slot, slot.replace("<n>", "1")).replace("OWNER/REPO N", args).replace(
                     " machinectl ", f" {bin_dir}/machinectl ", 1)
                 cmd = cmd.replace("'<work prompt>'", "'" + prompt.replace("'", "\\'") + "'")
-                env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), "WORKER_START_BASE_URL": base, **GIT_ENV}
-                r = subprocess.run(["fish", "--no-config", "-c", cmd], cwd=d, env=env, capture_output=True, text=True,
+                env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), **GIT_ENV}
+                r = subprocess.run([FISH, "--no-config", "-c", cmd], cwd=d, env=env, capture_output=True, text=True,
                                    timeout=120, check=False)
+                machine = pathlib.Path(f"{log}.machine")
+                argv = json.loads(machine.read_text()) if machine.exists() else None
+                check(f"the documented {slot} launch with {args} runs machinectl shell lukas@{slot[:-3]}1 with the guest's"
+                      " login fish, the script and the task as arguments",
+                      argv == ["shell", f"lukas@{slot[:-3]}1", "/run/current-system/sw/bin/fish", "-l", "-c", script,
+                               *args.split(), prompt], (argv, r.returncode, r.stderr[-300:]))
                 got = log.read_text().splitlines() if log.exists() else None
-                flags = {"claude": ["--dangerously-skip-permissions"], "pi": ["--model", "homelab/local"]}[harness]
                 want = [str(root), *flags, prompt] if ok else None
                 check(f"the documented {slot} launch with {args} "
                       + ("runs " + harness + " in the repo root with the prompt as one argument" if ok else "never launches"),
@@ -173,17 +253,18 @@ def main() -> int:
         check("the doc keeps a fish resume recipe through worker-start", recipe is not None)
         for args, ok in ((("o/r", "3"), True), (("o/r", "0"), False)):
             log.unlink(missing_ok=True)
-            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), "WORKER_START_BASE_URL": base,
+            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home),
                    "REPO": args[0], "N": args[1], "SID": "sid-1", **GIT_ENV}
-            r = subprocess.run(["fish", "--no-config", "-c", recipe.group(1) if recipe else "false"], cwd=d, env=env,
-                               capture_output=True, text=True, timeout=120, check=False)
+            text = recipe.group(1).replace("(worker-start ", f"({bin_dir}/worker-start ") if recipe else "false"
+            r = subprocess.run([FISH, "--no-config", "-c", text.replace("and claude ", f"and {bin_dir}/claude ")],
+                               cwd=d, env=env, capture_output=True, text=True, timeout=120, check=False)
             got = log.read_text().splitlines() if log.exists() else None
             check(f"the resume recipe for {'/'.join(args)} " + ("resumes in the repo root" if ok else "never launches"),
                   got == ([str(root), "--resume", "sid-1"] if ok else None), (got, r.stderr[-300:]))
 
         remote(remotes, "O.-_9", "R" * 100)
         long_root = home / f"work/{'R' * 100}-1234567890/repo"
-        r = start(home, base, "O.-_9/" + "R" * 100, "1234567890")
+        r = start(home, "O.-_9/" + "R" * 100, "1234567890")
         check("accepts a 100-character repo, an owner with . - _ and a 10-digit issue, as #1761's POOL_HEAD does",
               r.returncode == 0 and r.stdout == f"{long_root}\n"
               and git("rev-parse", "--abbrev-ref", "HEAD", cwd=long_root) == f"pool/{'R' * 100}-1234567890",

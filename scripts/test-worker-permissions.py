@@ -72,10 +72,10 @@ def git_checkout(path):
 
 
 def worker_start(home, owner_repo, n):
-    """Run the guest's worker-start in HOME against a file:// fixture remote of OWNER/REPO, as a slot's launch does."""
     remotes = home / "remotes"
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "WORKER_START_BASE_URL": f"file://{remotes}",
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    (home / "gitconfig").write_text(f'[url "file://{remotes}/"]\n\tinsteadOf = "https://github.com/"\n')
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
+           "GIT_CONFIG_NOSYSTEM": "1"}
     bare = remotes / owner_repo
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True, env=env)
     with tempfile.TemporaryDirectory() as d:

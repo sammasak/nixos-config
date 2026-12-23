@@ -2,6 +2,8 @@
   lib,
   stdenvNoCC,
   python3,
+  git,
+  makeWrapper,
   ruff,
   mypy,
 }:
@@ -13,6 +15,7 @@ stdenvNoCC.mkDerivation {
     fileset = ./worker_start.py;
   };
   nativeBuildInputs = [
+    makeWrapper
     ruff
     mypy
   ];
@@ -30,6 +33,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 worker_start.py $out/bin/worker-start
+    wrapProgram $out/bin/worker-start --prefix PATH : ${lib.makeBinPath [ git ]}
     runHook postInstall
   '';
   meta = {

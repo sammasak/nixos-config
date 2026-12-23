@@ -39,8 +39,8 @@ then in that pane, for issue `N` of `OWNER/REPO`,
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "set -l root (worker-start \$argv[1] \$argv[2]); and cd -- \$root; and exec claude --dangerously-skip-permissions \$argv[3]" "$@"' bash OWNER/REPO N '<work prompt>'`
 (the work prompt of the factory-loop skill, a single-quoted fish word, so `'` inside it is written `\'`). `worker-start OWNER/REPO N`
 (`pkgs/worker-start`, in every guest) makes `~/work/<repo>-<N>/repo` a checkout of `https://github.com/OWNER/REPO` on
-`pool/<repo>-<N>` (cloned if missing, origin fetched, the local branch, else origin's tracked, else a new one from
-`origin/main`), trusts exactly that root for Claude Code and prints it, so the session starts with its cwd in the task's
+`pool/<repo>-<N>` (cloned if missing, origin fetched, the local branch fast-forwarded to its upstream and refused if
+it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code and prints it, so the session starts with its cwd in the task's
 checkout, the busy signal of the slot task metric (#1761); a refused name or issue prints nothing and launches
 nothing (a bare `cd (worker-start ...)` would go home and still launch). Triage makes no checkout and calls no
 `worker-start`. The prompt and names reach the guest's fish as `$argv`, never re-parsed by a shell

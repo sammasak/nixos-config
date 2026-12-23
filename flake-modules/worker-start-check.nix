@@ -38,7 +38,7 @@ in
               ];
             }
             ''
-              python3 ${../scripts/test-worker-start.py} ${lib.getExe starter} ${../docs/nspawn-workers.md}
+              python3 ${../scripts/test-worker-start.py} ${lib.getExe starter} ${../docs/nspawn-workers.md} ${pkgs.writeText "dev1-gitconfig" acer.containers.dev1.config.environment.etc.gitconfig.text}
               echo "worker-start: scripts/test-worker-start.py passed on ${lib.getExe starter}" > $out
             '';
       };

@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""Put a worker slot's session in its task checkout (nixos-config#1688, #1761).
-
-Usage: worker-start OWNER/REPO N
-
-Makes ~/work/<REPO>-<N>/repo a checkout of https://github.com/OWNER/REPO on branch pool/<REPO>-<N>: clones it if
-missing, fetches origin, switches to the local branch, else tracks origin's, else creates it from origin/main. Then
-trusts exactly that root for Claude Code in ~/.claude.json and prints it, the only output on stdout. Anything else
-changes no trust, prints nothing on stdout and exits non-zero. WORKER_START_BASE_URL replaces https://github.com.
-"""
-
 from __future__ import annotations
 
 import json
@@ -49,20 +39,25 @@ def checkout(url: str, root: pathlib.Path, branch: str) -> None:
     top = git("rev-parse", "--show-toplevel", cwd=root)
     if top.returncode != 0 or top.stdout.strip() != str(root):
         raise Refused(f"{root} is not a git checkout at its own path")
-    origin = must("remote", "get-url", "origin", cwd=root)
+    origin = must("config", "--get", "remote.origin.url", cwd=root)
     if origin != url:
         raise Refused(f"{root} has origin {origin}, not {url}")
     must("fetch", "--quiet", "origin", cwd=root)
     if git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=root).returncode == 0:
         must("switch", "--quiet", branch, cwd=root)
+        if git("rev-parse", "--verify", "--quiet", "@{upstream}", cwd=root).returncode == 0:
+            must("merge", "--quiet", "--ff-only", "@{upstream}", cwd=root)
     elif git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", cwd=root).returncode == 0:
         must("switch", "--quiet", "--track", f"origin/{branch}", cwd=root)
     else:
-        must("switch", "--quiet", "--no-track", "-c", branch, "origin/main", cwd=root)
+        must("remote", "set-head", "origin", "--auto", cwd=root)
+        must("switch", "--quiet", "--no-track", "-c", branch, "origin/HEAD", cwd=root)
 
 
 def trust(home: pathlib.Path, root: pathlib.Path) -> None:
     state = home / ".claude.json"
+    if state.is_symlink():
+        raise Refused(f"{state} is a symlink")
     try:
         data = json.loads(state.read_text(encoding="utf-8")) if state.exists() else {}
     except (OSError, ValueError) as e:
@@ -92,9 +87,8 @@ def main(argv: list[str]) -> int:
         return 2
     home = pathlib.Path.home()
     root = home / "work" / f"{repo}-{argv[2]}" / "repo"
-    base = os.environ.get("WORKER_START_BASE_URL", "https://github.com")
     try:
-        checkout(f"{base}/{owner}/{repo}", root, branch)
+        checkout(f"https://github.com/{owner}/{repo}", root, branch)
         trust(home, root)
     except Refused as e:
         print(f"worker-start: {e}; nothing trusted", file=sys.stderr)
