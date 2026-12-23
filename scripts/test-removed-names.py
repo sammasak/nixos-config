@@ -3,8 +3,11 @@ and does not declare again, so a later check can look for them in the docs (skil
 Run: python3 -I scripts/test-removed-names.py"""
 
 import importlib.util
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 SCRIPT = pathlib.Path(__file__).with_name("removed-names.py")
@@ -67,6 +70,78 @@ class RemovedNames(unittest.TestCase):
 
     def test_empty_diff(self):
         self.assertEqual(self.removed_names(""), set())
+
+
+def git(repo, *args):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+                   capture_output=True, env=env)
+
+
+def write(repo, files):
+    for name, text in files.items():
+        path = repo / name
+        if text is None:
+            path.unlink()
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+class DocsCheck(unittest.TestCase):
+    def repo(self, base, head):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = pathlib.Path(tmp.name)
+        git(repo, "init", "-q", "-b", "main")
+        write(repo, base)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base")
+        write(repo, head)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "head")
+        return repo
+
+    def run_check(self, repo, *args):
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=repo, capture_output=True, text=True,
+                              env=env)
+
+    BASE = {
+        "m.nix": "{\n  options.x = {\n    jumpHosts = lib.mkOption { };\n    kept = lib.mkOption { };\n  };\n"
+                 "  systemd.services.repo-sweep = { };\n}\n",
+        "docs/hosts.md": "# Hosts\n\nSet jumpHosts per host.\njumpHostsExtra is another word.\n",
+        "docs/records/old.md": "jumpHosts was here.\n",
+        "README.md": "repo-sweep runs nightly.\n",
+    }
+    HEAD = {"m.nix": "{\n  options.x = {\n    kept = lib.mkOption { };\n  };\n}\n"}
+
+    def test_left_in_docs_fails(self):
+        r = self.run_check(self.repo(self.BASE, self.HEAD), "HEAD~1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["README.md:1: removed name repo-sweep", "docs/hosts.md:3: removed name jumpHosts"])
+
+    def test_name_kept_in_code_is_skipped(self):
+        head = {**self.HEAD, "other.nix": "{ jumpHosts = 1; repo-sweep = 2; }\n"}
+        r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
+        self.assertEqual((r.returncode, r.stdout), (0, "removed names: 2 removed, none left in docs\n"), r.stderr)
+
+    def test_clean_docs_pass(self):
+        head = {**self.HEAD, "docs/hosts.md": "# Hosts\n", "README.md": "nightly.\n"}
+        r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
+        self.assertEqual((r.returncode, r.stdout), (0, "removed names: 2 removed, none left in docs\n"), r.stderr)
+
+    def test_no_removed_names(self):
+        r = self.run_check(self.repo(self.BASE, {"docs/new.md": "new\n"}), "HEAD~1")
+        self.assertEqual((r.returncode, r.stdout), (0, "removed names: 0 removed, none left in docs\n"), r.stderr)
+
+    def test_bad_base_exits_2(self):
+        repo = self.repo(self.BASE, self.HEAD)
+        for args in ((), ("no-such-ref",)):
+            r = self.run_check(repo, *args)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), args)
+            self.assertTrue(r.stderr.strip(), args)
 
 
 if __name__ == "__main__":
