@@ -154,11 +154,20 @@ A skipped deploy writes no record, so the merge stays outstanding.
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
 `probe_success{job="inside-names"}` series in Prometheus.
 
+## FactoryPinBehind
+
+Fires: `factory_pin_behind_seconds` says a repository that ships by a nixos-config pin (a root input of flake.lock on
+main: herman, skills, devenv-platform, paddock) has a PR merged over 3 days ago, after the pinned commit's
+`lastModified` and not that commit, so the merge reaches no host. A pin bump that contains it clears it; a failed read
+of the lock is FactoryOutcomesIncomplete (`source="flake-lock"`).
+First: `nix flake metadata --json | jq .locks.nodes.<input>.locked` on main against the repository's main, then a
+nixos-config PR that bumps the input.
+
 ## FactoryOutcomesStale
 
 Fires: `factory_outcomes_last_run_timestamp_seconds` on lenovo is over 20 min old; the timer writes it every 5 min.
-While it fires, FactoryPrReadyToMerge and FactoryNotLiveOnHost read the last textfile and neither fire nor clear on
-news.
+While it fires, FactoryPrReadyToMerge, FactoryNotLiveOnHost and FactoryPinBehind read the last textfile and neither
+fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 

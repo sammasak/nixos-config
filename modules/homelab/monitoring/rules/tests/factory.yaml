@@ -232,3 +232,40 @@ tests:
               description: "0% of the pi-ticket local-lane tasks on ten-none in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
               query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-none"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-none"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pin_behind_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman"}'
+        values: '0+3600x100'
+      - series: 'factory_pin_behind_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills"}'
+        values: '0+3600x74 0x30'
+      - series: 'factory_pin_behind_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="devenv-platform"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: FactoryPinBehind
+        exp_alerts: []
+      - eval_time: 73h
+        alertname: FactoryPinBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman}
+            exp_annotations:
+              summary: "nixos-config does not pin a herman merge after 3d 1h 0m 0s"
+              description: "herman has a merged PR 3d 1h 0m 0s old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+              query: 'factory_pin_behind_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills}
+            exp_annotations:
+              summary: "nixos-config does not pin a skills merge after 3d 1h 0m 0s"
+              description: "skills has a merged PR 3d 1h 0m 0s old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+              query: 'factory_pin_behind_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
+      - eval_time: 80h
+        alertname: FactoryPinBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman}
+            exp_annotations:
+              summary: "nixos-config does not pin a herman merge after 3d 8h 0m 0s"
+              description: "herman has a merged PR 3d 8h 0m 0s old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+              query: 'factory_pin_behind_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"

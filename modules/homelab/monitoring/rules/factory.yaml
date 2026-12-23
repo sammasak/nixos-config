@@ -24,6 +24,16 @@ groups:
           description: "{{ $labels.repo }}#{{ $labels.pr }} has not been found live on {{ $labels.host }} for {{ $value | humanizeDuration }}: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
           query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+      - alert: FactoryPinBehind
+        expr: factory_pin_behind_seconds{job="node-exporter"} > 3 * 86400
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "nixos-config does not pin a {{ $labels.repo }} merge after {{ $value | humanizeDuration }}"
+          description: "{{ $labels.repo }} has a merged PR {{ $value | humanizeDuration }} old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
+          query: 'factory_pin_behind_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
       - alert: FactoryOutcomesStale
         expr: time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"} > 20 * 60
         labels:

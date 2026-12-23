@@ -128,7 +128,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timest
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
                 "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
-                "factory_issue_rework_rounds", "factory_triage_relabels"}
+                "factory_issue_rework_rounds", "factory_triage_relabels", "factory_pin_behind_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -276,6 +276,17 @@ def check_run(exe, tmp, src, shas):
     gh = tmp / "bin" / "gh"
     gh.write_text(f"#!{sys.executable}" + FAKE_GH)
     gh.chmod(0o755)
+    lock = {"version": 7, "root": "root", "nodes": {
+        "root": {"inputs": {"skills": "skills", "herman": "herman", "nixpkgs": "nixpkgs"}},
+        "skills": {"locked": {"type": "git", "url": "ssh://git@github.com/sammasak/skills", "rev": "7" * 40,
+                              "lastModified": 1797832800}},
+        "herman": {"locked": {"type": "git", "url": "ssh://git@github.com/sammasak/herman", "rev": "6" * 40,
+                              "lastModified": 1797832800}},
+        "nixpkgs": {"locked": {"type": "github", "owner": "NixOS", "repo": "nixpkgs", "rev": "5" * 40,
+                               "lastModified": 1797000000}}}}
+    (src / "flake.lock").write_text(json.dumps(lock))
+    git(src, "add", "flake.lock")
+    git(src, "commit", "-q", "-m", "lock")
     clone = tmp / "clone.git"
     subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
     deploy = tmp / "deploy"
@@ -337,6 +348,8 @@ def check_run(exe, tmp, src, shas):
         key("factory_outcomes_source_truncated", source="nixos-config"): 0,
         key("factory_outcomes_deploy_unknown", host="black-pi"): 1,
         key("factory_outcomes_deploy_unknown", host="acer-swift"): 0,
+        key("factory_pin_behind_seconds", repo="skills"): 18000,
+        key("factory_outcomes_source_failed", source="flake-lock"): 0,
     }
     wrong = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
     check(not wrong, f"the fixture's series and values, the second page's PR 110, the closed PR 111 and PR 112's grade"
@@ -346,8 +359,9 @@ def check_run(exe, tmp, src, shas):
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
         + [k for k in rows if "live" in k and 'result="fail"' in k] \
-        + [k for k in rows if k.startswith("factory_pr_closed_timestamp_seconds") and 'pr="111"' not in k]
-    check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, or a merged PR's close ({absent})")
+        + [k for k in rows if k.startswith("factory_pr_closed_timestamp_seconds") and 'pr="111"' not in k] \
+        + [k for k in rows if k.startswith("factory_pin_behind_seconds") and 'repo="skills"' not in k]
+    check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, a merged PR's close, or a pin of the deploy repository or a failed one ({absent})")
     ready = sorted(k for k in rows if k.startswith("factory_pr_ready_timestamp_seconds{"))
     check(ready == sorted([key("factory_pr_ready_timestamp_seconds", **pr105), key("factory_pr_ready_timestamp_seconds", **pr112)]),
           f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more, from a comment or a PR review (112): not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
@@ -619,6 +633,7 @@ def check_deadline(exe, tmp):
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
+        | {key(failed, source="flake-lock")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
@@ -716,6 +731,39 @@ def check_promql(fo, tmp, promtool):
     r = subprocess.run([promtool, "test", "rules", str(f)], capture_output=True, text=True, check=False)
     check(r.returncode == 0, f"PROBES gives a name its latest sample's own time (stale: 60 at 3m) and 0 when one of its "
           f"series fails; BOOT each node's boot time, on promtool ({r.stdout[-600:]} {r.stderr[-300:]})")
+
+
+def check_pins(fo, tmp):
+    """pins() reads the root inputs of flake.lock on the clone's main that pin one of the owner's repositories, by a git
+    URL (.git or not) or a github input, the older of two that pin one repository; behind() is the age of the oldest
+    merge after the pinned commit's time that is not the pinned commit itself."""
+    a, b, c, d = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+    got = [fo.behind((a, 100.0), [(b, 50.0), (a, 100.0), (d, 200.0), (c, 150.0)], 1000.0),
+           fo.behind((a, 100.0), [(b, 90.0), (a.upper(), 100.0)], 1000.0), fo.behind((a, 100.0), [], 1000.0)]
+    check(got == [850.0, 0.0, 0.0], f"behind: the oldest merge the pin lacks, 0 when it has them all ({got})")
+    repo = tmp / "pins"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    pathlib.Path(repo, "f").write_text("x")
+    git(repo, "add", "f")
+    git(repo, "commit", "-q", "-m", "no lock")
+    none = fo.pins(repo, "sammasak")
+    locked = lambda **k: {"locked": {"rev": "A" * 40, "lastModified": 300, **k}}
+    lock = {"version": 7, "root": "root", "nodes": {
+        "root": {"inputs": {"herman": "herman", "skills": "skills", "skills-serve": "skills_2", "other": "other",
+                            "nixpkgs": "nixpkgs", "via": ["herman", "skills"]}},
+        "herman": locked(type="git", url="ssh://git@github.com/sammasak/herman.git"),
+        "skills": locked(type="github", owner="sammasak", repo="skills"),
+        "skills_2": {"locked": {"type": "git", "url": "https://github.com/sammasak/skills", "rev": b, "lastModified": 200}},
+        "other": locked(type="git", url="ssh://git@github.com/someone/factum"),
+        "nixpkgs": locked(type="github", owner="NixOS", repo="nixpkgs")}}
+    pathlib.Path(repo, "flake.lock").write_text(json.dumps(lock))
+    git(repo, "add", "flake.lock")
+    git(repo, "commit", "-q", "-m", "lock")
+    got = fo.pins(repo, "sammasak")
+    check(none is None and got == {"herman": (a, 300.0), "skills": (b, 200.0)},
+          f"pins: the owner's root inputs, git or github, the older pin of a repository twice pinned; None without a"
+          f" flake.lock ({none}, {got})")
 
 
 def check_markers(fo, tmp):
@@ -907,6 +955,7 @@ def main():
         check_deadline(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
+        check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
