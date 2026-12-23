@@ -48,7 +48,13 @@ class Metrics(http.server.BaseHTTPRequestHandler):
         self.send_response({status})
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            for i in range(0, len(body), {chunk}):
+                self.wfile.write(body[i:i + {chunk}])
+                self.wfile.flush()
+                time.sleep({trickle})
+        except OSError:
+            pass
 http.server.ThreadingHTTPServer(("127.0.0.1", {port}), Metrics).serve_forever()
 """
 
@@ -59,13 +65,15 @@ def free_port():
         return s.getsockname()[1]
 
 
-def exporter(t, body, delay, status=200):
+def exporter(t, body, delay, status=200, trickle=0):
     """A stand-in exporter that logs a seeded line, starts listening after DELAY seconds and answers every GET with
-    STATUS and the bytes BODY, noting the GET's time.monotonic() (one clock for all processes) in T/gets."""
+    STATUS and the bytes BODY, noting the GET's time.monotonic() (one clock for all processes) in T/gets; with TRICKLE
+    it sends BODY one byte at a time, TRICKLE seconds apart."""
     port = free_port()
     (t / "metrics").write_bytes(body)
     (t / "exporter.log").write_text(f"stand-in exporter on {port}\n")
-    code = SERVER.format(delay=delay, body=str(t / "metrics"), gets=str(t / "gets"), status=status, port=port)
+    code = SERVER.format(delay=delay, body=str(t / "metrics"), gets=str(t / "gets"), status=status, port=port,
+                         chunk=1 if trickle else max(1, len(body)), trickle=trickle)
     log = open(t / "exporter.log", "a")
     return port, subprocess.Popen(["python3", "-c", code], stdout=log, stderr=log)
 
@@ -198,6 +206,22 @@ with tempfile.TemporaryDirectory() as t:
           f"SECONDS 3 after its first GET and less than 3 s after it, neither OUT nor a partial file kept ({rc}, "
           f"{took:.2f} s, {polled:.2f} s from the first GET, left {left}, "
           f"{err.strip()[-200:]})")
+
+with tempfile.TemporaryDirectory() as t:
+    t = pathlib.Path(t)
+    port, p = exporter(t, b'node_cpu_seconds_total{cpu="0"} 1\n' + b"#" * 200 + b"\n", 0, trickle=0.25)
+    try:
+        listening(port)
+        rc, err, took, polled = wait(t, port, p.pid, 3, "^node_cpu_seconds_total{")
+    finally:
+        stop(p)
+    want = f"exporter did not start: node gave no metrics at {url(port)} with ^node_cpu_seconds_total{{ in 3 s"
+    left = leftovers(t, "metrics", "gets", "exporter.log")
+    check(rc == 1 and failed_after_log(err, f"stand-in exporter on {port}", want) and on_time(took, polled, 3) and left == [],
+          f"seeded: an exporter that trickles a body holding every PATTERN one byte per 0.25 s, about 60 s in all: the whole "
+          f"fetch is bounded by SECONDS 3, so exit 1, the LOG file's content then '{want}' as the last line of stderr, "
+          f"less than 3 s after SECONDS, neither OUT nor a partial file kept ({rc}, {took:.2f} s, {polled:.2f} s from "
+          f"the first GET, left {left}, {err.strip()[-200:]})")
 
 with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)
