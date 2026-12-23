@@ -256,6 +256,20 @@ in {
   };
 }
 """
+IDLE = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  msi = flake.nixosConfigurations.msi-ms7758.config;
+in builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
+  inherit (u) restartTriggers wantedBy before;
+  path = msi.containers.${n}.path;
+  reload = msi.systemd.services."container@${n}".reloadIfChanged;
+  condition = u.unitConfig.ConditionDirectoryNotEmpty or null;
+  inherit (u.serviceConfig) Type RemainAfterExit ExecCondition ExecStart;
+  work = "${msi.services.devEnvironments.stateDir}/${n}/home/work";
+  uid = msi.services.devEnvironments.uid;
+}) msi.services.devEnvironments.instances
+"""
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
 PULLS = ["/repos/sammasak/nixos-config/pulls", "/REPOS/sammasak/nixos-config/PULLS/", "/repos/SAMMASAK/skills/pulls"]
 ISSUES = [("POST", "/repos/sammasak/nixos-config/issues"), ("PATCH", "/repos/sammasak/nixos-config/issues/3"),
@@ -332,6 +346,20 @@ def check_forward_site(site, url):
     check(wrong == [] and re.findall(r"reverse_proxy (\S+)", site) == [url] and len(GitHubRecorder.seen) == 4
           and all(a is None for _, a in GitHubRecorder.seen),
           f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen})")
+
+
+def check_idle_restart():
+    out = run_eval(IDLE % {"root": json.dumps(ROOT)})
+    slots = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(bool(slots), f"msi's slots each have an idle-restart unit ({out.stderr.strip()[-300:]})")
+    for n, u in slots.items():
+        container = f"container@{n}.service"
+        check(u["reload"] is True and u["restartTriggers"] == [u["path"]] and u["before"] == [container]
+              and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is True
+              and u["ExecStart"].endswith(f"/systemctl --no-block try-restart {container}")
+              and f"is-active --quiet user-{u['uid']}.slice" in u["ExecCondition"] and f"-M {n} " in u["ExecCondition"],
+              f"{n}: a switch that changes its guest system restarts it only while work/ is empty and no shell is open, "
+              f"and a slot with a task keeps reloadIfChanged ({u})")
 
 
 def check_push_filter():
@@ -966,6 +994,7 @@ def main():
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()
+    check_idle_restart()
     check_host_guard()
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
