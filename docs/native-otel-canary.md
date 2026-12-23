@@ -78,10 +78,9 @@ and for `emit-skill-use.sh` on `PreToolUse` (`Skill`) and `UserPromptSubmit`:
 Claude's own `skill_activated` event reports a user skill as `custom_skill`
 while the content flags are off, so this hook sends the skill's name and
 nothing else as a `skill_use` event.
-The `harness-telemetry-lenovo` flake check checks all of this. A developer environment
-sends through its host's relay with
-`services.devEnvironments.instances.<name>.telemetry`
-([nspawn-workers.md](nspawn-workers.md)), on by default on a
+The `harness-telemetry-lenovo` flake check checks all of this. A claude developer environment
+sends through its host's relay by its `otel` egress
+([nspawn-workers.md](nspawn-workers.md)), on every
 `nativeOtel` host; it also turns on the guest's Codex metrics exporter and
 `codex` wrapper. Codex sends metrics only, which the gateway counts under
 `host.name` and the stamped `worker`. Codex has no credential path into a guest yet, so

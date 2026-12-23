@@ -78,9 +78,10 @@ def trust(home: pathlib.Path, root: pathlib.Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    owner, _, repo = argv[1].partition("/") if len(argv) == 3 else ("", "", "")
+    cmd = argv[4:] if len(argv) > 4 and argv[3] == "--" else None
+    owner, _, repo = argv[1].partition("/") if len(argv) == 3 or cmd else ("", "", "")
     if not (NAME.fullmatch(owner) and NAME.fullmatch(repo) and ISSUE.fullmatch(argv[2])):
-        print("usage: worker-start OWNER/REPO N", file=sys.stderr)
+        print("usage: worker-start OWNER/REPO N [-- CMD [ARG...]]", file=sys.stderr)
         return 2
     branch = f"pool/{repo}-{argv[2]}"
     if subprocess.run(["git", "check-ref-format", f"refs/heads/{branch}"], check=False).returncode != 0:
@@ -94,8 +95,11 @@ def main(argv: list[str]) -> int:
     except Refused as e:
         print(f"worker-start: {e}; nothing trusted", file=sys.stderr)
         return 1
-    print(root)
-    return 0
+    if cmd is None:
+        print(root)
+        return 0
+    os.chdir(root)
+    os.execvp(cmd[0], [*cmd, f"work on {owner}/{repo}#{argv[2]}"])
 
 
 if __name__ == "__main__":

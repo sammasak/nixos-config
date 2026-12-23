@@ -10,7 +10,6 @@ let
     "packages"
     "seventhFlake"
     "seventhUnpinned"
-    "templates"
   ];
   empty = v: builtins.isAttrs v && (v == { } || lib.all (x: x == { }) (lib.attrValues v));
   outputs = lib.filter (k: !empty self.outputs.${k}) (lib.attrNames self.outputs);
@@ -29,9 +28,6 @@ in
             "flake-shape: an overlay applied to this system's packages is not an attribute set: ${
               toString (lib.attrNames (lib.filterAttrs (_: o: !builtins.isAttrs (o pkgs pkgs)) self.overlays))
             }";
-          assert lib.assertMsg (lib.all (t: builtins.pathExists t.path && builtins.isString t.description) (
-            lib.attrValues self.templates
-          )) "flake-shape: a template's path is missing or it has no description";
           pkgs.writeText "flake-shape" (builtins.toJSON outputs);
         pkgs-dir-x86_64-linux = pkgs.writeText "pkgs-dir-x86_64-linux" (
           builtins.toJSON (pkgsDir "x86_64-linux")

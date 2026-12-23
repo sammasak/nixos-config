@@ -36,14 +36,14 @@ which signs it with acer's token and sends pushes, pull requests and issue write
 slot `msi-ms7758` or `asus-b460m`, named by the caller's address. Start one with `systemctl start container@dev<n>` on its host. The
 pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
 then in that pane, for issue `N` of `OWNER/REPO`,
-`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "set -l root (worker-start \$argv[1] \$argv[2]); and cd -- \$root; and exec claude --dangerously-skip-permissions \$argv[3]" "$@"' bash OWNER/REPO N '<work prompt>'`
-(the work prompt of the factory-loop skill, a single-quoted fish word, so `'` inside it is written `\'`). `worker-start OWNER/REPO N`
+`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "exec worker-start \$argv[1] \$argv[2] -- claude --dangerously-skip-permissions" "$@"' bash OWNER/REPO N`
+`worker-start OWNER/REPO N -- CMD [ARG...]`
 (`pkgs/worker-start`, in every guest) makes `~/work/<repo>-<N>/repo` a checkout of `https://github.com/OWNER/REPO` on
 `pool/<repo>-<N>` (cloned if missing, origin fetched, the local branch fast-forwarded to origin's pool branch and refused if
-it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code and prints it, so the session starts with its cwd in the task's
-checkout, the busy signal of the slot task metric (#1761); a refused name or issue prints nothing and launches
-nothing (a bare `cd (worker-start ...)` would go home and still launch). Triage makes no checkout and calls no
-`worker-start`. The prompt and names reach the guest's fish as `$argv`, never re-parsed by a shell
+it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code, then replaces itself with `CMD ARG... "work on OWNER/REPO#N"` in that
+root, so the session starts with its cwd in the task's checkout, the busy signal of the slot task metric (#1761);
+without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
+`worker-start`. The names reach the guest's fish as `$argv` and the harness as argv, never re-parsed by a shell
 (no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
 `ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`.
@@ -59,7 +59,7 @@ the local compaction override, the spill and subagent extensions); its homelab p
 with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `held-by-the-host`. Start it with
 `systemctl start container@pi<n>`, then from acer's Herdr:
 `herdr --machine acer-swift workspace create --label pi<n> --cwd /home/lukas --no-focus`, and in that pane
-`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "set -l root (worker-start \$argv[1] \$argv[2]); and cd -- \$root; and exec pi --model homelab/local \$argv[3]" "$@"' bash OWNER/REPO N '<work prompt>'`
+`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "exec worker-start \$argv[1] \$argv[2] -- pi --model homelab/local" "$@"' bash OWNER/REPO N`
 (`pi` is Herdr's canonical executable for its `pi` agent kind; `pi1` and `pi2` set `shell = true`, so the rule lists them too).
 `homelab/local` is Paddock on asus, so it answers only in asus's window; `homelab/auto` does not need it.
 
@@ -441,7 +441,9 @@ Work leaves an environment only by `git push` from inside it.
   instance's identity (ADR 0067). No guest binds a host socket; the proxy's one unix socket is the push filter's
   callback, `/run/dev-env-egress-push/push.sock` (its own runtime directory, since the filter has no network). `anthropic` adds the Claude login
   to `/v1/*`; the guest holds a placeholder and
-  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`.
+  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`. On a `nativeOtel` host, `otel` passes a claude instance's
+  `POST /v1/metrics` and `/v1/logs` to the host's native-otel-relay stamped `X-Otel-Worker: <name>`, so the guest's
+  Claude Code and Codex export to `http://10.233.<i>.1:4117` with no token.
   With `egress.github.repos`, `github` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.
