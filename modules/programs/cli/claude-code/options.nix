@@ -73,10 +73,15 @@ in
           defaultText = lib.literalExpression "config.sam.profile.nativeOtel";
           description = ''
             Claude Code exports OTLP metrics and events (no prompt or tool content) to
-            the local native-otel-relay at 127.0.0.1:4319, which adds the gateway token,
+            `endpoint`, the native-otel-relay that adds the gateway token,
             and registers the skills input's emit-work-ref.sh hook once the pin carries it.
-            A developer environment does not get it.
+            A developer environment gets it from its host's otel egress, which forwards to that relay.
           '';
+        };
+        endpoint = mkOption {
+          type = types.strMatching "http://[0-9.]+:[0-9]+";
+          default = "http://127.0.0.1:4319";
+          description = "Where Claude Code, its hooks and Codex send OTLP: the local native-otel-relay, or in a developer environment its host's otel egress on the veth host address.";
         };
         resourceAttributes = mkOption {
           type = types.attrsOf (types.strMatching "[A-Za-z0-9._-]+");
