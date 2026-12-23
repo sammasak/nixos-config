@@ -5,7 +5,8 @@ factory_pr_tokens{repo,pr,type} and factory_pr_cost_usd{repo,pr}; a session with
 lacks, gives no series for it and factory_pr_tokens_unknown 1, never a partial sum or 0; an open PR and a PR without
 a Session line give nothing; a known PR's values are kept in the state dir's pr-tokens.txt, one line per PR, once it
 merged more than 15 min ago, and never queried again, while an unknown one gets a `tried <time>` line and is retried
-at most once an hour; each query may take 20 s; a Loki that fails, answers garbage or hangs marks
+at most once an hour; each query may take 20 s, no more; rows for a listed repo's PRs no longer in the --days
+window are pruned; a Loki that fails, answers garbage or hangs marks
 source="loki" failed, keeps the known values and still writes the file in time; with no --loki nothing is queried.
 Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES"""
 
@@ -76,7 +77,7 @@ class FakeLoki(BaseHTTPRequestHandler):
             time.sleep(FakeLoki.slow)
             FakeLoki.slow = 0.0
         if FakeLoki.mode == "hang":
-            time.sleep(30)
+            time.sleep(60)
             return
         if FakeLoki.mode == "garbage":
             self.wfile.write(b"garbage\r\n\r\n")
@@ -220,11 +221,12 @@ def main(exe):
         began = time.monotonic()
         r, rows = run(exe, tmp, "--loki", loki, timeout=230, now=later(270))
         took = time.monotonic() - began
-        check(r.returncode == 0 and took < 100 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
+        check(r.returncode == 0 and took < 75 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
               and all(unknown(n) == 1 for n in (204, 206, 207)) and len(FakeLoki.queries) == 3,
-              f"a hanging Loki costs at most 20 s per unknown PR, inside the unit's 240 s ({took:.0f} s, rc {r.returncode})")
+              f"a Loki hanging 60 s costs at most 20 s per unknown PR (3 x 20 s), inside the unit's 240 s "
+              f"({took:.0f} s, rc {r.returncode})")
 
-        kept.unlink()
+        kept.write_text("nixos-config 150 1 1 1 1 1\nnixos-config 151 tried 1\nother-repo 7 1 1 1 1 1\n")
         FakeLoki.queries.clear()
         FakeLoki.mode = "ok"
         FakeLoki.slow = 14.0
@@ -232,6 +234,9 @@ def main(exe):
         check(r.returncode == 0 and toks(201) == first and unknown(201) == 0
               and rows.get('factory_outcomes_source_failed{source="loki"}') == 0,
               f"a query answering after 14 s still counts: the per-query cap is 20 s ({toks(201)}, {r.stderr[-200:]})")
+        check(not any(line.startswith(("nixos-config 150 ", "nixos-config 151 ")) for line in lines())
+              and "other-repo 7 1 1 1 1 1" in lines() and row201 in lines(),
+              f"rows of a fetched repo's PRs outside the --days window are pruned; another repo's are kept ({lines()})")
 
         FakeLoki.queries.clear()
         FakeLoki.mode = "ok"
