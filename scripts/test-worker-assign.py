@@ -143,7 +143,7 @@ for label, body, slot in [
     ("a host outside [a-z0-9-]", json.dumps(task("t1", host="Acer")), "dev1"),
     ("a claude task without a session", json.dumps(task("t1", session=None)), "dev1"),
     ("a claude session that is not a UUID", json.dumps(task("t1", session="s")), "dev1"),
-    ("an empty pi session", json.dumps(task("t1", harness="pi", session="")), "dev1"),
+    ("an empty pi session", json.dumps(task("t1", harness="pi", session="", slot="pi1")), "pi1"),
     ("a done task without a pr", json.dumps(task("t1", state="done")), "dev1"),
     ("a task.json over 64 KiB", json.dumps(task("t1", check="x" * 70000)), "dev1"),
 ]:
@@ -259,7 +259,7 @@ def _(name, s):
 
 @case("a pi task with no session yet is taken by a slot whose headless agents include pi", "dev2")
 def _(name, s):
-    rc, out = s.run(json.dumps(task("t1", harness="pi", session=None, slot="dev2")))
+    rc, out = s.run(json.dumps(task("t1", harness="pi", session=None, slot=s.name)))
     check(rc == 0 and (s.work / "t1" / "task.json").exists(), f"{name} ({rc}, {out!r})")
 
 
@@ -273,19 +273,30 @@ for label, slot, over, says in [
      "ticket1 runs no agent headless, not claude"),
 ]:
     @case(f"{label} is refused, naming the slot's agents, and nothing is written", slot)
-    def _(name, s, slot=slot, over=over, says=says):
-        rc, out = s.run(json.dumps(task("t1", slot=slot, **over)))
+    def _(name, s, over=over, says=says):
+        rc, out = s.run(json.dumps(task("t1", slot=s.name, **over)))
         check(rc == 1 and says in out and list(s.work.iterdir()) == [], f"{name} ({rc}, {out!r})")
 
 
-@case("a live task whose harness the slot does not run may still change state, and marking it done frees the slot")
+@case("a pi task a move left in a claude-only slot is refused there until a done write frees the slot")
 def _(name, s):
-    s.plant("t1", json.dumps(task("t1", harness="pi", session=None)))
-    moving = s.run(json.dumps(task("t1", harness="pi", session=None, state="moving")))
-    done = s.run(json.dumps(task("t1", harness="pi", session=None, state="done", pr=5)))
+    moved = json.dumps(task("t1", harness="pi", session=None, slot="pi1"))
+    s.plant("t1", moved)
+    again = s.run(json.dumps(task("t1", harness="pi", session=None, host="msi-ms7758")))
+    kept = (s.work / "t1" / "task.json").read_text() == moved
+    done = s.run(json.dumps(task("t1", harness="pi", session=None, host="msi-ms7758", state="done", pr=5)))
     rc, out = s.run(json.dumps(task("t2")))
-    check(moving[0] == 0 and done[0] == 0 and rc == 0 and (s.work / "t2" / "task.json").exists(),
-          f"{name} ({moving}, {done}, {rc}, {out!r})")
+    check(again[0] == 1 and "dev1 runs claude headless, not pi" in again[1] and kept and done[0] == 0 and rc == 0
+          and (s.work / "t2" / "task.json").exists(), f"{name} ({again}, {done}, {rc}, {out!r})")
+
+
+@case("a task the slot does not run is refused at once, not after waiting for the slot's live task")
+def _(name, s):
+    s.plant("t2", json.dumps(task("t2")))
+    t0 = time.monotonic()
+    rc, out = s.run(json.dumps(task("t1", harness="pi", session=None)), wait=5)
+    check(rc == 1 and "dev1 runs claude headless, not pi" in out and time.monotonic() - t0 < 4
+          and not (s.work / "t1").exists(), f"{name} ({rc}, {out!r})")
 
 
 @case("a --wait outside 0..86400 is a usage error")
