@@ -7,7 +7,7 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 
 PROMETHEUS_QUERIES = {
@@ -100,7 +100,7 @@ def read_dashboard(path: str, prometheus_url: str, loki_url: str, observed_at: s
     with open(path) as file:
         dashboard = json.load(file)
     window = str(dashboard.get("time", {}).get("from", "now-24h")).removeprefix("now-")
-    fleet = query(prometheus_url, "/api/v1/query", "count by (node) (up)", observed_at).get("result", [])
+    fleet = cast(list[Any], query(prometheus_url, "/api/v1/query", "count by (node) (up)", observed_at).get("result", []))
     nodes = "|".join(sorted(series["metric"]["node"] for series in fleet if "node" in series.get("metric", {})))
     failed = False
     for panel in panels(dashboard["panels"]):
