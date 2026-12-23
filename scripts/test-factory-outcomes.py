@@ -64,11 +64,13 @@ sys.stdout.write(f.read_text())
 LOGGED = r'''
 import os, sys, time
 args = sys.argv[1:]
-words = args[2:3] if args[:1] == ["-C"] else [a for a in args if a.startswith(("name=", "after="))]
+words = args[2:3] if args[:1] == ["-C"] else [a for a in args if a.startswith(("name=", "after=", "states[]="))]
 with open(os.environ["CALL_LOG"], "a") as log:
     log.write(" ".join([repr(time.time()), os.path.basename(sys.argv[0]), *words]) + "\n")
 '''
-SLOW_GH = LOGGED + 'time.sleep(float(os.environ.get("GH_SLEEP", "0")))\n' + FAKE_GH
+SLOW_GH = LOGGED + '''sleep = os.environ.get("GH_SLEEP", "0")
+time.sleep(float(os.environ.get("GH_SLEEP_ISSUES", sleep) if any("issues(" in a for a in args) else sleep))
+''' + FAKE_GH
 SLOW_GIT = LOGGED + '''if set(args) & set(os.environ.get("GIT_SLOW", "fetch").split(",")):
     time.sleep(float(os.environ.get("GIT_SLEEP", "0")))
 os.execv(REAL_GIT, ["git", *args])
@@ -81,7 +83,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timest
                 "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
-                "factory_outcomes_last_run_timestamp_seconds"}
+                "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
+                "factory_issue_rework_rounds", "factory_triage_relabels"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -461,7 +464,7 @@ def check_clone_paths(fo, tmp, src):
 
 def check_deadline(exe, tmp):
     """--deadline-seconds on the CLI, over check_run's fixtures, records and clone: a fake gh and git on PATH log each
-    call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page or GIT_SLEEP per git call whose op
+    call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page (GH_SLEEP_ISSUES, if set, per issues page) or GIT_SLEEP per git call whose op
     GIT_SLOW names (fetch unless set). A run's time counts from its first call (from its launch when it makes none), so
     the interpreter's start-up is not charged to the deadline."""
     (tmp / "slowbin").mkdir()
@@ -486,13 +489,15 @@ def check_deadline(exe, tmp):
     check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="nixos-config")) == 1
           and rows.get(key(failed, source="skills")) == 1 and not any('repo="skills"' in k for k in rows)
           and not {key(truncated, source="nixos-config"), key(truncated, source="skills")} & rows.keys()
-          and [c for c in calls if c.startswith("gh")] == ["gh name=nixos-config"] and calls[-1:] == ["gh name=nixos-config"],
+          and rows.get(key(failed, source="nixos-config-issues")) == 1 and rows.get(key(failed, source="skills-issues")) == 1
+          and [c for c in calls if c.startswith("gh")] == ["gh name=nixos-config states[]=OPEN"]
+          and calls[-1:] == ["gh name=nixos-config states[]=OPEN"],
           f"a gh that sleeps 20 s past a 6 s deadline is cut at the deadline: the run exits by the deadline plus 5 s, writes"
-          f" the textfile with nixos-config failed and skills, never read, failed too (neither truncated), and starts no"
-          f" later gh (skills) or git call ({took:.1f} s, rc {r.returncode},"
+          f" the textfile with nixos-config's issues cut and failed, its PRs and skills, never read, failed too (neither"
+          f" truncated), and starts no later gh (nixos-config's PRs, skills) or git call ({took:.1f} s, rc {r.returncode},"
           f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
-    r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5)
-    gh = [c for c in calls if c.startswith("gh")]
+    r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5, GH_SLEEP_ISSUES=0)
+    gh = [c for c in calls if c.startswith("gh") and "states[]=" not in c]
     check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 1
           and not any('repo="nixos-config"' in k for k in rows)
           and key(truncated, source="nixos-config") not in rows
@@ -539,6 +544,8 @@ def check_deadline(exe, tmp):
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
+        | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
+        | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
           and own == want,
