@@ -140,6 +140,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Codex turn tokens by model (lenovo only)",
+      "description": "Expected empty: no codex_* series reach Prometheus (live read 23 Dec, #1814); Codex sends no metrics yet.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -172,6 +173,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Codex tool calls by success (lenovo only)",
+      "description": "Expected empty: no codex_* series reach Prometheus (live read 23 Dec, #1814); Codex sends no metrics yet.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1228,7 +1230,7 @@
       "id": 32,
       "type": "timeseries",
       "title": "Claude cache-read tokens, last 24 h: coordinator and workers",
-      "description": "Claude Code's OTLP export: the coordinator is the session started with ~/.claude/coordinator-settings.json (worker=\"coordinator\", #1696); every other session is a worker. Main thread and subagents apart.",
+      "description": "Claude Code's OTLP export: the coordinator is the session started with ~/.claude/coordinator-settings.json (worker=\"coordinator\", #1696); every other session is a worker. Main thread and subagents apart.\nExpected empty: no claude_code series carries worker=\"coordinator\" (live read 23 Dec, #1814); the coordinator session was not started with ~/.claude/coordinator-settings.json.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1270,7 +1272,7 @@
       "id": 33,
       "type": "stat",
       "title": "Coordinator cache reads, OTLP over transcript (24 h)",
-      "description": "The coordinator's main-thread cache reads in the OTLP export over the same tokens counted from its transcript by the navigation collector (one per message id), both over the 24 h up to the hour the collector's window ends. Green within 10 %; outside it one of the two readings is wrong. No reading while the collector's window is over an hour old. The transcript side leaves out compaction calls.",
+      "description": "The coordinator's main-thread cache reads in the OTLP export over the same tokens counted from its transcript by the navigation collector (one per message id), both over the 24 h up to the hour the collector's window ends. Green within 10 %; outside it one of the two readings is wrong. No reading while the collector's window is over an hour old. The transcript side leaves out compaction calls.\nExpected empty: no claude_code series carries worker=\"coordinator\" (live read 23 Dec, #1814); the coordinator session was not started with ~/.claude/coordinator-settings.json.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1334,7 +1336,7 @@
       "id": 34,
       "type": "stat",
       "title": "Coordinator cache-read tokens per live outcome (24 h)",
-      "description": "Main-thread coordinator cache reads (OTLP) over the distinct PRs with a Live: PASS marker in the last 24 h. #1704 target: 3M or fewer (baseline 21 Dec: 11.1M). No outcome in the window, no reading.",
+      "description": "Main-thread coordinator cache reads (OTLP) over the distinct PRs with a Live: PASS marker in the last 24 h. #1704 target: 3M or fewer (baseline 21 Dec: 11.1M). No outcome in the window, no reading.\nExpected empty: no claude_code series carries worker=\"coordinator\" (live read 23 Dec, #1814); the coordinator session was not started with ~/.claude/coordinator-settings.json.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

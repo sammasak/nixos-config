@@ -14,6 +14,17 @@ python3 scripts/monitoring-baseline.py \
   --loki-url http://loki.fleet.sammasak.dev:3100 > baseline.json
 ```
 
+Read every panel target of one dashboard live:
+
+```bash
+python3 scripts/monitoring-baseline.py \
+  --prometheus-url http://prometheus.fleet.sammasak.dev:9090 \
+  --loki-url http://loki.fleet.sammasak.dev:3100 \
+  --dashboard modules/homelab/monitoring/dashboards/dark-factory.json
+```
+
+It prints panel id, target, title and `data`, `empty`, `expected-empty` or `error`, and exits nonzero on `empty` or `error`. A panel whose description has a line starting `Expected empty:` reads `expected-empty`. `${node:pipe}` becomes the fleet's `node` labels from `up`, `$node` `.*`, `$__rate_interval` 5m, `$__interval` the dashboard's default window and `$__range` 24h.
+
 The snapshot preserves query text, evaluation time, API warnings and empty results. A query error exits nonzero while preserving other results.
 The focused `checks.x86_64-linux.monitoring-baseline` gate runs Ruff, strict mypy and offline regression tests for malformed responses, error redaction and partial snapshots. A malformed success response fails its query; one query failure keeps the other results and makes the command exit nonzero.
 An empty result is unknown until its cause is established: no events, missing instrumentation, disabled feature, sleeping host or failed collection.

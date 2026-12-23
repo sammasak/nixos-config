@@ -6,6 +6,8 @@ import json
 import sys
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from typing import Any
 
 
 PROMETHEUS_QUERIES = {
@@ -81,14 +83,58 @@ def query(base_url: str, path: str, expression: str, observed_at: str) -> dict[s
         return {"query": expression, "status": "error", "error": type(error).__name__}
 
 
+def expand(expression: str, nodes: str, window: str) -> str:
+    for variable, value in (("${node:pipe}", nodes), ("$node", ".*"), ("$__rate_interval", "5m"),
+                            ("$__interval", window), ("$__range", "24h")):
+        expression = expression.replace(variable, value)
+    return expression
+
+
+def panels(items: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for panel in items:
+        yield panel
+        yield from panels(panel.get("panels", []))
+
+
+def read_dashboard(path: str, prometheus_url: str, loki_url: str, observed_at: str) -> int:
+    with open(path) as file:
+        dashboard = json.load(file)
+    window = str(dashboard.get("time", {}).get("from", "now-24h")).removeprefix("now-")
+    fleet = query(prometheus_url, "/api/v1/query", "count by (node) (up)", observed_at).get("result", [])
+    nodes = "|".join(sorted(series["metric"]["node"] for series in fleet if "node" in series.get("metric", {})))
+    failed = False
+    for panel in panels(dashboard["panels"]):
+        description = str(panel.get("description", ""))
+        marked = any(line.startswith("Expected empty:") for line in description.splitlines())
+        for target in panel.get("targets", []):
+            datasource = target.get("datasource") or panel.get("datasource") or {}
+            expression = expand(target["expr"], nodes, window)
+            if datasource.get("type") == "loki":
+                result = query(loki_url, "/loki/api/v1/query", expression, observed_at)
+            else:
+                result = query(prometheus_url, "/api/v1/query", expression, observed_at)
+            if result["status"] != "success":
+                word = "error"
+            elif result["result"]:
+                word = "data"
+            else:
+                word = "expected-empty" if marked else "empty"
+            failed |= word in ("empty", "error")
+            print(f"{panel.get('id')} {target.get('refId')} {panel.get('title')}: {word}")
+    return int(failed)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Read-only fleet snapshot; empty results remain unknown, never zero."
     )
     parser.add_argument("--prometheus-url", required=True)
     parser.add_argument("--loki-url", required=True)
+    parser.add_argument("--dashboard", help="read every panel target of this dashboard JSON instead")
     args = parser.parse_args()
     observed_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if args.dashboard:
+        return read_dashboard(args.dashboard, args.prometheus_url, args.loki_url, observed_at)
     observations: dict[str, dict[str, object]] = {}
     for base_url, path, queries in [
         (args.prometheus_url, "/api/v1/query", PROMETHEUS_QUERIES),
