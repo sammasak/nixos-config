@@ -39,7 +39,7 @@ METRICS: dict[Metric, str] = {
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp", "ControlGroup")
-FREEZER = {"running": 0, "thawing": 0, "freezing": 1, "frozen": 1}
+FREEZER = {"running": 0, "thawing": 0, "freezing": 1, "frozen": 1, "freezing-by-parent": 1, "frozen-by-parent": 1}
 NOT_SET = ("", "[not set]")
 OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
 CHECKOUT_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
@@ -60,7 +60,7 @@ def escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def series(metric: str, value: int, **kv: str) -> str:
+def series(metric: Metric, value: int, **kv: str) -> str:
     labels = ",".join(f'{k}="{escape(v)}"' for k, v in kv.items())
     return f"{metric}{{{labels}}} {value}"
 
