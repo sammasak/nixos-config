@@ -3,8 +3,9 @@ merged PR's body is summed from Loki's api_request events of that session.id (pa
 agent-harness dashboard, by session, line filter first) in the window ending at the PR's merge into
 factory_pr_tokens{repo,pr,type} and factory_pr_cost_usd{repo,pr}; a session with no events, or a type one session
 lacks, gives no series for it and factory_pr_tokens_unknown 1, never a partial sum or 0; an open PR and a PR without
-a Session line give nothing; a known PR's values are kept in the state dir's pr-tokens.txt, one line per PR, and
-never queried again, while an unknown one is retried each run; a Loki that fails, answers garbage or hangs marks
+a Session line give nothing; a known PR's values are kept in the state dir's pr-tokens.txt, one line per PR, once it
+merged more than 15 min ago, and never queried again, while an unknown one gets a `tried <time>` line and is retried
+at most once an hour; each query may take 20 s; a Loki that fails, answers garbage or hangs marks
 source="loki" failed, keeps the known values and still writes the file in time; with no --loki nothing is queried.
 Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES"""
 
@@ -27,7 +28,7 @@ S1, S2, S3, S4, S5 = ("11111111-1111-4111-8111-111111111111", "22222222-2222-422
                       "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444",
                       "55555555-5555-4555-8555-555555555555")
 MERGED = {201: "2026-12-21T07:00:00Z", 204: "2026-12-21T08:00:00Z", 206: "2026-12-21T09:00:00Z",
-          207: "2026-12-21T10:00:00Z"}
+          207: "2026-12-21T10:00:00Z", 208: "2026-12-21T11:50:00Z"}
 TARGETS = {"lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
 LOKI = {S1: {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 5000, "cache_creation_tokens": 300,
              "cost_usd": 1.25},
@@ -57,18 +58,23 @@ PAGE = {"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": Fal
     pr(205, "MERGED", f"quoted: Session: {S3}\n> Session: {S3}\n"),
     pr(206, "MERGED", f"Session: {S1}\nSession: {S4}\n"),
     pr(207, "MERGED", f"Session: {S5}\n"),
+    pr(208, "MERGED", f"Session: {S2}\n"),
 ]}}}}
 
 
 class FakeLoki(BaseHTTPRequestHandler):
     queries: list[tuple[str, str]] = []
     mode = "ok"
+    slow = 0.0
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         args = urllib.parse.parse_qs(url.query)
         q = args.get("query", [""])[0]
         FakeLoki.queries.append((q, args.get("time", [""])[0]))
+        if FakeLoki.slow:
+            time.sleep(FakeLoki.slow)
+            FakeLoki.slow = 0.0
         if FakeLoki.mode == "hang":
             time.sleep(30)
             return
@@ -102,13 +108,17 @@ def series(text):
     return rows
 
 
-def run(exe, tmp, *extra, timeout=120):
+def later(minutes):
+    return datetime.fromtimestamp(datetime.fromisoformat(NOW).timestamp() + 60 * minutes).astimezone().isoformat()
+
+
+def run(exe, tmp, *extra, timeout=120, now=NOW):
     out = tmp / "out" / "factory.prom"
     env = {**os.environ, "FIXTURE": str(tmp / "page.json"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
     r = subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(tmp / "state"), "--deploy-dir",
                         str(tmp / "deploy"), "--clone", str(tmp / "clone.git"), "--remote", str(tmp / "none"),
                         "--owner", "sammasak", "--repos", "nixos-config", "--deploy-repo", "nixos-config",
-                        "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z",
+                        "--days", "14", "--now", now, "--live-since", "2026-12-21T00:00:00Z",
                         "--prometheus", "http://127.0.0.1:1", "--probes", str(tmp / "probes.json"), *extra],
                        capture_output=True, text=True, env=env, timeout=timeout)
     return r, series(out.read_text()) if out.exists() else {}
@@ -159,28 +169,46 @@ def main(exe):
         shaped = [(q, t) for q, t in FakeLoki.queries if q.startswith("sum by (attributes_session_id)")
                   and f'{selector} |~ "' in q and q.index("|~") < q.index("| json") and "[14d]" in q and S3 not in q]
         per = {n: sum(1 for _, t in shaped if t == at[n]) for n in MERGED}
-        check(len(FakeLoki.queries) == 20 and len(shaped) == 20 and set(per.values()) == {5},
+        check(len(FakeLoki.queries) == 25 and len(shaped) == 25 and set(per.values()) == {5},
               f"five Loki queries per merged PR with sessions, line filter before | json, anchored at its merge "
               f"({per}, {FakeLoki.queries[:1]})")
 
-        known = (tmp / "state" / "pr-tokens.txt").read_text().splitlines() if (tmp / "state" / "pr-tokens.txt").exists() else []
-        check(known == ["nixos-config 201 101 22 5003 304 1.75"],
-              f"only the PR whose tokens and cost are all known is kept, one plain line in the state dir ({known})")
+        kept = tmp / "state" / "pr-tokens.txt"
+
+        def lines():
+            return kept.read_text().splitlines() if kept.exists() else []
+
+        def asked():
+            return {n: sum(1 for _, t in FakeLoki.queries if t == at[n]) for n in MERGED}
+
+        t0 = f"{datetime.fromisoformat(NOW).timestamp():.0f}"
+        row201 = "nixos-config 201 101 22 5003 304 1.75"
+        check(lines() == [row201] + [f"nixos-config {n} tried {t0}" for n in (204, 206, 207)],
+              f"a known PR merged over 15 min ago is kept as one plain line, an unknown one as its last try ({lines()})")
+        check(toks(208) and unknown(208) == 0 and "nixos-config 208" not in kept.read_text(),
+              f"a PR merged 10 min ago is exported but not kept, so late Loki events still count ({toks(208)})")
         first = toks(201)
         FakeLoki.queries.clear()
-        r, rows = run(exe, tmp, "--loki", loki)
-        again = {n: sum(1 for _, t in FakeLoki.queries if t == at[n]) for n in MERGED}
-        check(r.returncode == 0 and again == {201: 0, 204: 5, 206: 5, 207: 5} and toks(201) == first
-              and unknown(201) == 0,
-              f"a known PR is never queried again and keeps its values; an unknown one is retried ({again})")
-        check((tmp / "state" / "pr-tokens.txt").read_text().splitlines() == known,
-              "a second run adds no line for a PR already kept")
+        r, rows = run(exe, tmp, "--loki", loki, now=later(10))
+        check(r.returncode == 0 and asked() == {201: 0, 204: 0, 206: 0, 207: 0, 208: 5} and toks(201) == first
+              and unknown(201) == 0 and all(unknown(n) == 1 for n in (204, 206, 207)),
+              f"10 min on: a kept PR is not queried, an unknown one tried under an hour ago is not retried, the "
+              f"young PR is queried again ({asked()})")
+        check(lines()[:1] == [row201] and "nixos-config 208 1 2 3 4 0.5" in lines() and len(lines()) == 5,
+              f"20 min after its merge the young PR is kept; one line per PR ({lines()})")
+        FakeLoki.queries.clear()
+        r, rows = run(exe, tmp, "--loki", loki, now=later(61))
+        t1 = f"{datetime.fromisoformat(later(61)).timestamp():.0f}"
+        check(r.returncode == 0 and asked() == {201: 0, 204: 5, 206: 5, 207: 5, 208: 0}
+              and f"nixos-config 204 tried {t1}" in lines() and len(lines()) == 5,
+              f"an hour after its last try an unknown PR is retried and its try moves on ({asked()}, {lines()})")
 
-        for mode, what in (("fail", "a failing Loki"), ("garbage", "a Loki answering garbage (HTTPException)")):
+        for mode, what, minutes in (("fail", "a failing Loki", 130), ("garbage", "a Loki answering garbage (HTTPException)", 200)):
             FakeLoki.queries.clear()
             FakeLoki.mode = mode
-            r, rows = run(exe, tmp, "--loki", loki)
-            tokens = [k for k in rows if k.startswith(("factory_pr_tokens{", "factory_pr_cost_usd{")) and lab(201) not in k]
+            r, rows = run(exe, tmp, "--loki", loki, now=later(minutes))
+            tokens = [k for k in rows if k.startswith(("factory_pr_tokens{", "factory_pr_cost_usd{"))
+                      and lab(201) not in k and lab(208) not in k]
             check(r.returncode == 0 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1 and not tokens
                   and all(unknown(n) == 1 for n in (204, 206, 207)) and toks(201) == first and unknown(201) == 0
                   and 'factory_pr_merged_timestamp_seconds{harness="claude",model="unknown",pr="201",repo="nixos-config",task="none"}' in rows,
@@ -190,11 +218,20 @@ def main(exe):
         FakeLoki.queries.clear()
         FakeLoki.mode = "hang"
         began = time.monotonic()
-        r, rows = run(exe, tmp, "--loki", loki, timeout=230)
+        r, rows = run(exe, tmp, "--loki", loki, timeout=230, now=later(270))
         took = time.monotonic() - began
-        check(r.returncode == 0 and took < 60 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
-              and all(unknown(n) == 1 for n in (204, 206, 207)),
-              f"a hanging Loki costs at most 10 s per PR, well inside the unit's 240 s ({took:.0f} s, rc {r.returncode})")
+        check(r.returncode == 0 and took < 100 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
+              and all(unknown(n) == 1 for n in (204, 206, 207)) and len(FakeLoki.queries) == 3,
+              f"a hanging Loki costs at most 20 s per unknown PR, inside the unit's 240 s ({took:.0f} s, rc {r.returncode})")
+
+        kept.unlink()
+        FakeLoki.queries.clear()
+        FakeLoki.mode = "ok"
+        FakeLoki.slow = 14.0
+        r, rows = run(exe, tmp, "--loki", loki, now=later(360))
+        check(r.returncode == 0 and toks(201) == first and unknown(201) == 0
+              and rows.get('factory_outcomes_source_failed{source="loki"}') == 0,
+              f"a query answering after 14 s still counts: the per-query cap is 20 s ({toks(201)}, {r.stderr[-200:]})")
 
         FakeLoki.queries.clear()
         FakeLoki.mode = "ok"
