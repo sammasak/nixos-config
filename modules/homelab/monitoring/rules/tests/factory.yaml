@@ -222,16 +222,20 @@ tests:
     input_series:
       - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="ten-two"}'
         values: '10x60'
-      - series: 'served_model:pi_ticket_local_passed:count7d{served_model="ten-two"}'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-two"}'
         values: '2x60'
       - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="nine-two"}'
         values: '9x60'
-      - series: 'served_model:pi_ticket_local_passed:count7d{served_model="nine-two"}'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="nine-two"}'
         values: '2x60'
       - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="ten-three"}'
         values: '10x60'
-      - series: 'served_model:pi_ticket_local_passed:count7d{served_model="ten-three"}'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-three"}'
         values: '3x60'
+      - series: 'served_model:pi_ticket_local_tasks:count7d{served_model="ten-none"}'
+        values: '10x60'
+      - series: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-none"}'
+        values: '0x60'
     alert_rule_test:
       - eval_time: 29m
         alertname: LocalLaneRescueHigh
@@ -242,6 +246,12 @@ tests:
           - exp_labels: {severity: warning, team: shipping, served_model: ten-two}
             exp_annotations:
               summary: "The local lane's share on ten-two is under 30 percent"
-              description: "20% of the pi-ticket local-lane tasks on ten-two in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked and need a hosted agent (#807). Switch the lane off for that model: stop running pi-ticket --local on it, and read its blocked gates in the LLM dashboard's local-lane table."
-              query: 'served_model:pi_ticket_local_passed:count7d{served_model="ten-two"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-two"}'
+              description: "20% of the pi-ticket local-lane tasks on ten-two in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
+              query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-two"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-two"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"
+          - exp_labels: {severity: warning, team: shipping, served_model: ten-none}
+            exp_annotations:
+              summary: "The local lane's share on ten-none is under 30 percent"
+              description: "0% of the pi-ticket local-lane tasks on ten-none in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
+              query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="ten-none"} / served_model:pi_ticket_local_tasks:count7d{served_model="ten-none"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"

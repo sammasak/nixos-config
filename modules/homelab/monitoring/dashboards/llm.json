@@ -617,9 +617,10 @@
     },
     {
       "id": 21,
-      "title": "Local-model lane: pi-ticket tasks and local share by served model (time range)",
+      "title": "Local-model lane: pi-ticket tasks and local share by served model (last 7 days)",
+      "timeFrom": "7d",
       "type": "table",
-      "description": "pi-ticket --local tasks by the model Paddock served (#807), without requeued runs (outcome later) or records with no served model. Local share: tasks with outcome review or review-flaky (G2 and G3 green, a draft PR, not yet a merge) over all tasks. Blocked at: the gate a blocked task stopped at. LocalLaneRescueHigh fires under 30 percent over 7 days after 10 tasks.",
+      "description": "pi-ticket --local tasks in the last 7 days by the model Paddock served (#807), without requeued runs (outcome later), records with no served model, blocks at stale, push, pr or internal (failures after a green G3 that are not the model's) or --on pool runs (lane pool). Local share: tasks with outcome review or review-flaky (G2 and G3 green, a draft PR, not yet a merge) over those tasks, the share LocalLaneRescueHigh reads. Blocked counts every blocked task, those gates included.",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -671,19 +672,19 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (served_model) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome!=\"later\" [$__range]))",
+          "expr": "sum by (served_model) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | __error__=\"\" | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome!=\"later\" | gate!~\"stale|push|pr|internal\" [$__range]))",
           "queryType": "instant",
           "format": "table"
         },
         {
           "refId": "B",
-          "expr": "sum by (served_model) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome=~\"review.*\" [$__range])) / sum by (served_model) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome!=\"later\" [$__range])) or 0 * sum by (served_model) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome!=\"later\" [$__range]))",
+          "expr": "avg_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | __error__=\"\" | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome!=\"later\" | gate!~\"stale|push|pr|internal\" | label_format reviewed=`{{ if hasPrefix \"review\" .outcome }}1{{ else }}0{{ end }}` | unwrap reviewed | __error__=\"\" [$__range]) by (served_model)",
           "queryType": "instant",
           "format": "table"
         },
         {
           "refId": "C",
-          "expr": "sum by (served_model, gate) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome=\"blocked\" [$__range]))",
+          "expr": "sum by (served_model, gate) (count_over_time({job=\"pi-agent\", source=\"pi-ticket\"} | json | __error__=\"\" | event=\"issue_outcome\" | lane=\"local\" | served_model!=\"\" | outcome=\"blocked\" [$__range]))",
           "queryType": "instant",
           "format": "table"
         }

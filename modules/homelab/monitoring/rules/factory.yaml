@@ -56,13 +56,13 @@ groups:
           query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
       - alert: LocalLaneRescueHigh
-        expr: served_model:pi_ticket_local_passed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
+        expr: served_model:pi_ticket_local_reviewed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
         for: 30m
         labels:
           severity: warning
           team: shipping
         annotations:
           summary: "The local lane's share on {{ $labels.served_model }} is under 30 percent"
-          description: "{{ $value | humanizePercentage }} of the pi-ticket local-lane tasks on {{ $labels.served_model }} in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked and need a hosted agent (#807). Switch the lane off for that model: stop running pi-ticket --local on it, and read its blocked gates in the LLM dashboard's local-lane table."
-          query: 'served_model:pi_ticket_local_passed:count7d{served_model="{{ $labels.served_model }}"} / served_model:pi_ticket_local_tasks:count7d{served_model="{{ $labels.served_model }}"}'
+          description: "{{ $value | humanizePercentage }} of the pi-ticket local-lane tasks on {{ $labels.served_model }} in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
+          query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="{{ $labels.served_model }}"} / served_model:pi_ticket_local_tasks:count7d{served_model="{{ $labels.served_model }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"

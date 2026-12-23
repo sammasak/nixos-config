@@ -58,16 +58,21 @@ groups:
       - record: served_model:pi_ticket_local_tasks:count7d
         expr: |
           sum by (served_model) (
-            count_over_time({job="pi-agent", source="pi-ticket"} | json | event="issue_outcome" | lane="local" | served_model!="" | outcome!="later" [7d])
+            count_over_time(
+              {job="pi-agent", source="pi-ticket"} | json | __error__="" | event="issue_outcome" | lane="local" | served_model!="" | outcome!="later"
+              | gate!~"stale|push|pr|internal"
+              [7d]
+            )
           )
-      - record: served_model:pi_ticket_local_passed:count7d
+      - record: served_model:pi_ticket_local_reviewed:count7d
         expr: |
           sum by (served_model) (
             sum_over_time(
-              {job="pi-agent", source="pi-ticket"} | json | event="issue_outcome" | lane="local" | served_model!="" | outcome!="later"
-                | label_format passed=`{{ if hasPrefix "review" .outcome }}1{{ else }}0{{ end }}`
-                | unwrap passed
-                | __error__=""
+              {job="pi-agent", source="pi-ticket"} | json | __error__="" | event="issue_outcome" | lane="local" | served_model!="" | outcome!="later"
+              | gate!~"stale|push|pr|internal"
+              | label_format reviewed=`{{ if hasPrefix "review" .outcome }}1{{ else }}0{{ end }}`
+              | unwrap reviewed
+              | __error__=""
               [7d]
             )
           )

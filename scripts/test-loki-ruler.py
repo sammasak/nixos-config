@@ -3,7 +3,8 @@ lines pushed to Loki must reach a real Prometheus by remote write as the per-hos
 Alertmanager as UnitOOMKilled, with no other label, whose query annotation runs on that Loki; the gate-step records
 platform-record wrote to a journal (GATE_STEPS, captured with journalctl -o json) must record each gated host's
 newest flake-check-host result as deferred 1 or 0; pi-ticket's issue outcomes must record each served model's
-local-lane tasks and those that reached review, requeues, records with no served model and hosted runs left out.
+local-lane tasks and those that reached review, requeues, records with no served model, infrastructure blocks,
+pool and hosted runs left out.
 The rules are evaluated as Loki parses them, not imitated.
 Usage: test-loki-ruler.py LOKI PROMETHEUS CONFIG_JSON WORKDIR GATE_STEPS"""
 import http.server
@@ -123,33 +124,32 @@ try:
                   dict(lane='local', outcome='blocked', gate='lint'),
                   dict(lane='local', served_model='gemma', status='failed', outcome='blocked', gate='g2'),
                   dict(lane='local', served_model='qwen', status='passed', outcome='review-flaky'),
+                  dict(lane='local', served_model='qwen', status='passed', outcome='blocked', gate='push'),
+                  dict(lane='pool', served_model='qwen', status='passed', outcome='review'),
+                  dict(lane='free-hosted', served_model='qwen', status='passed', outcome='review'),
                   dict(served_model='gemini', status='passed', outcome='review')]),
     ])
     # a second batch a minute boundary later: counted once, in its own window
     time.sleep(75)
     push([compactions('acer-swift', [dict(worker='herman', trigger='auto')])])
 
-    want_recorded = {(('host', 'acer-swift'), ('worker', 'herman')): '3', (('host', 'acer-swift'), ('worker', 'a1')): '1',
-                     (('host', 'acer-swift'),): '1', (('host', 'lenovo-21cb001pmx'), ('worker', 'w2')): '1'}
-    want_alerts = {'nav-metrics.service', 'transient', 'session'}
-    want_deferred = {(('gated', 'asus-b460m'), ('node', 'acer-swift')): '1',
-                     (('gated', 'black-pi'), ('node', 'acer-swift')): '1',
-                     (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'}
-
     qwen, gemma = (('served_model', 'qwen'),), (('served_model', 'gemma'),)
-    want_local = {'served_model:pi_ticket_local_tasks:count7d': {qwen: '3', gemma: '1'},
-                  'served_model:pi_ticket_local_passed:count7d': {qwen: '2', gemma: '0'}}
+    want = {
+        'sum_over_time(host_worker:claude_code_auto_compactions:count1m[15m])': {
+            (('host', 'acer-swift'), ('worker', 'herman')): '3', (('host', 'acer-swift'), ('worker', 'a1')): '1',
+            (('host', 'acer-swift'),): '1', (('host', 'lenovo-21cb001pmx'), ('worker', 'w2')): '1'},
+        'node_gated:flake_check_host_deferred:last7d': {
+            (('gated', 'asus-b460m'), ('node', 'acer-swift')): '1', (('gated', 'black-pi'), ('node', 'acer-swift')): '1',
+            (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'},
+        'served_model:pi_ticket_local_tasks:count7d': {qwen: '3', gemma: '1'},
+        'served_model:pi_ticket_local_reviewed:count7d': {qwen: '2', gemma: '0'},
+    }
+    want_alerts = {'nav-metrics.service', 'transient', 'session'}
 
     def series(q):
         result = json.loads(get(f"http://127.0.0.1:{PROM}/api/v1/query?{urllib.parse.urlencode({'query': q})}"))
         return {tuple(sorted((k, v) for k, v in s['metric'].items() if k != '__name__')): s['value'][1]
                 for s in result['data']['result']}
-
-    def local():
-        return {name: series(name) for name in want_local}
-
-    def deferred():
-        return series('node_gated:flake_check_host_deferred:last7d')
 
     def read():
         fired = set()
@@ -158,22 +158,19 @@ try:
                                    'severity': 'warning', 'team': 'homelab'}, a['labels']
             assert 'OOM event(s) in' in a['annotations']['description'], a['annotations']
             fired.add(a['labels']['oom_unit'])
-        return series('sum_over_time(host_worker:claude_code_auto_compactions:count1m[15m])'), fired
+        return {q: series(q) for q in want}, fired
 
     recorded, fired = read()
     deadline = time.time() + 300
-    while time.time() < deadline and (recorded != want_recorded or fired != want_alerts or deferred() != want_deferred
-                                     or local() != want_local):
+    while time.time() < deadline and (recorded != want or fired != want_alerts):
         time.sleep(10)
         recorded, fired = read()
-    assert recorded == want_recorded, f'recorded {recorded}, want {want_recorded}'
-    assert deferred() == want_deferred, f'deferred {deferred()}, want {want_deferred}'
+    assert recorded == want, f'recorded {recorded}, want {want}'
     assert fired == want_alerts, f'fired {fired}, want {want_alerts}'
-    assert local() == want_local, f'local lane {local()}, want {want_local}'
     # past every window that could still hold the lines: an overlapping or repeated count shows here
     time.sleep(150)
     recorded, fired = read()
-    assert recorded == want_recorded, f'later recorded {recorded}, want {want_recorded}'
+    assert recorded == want, f'later recorded {recorded}, want {want}'
     assert fired == want_alerts, f'later fired {fired}, want {want_alerts}'
     # each alert's query annotation as the ruler rendered it is LogQL this Loki runs (a parse error is a 400) and finds
     # the OOM lines with; an unfolded unit's own stream among them, so a misrendered oom_unit shows
@@ -186,7 +183,7 @@ try:
         assert any(oom in l for l in streams.get('init.scope', [])), f'the query annotation {q!r} finds no OOM line ({streams})'
         assert unit in ('transient', 'session') or unit in streams, f"the query annotation {q!r} misses {unit}'s stream ({streams})"
     print('PASS: the ruler remote-writes auto compactions once per host and worker, and sends UnitOOMKilled per unit, '
-          'whose query annotation runs; the captured gate-step records give each gated host deferred 1 or 0; the local lane records tasks and passes per served model', flush=True)
+          'whose query annotation runs; the captured gate-step records give each gated host deferred 1 or 0; the local lane records tasks and reviews per served model', flush=True)
 except BaseException:
     sys.stderr.write((root / 'loki.log').read_text()[-4000:])
     raise
