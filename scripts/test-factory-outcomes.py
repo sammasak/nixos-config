@@ -473,12 +473,12 @@ def check_deadline(exe, tmp):
         (tmp / "slowbin" / name).chmod(0o755)
     deploy, clone = tmp / "deploy", tmp / "clone.git"
 
-    def timed(name, repos, deadline, *extra, at=clone, **env):
+    def timed(name, repos, deadline, *extra, at=clone, prometheus="http://127.0.0.1:1", **env):
         log, state, out = tmp / f"calls-{name}.log", tmp / f"deadline-{name}", tmp / "out" / f"deadline-{name}.prom"
         state.mkdir()
         start = time.time()
         r = run(exe, tmp, deploy, at, state, out, repos, "--deadline-seconds", str(deadline), *extra, bindir="slowbin",
-                more={"CALL_LOG": str(log), **{k: str(v) for k, v in env.items()}})
+                prometheus=prometheus, more={"CALL_LOG": str(log), **{k: str(v) for k, v in env.items()}})
         end = time.time()
         logged = [line.split(" ", 1) for line in log.read_text().splitlines()] if log.exists() else []
         took = end - (float(logged[0][0]) if logged else start)
@@ -530,6 +530,30 @@ def check_deadline(exe, tmp):
           f" deadline plus 5 s, and starts no git or gh call after it"
           f" ({took:.1f} s, rc {r.returncode}, { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls},"
           f" {r.stderr[-300:]})")
+
+    asked = []
+
+    class Hung(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            time.sleep(30)
+
+    hung = ThreadingHTTPServer(("127.0.0.1", 0), Hung)
+    hung.daemon_threads = True
+    threading.Thread(target=hung.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{hung.server_port}"
+    r, took, calls, rows = timed("prometheus", "nixos-config", 6, prometheus=url)
+    check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="prometheus")) == 1 and len(asked) == 1,
+          f"a Prometheus that never answers is cut at a 6 s deadline: the run exits by the deadline plus 5 s, writes the"
+          f" textfile with the prometheus source failed, and starts no second query ({took:.1f} s, rc {r.returncode},"
+          f" asked {len(asked)}, { {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+    asked.clear()
+    r, took, calls, rows = timed("prometheus-late", "nixos-config", 6, prometheus=url, GIT_SLEEP=20)
+    check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="prometheus")) == 1 and not asked,
+          f"a budget a slow git already spent starts no Prometheus request: the prometheus source is failed and the run"
+          f" exits by the deadline plus 5 s ({took:.1f} s, rc {r.returncode}, asked {asked},"
+          f" { {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+    hung.shutdown()
 
     texts, rcs = [], []
     for name, extra in (("plain", ()), ("flagged", ("--deadline-seconds", "60"))):
