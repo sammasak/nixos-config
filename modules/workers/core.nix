@@ -528,7 +528,7 @@ in
           w:
           lib.nameValuePair w.name {
             ephemeral = true;
-            autoStart = false;
+            autoStart = true;
             privateNetwork = true;
             inherit (w) hostAddress;
             localAddress = w.address;

@@ -76,6 +76,7 @@ class Host:
     runs: dict[str, list[str]] = field(default_factory=dict)
     idle: set[str] = field(default_factory=set)
     roots: dict[str, str] = field(default_factory=dict)
+    machines: dict[str, str] = field(default_factory=dict)
 
 
 def log(msg: str) -> None:
@@ -131,7 +132,7 @@ def read(repo: str) -> list[Item]:
     return items
 
 
-def read_host(host: str) -> Host:
+def read_host(host: str, slots: list[str]) -> Host:
     out = Host()
     try:
         panes = parse(["herdr", "--machine", host, "pane", "list"])["result"]["panes"]
@@ -152,6 +153,11 @@ def read_host(host: str) -> Host:
                             out.runs.setdefault(a.removeprefix(f"{USER}@"), []).append(pane)
     except (KeyError, TypeError, AttributeError) as e:
         raise Failed(f"herdr {host}: output without its fields ({e!r})") from e
+    for slot in slots:
+        try:
+            out.machines[slot] = run(["ssh", host, "machinectl", "show", slot, "-p", "State", "--value"]).strip()
+        except Failed as e:
+            out.machines[slot] = str(e)
     return out
 
 
@@ -339,6 +345,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
         if h is None or sid in busy or work is None:
             continue
+        if (state := h.machines.get(s["slot"])) != "running":
+            log(f"{sid}: machine {s['slot']} is not running ({state}), skipped")
+            continue
         entries = work.get((s["host"], s["slot"]))
         if entries is None:
             log(f"{sid}: no worker_work_entries series for node {s['host']}, slot {s['slot']}: unknown, skipped")
@@ -429,7 +438,7 @@ def main() -> int:
     hosts: dict[str, Host] = {}
     for name in names:
         try:
-            hosts[name] = read_host(name)
+            hosts[name] = read_host(name, [str(s["slot"]) for s in slots if s["host"] == name])
         except Failed as e:
             log(f"{e}; {name}'s slots skipped")
             rc = 1
