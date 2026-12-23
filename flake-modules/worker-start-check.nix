@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  inputs,
+  ...
+}:
 let
   acer = config.flake.nixosConfigurations.acer-swift.config;
   slots = lib.attrNames acer.services.devEnvironments.instances;
@@ -13,6 +18,7 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
+      workPrompt = "${inputs.skills}/skills/factory-loop/prompts/work.md";
       starter = pkgs.callPackage ../pkgs/worker-start/package.nix { };
     in
     {
@@ -38,7 +44,7 @@ in
               ];
             }
             ''
-              python3 ${../scripts/test-worker-start.py} ${lib.getExe starter} ${../docs/nspawn-workers.md} ${pkgs.writeText "dev1-gitconfig" acer.containers.dev1.config.environment.etc.gitconfig.text}
+              python3 ${../scripts/test-worker-start.py} ${lib.getExe starter} ${../docs/nspawn-workers.md} ${pkgs.writeText "dev1-gitconfig" acer.containers.dev1.config.environment.etc.gitconfig.text} ${workPrompt}
               echo "worker-start: scripts/test-worker-start.py passed on ${lib.getExe starter}" > $out
             '';
       };
