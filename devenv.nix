@@ -429,7 +429,6 @@ let
     lintPointers
     nixLint
     glueRatchet
-    lintRatchetTest
     lintShell
     deployRsPins
   ];
@@ -590,6 +589,7 @@ let
     }
   '';
   tests = [
+    lintRatchetTest
     nvimCheck
     nativeOtelFishTest
     claudeSettingsTest
