@@ -192,6 +192,7 @@ in
       lib.mapAttrsToList (name: _: [
         "f ${lock name} 0644 root root -"
         "f ${tombstone name} 0600 ${mapped name cfg.uid} ${mapped name gid} -"
+        "h ${tombstone name} - - - - +a"
       ]) cfg.instances
     );
     systemd.services = lib.concatMapAttrs (name: _: {

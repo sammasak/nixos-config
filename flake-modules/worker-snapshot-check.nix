@@ -166,6 +166,7 @@ in
                 $src/work/t1/repo/sub/.direnv $src/work/t2 $src/.claude/projects/-home-lukas-work-t1-repo \
                 $src/.claude/projects/-home-lukas-work-t2-repo $src/.pi/agent/sessions/--home-lukas-work-t1-repo-- \
                 $src/.codex/sessions/2026
+              touch $state/snapshots/dev1.discarded
               echo head > $src/work/t1/repo/.git/HEAD
               echo tracked > $src/work/t1/repo/a.txt
               echo untracked > $src/work/t1/repo/untracked.txt

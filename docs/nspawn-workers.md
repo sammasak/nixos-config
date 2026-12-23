@@ -73,59 +73,6 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
-## Each slot's task on its Herdr pane
-
-`worker-task-pane.timer` (`modules/workers/task-pane.nix`) runs once a minute on every devTools host with a
-`shell = true` instance. It reads only those slots; headless ones (`agent<n>`, `ticket1`) are left out. It has two
-steps:
-
-- **collect** (`ExecStartPre`), as root with only `CAP_DAC_READ_SEARCH`, reads each slot's `~/work/<id>/task.json`,
-  the `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects`
-  or `.pi/agent/sessions` transcript of `~/work/<id>/repo`). It writes `/run/worker-task-pane/<slot>.json`: the
-  directory is 2750 root and the files 0640, so root and `lukas`'s primary group (`users`) can read them.
-- **report** (`ExecStart`), as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
-  (`herdr pane process-info`; never the label, since host panes share it). It sets that pane's title to
-  `<id> #<issue>` and four tokens, `issue`, `branch`, `session` and `handoff`, and sets the same tokens on its
-  workspace, with `branch` named `task` there (`report-metadata --source worker-task`, three minutes' TTL). The
-  sidebar's workspace rows and pane (agent) rows show them (`modules/programs/cli/herdr/default.nix`).
-
-The task contract is in [skills#265](https://github.com/sammasak/skills/pull/265), still open. collect checks only
-these fields: `schema` 1, `id` equal to the dir name, `issue` a positive integer, `branch` `pool/<id>`, `state`
-(`working`, `paused`, `moving` or `done`), `paused_reason` (one of `usage_limit`, `power_window`, `deploy` or
-`operator` when paused, otherwise null), `harness` (`claude`, `codex` or `pi`) and `session` (present; null or a
-string, a UUID for Claude). It does not check `repo`, `base`, `pr`, `check`, `host` or `slot`.
-
-What the pane shows:
-
-- `session` is the first eight characters of the transcript the guest wrote, or `none`. It is not Herdr's
-  `agent_session`, because Herdr sees only the host's `machinectl`. If task.json names a different session, the
-  value ends in `≠task`. Codex transcripts are not read, so a codex task always shows `none`, never `≠task`.
-- `handoff` is the seven-character `Head:` of the `HANDOFF.md` header, `none` without a `HANDOFF.md`, or `unknown`
-  when no header line is in its first five lines.
-- `conflict` (title `conflict <ids>`) when a slot has more than one task that is not `done` or is `unknown`, or
-  (title `conflict <slot> on <n> panes`) when two panes run the same slot.
-- `unknown` (title `<id> unknown`) when a task dir cannot be read, its task.json breaks the contract, or its
-  `HANDOFF.md` header names another branch. collect logs why. A symlinked task.json or `HANDOFF.md` is never followed
-  and makes the task `unknown`; a symlinked transcript dir is not followed either and observes no session. An
-  unreadable home or `work/` shows as `home unknown`.
-- Nothing for a link in `work/` itself, a name that is no task id, a dir without task.json, a `done` task, a slot
-  with no home yet, or a slot no pane runs (logged and skipped).
-- If two reported slot panes share a workspace, the workspace's own tokens are left unchanged; panes of slots with
-  nothing to show do not count.
-- Each report carries `--seq`, the current unix second. Herdr drops a report whose seq is lower than the last one,
-  so after the clock steps back the old values stay until their TTL lapses.
-
-Exit codes and Herdr's socket:
-
-- A missing socket, or one that refuses the connection (ECONNREFUSED): no server, nothing to show, exit 0, no log.
-- Any other connect error (a server that never accepts): herdr is still called and its pane list decides.
-- report exits 1 when the pane list is unreadable or every slot's report failed. collect exits 1 only when no
-  slot's summary could be written. A slot whose summary could not be written loses its file and is skipped, so its
-  pane's tokens lapse after the TTL.
-
-Logs: `journalctl -u worker-task-pane`; `systemctl start worker-task-pane` runs it once. The `worker-task-pane`
-check runs both steps against a fake herdr.
-
 ## Run a task
 
 On acer:
@@ -204,7 +151,6 @@ build in an environment spikes to 4 to 5G.
 | Work | `agent-run` on the host (Run a task) |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
-| Assign a task | from lenovo: `ssh deploy@<host> sudo -n worker-assign <slot> < task.json` |
 | Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
@@ -246,7 +192,7 @@ reset that stopped partway never yields one of its remnant, and a snapshot never
 reset discarded, even when its id comes back to the slot. After a reset, move the slot's snapshot (below) and then
 move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
-a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/task.json` names the task and `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
+a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
 
 In the guest's fish, with `ID` and `SID` set, the resume launches only when the trust step succeeded (a refused task
@@ -287,14 +233,22 @@ existing path in the task the snapshot lacks (an object store moved into `target
 discard stops partway for want of permission. Before it removes a task dir the checker unlinks its
 `repo/.git/HEAD`, never through a symlink, so a discard that stops partway leaves a remnant the snapshot's gate
 refuses, and the slot's snapshot stays that task's only full copy. Before that first unlink it appends the
-snapshot's sha256 to `snapshots/<slot>.discarded` and syncs it: a 0600 file tmpfiles makes for the checker's uid in
-the root-only snapshots dir the guest never sees, bound into the checker without a leading `-`, opened to append and
-never created, so a missing or unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to
-replace an archive whose sha256 is listed there, so neither a task id dispatched to the slot again (`<repo>-<N>` can
-come back) nor a `git init` in a remnant replaces the only copy of a discarded task. To clear it, move the archive
-(below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and blocks nothing, and a
-copy of that archive put back is refused again. `sudo truncate -s 0 /var/lib/workers/snapshots/<slot>.discarded`
-lifts every record at once; do it only once each listed archive is held elsewhere. A refused reset, or one stopped by
+snapshot's sha256, on a line of its own, to `snapshots/<slot>.discarded` and syncs it: a 0600 file tmpfiles makes for
+the checker's uid, append-only (`chattr +a`, so even root only appends), in the root-only snapshots dir the guest
+never sees, bound into the checker without a leading `-`, opened to append and never created, so a missing or
+unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to replace an archive whose
+sha256 is listed there, and refuses any replacement while the file is missing or unreadable (`sudo
+systemd-tmpfiles --create` restores an empty one) or holds a token that is no sha256 (a torn record: repair it by
+hand). So neither a task id dispatched to the slot again (`<repo>-<N>` can come back) nor a `git init` in a remnant
+replaces the only copy of a discarded task. The checker binds the archive as a file, so a reset started while a
+snapshot renamed its `.part` over it would see the old one: it refuses, discarding nothing, when that archive has no
+link left, once after it takes the lock and again before its record; start it again. The record holds the archive,
+not the task: restoring a discarded task on the same slot and snapshotting it again is refused until the archive is
+moved off the slot, and so is every snapshot after a reset that was stopped just after writing its record. To clear
+it, move the archive (below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and
+blocks nothing, and a copy of that archive put back is refused again. To lift every record at once, only once each
+listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
+it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
 a thaw before its first discard, records nothing. One blocked dir keeps them all and the unit fails naming it and why; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
@@ -324,19 +278,6 @@ link or keep its target outside the build dirs before the snapshot.
 
 The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
 built is there for the next.
-
-`worker-assign <slot>` (`pkgs/worker-assign`, #1688 assignment 3) is the one way a `task.json` (the factory-loop
-skill's task contract) enters a slot: it checks the contract's 14 fields and their rules (`branch` = `pool/<id>`,
-`slot` = the slot, a Claude session is a UUID, `paused_reason` exactly when paused, a `pr` when done), then writes
-`~/work/<id>/task.json` as the slot's own uid, mode 0644. One task per slot: while another task there is not `done`
-(or its `task.json` is unreadable) a competing assignment waits, `--wait` seconds (600 by default), then exits 75
-naming the holder and writes nothing. A task that is itself live in the slot may always be rewritten (a state
-change), and marking a task done always goes through; a done one coming back is a new assignment and waits like any
-other. Root only reads the slot's home and takes a per-slot lock in `/run/worker-assign`; every guest path is opened
-after dropping to the slot's uid, relative to its home and never through a symlink; another task's `task.json` is
-read only when it is a regular file of at most 64 KiB, so a FIFO or a link the guest planted holds the slot rather
-than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
-`checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
 
 ## Alerts
 

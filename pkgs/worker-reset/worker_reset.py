@@ -5,8 +5,9 @@ worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md,
 worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
 with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/ and no task a reset discarded;
 PART, synced, then replaces SNAPSHOT only after COMMAND succeeds with the guest still frozen or stopped, and the rename
-is synced too. Before its first discard the reset appends SNAPSHOT's sha256 to SNAPSHOT's sibling <slot>.discarded,
-which must exist, and syncs it; the gate refuses to replace an archive whose sha256 is listed there.
+is synced too. Before its first discard the reset appends SNAPSHOT's sha256, on its own line, to SNAPSHOT's sibling <slot>.discarded,
+which must exist, and syncs it; the gate refuses to replace an archive while that file is missing, unreadable, holds
+a token that is no sha256 or lists the archive's. Either side refuses a SNAPSHOT bound before a rename replaced it.
 """
 
 from __future__ import annotations
@@ -222,7 +223,9 @@ def bury(snapshot: Path) -> str | None:
     tomb = tombstone(snapshot)
     try:
         with open(snapshot, "rb") as f:
-            line = f"{digest(f)}\n".encode()
+            if os.fstat(f.fileno()).st_nlink == 0:
+                return f"{snapshot} was replaced while this reset checked it: start the reset again"
+            line = f"\n{digest(f)}\n".encode()
         with os.fdopen(os.open(tomb, os.O_WRONLY | os.O_APPEND), "ab") as t:
             t.write(line)
             t.flush()
@@ -242,13 +245,13 @@ def replaces(task: Path, snapshot: Path) -> str | None:
         return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
     tomb = tombstone(snapshot)
     try:
-        buried = set(tomb.read_bytes().split())
+        records = tomb.read_bytes().split()
         with open(snapshot, "rb") as f:
-            buried &= {digest(f).encode()} if buried else set()
-    except FileNotFoundError:
-        buried = set()
+            buried = bool(records) and digest(f).encode() in records
     except OSError as e:
-        return f"{e.filename or tomb} is unreadable ({e.strerror})"
+        return f"{e.filename or tomb} is unreadable ({e.strerror}): systemd-tmpfiles --create restores it"
+    if any(len(r) != 64 or not HEX >= set(r.decode("latin-1")) for r in records):
+        return f"{tomb} holds a record that is no sha256: repair it by hand"
     if buried:
         return f"{snapshot} holds a task a reset discarded ({tomb} lists it): move it off the slot first"
     if present(task.parent / prior):
@@ -299,6 +302,11 @@ def main() -> int:
         fcntl.flock(os.open(lock, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as e:
         return refuse(f"{lock} is held by a snapshot or reset of this slot, or unreadable ({e.strerror})")
+    try:
+        if os.stat(snapshot).st_nlink == 0:
+            return refuse(f"{snapshot} was replaced before this reset took the lock: start the reset again")
+    except OSError:
+        pass
     if busy := guest_busy(events):
         return refuse(busy)
     if work.is_symlink():

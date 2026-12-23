@@ -101,7 +101,8 @@
             start_all()
             machine.wait_for_unit("container@dev1.service")
             machine.succeed(
-                f"mkdir -p {home}/work/{tid}/repo/.git && echo 'ref: refs/heads/main' > {home}/work/{tid}/repo/.git/HEAD"
+                f"mkdir -p {home}/work/{tid}/repo/.git"
+                f" && echo head > {home}/work/{tid}/repo/.git/HEAD"
                 f" && head -c 400M /dev/urandom > {home}/work/{tid}/repo/blob"
                 f" && chown -R {guest} {home}"
             )
@@ -173,6 +174,10 @@
             machine.succeed(f"[ -z \"$(ls -A {home}/work)\" ]")
             assert machine.succeed(f"stat -c '%u:%g %a' {tomb}").strip() == f"{guest} 600", "the slot's .discarded is not the checker's own 0600 file"
             assert machine.succeed(f"cat {tomb}").split() == [machine.succeed(f"sha256sum {snap}").split()[0]], "the sandboxed checker did not record the discarded snapshot"
+            assert "a" in machine.succeed(f"${pkgs.e2fsprogs}/bin/lsattr {tomb}").split()[0], "the slot's .discarded is not append-only"
+            machine.fail(f"echo 0 > {tomb}")
+            machine.succeed("systemd-tmpfiles --create --prefix=/var/lib/workers/snapshots")
+            assert machine.succeed(f"cat {tomb}").split() == [machine.succeed(f"sha256sum {snap}").split()[0]], "root truncated the append-only .discarded, or tmpfiles changed it"
 
             before = machine.succeed(f"sha256sum {snap}")
             machine.succeed(
