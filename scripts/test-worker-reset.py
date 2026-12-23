@@ -850,7 +850,8 @@ for what, command in (("fails", ("sh", "-c", 'echo half > "$1"; exit 2', "sh")),
         (home / "cgroup.events").write_text(FROZEN)
         good = (home / "slot.tar.zst").read_bytes()
         p = gate(home, *command, *([str(home / "t2.part")] if len(command) > 1 else []))
-        check(p.returncode == 1 and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({p.returncode}, {p.stderr!r})")
+        check(p.returncode == 1 and (home / "slot.tar.zst").read_bytes() == good,
+              f"{name} ({p.returncode}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 
 @case("the gate syncs the .part, renames it over the snapshot and then syncs the snapshots dir, all before it exits")
@@ -895,7 +896,7 @@ def _(name, home):
                         "sh", "-c", 'echo new > "$1"', "sh", str(part)], capture_output=True, text=True, timeout=60)
     check(rc == 1 and "work/t1: discard failed partway" in out and (t1 / "repo" / "a.txt").is_file()
           and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == 1 and "repo/.git/HEAD is gone" in p.stderr
-          and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr!r})")
+          and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 
 @case("a task whose repo is a symlink to a checkout elsewhere in the home goes without touching that checkout's HEAD")
