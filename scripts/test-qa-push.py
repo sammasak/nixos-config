@@ -354,5 +354,10 @@ if tm:
             check(r.returncode == rc and re.fullmatch(rf"gate-step gate=nixos-qa-push step={name} seconds=\d+ result={'pass' if rc == 0 else 'fail'} sha=.*", seen),
                   f"nixos-timed: {name} exits {rc}, one step record with its seconds and result ({r.returncode}, {seen!r})")
 
+lm = re.search(r"\n  lints = \[\n(.*?)\n  \];\n", src, re.S)
+ts = re.search(r"\n  tests = \[\n(.*?)\n  \];\n", src, re.S)
+check(lm is not None and ts is not None and "lintRatchetTest" not in lm.group(1).split() and "lintRatchetTest" in ts.group(1).split(),
+      "the lint ratchet's self-test is a nixos:qa test, not a lint: no push or commit runs it (#1817)")
+
 print(f"{failed} failed" if failed else "all passed")
 sys.exit(1 if failed else 0)
