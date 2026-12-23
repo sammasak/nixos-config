@@ -12,6 +12,8 @@ _UNIT_RE = re.compile(
     r"^\s*(?:config\.)?systemd\.(?:services|timers|sockets|paths)\.(?:\"([^\"]+)\"|([a-zA-Z0-9_-]+))(?:\.[a-zA-Z0-9_\"-]+)*\s*="
 )
 
+_RECORDED_RE = re.compile(r"\b(?:removed|deleted|gone|dropped|retired|replaced|renamed|undone)\b", re.I)
+
 
 def _extract(diff: str, sign: str) -> set[str]:
     names = set()
@@ -39,11 +41,23 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
+def _grep(*args: str) -> str | None:
+    r = _git("grep", *args)
+    if r.returncode > 1:
+        print(r.stderr, end="", file=sys.stderr)
+        return None
+    return r.stdout
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: removed-names.py BASE", file=sys.stderr)
         return 2
-    os.chdir(_git("rev-parse", "--show-toplevel").stdout.strip() or ".")
+    top = _git("rev-parse", "--show-toplevel")
+    if top.returncode:
+        print("removed-names: not in a git repository", file=sys.stderr)
+        return 2
+    os.chdir(top.stdout.strip())
     diff = _git("diff", "--no-ext-diff", f"{argv[0]}...HEAD")
     if diff.returncode:
         print(diff.stderr, end="", file=sys.stderr)
@@ -51,18 +65,21 @@ def main(argv: list[str]) -> int:
     names = removed_names(diff.stdout)
     left = []
     for name in sorted(names):
-        if _git("grep", "-q", "-w", "-F", "-e", name, "--", ":!*.md").returncode == 0:
+        code = _grep("-l", "-w", "-F", "-e", name, "HEAD", "--", ":!*.md")
+        hits = _grep("-n", "-w", "-F", "-e", name, "HEAD", "--", "*.md", ":!docs/records/")
+        if code is None or hits is None:
+            return 2
+        if code:
             continue
-        hits = _git("grep", "-n", "-w", "-F", "-e", name, "--", "*.md", ":!docs/records/").stdout
         for hit in hits.splitlines():
-            path, line, _ = hit.split(":", 2)
-            left.append(f"{path}:{line}: removed name {name}")
+            _, path, line, text = hit.split(":", 3)
+            if not _RECORDED_RE.search(text):
+                left.append(f"{path}:{line}: removed name {name}")
     if left:
         print("\n".join(sorted(left)))
         return 1
     print(f"removed names: {len(names)} removed, none left in docs")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

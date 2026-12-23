@@ -80,6 +80,15 @@ let
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
     python3 scripts/test-lint-ratchet.py
   '';
+  removedNames = gate "nixos-lint-removed-names" ratchetInputs ''
+    python3 -I scripts/test-removed-names.py
+    base=''${LINT_RATCHET_UPSTREAM:-origin/main}
+    if git diff --quiet "$base...HEAD" -- '*.md' '*.nix'; then
+      echo "removed names: no .md or .nix change since $base"
+    else
+      python3 scripts/removed-names.py "$base"
+    fi
+  '';
 
   # the flake's own formatter (nixfmt-tree, flake-modules/overlays.nix) in CI mode: it fails on any file it would
   # change, so formatting fails here first, not in a late step or review. It rewrites what it would change, so a
@@ -430,6 +439,7 @@ let
     nixLint
     glueRatchet
     lintRatchetTest
+    removedNames
     lintShell
     deployRsPins
   ];
@@ -915,6 +925,8 @@ in
       task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
       task "lint_ratchet.py glue: the glue ratchet in a scratch repo" lintRatchetTest;
+    "nixos:lint-removed-names" =
+      task "removed-names.py: an option or unit name the change removes, left in a tracked .md outside docs/records/, when a .md or .nix file changed since origin/main; its tests first" removedNames;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
