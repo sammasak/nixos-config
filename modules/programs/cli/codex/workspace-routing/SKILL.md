@@ -14,7 +14,6 @@ description: Use when working inside ~/knowledge or when a task refers to the IC
 3. If a directory has no `CONTEXT.md`, use its `INDEX.md` only as a fallback signpost.
 4. When the task mentions a known project while you are outside `~/knowledge`, use `CLAUDE.md` to route to the right room, then read that room's `CONTEXT.md`.
 5. When the task mentions a named workflow, read `~/knowledge/workflows/INDEX.md` for discovery and then the matching `~/knowledge/workflows/<name>/CONTEXT.md`.
-6. When the task mentions `skills` or `claude-code-skills`, route through `~/knowledge/CLAUDE.md`, then read `~/knowledge/dev/claude-code-skills/CONTEXT.md`.
 
 ## Rules
 
