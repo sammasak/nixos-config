@@ -37,11 +37,11 @@ let
               homelab.deployUnits = {
                 enable = true;
                 hosts = {
-                  acer-swift.calendar = "*-*-* 08:50";
+                  acer-swift.calendar = "*-*-* 08..20:50";
                   msi-ms7758.calendar = "Mon-Fri 09:10";
                   asus-b460m.calendar = "Mon-Fri 09:50";
                   black-pi = {
-                    calendar = "Mon-Fri 10:30";
+                    calendar = "Mon-Fri 09..12:30";
                     needs = [ "msi-ms7758" ];
                   };
                 };
@@ -287,13 +287,17 @@ in
               && acer.serviceConfig.User == "lukas"
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
-          assert expect "acer's timer daily, black-pi's on msi's weekdays (its builder)" (
-            c.systemd.timers.deploy-acer-swift.timerConfig == {
-              OnCalendar = "*-*-* 08:50";
-              Persistent = false;
-            }
-            && c.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 10:30"
-          );
+          assert expect
+            "lenovo's acer and black-pi timers hourly by day, black-pi on msi's weekdays (its builder) with its last run 8 h before msi's power-off; msi and asus daily (#1864)"
+            (
+              lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
+                OnCalendar = "*-*-* 08..20:50";
+                Persistent = false;
+              }
+              && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..12:30"
+              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09:10"
+              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09:50"
+            );
           pkgs.writeText "deploy-units" "ok";
         deploy-units-seed-pi-before-builder =
           assert expect "seeded: black-pi at Mon-Fri 07:00, before its builder msi wakes, passes" (
@@ -345,9 +349,23 @@ in
               )
             );
           pkgs.writeText "deploy-units-seed-pi-before-builder-opens" "ok";
+        deploy-units-seed-pi-hourly-late =
+          assert expect
+            "seeded: black-pi hourly to Mon-Fri 13:30, its last run's 6 h bound past msi's power-off less two hours, passes"
+            (
+              caught "black-pi at Mon-Fri 09..13:30 is not inside the window of msi-ms7758" (
+                failing (piAt "Mon-Fri 09..13:30" [ ])
+              )
+            );
+          assert expect "seeded: black-pi hourly from Mon-Fri 07:30, before msi wakes, passes" (
+            caught "black-pi at Mon-Fri 07..12:30 is not inside the window of msi-ms7758" (
+              failing (piAt "Mon-Fri 07..12:30" [ ])
+            )
+          );
+          pkgs.writeText "deploy-units-seed-pi-hourly-late" "ok";
         deploy-units-seed-pi-off-duty =
           let
-            real = piAt "Mon-Fri 10:30" [ ];
+            real = piAt "Mon-Fri 09..12:30" [ ];
             justOpen = piAt "Mon-Fri 08:41" [ ];
             conds = real.systemd.services.deploy-black-pi.serviceConfig.ExecCondition;
             gate =
@@ -358,7 +376,7 @@ in
             msi = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null conds;
           in
           assert expect
-            "off duty: black-pi at its real Mon-Fri 10:30 fails no assertion (${toString (failing real)})"
+            "off duty: black-pi at its real Mon-Fri 09..12:30 fails no assertion (${toString (failing real)})"
             (failing real == [ ]);
           assert expect
             "off duty: black-pi at Mon-Fri 08:41, the minute after nix-builder-window opens, fails no assertion (${toString (failing justOpen)})"
