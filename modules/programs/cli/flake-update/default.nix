@@ -17,6 +17,10 @@ let
       dry=()
       [ "''${1:-}" != --dry-run ] || { dry=(--dry-run); shift; }
       input=''${1:-nixpkgs} base=''${2:-origin/main} flake=''${3:-} branch=''${4:-lane/nixpkgs-$(date +%G-W%V)}
+      if [ "$input" != nixpkgs ] && { [ -z "$flake" ] || [ -z "''${4:-}" ]; }; then
+        echo "flake-update: an app pin needs NAME BASE FLAKE BRANCH" >&2
+        exit 2
+      fi
 
       if [ ! -d "$repo/.git" ]; then
         echo "flake-update: $repo is not a git checkout, nothing to do"
