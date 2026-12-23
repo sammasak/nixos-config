@@ -210,7 +210,7 @@ build in an environment spikes to 4 to 5G.
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
 | Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all |
-| Reassign a slot | `worker-snapshot-<slot>@<old id>`, then `worker-reset@<slot>`, then `worker-assign` (#1720) |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then `worker-assign` (#1720); `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
