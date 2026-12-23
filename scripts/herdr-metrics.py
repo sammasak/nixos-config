@@ -68,15 +68,6 @@ class Pane:
         return self.status in ("idle", "done") and not self.blocked
 
 
-def tail_of(text: str) -> str:
-    return "\n".join([line for line in text.splitlines() if line.strip()][-TAIL_LINES:])
-
-
-def reason_of(text: str) -> str:
-    tail = tail_of(text)
-    return next((name for name, pattern in REASONS if pattern.search(tail)), "")
-
-
 def role_of(agent: dict[str, object], workspaces: dict[str, str]) -> str:
     if workspaces.get(str(agent.get("workspace_id") or "")) == COORDINATOR_WORKSPACE:
         return "coordinator"
@@ -93,8 +84,9 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
         status = str(agent.get("agent_status") or "unknown")
         harness = str(agent.get("agent") or "")
         seq = agent.get("state_change_seq")
-        text = read(pane) if status != "working" else ""
-        reason = reason_of(text)
+        tail = "\n".join([line for line in read(pane).splitlines() if line.strip()][-TAIL_LINES:]) \
+            if status != "working" else ""
+        reason = next((name for name, pattern in REASONS if pattern.search(tail)), "")
         if status != "blocked" and reason != "usage_limit":
             reason = ""
         elif not reason:
@@ -102,7 +94,7 @@ def panes_of(agents: list[dict[str, object]], read: Callable[[str], str],
         panes.append(Pane(pane=pane, name=str(agent.get("name") or ""),
                           harness=harness if harness in HARNESSES else "other", status=status,
                           seq=seq if isinstance(seq, int) else -1, reason=reason,
-                          role=role_of(agent, workspaces or {}), shells=bool(SHELLS.search(tail_of(text)))))
+                          role=role_of(agent, workspaces or {}), shells=bool(SHELLS.search(tail))))
     return panes
 
 

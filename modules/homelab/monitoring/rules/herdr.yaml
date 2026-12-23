@@ -16,8 +16,8 @@ groups:
       - alert: HerdrPaneIdle
         expr: |
           (
-            max by (node, pane, name, harness, status) (herdr_pane_idle_seconds{role="worker",shells!="1"}) > 900
-            or max by (node, pane, name, harness, status) (herdr_pane_idle_seconds{role="worker",shells="1"}) > 7200
+            max by (node, pane, name, harness, status, shells) (herdr_pane_idle_seconds{role="worker",shells!="1"}) > 900
+            or max by (node, pane, name, harness, status, shells) (herdr_pane_idle_seconds{role="worker",shells="1"}) > 7200
           )
           and on () count(shipping_queue_issue_age_days{label="approved"}) > 0
         for: 1m
@@ -25,7 +25,7 @@ groups:
           severity: warning
           team: shipping
         annotations:
-          summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+          summary: "A Herdr agent pane has sat idle or done past its limit ({{ if eq $labels.shells \"1\" }}2 hours while its own shells run{{ else }}15 minutes{{ end }}) while approved work waits"
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
           query: 'herdr_pane_idle_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}"}'
           description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been {{ $labels.status }} for {{ $value | humanizeDuration }} while approved issues wait in the queue. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."

@@ -91,7 +91,7 @@ tests:
               harness: codex
               status: done
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done past its limit (15 minutes) while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
               description: "The codex pane w3:p1 (dev3) on acer-swift has been done for 18m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
@@ -107,7 +107,7 @@ tests:
               harness: claude
               status: idle
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done past its limit (15 minutes) while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
               description: "The claude pane w1:p1 (dev1) on acer-swift has been idle for 17m 0s while approved issues wait in the queue. On that host, herdr agent read w1:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
@@ -120,7 +120,7 @@ tests:
               harness: codex
               status: done
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done past its limit (15 minutes) while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
               description: "The codex pane w3:p1 (dev3) on acer-swift has been done for 27m 0s while approved issues wait in the queue. On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
@@ -154,8 +154,9 @@ tests:
               pane: "w12K:p1"
               harness: claude
               status: done
+              shells: "1"
             exp_annotations:
-              summary: "A Herdr agent pane has sat idle or done over 15 minutes while approved work waits"
+              summary: "A Herdr agent pane has sat idle or done past its limit (2 hours while its own shells run) while approved work waits"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
               query: 'herdr_pane_idle_seconds{node="acer-swift"} or herdr_panes{node="acer-swift"}'
               description: "The claude pane w12K:p1 () on acer-swift has been done for 2h 3m 0s while approved issues wait in the queue. On that host, herdr agent read w12K:p1 --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
