@@ -5,10 +5,10 @@ The guest's Caddy site sends its git-receive-pack, pull request and issue writes
 A push into a repository not on that slot's `repos` is refused unread; otherwise every ref update must create or move
 a branch under `refs/heads/pool/` that git's ref-name rules accept, never delete one. A pull request is opened only
 from a `pool/` branch of the same repository. No issue or pull request write may name an AUTHORIZING label
-(nixos-config#1224): every agent writes as the owner's one account, so the label is all that tells the owner's
-decision apart. A guest never edits an issue: only the host's picker swaps agent:* labels or closes one. GraphQL,
-which Caddy refuses first, and anything else or unreadable, is a 403 before a byte reaches GitHub; a broken upstream
-is a 502, never retried.
+(nixos-config#1224), nor an agent:* label: every agent writes as the owner's one account, so the label is all that
+tells the owner's or the host picker's decision apart. A guest never edits an issue: only the host's picker swaps
+agent:* labels or closes one. GraphQL, which Caddy refuses first, and anything else or unreadable, is a 403 before a
+byte reaches GitHub; a broken upstream is a 502, never retried.
 
 With TEXTFILE, passed and refused requests are counted per slot for node-exporter.
 
@@ -171,8 +171,8 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any) -> None:
             raise Refused("not a JSON object with a string body" if sub == "/comments" else "not a JSON object")
         else:
             labels = req.get("labels", [])
-    if held := sorted(label_names(labels) & AUTHORIZING):
-        raise Refused(f"label {', '.join(held)}: only the owner applies {' and '.join(sorted(AUTHORIZING))}")
+    if held := sorted(n for n in label_names(labels) if n in AUTHORIZING or n.startswith("agent:")):
+        raise Refused(f"label {', '.join(held)}: only the owner or the host's picker applies these")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

@@ -5,9 +5,9 @@
 any deletion, an unknown slot and an unreadable body leave the remote as it was.
 A pull request it opens (`POST /repos/o/r/pulls`) reaches the API only from a `pool/` branch of that repository; an
 edit (`PATCH .../pulls/<n>`) passes unread. GraphQL is refused.
-An issue write (open, label, comment, assign) reaches the API only when no label it names is `approved` or
-`needs-live`, in any of GitHub's label shapes and any case. An issue edit (`PATCH .../issues/<n>`) is refused: a guest
-adds labels and never replaces them or closes an issue.
+An issue write (open, label, comment, assign) reaches the API only when no label it names is `approved`,
+`needs-live` or `agent:*`, in any of GitHub's label shapes and any case. An issue edit (`PATCH .../issues/<n>`) is
+refused: a guest adds labels and never replaces them or closes an issue.
 A push into a repository not on the slot's own list is refused before its body is read.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
@@ -438,7 +438,7 @@ def issues(port, fsock, prom):
         check(status in (200, 201) and Backend.api[-1][1] == path, f"{what} reaches the API unread ({status} {got})")
     sent = len(Backend.api)
     refused = 0
-    for label in ("approved", "needs-live"):
+    for label in ("approved", "needs-live", "agent:pi-ready", "agent:pool-running"):
         for shape, labels in [("by name", [label]), ("as an object", [{"name": label}]), ("in other case", [label.upper()]),
                               ("padded", [f" {label} "]), ("beside another", ["bug", label]),
                               ("with a zero-width space", [label[:3] + "\u200b" + label[3:]]),
