@@ -1,5 +1,5 @@
 """pkgs/factory-outcomes on fixture GraphQL (scripts/fixtures/factory-outcomes), a fake gh and a real git repository:
-a verdict is a comment's last `Grade: N/10 (head <sha>)`, indented or inline and emphasised as relayed ones are, never
+a verdict is a comment's or submitted review's last `Grade: N/10 (head <sha>)`, indented or inline and emphasised as relayed ones are, never
 on a quoted line, and only when its head is one of the PR's commits (real comments of #1684, #1651, #1645 and #1702);
 the first grade and the rounds to reach 9 come from the verdicts in order; the newest `Live: PASS|FAIL (<sha>) <host>`
 line wins; harness and model are whole `Harness:`/`Model:` lines with a known harness, else unknown; every page of a

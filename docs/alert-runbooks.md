@@ -147,16 +147,19 @@ only in the minutes of the day from `shipping:policy_setting{policy="notify.quie
 before `shipping:policy_setting{policy="notify.quietFromUtcHour"}` (18:55, so the page is out before 19:00), and with
 no such series none starts. One already firing keeps firing through the night for its exact label set, whatever its age (a
 later 9 or better on the same head does not end it), so a merge at night still sends its [RESOLVED] (priority 1, silent); a PR whose task, harness or model label changes at night waits
-until morning. A merge clears it within one exporter run, one scrape and one group_interval (about 11 min). A failed
-scrape of lenovo's node-exporter or a Prometheus outage of more than 5 min at night ends a firing one early, with a
-[RESOLVED] that is not a merge, and it does not page again until 07:30.
+until morning. A merge clears it within one exporter run, one scrape and one group_interval (about 11 min). At night a
+failed GitHub read, a failed scrape of lenovo's node-exporter or a gap in Prometheus's sends ends a firing one early
+with a silent [RESOLVED] that is not a merge, and it pages again at 07:30: Alertmanager times an alert out 4 min after
+Prometheus's last send, so 3 to 4 min into a gap. A restarted Prometheus writes no ALERTS for its first two
+evaluations, so a gap of 3 to 5 min can send a [RESOLVED] and then a second page the same night. A black-pi restart that
+also restarts Alertmanager sends no [RESOLVED], and the notification log deduplicates the 07:30 re-fire.
 First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
 
 ## FactoryMergedNotLive
 
 Fires: `factory_pr_awaiting_live_timestamp_seconds` without a `host` label says a PR of a repository other than
-nixos-config, merged since the exporter's `--live-since`, carries no `Live: PASS|FAIL (<sha>) <host> <command>` comment
-2 h after its merge. Any Live: marker, a FAIL too, clears it: a FAIL is a recorded outcome, not a missing one. A
+nixos-config, merged since the exporter's `--live-since`, carries no `Live: PASS|FAIL (<sha>) <host> <command>` line in a
+comment or a submitted review 2 h after its merge. Any Live: marker, a FAIL too, clears it: a FAIL is a recorded outcome, not a missing one. A
 nixos-config merge is followed to its hosts instead (FactoryNotLiveOnHost).
 First: the merge's live acceptance (verify-service) and the marker on the PR.
 

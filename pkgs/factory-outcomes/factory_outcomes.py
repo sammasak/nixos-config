@@ -3,8 +3,8 @@
 
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
 repository: opened, merged, or closed without a merge, its closing issue's open time, the first `Grade: N/10 (head
-<sha>)` verdict (the last one in an issue comment or a submitted PR review, in time order, naming one of the PR's
-commits, indented or relayed inline, never quoted), the
+<sha>)` verdict (the last one in an issue comment or a submitted, undismissed PR review, in time order, naming
+one of the PR's commits, indented or relayed inline, never quoted), the
 rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
 the newest `Live: PASS|FAIL (<sha>) <host>` marker, the merge time of a PR merged since --live-since with no marker
 (awaiting live), and for the deploy repository the time a host's deploy record first contained its merge commit (`git
