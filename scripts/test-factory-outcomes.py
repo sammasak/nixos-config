@@ -14,6 +14,11 @@ the clone goes to <clone>.part and is renamed into place only when it succeeds, 
 failed rename is a failed source; only a lower-case hex sha reaches git, never a ref (HEAD) or an option (--help).
 The deploy loop: the exporter's probe query on promtool over real samples, then a stub Prometheus answering it
 with one evaluation time, and emit() with Live: markers.
+One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
+cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
+merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
+writes the same textfile with the flag as without it, with no series main's program did not write; git(), has() and
+refresh() called without main() have no deadline.
 Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
 
 import importlib.machinery
@@ -21,10 +26,13 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -46,8 +54,27 @@ if args[:2] != ["api", "graphql"] or not f.exists():
     sys.exit(1)
 sys.stdout.write(f.read_text())
 '''
+LOGGED = r'''
+import os, sys, time
+args = sys.argv[1:]
+words = args[2:3] if args[:1] == ["-C"] else [a for a in args if a.startswith(("name=", "after="))]
+with open(os.environ["CALL_LOG"], "a") as log:
+    log.write(" ".join([repr(time.time()), os.path.basename(sys.argv[0]), *words]) + "\n")
+'''
+SLOW_GH = LOGGED + 'time.sleep(float(os.environ.get("GH_SLEEP", "0")))\n' + FAKE_GH
+SLOW_GIT = LOGGED + '''if set(args) & set(os.environ.get("GIT_SLOW", "fetch").split(",")):
+    time.sleep(float(os.environ.get("GIT_SLEEP", "0")))
+os.execv(REAL_GIT, ["git", *args])
+'''
 
 
+MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timestamp_seconds",
+                "factory_pr_merged_timestamp_seconds", "factory_task_opened_timestamp_seconds", "factory_review_first_grade",
+                "factory_review_rounds", "factory_review_reached", "factory_pr_live_timestamp_seconds",
+                "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
+                "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
+                "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
+                "factory_outcomes_last_run_timestamp_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -166,16 +193,21 @@ def check_containment(fo, d, shas):
     check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
-def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheus="http://127.0.0.1:1"):
+def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheus="http://127.0.0.1:1", bindir="bin",
+        more=None):
     probes = tmp / "probes.json"
     if not probes.exists():
         probes.write_text(json.dumps(TARGETS))
     extra = ("--prometheus", prometheus, "--probes", str(probes), *extra)
-    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
+    env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / bindir}:{os.environ['PATH']}", **(more or {})}
     env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
-    return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
-                           "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
-                           "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra], capture_output=True, text=True, env=env, timeout=60)
+    try:
+        return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
+                               "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
+                               "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra],
+                              capture_output=True, text=True, env=env, timeout=60)
+    except subprocess.TimeoutExpired as e:
+        return subprocess.CompletedProcess(e.cmd, None, "", f"killed after {e.timeout} s")
 
 
 def check_run(exe, tmp, src, shas):
@@ -371,6 +403,161 @@ def check_clone_paths(fo, tmp, src):
           f"a clone whose rename into place fails is a failed source, not a crashed run ({got!r})")
 
 
+def check_deadline(exe, tmp):
+    """--deadline-seconds on the CLI, over check_run's fixtures, records and clone: a fake gh and git on PATH log each
+    call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page or GIT_SLEEP per git call whose op
+    GIT_SLOW names (fetch unless set). A run's time counts from its first call (from its launch when it makes none), so
+    the interpreter's start-up is not charged to the deadline."""
+    (tmp / "slowbin").mkdir()
+    for name, body in (("gh", SLOW_GH), ("git", f"REAL_GIT = {shutil.which('git')!r}\n" + SLOW_GIT)):
+        (tmp / "slowbin" / name).write_text(f"#!{sys.executable}\n" + body)
+        (tmp / "slowbin" / name).chmod(0o755)
+    deploy, clone = tmp / "deploy", tmp / "clone.git"
+
+    def timed(name, repos, deadline, *extra, at=clone, **env):
+        log, state, out = tmp / f"calls-{name}.log", tmp / f"deadline-{name}", tmp / "out" / f"deadline-{name}.prom"
+        state.mkdir()
+        start = time.time()
+        r = run(exe, tmp, deploy, at, state, out, repos, "--deadline-seconds", str(deadline), *extra, bindir="slowbin",
+                more={"CALL_LOG": str(log), **{k: str(v) for k, v in env.items()}})
+        end = time.time()
+        logged = [line.split(" ", 1) for line in log.read_text().splitlines()] if log.exists() else []
+        took = end - (float(logged[0][0]) if logged else start)
+        return r, took, [c for _, c in logged], series(out.read_text() if out.exists() else "")
+
+    failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
+    r, took, calls, rows = timed("gh", "nixos-config,skills", 6, GH_SLEEP=20)
+    check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="nixos-config")) == 1
+          and rows.get(key(failed, source="skills")) == 1 and not any('repo="skills"' in k for k in rows)
+          and not {key(truncated, source="nixos-config"), key(truncated, source="skills")} & rows.keys()
+          and [c for c in calls if c.startswith("gh")] == ["gh name=nixos-config"] and calls[-1:] == ["gh name=nixos-config"],
+          f"a gh that sleeps 20 s past a 6 s deadline is cut at the deadline: the run exits by the deadline plus 5 s, writes"
+          f" the textfile with nixos-config failed and skills, never read, failed too (neither truncated), and starts no"
+          f" later gh (skills) or git call ({took:.1f} s, rc {r.returncode},"
+          f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
+    r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5)
+    gh = [c for c in calls if c.startswith("gh")]
+    check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 1
+          and not any('repo="nixos-config"' in k for k in rows)
+          and key(truncated, source="nixos-config") not in rows
+          and gh in (["gh name=nixos-config"], ["gh name=nixos-config", "gh name=nixos-config after=c1"])
+          and calls[-1:] == gh[-1:],
+          f"one deadline for the whole run, not per call: two 4.5 s pages that each fit an 8 s deadline but together pass it"
+          f" leave nixos-config failed (not truncated) with no series from its first page, the second page cut at the"
+          f" deadline (or, on a slow start, not begun) and no call started after it ({took:.1f} s, rc {r.returncode},"
+          f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
+    r, took, calls, rows = timed("git", "nixos-config", 6, GIT_SLEEP=20)
+    check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="git")) == 1
+          and rows.get(key(failed, source="nixos-config")) == 1 and calls == ["git fetch"],
+          f"git is bounded as gh is: a fetch that sleeps 20 s past a 6 s deadline is cut at it, the run exits by the deadline"
+          f" plus 5 s with the git source failed and nixos-config, never read, failed too, and starts no git or gh call"
+          f" after it ({took:.1f} s, rc {r.returncode},"
+          f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
+    r, took, calls, rows = timed("clone", "nixos-config", 6, "--remote", str(clone), at=tmp / "fresh.git", GIT_SLEEP=20,
+                                 GIT_SLOW="clone")
+    check(r.returncode == 0 and took < 11 and rows.get(key(failed, source="git")) == 1
+          and rows.get(key(failed, source="nixos-config")) == 1 and calls == ["git clone"],
+          f"so is a first clone, despite its own 150 s cap: one that sleeps 20 s past a 6 s deadline is cut at it, the run"
+          f" exits by the deadline plus 5 s with the git source and nixos-config failed and starts no git or gh call after"
+          f" it ({took:.1f} s,"
+          f" rc {r.returncode}, { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
+    r, took, calls, rows = timed("merge-base", "nixos-config", 8, GIT_SLEEP=20, GIT_SLOW="merge-base")
+    check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 0
+          and calls.count("git merge-base") == 1 and calls[-1:] == ["git merge-base"],
+          f"so is a merge-base check: the first one, sleeping 20 s past an 8 s deadline after the fetch and the gh page, is"
+          f" cut at it as unknown containment, so nixos-config is not failed, the run still writes the textfile by the"
+          f" deadline plus 5 s, and starts no git or gh call after it"
+          f" ({took:.1f} s, rc {r.returncode}, { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls},"
+          f" {r.stderr[-300:]})")
+
+    texts, rcs = [], []
+    for name, extra in (("plain", ()), ("flagged", ("--deadline-seconds", "60"))):
+        state, out = tmp / f"intime-{name}", tmp / "out" / f"intime-{name}.prom"
+        state.mkdir()
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills,herman", *extra)
+        rcs.append((r.returncode, r.stderr[-200:]))
+        texts.append(out.read_text() if out.exists() else None)
+    rows = series(texts[0] or "")
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS
+    own = {k for k in rows if k.startswith("factory_outcomes_")}
+    want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
+        | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
+        | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
+        | {"factory_outcomes_last_run_timestamp_seconds"}
+    check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
+          and own == want,
+          f"a run that finishes in time writes the same textfile with --deadline-seconds 60 as without it, and no series"
+          f" main's program did not write: no new metric, and its own factory_outcomes_ series only for the sources and"
+          f" hosts main's program writes ({rcs}, new {sorted(written)}, extra {sorted(own - want)}, missing"
+          f" {sorted(want - own)})")
+
+
+def check_default_deadline(exe, fo, tmp):
+    """main() without --deadline-seconds, its git and gh calls made through subprocess.run with timeout=, on a clock
+    (time.monotonic, perf_counter, time and clock_gettime, their _ns forms, and the program's datetime.now) that only
+    the fake subprocess.run moves: 50 s on the fetch (or the clone, when there is none yet), none on the deploy record's
+    cat-file, 150 s on nixos-config's gh call, 19.7 s on skills' and 30 s on each later call. While the default 220 s
+    has room each call gets its own cap (clone 150, other git 60, gh 120); then skills' gh call gets the 20 s left and
+    herman's the 0.3 s left (no floor, no rounding), and no call starts after that, pi-harness's gh call included."""
+    deploy = tmp / "clock-deploy"
+    deploy.mkdir()
+    (deploy / "acer-swift.sha").write_text("a" * 40 + "\n")
+    for first, cap in (("fetch", 60), ("clone", 150)):
+        clone, state, out = tmp / f"clock-{first}.git", tmp / f"clock-{first}", tmp / "out" / f"clock-{first}.prom"
+        state.mkdir()
+        if first == "fetch":
+            clone.mkdir()
+        calls, moved = [], [0.0]
+        base = (time.monotonic(), time.time())
+        clock = (lambda: base[0] + moved[0]), (lambda: base[1] + moved[0])
+        pick = {time.CLOCK_REALTIME: clock[1]}.get
+        fakes = {"monotonic": clock[0], "perf_counter": clock[0], "time": clock[1],
+                 "clock_gettime": lambda c: pick(c, clock[0])(),
+                 "clock_gettime_ns": lambda c: int(pick(c, clock[0])() * 1e9),
+                 "monotonic_ns": lambda: int(clock[0]() * 1e9), "perf_counter_ns": lambda: int(clock[0]() * 1e9),
+                 "time_ns": lambda: int(clock[1]() * 1e9)}
+        real = {n: getattr(time, n) for n in fakes}, subprocess.run
+
+        def fake(cmd, *a, timeout=None, **k):
+            op = next((w for w in ("fetch", "clone", "cat-file", "merge-base", "graphql") if w in cmd), cmd[0])
+            calls.append((op, timeout))
+            moved[0] += {1: 50, 2: 0, 3: 150, 4: 19.7}.get(len(calls), 30)
+            return subprocess.CompletedProcess(cmd, 1, "", "fake")
+
+        class Now(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromtimestamp(clock[1](), tz)
+
+        path = os.environ["PATH"]
+        for n, f in fakes.items():
+            setattr(time, n, f)
+        subprocess.run = fake
+        try:
+            os.environ["PATH"] = f"{tmp / 'bin'}:{path}"
+            m = load(exe)
+            if getattr(m, "datetime", None) is datetime:
+                m.datetime = Now
+            rc = m.main(["--out", str(out), "--state", str(state), "--deploy-dir", str(deploy), "--clone", str(clone),
+                         "--owner", "sammasak", "--repos", "nixos-config,skills,herman,pi-harness", "--deploy-repo",
+                         "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--prometheus", "http://127.0.0.1:1",
+                         "--probes", str(tmp / "probes.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
+        except BaseException as e:
+            rc = e
+        finally:
+            os.environ["PATH"] = path
+            for n, f in real[0].items():
+                setattr(time, n, f)
+            subprocess.run = real[1]
+            sys.modules["factory_outcomes"] = fo
+        want = [(first, cap), ("cat-file", 60), ("graphql", 120), ("graphql", 20), ("graphql", 0.3)]
+        check(rc == 0 and out.exists() and [op for op, _ in calls] == [op for op, _ in want]
+              and all(isinstance(t, (int, float)) and abs(t - w) < 0.05 for (_, t), (_, w) in zip(calls, want)),
+              f"the default deadline is 220 s after the run begins and each git and gh call gets the smaller of its own"
+              f" cap and the time left, none once it is gone: with the {first} first, calls and timeouts {calls}, want"
+              f" {want} (rc {rc!r})")
+
+
 def check_promql(fo, tmp, promtool):
     """PROBES and BOOT on promtool: a name's value is its latest sample's own time (not the evaluation time), and 0
     when any of its series fails; BOOT is each node's boot time."""
@@ -495,12 +682,14 @@ def main():
         shas = make_repo(src)
         check_containment(fo, src, shas)
         check_run(exe, tmp, src, shas)
+        check_deadline(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)
+        check_default_deadline(exe, fo, tmp)
     finish()
 
 
