@@ -180,8 +180,10 @@ for host, us in units.items():
     name = next((n for n, c in config_of.items() if c == host), host)
     if name in quiet:
         pct = quiet[name]["maxPerfPct"]
-        args = f"night-quiet.sh {night['start']} {night['end']} {pct}"
+        args = f"-night-quiet.py {night['start']} {night['end']} {pct}"
         boot, edge, timer = us.get("night-quiet.service", ""), us.get("night-quiet-edge.service", ""), us.get("night-quiet-edge.timer", "")
+        check(all("/bin/python3 -I /nix/store/" in u for u in (boot, edge)),
+              f"{host} runs the night-quiet port under python3 -I ({mine})")
         check(mine == ["night-quiet-edge.service", "night-quiet-edge.timer", "night-quiet.service"]
               and args in boot and "RemainAfterExit=true" in boot and "WantedBy=multi-user.target" in boot
               and args in edge and "RemainAfterExit" not in edge

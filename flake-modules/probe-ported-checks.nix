@@ -355,10 +355,20 @@ let
     };
     worker-permissions = {
       "acer-swift/probe" =
-        claudeOf
-          (extend "acer-swift" [
-            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
-          ]).containers.probe.config;
+        let
+          guest =
+            (extend "acer-swift" [
+              ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
+            ]).containers.probe.config;
+        in
+        claudeOf guest
+        // {
+          workerStart = lib.getExe (
+            lib.findFirst (
+              p: (p.pname or p.name or "") == "worker-start"
+            ) (throw "worker-permissions: the guest has no worker-start") guest.environment.systemPackages
+          );
+        };
       lenovo = claudeOf lenovo // {
         inherit (lenovo.sam.herdr) trustedDirs;
       };
@@ -621,6 +631,7 @@ in
                   pkgs.coreutils
                   pkgs.util-linux
                   pkgs.bash
+                  pkgs.git
                 ];
                 facts = builtins.toJSON sections.worker-permissions;
                 passAsFile = [ "facts" ];

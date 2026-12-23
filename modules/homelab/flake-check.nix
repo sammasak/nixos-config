@@ -93,10 +93,6 @@ in
           );
           ExecStart = lib.escapeShellArgs (
             [
-              "${pkgs.util-linux}/bin/flock"
-              "-w"
-              "21600"
-              "/run/work-locks/heavy-work.lock"
               (lib.getExe runner)
               "run"
             ]
@@ -104,6 +100,8 @@ in
             ++ [
               "--user"
               user
+              "--lock"
+              "/run/work-locks/heavy-work.lock"
             ]
             ++ lib.concatMap (t: [
               "--devenv-task"

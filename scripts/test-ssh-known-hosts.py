@@ -5,7 +5,7 @@ pins loopback to its own key only, every client fails closed, deploy-rs too, the
 sops secret a host declares is in a file encrypted to that host's key and names a key that file has. The hand-kept
 host lists (EXPECTED and SOPS_RECIPIENTS, verified out of band, and docs/nspawn-workers.md's runtime-host rows) name
 every deploy node; the docs' other host lists are pointers to flake-modules/hosts.nix; the Justfile's HOST recipes and the
-verify script's default read the hosts table instead (scripts/hosts-table.sh), held here to the evaluated nodes."""
+verify script's default read the hosts table instead (scripts/hosts-table.py), held here to the evaluated nodes."""
 import json
 import os
 import pathlib
@@ -340,17 +340,17 @@ def keepalive(config_text):
 
 
 def hosts_table(*args, table=None):
-    """scripts/hosts-table.sh ARGS (on TABLE's text when given): (exit code, output lines, stderr)."""
+    """scripts/hosts-table.py ARGS (on TABLE's text when given): (exit code, output lines, stderr)."""
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ)
         if table is not None:
             (pathlib.Path(tmp) / "hosts.nix").write_text(table)
             env["HOSTS_TABLE"] = str(pathlib.Path(tmp) / "hosts.nix")
-        r = subprocess.run([str(ROOT / "scripts/hosts-table.sh"), *args], env=env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/hosts-table.py"), *args], env=env, capture_output=True, text=True)
     return r.returncode, r.stdout.split(), r.stderr
 
 
-CHECK_LINE = '    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}'
+CHECK_LINE = '    @python3 -I {{quote(justfile_directory() / "scripts/hosts-table.py")}} check {{quote(HOST)}}'
 
 
 def unchecked_recipes(justfile):
@@ -375,20 +375,20 @@ def deploy_checks(nodes):
 
 
 def table_checks(nodes, host_name):
-    """The hosts table as scripts/hosts-table.sh reads it, against the evaluated deploy nodes and hostNames."""
+    """The hosts table as scripts/hosts-table.py reads it, against the evaluated deploy nodes and hostNames."""
     rc, got, _ = hosts_table("nodes")
-    check(rc == 0 and sorted(got) == sorted(nodes), f"hosts-table.sh reads exactly the deploy nodes ({got})")
+    check(rc == 0 and sorted(got) == sorted(nodes), f"hosts-table.py reads exactly the deploy nodes ({got})")
     rc, dirs, _ = hosts_table("hostnames")
-    check(rc == 0 and dict(zip(got, dirs)) == host_name, f"hosts-table.sh's host directories are the hostNames ({dict(zip(got, dirs))})")
+    check(rc == 0 and dict(zip(got, dirs)) == host_name, f"hosts-table.py's host directories are the hostNames ({dict(zip(got, dirs))})")
     text = (ROOT / "flake-modules/hosts.nix").read_text()
     cut = "".join(l for l in text.splitlines(True) if not l.startswith("    asus-b460m = {"))
     check(cut != text and gap(hosts_table("nodes", table=cut)[1], nodes) == ["-asus-b460m"],
           "seeded: a table without asus-b460m's entry reads without it")
     for name in nodes:
-        check(hosts_table("check", name)[0] == 0, f"hosts-table.sh check accepts the deploy node {name}")
+        check(hosts_table("check", name)[0] == 0, f"hosts-table.py check accepts the deploy node {name}")
     for bad in ("acer", "lenovo-21CB001PMX", "lenovo;true", "", "github.com"):
         rc, _, err = hosts_table("check", bad)
-        check(rc == 1 and "not an entry of flake-modules/hosts.nix" in err, f"seeded: hosts-table.sh check refuses {bad!r} ({rc})")
+        check(rc == 1 and "not an entry of flake-modules/hosts.nix" in err, f"seeded: hosts-table.py check refuses {bad!r} ({rc})")
     check(hosts_table("nodes", table="{ }\n")[0] == 2, "seeded: a table with no entry it can read exits 2, not an empty list")
     justfile = (ROOT / "Justfile").read_text()
     recipes = re.findall(r"^([a-z-]+) HOST:", justfile, re.M)

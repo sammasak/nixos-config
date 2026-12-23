@@ -2,6 +2,7 @@
   writeShellScriptBin,
   nix,
   flock,
+  logger,
 }:
 let
   locked = cmd: ''
@@ -21,12 +22,16 @@ let
     done
     wait=''${HEAVY_LOCK_WAIT_MAX:-1800}
     exec 9<"$lock"
+    began=''${EPOCHREALTIME/./}
     if [ "$wait" = 0 ]; then
       ${flock} 9
     elif ! ${flock} -w "$wait" 9; then
+      ${logger} -t heavy-lock "gave up after $wait s waiting for $lock: ${cmd}"
       echo "${cmd}: gave up after $wait s waiting for $lock (HEAVY_LOCK_WAIT_MAX), held by the host or another guest's heavy work; not running" >&2
       exit 75
     fi
+    waited=$(((''${EPOCHREALTIME/./} - began) / 1000000))
+    [ "$waited" = 0 ] || ${logger} -t heavy-lock "waited $waited s for $lock: ${cmd}"
     HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
   '';
 in
