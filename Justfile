@@ -179,6 +179,13 @@ heavy-busy:
 parity BASE="":
     {{capped}} bash scripts/bench.sh parity {{quote(BASE)}}
 
+# ── Secrets ───────────────────────────────────────────────────────────
+
+# Rotate a login-bound secret (claude, cloudflare, github, tailscale, wifi) from a phone over `ssh -t lenovo`: prints
+# and pages the login URL to homelab-owner, reads the new value hidden and sets it with sops; never shows it
+rotate-secret NAME:
+    python3 -I scripts/rotate-secret.py {{NAME}}
+
 # ── Editor ────────────────────────────────────────────────────────────
 
 # Mirror dotfiles/nvim to the standalone public repo the work machine clones
