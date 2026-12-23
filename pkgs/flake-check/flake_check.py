@@ -6,8 +6,9 @@ flake-check due --repo URL --state DIR
     --builders) it was green with hosts deferred and the builder window is now open; 1 skips (ExecCondition), and says
     why on stderr when git ls-remote failed. That last run gates only the deferred hosts, on the same head.
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--in-window HOST...
-                   --builders FILE]
-    one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
+                   --builders FILE] [--lock FILE]
+    one `systemd-run --wait --collect` unit at a time, each holding the flock on FILE (the heavy-work lock) only while
+    it runs and giving it up for a second between units, its wait in the gate-step record's wait_seconds, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
     is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
     PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
@@ -23,14 +24,18 @@ flake-check host --tree DIR --host NAME --system S [--builders FILE]
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import pathlib
 import pwd
 import re
+import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 
 UNIT_PROPERTIES = (
@@ -45,6 +50,7 @@ UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
 BUILDS = re.compile(r"derivations? will be built")
 DEFERRED = 3
+LOCK_WAIT = 21600
 
 
 @dataclass
@@ -118,15 +124,31 @@ def unit_name(kind: str, name: str) -> str:
     return f"check-{kind}{UNIT_CHARS.sub('_', name)}"
 
 
-def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool) -> subprocess.CompletedProcess[str]:
+@contextlib.contextmanager
+def holding(lock: str | None) -> Iterator[float]:
+    if not lock:
+        yield 0.0
+        return
+    began = time.monotonic()
+    with open(lock) as f:
+        signal.alarm(LOCK_WAIT)
+        fcntl.flock(f, fcntl.LOCK_EX)
+        signal.alarm(0)
+        yield time.monotonic() - began
+    time.sleep(1)
+
+
+def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
+                lock: str | None) -> tuple[subprocess.CompletedProcess[str], float]:
     argv = ["systemd-run", "--wait", "--collect", "--pipe", "-q", f"--unit={unit.name}", *UNIT_PROPERTIES,
             "-p", f"User={user}", f"--working-directory={tree}",
             "-E", f"HOME=/home/{user}", "-E", f"PATH={os.environ.get('PATH', '')}", "--", *unit.argv]
-    return subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE if capture else None)
+    with holding(lock) as waited:
+        return subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE if capture else None), waited
 
 
-def names(unit: Unit, user: str, tree: pathlib.Path) -> list[str] | None:
-    out = systemd_run(unit, user, tree, capture=True)
+def names(unit: Unit, user: str, tree: pathlib.Path, lock: str | None) -> list[str] | None:
+    out, _ = systemd_run(unit, user, tree, True, lock)
     try:
         listed = json.loads(out.stdout) if out.returncode == 0 else None
     except ValueError:
@@ -140,7 +162,7 @@ def record(owner: pwd.struct_passwd | None, kind: str, **fields: str) -> None:
 
 
 def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str], in_window: list[str],
-        builders: str | None) -> int:
+        builders: str | None, lock: str | None) -> int:
     state_file, tree = state_dir / "state.json", state_dir / "tree"
     owner = pwd.getpwnam(user) if os.geteuid() == 0 else None
     head = main_head(repo)
@@ -159,13 +181,13 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                                                        "--head", head])
     failed: list[tuple[str, str]] = []
     units: list[Unit] = []
-    if systemd_run(prepare, user, state_dir, capture=False).returncode != 0:
+    if systemd_run(prepare, user, state_dir, False, lock)[0].returncode != 0:
         failed.append(("prepare", ""))
     else:
         checks = [] if again else names(Unit("check-list-checks", "list", "checks", [
-            "nix", "eval", "--json", f".#checks.{system}", "--apply", "builtins.attrNames"]), user, tree)
+            "nix", "eval", "--json", f".#checks.{system}", "--apply", "builtins.attrNames"]), user, tree, lock)
         hosts = list(st.green_deferred) if again else names(Unit("check-list-hosts", "list", "hosts", [
-            "nix", "eval", "--json", ".#nixosConfigurations", "--apply", "builtins.attrNames"]), user, tree)
+            "nix", "eval", "--json", ".#nixosConfigurations", "--apply", "builtins.attrNames"]), user, tree, lock)
         failed += [("list", what) for what, got in (("checks", checks), ("hosts", hosts)) if got is None]
         units += [Unit(unit_name("", c), "nixos-flake-check", c,
                        ["nix", "build", "--no-link", "--print-out-paths", f".#checks.{system}.{c}"])
@@ -179,14 +201,14 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     deferred: list[str] = []
     for unit in units:
         t = time.monotonic()
-        out = systemd_run(unit, user, tree, capture=True)
+        out, waited = systemd_run(unit, user, tree, True, lock)
         print(out.stdout, end="", flush=True)
         ok = out.returncode == 0
         later = out.returncode == DEFERRED and unit.step == "flake-check-host"
         printed[unit.step, unit.check] = out.stdout.split() if ok else []
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
-               seconds=str(round(time.monotonic() - t)), result="pass" if ok else "deferred" if later else "fail",
-               head=head)
+               seconds=str(round(time.monotonic() - t - waited)),
+               result="pass" if ok else "deferred" if later else "fail", head=head, wait_seconds=str(round(waited)))
         if later:
             deferred.append(unit.check)
         elif not ok:
@@ -271,6 +293,7 @@ def main(argv: list[str]) -> int:
             s.add_argument("--system", default="x86_64-linux")
             s.add_argument("--devenv-task", action="append", default=[])
             s.add_argument("--in-window", action="append", default=[])
+            s.add_argument("--lock")
             s.add_argument("--builders")
         if cmd == "prepare":
             s.add_argument("--head", required=True)
@@ -283,7 +306,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "due":
         return 0 if due(load(a.state / "state.json"), main_head(a.repo), window_open(a.builders)) else 1
     if a.cmd == "run":
-        return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders)
+        return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders, a.lock)
     if a.cmd == "prepare":
         return prepare(a.repo, a.state, a.head)
     return host(a.tree, a.host, a.system, a.builders)

@@ -51,9 +51,9 @@ if name == "systemd-run":
             "f = open(sys.argv[1])\n"
             "fcntl.flock(f, fcntl.LOCK_EX)\n"
             "a = time.time()\n"
-            "time.sleep(2)\n"
+            "time.sleep(3)\n"
             "open(sys.argv[2], 'a').write(json.dumps(['review', a, time.time()]) + '\\n')\n"), lock, log],
-            start_new_session=True)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(0.3)
     try:
         fd = os.open(mark, os.O_CREAT | os.O_EXCL)
@@ -275,9 +275,10 @@ def main():
         pc = next(e[2:] for e in log if e[:2] == ["platform-record", "gate-step"] and "check=pc" in e
                   and "step=flake-check-host" in e)
         want = next(c for c in captured if "result=deferred" in c)
-        check([a.split("=", 1)[0] for a in pc] == [a.split("=", 1)[0] for a in want] and "result=deferred" in pc,
+        keys = [a.split("=", 1)[0] for a in pc]
+        check(keys[:-1] == [a.split("=", 1)[0] for a in want] and keys[-1] == "wait_seconds" and "result=deferred" in pc,
               f"a deferred host's gate-step record has the fields, in order, of the one platform-record wrote to a "
-              f"journal (scripts/fixtures/gate-step-deferred.jsonl, the Loki ruler test's input) ({pc}, {want})")
+              f"journal (scripts/fixtures/gate-step-deferred.jsonl, the Loki ruler test's input), then wait_seconds ({pc}, {want})")
         deferred_green = {"head": HEAD, "result": "pass", "green": HEAD, "green_at": 7.0, "green_deferred": ["pc"]}
         check(due(deferred_green) == 1, "due: a green head with a deferred host and no --builders skips")
         sf.write_text(json.dumps(deferred_green))
