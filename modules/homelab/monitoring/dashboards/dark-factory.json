@@ -987,7 +987,7 @@
     },
     {
       "id": 30,
-      "type": "stat",
+      "type": "bargauge",
       "title": "Hours per class and state in the last 14 days (unlabelled left out)",
       "datasource": {
         "type": "prometheus",
@@ -1012,19 +1012,26 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "h"
+          "unit": "h",
+          "min": 0
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "none",
-        "graphMode": "none"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
     },
     {
       "id": 31,
       "type": "stat",
-      "title": "Rework rounds per issue that ran",
+      "title": "Returns from ready to running per issue that ran, last 14 days (not review rounds)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1069,7 +1076,7 @@
     {
       "id": 32,
       "type": "stat",
-      "title": "Triage verdicts corrected (class to class, ready to hold), by repo",
+      "title": "Triage verdicts corrected in the last 14 days (class swapped, ready to hold), by repo",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

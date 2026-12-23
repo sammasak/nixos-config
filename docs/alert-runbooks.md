@@ -178,7 +178,7 @@ an issue's label timeline passed the 100 items the exporter reads, and that issu
 That repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
 modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
-and reopen events (its series stay out until the exporter pages timelines).
+and reopen events; it is left out of the series.
 
 ## NodeSystemdCollectorFailed
 

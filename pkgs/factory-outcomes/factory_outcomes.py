@@ -72,8 +72,7 @@ POOLS = {f"{POOL}{s}" for s in STATES}
 CLASSES = ("epic", "question", "needs-owner", "blocked", "tracking")
 ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime, $after: String) {
   repository(owner: $owner, name: $name) {
-    issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since},
-           orderBy: {field: CREATED_AT, direction: DESC}) {
+    issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number createdAt
@@ -107,10 +106,13 @@ METRICS = {
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_issues": "Open issues by current class and state.",
     "factory_issue_state_seconds": "Seconds the issues spent open in each class and state in the last --days days.",
-    "factory_issue_rework_rounds": "Entries into running from ready after the first, for an issue that ran.",
-    "factory_triage_relabels": "Triage verdicts corrected on the window's issues: a class to another, ready to hold.",
+    "factory_issue_rework_rounds": "Returns from ready to running after the first run, in the last --days days, for an "
+    "issue that ran (not review fix rounds).",
+    "factory_triage_relabels": "Triage verdicts corrected in the last --days days: a class label swapped for another "
+    "after a pool label, or ready to hold before running.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
-    "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
+    "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
+    "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
     "factory_outcomes_last_run_timestamp_seconds": "Unix time of the run that wrote this file.",
 }
@@ -283,10 +285,11 @@ def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dic
 
 def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
     """Every open issue `owner` opened and the closed ones updated since `since`, page by page, in two passes because
-    filterBy.since alone drops an open issue not updated since; True when the page cap stopped short."""
+    filterBy.since alone drops an open issue not updated since, the closed first so that one reopened between them is
+    read open; True when the page cap stopped short."""
     found: dict[int, dict[str, Any]] = {}
     truncated = False
-    for fields in (["states[]=OPEN"], ["states[]=CLOSED", f"since={since}"]):
+    for fields in (["states[]=CLOSED", f"since={since}"], ["states[]=OPEN"]):
         after: str | None = None
         for _ in range(max_pages):
             page = graphql(ISSUES, owner, repo, after, *fields)["issues"]
@@ -300,40 +303,46 @@ def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict
 
 
 def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
-    """The issue's label timeline replayed from its creation, the events of one timestamp applied together. Its state is
-    the most recently added agent:pool-* label it holds, else unlabelled; its class the first of CLASSES it holds, else
-    none. Each interval while open counts to the (class, state) of its start, clipped to [start, now]; `now` is the
-    (class, state) at the end. Rework is the entries into running from ready after the first entry
-    (a resume from hold is none), None when it never ran. A relabel is triage's verdict corrected: the class changing
-    from one of CLASSES to another, or the state going from ready to hold before the first entry into running."""
+    """The issue's label timeline replayed from its creation, the events of one timestamp applied together as a group.
+    Its state is the most recently added agent:pool-* label it holds, else unlabelled; its class the first of CLASSES it
+    holds, else none. Each interval while open counts to the (class, state) of its start, clipped to [start, now]; `now`
+    is the (class, state) at the end. Only groups at or after `start` count rework and relabels, each comparing with the
+    last pool state before the group, unlabelled gaps skipped. Rework is an entry into running from ready after the
+    first entry into running (a resume from hold is none), None when it never ran. A relabel is triage's verdict
+    corrected: once a pool label was held, one group taking a class label off and adding a different one, or the state
+    going from ready to hold before the first entry into running."""
     held: list[str] = []
     seconds: dict[tuple[str, str], float] = {}
-    at, is_open, runs, rework, relabels = epoch(issue["createdAt"]), True, 0, 0, 0
-    cls, state = "none", "unlabelled"
+    at, is_open, ran, rework, relabels = epoch(issue["createdAt"]), True, False, 0, 0
+    cls, state, last = "none", "unlabelled", ""
     for stamp, group in itertools.groupby(issue["timelineItems"]["nodes"], key=lambda e: e["createdAt"]):
         t = epoch(stamp)
         span = min(t, now) - max(at, start)
         if is_open and span > 0:
             seconds[cls, state] = seconds.get((cls, state), 0.0) + span
         at = max(at, t)
+        came: set[str] = set()
+        gone: set[str] = set()
         for e in group:
             kind, name = e["__typename"], (e.get("label") or {}).get("name", "")
             if name in held:
                 held.remove(name)
             if kind == "LabeledEvent":
                 held.append(name)
+            if name in CLASSES:
+                (came if kind == "LabeledEvent" else gone).add(name)
             is_open = kind != "ClosedEvent" and (is_open or kind == "ReopenedEvent")
-        new_cls = next((c for c in CLASSES if c in held), "none")
-        new = next((n.removeprefix(POOL) for n in reversed(held) if n in POOLS), "unlabelled")
-        relabels += (cls != "none" and new_cls not in ("none", cls)) + (state == "ready" and new == "hold" and not runs)
-        if new == "running" != state:
-            rework += runs > 0 and state == "ready"
-            runs += 1
-        cls, state = new_cls, new
+        cls = next((c for c in CLASSES if c in held), "none")
+        state = next((n.removeprefix(POOL) for n in reversed(held) if n in POOLS), "unlabelled")
+        if t >= start:
+            relabels += bool(last and gone and came - gone) + (last == "ready" and state == "hold" and not ran)
+            rework += ran and last == "ready" and state == "running"
+        ran = ran or state == "running"
+        last = last if state == "unlabelled" else state
     span = now - max(at, start)
     if is_open and span > 0:
         seconds[cls, state] = seconds.get((cls, state), 0.0) + span
-    return Timeline(seconds, (cls, state), is_open, rework if runs else None, relabels)
+    return Timeline(seconds, (cls, state), is_open, rework if ran else None, relabels)
 
 
 def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, now: float) -> bool:
@@ -341,7 +350,7 @@ def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, 
     (that issue left out)."""
     counts = {(c, s): 0 for c in (*CLASSES, "none") for s in (*STATES, "unlabelled")}
     seconds: dict[tuple[str, str], float] = {}
-    rework: list[tuple[str, str, int]] = []
+    rework: list[tuple[str, int]] = []
     relabels, cut = 0, False
     for issue in nodes:
         if issue["timelineItems"]["pageInfo"]["hasNextPage"]:
@@ -352,14 +361,14 @@ def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, 
             seconds[k] = seconds.get(k, 0.0) + v
         counts[tl.now] += tl.open
         if tl.rework is not None:
-            rework.append((tl.now[0], str(issue["number"]), tl.rework))
+            rework.append((str(issue["number"]), tl.rework))
         relabels += tl.relabels
     for (c, s), n in counts.items():
         out.add("factory_issues", n, repo=repo, state=s, **{"class": c})
     for (c, s), v in seconds.items():
         out.add("factory_issue_state_seconds", v, repo=repo, state=s, **{"class": c})
-    for c, number, rounds in rework:
-        out.add("factory_issue_rework_rounds", rounds, repo=repo, issue=number, **{"class": c})
+    for number, rounds in rework:
+        out.add("factory_issue_rework_rounds", rounds, repo=repo, issue=number)
     out.add("factory_triage_relabels", relabels, repo=repo)
     return cut
 

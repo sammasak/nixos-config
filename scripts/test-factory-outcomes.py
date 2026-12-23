@@ -293,13 +293,13 @@ def check_run(exe, tmp, src, shas):
     check(r.returncode == 0 and got == 1797850000, f"a deploy's time is kept after the record is rewritten ({got}, {r.stderr[-300:]})")
 
     capped = tmp / "out" / "capped.prom"
-    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "nixos-config", "--max-pages", "1")
+    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "nixos-config,skills", "--max-pages", "1")
     rows = series(capped.read_text() if capped.exists() else "")
     check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="nixos-config")) == 1
-          and not any('pr="110"' in k for k in rows),
-          f"a page cap that stops before the window's end marks the repository truncated ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
-
-    check_issue_pages(exe, tmp, deploy, clone)
+          and not any('pr="110"' in k for k in rows)
+          and rows.get(key("factory_outcomes_source_truncated", source="skills-issues")) == 1
+          and not any('issue="3"' in k for k in rows),
+          f"a page cap that stops before the window's end marks the repository truncated, and skills' issues before their second open page ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
 
     window = tmp / "out" / "window.prom"
     r = run(exe, tmp, deploy, clone, tmp / "state", window, "pi-harness", "--max-pages", "1")
@@ -313,28 +313,34 @@ def check_run(exe, tmp, src, shas):
 
 def check_issues(rows):
     """skills' issues (scripts/fixtures/factory-outcomes/skills-issues-*.json, NOW 2026-12-21T12:00Z, window from
-    2026-12-07T12:00Z): every open one on two pages and the closed ones of the window. #1 ready, running, back to ready
-    and running again (one rework round), swaps at one timestamp applied together; #2 needs-owner corrected to question
-    (a relabel), closed at 10:00; #3 closed for a day and reopened, then running, hold and resumed (no rework); #4 with
-    no state label and two class labels (question, first of CLASSES, wins); #5 hold, ready over it, back to hold before
-    running (a relabel), epic corrected to tracking (a relabel); #6 a timeline past 100 items, left out; #7 opened on
-    11-01 as an epic, held since 12-14, clipped to the window's 14 days."""
+    2026-12-07T12:00Z), the closed ones of the window and every open one on two pages. #1 ready, running, back to ready
+    and running again (one rework round), then ready to hold after running (no relabel); #2 held as needs-owner, then
+    needs-owner swapped for question in one group (a relabel), closed at 10:00; #3 closed for a day and reopened, running,
+    hold and resumed (no rework), then unblocked (no relabel); #4 no state label, question added before blocked
+    (question, first of CLASSES, wins) and an event after NOW; #5 ready to hold before running and epic swapped for
+    tracking (two relabels); #6 a timeline past 100 items, left out; #7 opened on 11-01, its class swapped on 11-02
+    before the window (no relabel), ready to hold on 12-14 (a relabel), clipped to the window's 14 days; #8 a class
+    swap before any pool label, then epic and needs-owner added over the held class (no relabel, herman#27's shape);
+    #9 twice ready, unlabelled a while, then hold (two relabels); #10 closed in November after a rework round before the
+    window (0)."""
     h = 3600
     sk = {"repo": "skills"}
     seconds = {(c, s): v * h for c, s, v in [
-        ("none", "unlabelled", 1 + 1 + 2 + 1), ("none", "ready", 3 + 16), ("none", "running", 8),
-        ("needs-owner", "unlabelled", 1), ("question", "hold", 8), ("question", "unlabelled", 3),
-        ("blocked", "running", 2 + 3), ("blocked", "hold", 1),
-        ("epic", "hold", 2 + 7 * 24), ("epic", "ready", 3), ("epic", "unlabelled", 7 * 24), ("tracking", "hold", 4)]}
+        ("none", "unlabelled", 1 + 1 + 2 + 1 + 1 + 2.5), ("none", "ready", 4 + 16 + 1.5), ("none", "running", 6 + 2),
+        ("none", "hold", 1 + 2), ("needs-owner", "hold", 1), ("question", "hold", 8), ("question", "unlabelled", 3),
+        ("blocked", "running", 2 + 1), ("blocked", "hold", 1), ("blocked", "unlabelled", 0.5),
+        ("tracking", "unlabelled", 0.5), ("epic", "hold", 2 + 10), ("epic", "ready", 3),
+        ("tracking", "hold", 4 + 7 * 24), ("tracking", "ready", 7 * 24)]}
     want = {key("factory_issue_state_seconds", **sk, **{"class": c, "state": s}): v for (c, s), v in seconds.items()}
-    open_now = [("none", "running"), ("blocked", "running"), ("question", "unlabelled"), ("tracking", "hold"),
-                ("epic", "hold")]
-    want |= {key("factory_issues", **sk, **{"class": c, "state": s}): 1 if (c, s) in open_now else 0
+    open_now = {("none", "hold"): 2, ("none", "running"): 1, ("question", "unlabelled"): 1, ("tracking", "hold"): 2,
+                ("epic", "hold"): 1}
+    want |= {key("factory_issues", **sk, **{"class": c, "state": s}): open_now.get((c, s), 0)
              for c in ("epic", "question", "needs-owner", "blocked", "tracking", "none")
              for s in ("ready", "running", "hold", "parked", "unlabelled")}
-    want |= {key("factory_issue_rework_rounds", **sk, **{"class": "none", "issue": "1"}): 1,
-             key("factory_issue_rework_rounds", **sk, **{"class": "blocked", "issue": "3"}): 0,
-             key("factory_triage_relabels", **sk): 3,
+    want |= {key("factory_issue_rework_rounds", **sk, issue="1"): 1,
+             key("factory_issue_rework_rounds", **sk, issue="3"): 0,
+             key("factory_issue_rework_rounds", **sk, issue="10"): 0,
+             key("factory_triage_relabels", **sk): 6,
              key("factory_outcomes_source_failed", source="skills-issues"): 0,
              key("factory_outcomes_source_truncated", source="skills-issues"): 0,
              key("factory_outcomes_source_truncated", source="skills-issue-timeline"): 1,
@@ -343,22 +349,12 @@ def check_issues(rows):
     got = {k: v for k, v in rows.items() if k.startswith(("factory_issue", "factory_triage")) or "-issue" in k}
     check(got == want, "issue states from the label timeline: seconds per (class, state) at each moment within the "
           "window, none after a close; the latest-added state label winning an overlap, unlabelled without one; open "
-          "counts by current class and state, 0 where empty; rework as ready to running after the first entry; a "
-          "relabel as one class corrected to another or ready to hold before running; a failed issues query leaves its "
-          "series out and is marked failed, a timeline past 100 items marks <repo>-issue-timeline truncated and leaves "
-          f"its issue out (extra {sorted(set(got) - set(want))}, wrong "
+          "counts by current class and state, 0 where empty; rework as ready to running after the first entry, in the "
+          "window; a relabel, in the window, as one class label swapped for another in one group after a pool label, "
+          "or ready to hold before running; a failed issues query leaves its series out and is marked failed, a "
+          "timeline past 100 items marks <repo>-issue-timeline truncated and leaves its issue out "
+          f"(extra {sorted(set(got) - set(want))}, wrong "
           f"{ {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v} })")
-
-
-def check_issue_pages(exe, tmp, deploy, clone):
-    """A page cap that stops the open pass before its second page marks skills-issues truncated and reads no #3."""
-    capped = tmp / "out" / "issues-capped.prom"
-    r = run(exe, tmp, deploy, clone, tmp / "state", capped, "skills", "--max-pages", "1")
-    rows = series(capped.read_text() if capped.exists() else "")
-    check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="skills-issues")) == 1
-          and not any('issue="3"' in k for k in rows),
-          f"the issue page cap marks skills-issues truncated and leaves page 2 unread "
-          f"({ {k: v for k, v in rows.items() if 'skills-issue' in k or 'issue=' in k} }, {r.stderr[-300:]})")
 
 
 def check_host_git_config(exe, tmp, src):
