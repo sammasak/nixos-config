@@ -2,21 +2,17 @@
 (modules/core/power-schedule.nix), against a fake intel_pstate directory: which state each time of day gets for the
 fleet's night (21:00-08:30, across midnight), on both sides of each edge, and for a night that does not wrap. Its CLI as
 the shell version had it: QUIET_NOW and QUIET_SYSFS, empty counting as unset; exit 2 and the exact stderr line for a
-time that is not HH:MM (each of now, start and end, checked in that order, all three before a night that starts where
-it ends); exit 1, naming the path, when either file is not writable, checked for both before either is written. The
-clock is read in local time: the cases that read it run under a zone offset from UTC, the rest under TZ=UTC. Under an
-audit hook that logs each open of the two files and swaps in other values before each read: quiet writes no_turbo then
-max_perf_pct, day the reverse, each as one line, and stdout reads both files back. The source: the env python3
-shebang, stdlib only, nothing run as a process, no comments. The shell version is gone and the units run the port
-under python3 -I, the option description and the assertion message naming it. #1744's scope, against the merge base
-with origin/main (retired once that base has no night-quiet.sh): no file changed outside its set, glue-ratchet.allow
-only gains the port's line, comment-ban-baseline.json only loses the shell script's entry, and power-schedule.nix
-changes only its three lines naming the shell script; no file but this test names it.
+time that is not HH:MM (each of now, start and end, checked in that order, all three before a night that starts where it
+ends); exit 1, naming the path, when either file is not writable, checked for both before either is written; fewer than
+three arguments, one usage line and exit 1. The clock is read in local time: the cases that read it run under a zone
+offset from UTC, the rest under TZ=UTC. Under an audit hook that logs each open of the two files and swaps in other
+values before each read: quiet writes no_turbo then max_perf_pct, day the reverse, each as one line, and stdout reads
+both files back. The source: the env python3 shebang, stdlib only, nothing run as a process, no comments. The shell
+version is gone and the units run the port under python3 -I, the option description and the assertion message naming it.
 Every run has a timeout (TimeoutExpired is a FAIL). Nix-free; it must run as a non-root user, since a QUIET_SYSFS-unset case reaches the real
 intel_pstate."""
 import ast
 import io
-import json
 import os
 import pathlib
 import re
@@ -251,89 +247,13 @@ calls = sorted({n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) a
                   if SHELL_OUT.fullmatch(a.name)})
 check(calls == [] and "curl" not in source, f"{PORT} runs no shell, process or curl ({calls})")
 
+rc, out, err = spawn([sys.executable, "-I", str(SCRIPT), "21:00", "08:30"], dict(os.environ, TZ="UTC"))
+check(rc == 1 and out == "" and err == "usage: night-quiet.py START END PCT\n",
+      f"fewer than three arguments print one usage line and exit 1, no traceback ({rc}: {out!r} {err!r})")
 check(not (HERE / "night-quiet.sh").exists(), "scripts/night-quiet.sh is gone")
 unit = (HERE.parent / "modules/core/power-schedule.nix").read_text()
 command = "${pkgs.python3}/bin/python3 -I ${../../scripts/" + PORT + "} ${night.start} ${night.end} ${"
 check(f'nightQuiet = "{command}' in unit and "night-quiet.sh" not in unit and "pkgs.bash" not in unit,
       "modules/core/power-schedule.nix runs the port under python3 -I with the same arguments and names no .sh")
 
-ROOT = HERE.parent
-SCOPE = {"scripts/night-quiet.py", "scripts/night-quiet.sh", "scripts/glue-ratchet.allow",
-         "modules/core/power-schedule.nix", "comment-ban-baseline.json", "scripts/test-night-quiet.py",
-         "scripts/test-power-schedule.py", "docs/adr/0075-power-windows-and-quiet-nights.md"}
-
-
-def git(*args):
-    """git in the repository root: its stdout as bytes, or None when git is missing, fails or times out."""
-    try:
-        r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout if r.returncode == 0 else None
-
-
-def at_base(path):
-    """The file at the merge base as bytes, or None."""
-    return git("show", f"{base}:{path}")
-
-
-base = git("merge-base", "HEAD", "origin/main")
-base = base.decode().strip() if base else ""
-if not base:
-    check(False, "#1744's scope is checked against the merge base with origin/main: git merge-base HEAD origin/main "
-                 "found none (no git, or origin/main not fetched: git fetch origin main)")
-elif git("cat-file", "-e", f"{base}:scripts/night-quiet.sh") is None:
-    check(True, f"#1744's scope is retired: the merge base {base[:12]} has no scripts/night-quiet.sh")
-else:
-    diff = git("diff", "--name-only", "--no-renames", "-z", base)
-    status = git("status", "--porcelain", "--no-renames", "--untracked-files=all", "-z")
-    changed = set() if diff is None else {p for p in diff.decode(errors="surrogateescape").split("\0") if p}
-    untracked = set() if status is None else {e[3:] for e in status.decode(errors="surrogateescape").split("\0")
-                                              if e.startswith("?? ")}
-    outside = sorted((changed | untracked) - SCOPE)
-    check(diff is not None and status is not None and outside == [],
-          f"#1744 changes no file outside its set since the merge base {base[:12]}, untracked files included "
-          f"(outside: {outside}{'' if diff is not None and status is not None else '; git diff or status failed'})")
-
-    naming = git("grep", "-l", "-z", "--untracked", "-F", "night-quiet.sh")
-    naming = [] if naming is None else sorted(p for p in naming.decode(errors="surrogateescape").split("\0") if p)
-    check(naming == ["scripts/test-night-quiet.py"],
-          f"no file but scripts/test-night-quiet.py names night-quiet.sh, untracked files included ({naming})")
-
-    was = at_base("scripts/glue-ratchet.allow") or b""
-    allow = ROOT / "scripts/glue-ratchet.allow"
-    now_lines = allow.read_bytes().splitlines(keepends=True) if allow.exists() else []
-    was_lines = was.splitlines(keepends=True)
-    added = [now_lines[i] for i in range(len(now_lines)) if now_lines[:i] + now_lines[i + 1:] == was_lines]
-    check(was_lines != [] and len(now_lines) == len(was_lines) + 1
-          and any(line.startswith(b"scripts/night-quiet.py\t") for line in added),
-          f"scripts/glue-ratchet.allow only gains one line, scripts/night-quiet.py's; no other line changes "
-          f"({len(was_lines)} lines at the base, {len(now_lines)} now)")
-
-    was = at_base("comment-ban-baseline.json")
-    baseline = ROOT / "comment-ban-baseline.json"
-    try:
-        was_counts = json.loads(was) if was else {}
-        now_counts = json.loads(baseline.read_text()) if baseline.exists() else {}
-    except ValueError:
-        was_counts, now_counts = {}, {}
-    want = {k: v for k, v in was_counts.items() if k != "scripts/night-quiet.sh"}
-    differ = sorted(k for k in set(want) | set(now_counts) if want.get(k) != now_counts.get(k))
-    check("scripts/night-quiet.sh" in was_counts and now_counts == want,
-          f"comment-ban-baseline.json only loses its scripts/night-quiet.sh entry (entries that differ: {differ})")
-
-    was = (at_base("modules/core/power-schedule.nix") or b"").decode().splitlines()
-    now_unit = unit.splitlines()
-    marked = [i for i, line in enumerate(was) if "night-quiet.sh" in line]
-    kept = len(was) == len(now_unit) and all(a == b for i, (a, b) in enumerate(zip(was, now_unit)) if i not in marked)
-    check(len(marked) == 3 and kept,
-          f"modules/core/power-schedule.nix changes only its {len(marked)} lines naming night-quiet.sh: the nightQuiet "
-          f"command, the quiet.enable description and the assertion message ({len(was)} lines at the base, "
-          f"{len(now_unit)} now)")
-    for key, what in (("description = ", "the quiet.enable option description"),
-                      ("message = ", "the intel_pstate assertion message")):
-        rows = [i for i in marked if key in was[i]]
-        named = kept and len(rows) == 1 and key in now_unit[rows[0]] and "scripts/night-quiet.py" in now_unit[rows[0]]
-        check(named, f"{what} in modules/core/power-schedule.nix names scripts/night-quiet.py "
-                     f"({now_unit[rows[0]].strip() if kept and len(rows) == 1 else 'line not found'})")
 finish()

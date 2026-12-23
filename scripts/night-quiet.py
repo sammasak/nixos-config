@@ -35,7 +35,10 @@ def read(path: str) -> str:
 
 
 def main() -> int:
-    start, end, pct = sys.argv[1], sys.argv[2], sys.argv[3]
+    if len(sys.argv) < 4:
+        print("usage: night-quiet.py START END PCT", file=sys.stderr)
+        return 1
+    start, end, pct = sys.argv[1:4]
     sysfs = os.environ.get("QUIET_SYSFS") or "/sys/devices/system/cpu/intel_pstate"
     now = os.environ.get("QUIET_NOW") or time.strftime("%H:%M")
     n, s, e = minutes(now), minutes(start), minutes(end)
