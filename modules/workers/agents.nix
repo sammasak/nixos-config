@@ -492,6 +492,7 @@ in
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
+            PICODE_MAX_TASK_CHARS = "0";
           };
         };
       };
