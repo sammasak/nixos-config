@@ -88,15 +88,15 @@ def slot_pids(cgroup: str) -> list[int]:
         while queue and len(pids) < MAX_PIDS:
             fd = queue.pop(0)
             try:
-                with open(os.open("cgroup.procs", OPEN | os.O_NONBLOCK, dir_fd=fd), "rb") as procs:
+                with open(os.open("cgroup.procs", OPEN, dir_fd=fd), "rb") as procs:
                     pids += [int(line) for line in itertools.islice(procs, MAX_PIDS - len(pids)) if line.strip().isdigit()]
             except OSError:
                 pass
             try:
                 with os.scandir(fd) as entries:
-                    names = sorted(e.name for e in itertools.islice(entries, MAX_SCAN) if e.is_dir(follow_symlinks=False))
+                    names = sorted(e.name for e in itertools.islice(entries, MAX_SCAN) if e.is_dir())
                 for name in names[:MAX_CGROUPS - opened]:
-                    queue.append(os.open(name, OPEN | os.O_DIRECTORY, dir_fd=fd))
+                    queue.append(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd))
                     opened += 1
             except OSError:
                 pass
