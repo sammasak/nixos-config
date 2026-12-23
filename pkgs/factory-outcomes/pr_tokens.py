@@ -1,7 +1,8 @@
 """Tokens and cost per merged pull request (nixos-config#1688): each whole `Session: <id>` line of a merged PR's body,
 summed over that session.id's api_request events in Loki in the window ending at the PR's merge, the agent-harness
 dashboard's panel 22 query by session. A PR whose sessions do not all answer a type has no series for that type and
-factory_pr_tokens_unknown 1."""
+factory_pr_tokens_unknown 1. A session on more than one of the merged PRs is not a per-PR reading (a lane inherits
+its coordinator's session id, #1856): those PRs are unknown, with no number and no query."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 
 SESSION = re.compile(r"^Session:[ \t]*([0-9a-f][0-9a-f-]{7,63})[ \t\r]*$", re.MULTILINE)
@@ -78,8 +80,12 @@ def export(add: Callable[..., None], loki: str, prs: list[tuple[str, str, float,
     loaded = load(kept)
     rows = {key: row for key, row in loaded.items() if key[0] not in repos or key in listed}
     changed = len(rows) < len(loaded)
+    seen = Counter(s for _, _, _, ss in prs for s in ss)
     for repo, pr, merged, ss in prs:
         if not ss:
+            continue
+        if any(seen[s] > 1 for s in ss):
+            add("factory_pr_tokens_unknown", 1, repo=repo, pr=pr)
             continue
         row = rows.get((repo, pr), [])
         if len(row) == len(FIELDS):

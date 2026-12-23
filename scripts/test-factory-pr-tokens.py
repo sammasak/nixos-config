@@ -33,12 +33,17 @@ NOW = "2026-12-21T12:00:00Z"
 S1, S2, S3, S4, S5 = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
                       "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444",
                       "55555555-5555-4555-8555-555555555555")
+S6, S7, S8 = ("66666666-6666-4666-8666-666666666666", "77777777-7777-4777-8777-777777777777",
+              "88888888-8888-4888-8888-888888888888")
 MERGED = {201: "2026-12-21T07:00:00Z", 204: "2026-12-21T08:00:00Z", 206: "2026-12-21T09:00:00Z",
           207: "2026-12-21T10:00:00Z", 208: "2026-12-21T11:50:00Z"}
 TARGETS = {"lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
 LOKI = {S1: {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 5000, "cache_creation_tokens": 300,
              "cost_usd": 1.25},
         S2: {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3, "cache_creation_tokens": 4, "cost_usd": 0.5},
+        S6: {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 5000, "cache_creation_tokens": 300,
+             "cost_usd": 1.25},
+        S8: {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3, "cache_creation_tokens": 4, "cost_usd": 0.5},
         S3: {"input_tokens": 7, "output_tokens": 7, "cache_read_tokens": 7, "cache_creation_tokens": 7, "cost_usd": 7},
         S5: {"input_tokens": 9, "output_tokens": 9, "cache_read_tokens": 9, "cache_creation_tokens": 9}}
 VARIABLES = {"claude": "CLAUDE_CODE_SESSION_ID", "pi": "PI_SESSION_ID", "codex": "CODEX_THREAD_ID"}
@@ -70,9 +75,9 @@ PAGE = {"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": Fal
     pr(203, "OPEN", f"Session: {S3}\n"),
     pr(204, "MERGED", f"Session: {S4}\n"),
     pr(205, "MERGED", f"quoted: Session: {S3}\n> Session: {S3}\n"),
-    pr(206, "MERGED", f"Session: {S1}\nSession: {S4}\n"),
+    pr(206, "MERGED", f"Session: {S6}\nSession: {S7}\n"),
     pr(207, "MERGED", f"Session: {S5}\n"),
-    pr(208, "MERGED", f"Session: {S2}\n"),
+    pr(208, "MERGED", f"Session: {S8}\n"),
 ]}}}}
 
 
