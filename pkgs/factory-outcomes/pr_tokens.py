@@ -19,6 +19,8 @@ SESSION = re.compile(r"^Session:[ \t]*([0-9a-f][0-9a-f-]{7,63})[ \t]*$", re.MULT
 FIELDS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
           "cache_creation": "cache_creation_tokens", "cost": "cost_usd"}
 FAILED = (OSError, ValueError, KeyError, TypeError, http.client.HTTPException)
+SETTLE = 900
+RETRY = 3600
 
 
 def sessions(body: str | None) -> list[str]:
@@ -39,7 +41,7 @@ def usage(loki: str, ids: list[str], days: int, at: float, deadline: float) -> d
         if left <= 0:
             raise TimeoutError("run budget spent")
         query = urllib.parse.urlencode({"query": logql(field, ids, days), "time": f"{at:.0f}"})
-        with urllib.request.urlopen(f"{loki}/loki/api/v1/query?{query}", timeout=min(10.0, left)) as r:
+        with urllib.request.urlopen(f"{loki}/loki/api/v1/query?{query}", timeout=min(20.0, left)) as r:
             data = json.load(r)
         for row in data["data"]["result"]:
             got.setdefault(row["metric"]["attributes_session_id"], {})[kind] = float(row["value"][1])
@@ -50,49 +52,63 @@ def text(v: float) -> str:
     return str(int(v)) if v.is_integer() else str(v)
 
 
-def load(kept: pathlib.Path) -> dict[tuple[str, str], list[float]]:
+def number(v: str) -> bool:
+    try:
+        float(v)
+    except ValueError:
+        return False
+    return True
+
+
+def load(kept: pathlib.Path) -> dict[tuple[str, str], list[str]]:
     try:
         lines = kept.read_text().splitlines()
     except FileNotFoundError:
         return {}
     rows = [line.split() for line in lines]
-    return {(r[0], r[1]): [float(v) for v in r[2:]] for r in rows if len(r) == 2 + len(FIELDS)}
+    return {(r[0], r[1]): r[2:] for r in rows if len(r) > 2 and all(map(number, r[3 if r[2] == "tried" else 2:]))
+            and len(r) == (4 if r[2] == "tried" else 2 + len(FIELDS))}
 
 
 def export(add: Callable[..., None], loki: str, prs: list[tuple[str, str, float, list[str]]], days: int,
-           deadline: float, kept: pathlib.Path) -> bool:
+           deadline: float, kept: pathlib.Path, now: float) -> bool:
     whole = True
-    known = load(kept)
-    new = False
+    rows = load(kept)
+    changed = False
     for repo, pr, merged, ss in prs:
         if not ss:
             continue
-        if (repo, pr) not in known:
-            try:
-                found = usage(loki, ss, days, merged, deadline)
-            except FAILED as e:
-                print(f"factory-outcomes: loki {repo}#{pr}: {e}", file=sys.stderr)
-                whole = False
-                found = {}
-            totals: dict[str, float] = {}
-            for kind in FIELDS:
-                got = [found[s][kind] for s in ss if kind in found.get(s, {})]
-                if len(got) == len(ss):
-                    totals[kind] = sum(got)
-            if len(totals) < len(FIELDS):
-                for kind, total in totals.items():
-                    put(add, repo, pr, kind, total)
-                add("factory_pr_tokens_unknown", 1, repo=repo, pr=pr)
-                continue
-            known[repo, pr] = [totals[kind] for kind in FIELDS]
-            new = True
-        for kind, value in zip(FIELDS, known[repo, pr], strict=True):
-            put(add, repo, pr, kind, value)
-        add("factory_pr_tokens_unknown", 0, repo=repo, pr=pr)
-    if new:
+        row = rows.get((repo, pr), [])
+        if len(row) == len(FIELDS):
+            for kind, value in zip(FIELDS, row, strict=True):
+                put(add, repo, pr, kind, float(value))
+            add("factory_pr_tokens_unknown", 0, repo=repo, pr=pr)
+            continue
+        if row[:1] == ["tried"] and now - float(row[1]) < RETRY:
+            add("factory_pr_tokens_unknown", 1, repo=repo, pr=pr)
+            continue
+        try:
+            found = usage(loki, ss, days, merged, deadline)
+        except FAILED as e:
+            print(f"factory-outcomes: loki {repo}#{pr}: {e}", file=sys.stderr)
+            whole = False
+            found = {}
+        totals: dict[str, float] = {}
+        for kind in FIELDS:
+            got = [found[s][kind] for s in ss if kind in found.get(s, {})]
+            if len(got) == len(ss):
+                totals[kind] = sum(got)
+        for kind, total in totals.items():
+            put(add, repo, pr, kind, total)
+        known = len(totals) == len(FIELDS)
+        add("factory_pr_tokens_unknown", 0 if known else 1, repo=repo, pr=pr)
+        if now - merged > SETTLE:
+            rows[repo, pr] = [text(totals[kind]) for kind in FIELDS] if known else ["tried", f"{now:.0f}"]
+            changed = True
+    if changed:
         tmp = kept.with_suffix(".tmp")
         try:
-            tmp.write_text("".join(f"{r} {p} {' '.join(text(v) for v in vs)}\n" for (r, p), vs in known.items()))
+            tmp.write_text("".join(f"{r} {p} {' '.join(vs)}\n" for (r, p), vs in rows.items()))
             tmp.replace(kept)
         except OSError as e:
             print(f"factory-outcomes: cannot keep {kept}: {e}", file=sys.stderr)
