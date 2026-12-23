@@ -16,6 +16,7 @@ let
     s: prefix: line:
     builtins.match "${lib.escapeRegex prefix}/nix/store/[^ ]+/bin/flock ${lib.escapeRegex (lock s)} (.*)" line;
   snapshotSc = s: acer.systemd.services."worker-snapshot-${s}@".serviceConfig;
+  tarSc = s: acer.systemd.services."worker-snapshot-tar-${s}@".serviceConfig;
   buildDirs = lib.filter (x: builtins.match "[^ ,()]+" x != null) (
     lib.splitString "\"" (
       lib.findFirst (lib.hasPrefix "BUILD_DIRS = ") "" (
@@ -55,8 +56,8 @@ in
       gated =
         s:
         let
-          m = locked s "" (lib.elemAt (lib.toList (snapshotSc s).ExecStart) 1);
-          gate = "${lib.getExe resetter} --frozen ${events s} ${home s}/work/%i ${snapshot s} ";
+          m = locked s "" (lib.elemAt (lib.toList (tarSc s).ExecStart) 1);
+          gate = "${lib.getExe resetter} --frozen ${events s} ${home s}/work/%i ${workers.stateDir}/snapshots/${s}.%i.tar.zst.part ${snapshot s} ";
         in
         if m != null && lib.hasPrefix gate (lib.head m) then lib.removePrefix gate (lib.head m) else "";
       snapshotTar = gated (lib.head slots);
@@ -110,13 +111,13 @@ in
               )
             );
           assert expect
-            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar runs only through the checker's --frozen gate on the reset's cgroup.events, the task dir and the slot's snapshot, so a thaw that won the lock first, a task.json gone or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy; a container start waits for the reset"
+            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar unit runs tar only through the checker's --frozen gate on the reset's cgroup.events, the task dir, its .part and the slot's snapshot, so a thaw that won the lock first, a task.json gone or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy, and the .part replaces the snapshot inside the lock; a container start waits for the reset"
             (
               every (
                 s:
                 gated s != ""
                 &&
-                  locked s "+" (lib.head (lib.toList (snapshotSc s).ExecStopPost)) == [
+                  locked s "" (lib.last (lib.toList (snapshotSc s).ExecStopPost)) == [
                     "${systemctl} thaw ${container s}"
                   ]
                 && lib.elem "f ${lock s} 0644 root root -" acer.systemd.tmpfiles.rules
@@ -169,6 +170,7 @@ in
                 pkgs.gnutar
                 pkgs.zstd
                 pkgs.util-linux
+                pkgs.strace
               ];
             }
             ''

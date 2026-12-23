@@ -3,13 +3,17 @@ let
   acer = config.flake.nixosConfigurations.acer-swift.config;
   workers = acer.services.devEnvironments;
   slots = lib.attrNames workers.instances;
-  unit = slot: acer.systemd.services."worker-snapshot-${slot}@" or null;
+  outer = slot: acer.systemd.services."worker-snapshot-${slot}@" or null;
+  unit = slot: acer.systemd.services."worker-snapshot-tar-${slot}@" or null;
   sc = slot: (unit slot).serviceConfig;
+  oc = slot: (outer slot).serviceConfig;
   snapshots = "${workers.stateDir}/snapshots";
   expect = name: ok: lib.assertMsg ok "worker-snapshot: ${name}";
   every = f: slots != [ ] && lib.all f slots;
   execStart = slot: lib.toList (sc slot).ExecStart;
-  flock = slot: "/bin/flock ${snapshots}/${slot}.lock ";
+  gate = slot: lib.splitString " " (lib.elemAt (execStart slot) 1);
+  events =
+    slot: lib.elemAt (gate slot) (lib.lists.findFirstIndex (a: a == "--frozen") (-2) (gate slot) + 1);
 in
 {
   perSystem =
@@ -18,8 +22,8 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         worker-snapshot =
           assert expect
-            "every slot on acer (${toString slots}) has a worker-snapshot-<slot>@<task id> template"
-            (every (s: unit s != null));
+            "every slot on acer (${toString slots}) has a worker-snapshot-<slot>@<task id> template and its worker-snapshot-tar-<slot>@ unit"
+            (every (s: outer s != null && unit s != null));
           assert expect "a oneshot with no script: plain argv, no shell" (
             every (
               s:
@@ -32,29 +36,41 @@ in
             "a task id with no work/<id>/task.json fails the start before the freeze, so it never replaces the slot's snapshot with an empty tar"
             (
               every (
-                s: (unit s).unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json"
+                s:
+                lib.all
+                  (u: u.unitConfig.AssertPathExists or null == "${workers.stateDir}/${s}/home/work/%i/task.json")
+                  [
+                    (outer s)
+                    (unit s)
+                  ]
               )
             );
           assert expect
-            "ExecStartPre freezes the slot's container and ExecStopPost thaws it under the slot's lock (#1688 PR 6) and drops a failed run's own .part, named per task so two runs never touch each other's"
+            "the unsandboxed worker-snapshot-<slot>@ freezes the slot's container, runs the tar unit through scripts/worker-snapshot.py, and in ExecStopPost stops the tar unit (a stopped or timed-out snapshot never finishes after the thaw) and then thaws under the slot's lock, so its thaw never lands inside a reset's check; the sandboxed tar unit only drops a failed run's own .part, named per task (worker-snapshot-vm proves the freeze and the locked thaw)"
             (
               every (
                 s:
                 let
-                  post = lib.toList (sc s).ExecStopPost;
+                  run = builtins.unsafeDiscardStringContext "worker-snapshot.py ${acer.systemd.package}/bin/systemctl ${s} %i acer-swift ${snapshots}/${s}.tar.zst /run/node-exporter-textfile";
                 in
-                lib.toList (sc s).ExecStartPre
-                == [ "+${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
-                && lib.length post == 2
-                && lib.hasInfix (flock s) (lib.head post)
-                && lib.hasSuffix " ${acer.systemd.package}/bin/systemctl thaw container@${s}.service" (
-                  lib.head post
-                )
-                && lib.last post == "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.%i.tar.zst.part"
+                lib.toList (oc s).ExecStartPre
+                == [ "${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
+                &&
+                  lib.toList (oc s).ExecStopPost == [
+                    "-${acer.systemd.package}/bin/systemctl stop worker-snapshot-tar-${s}@%i.service"
+                    "${lib.getExe' pkgs.util-linux "flock"} ${snapshots}/${s}.lock ${acer.systemd.package}/bin/systemctl thaw container@${s}.service"
+                  ]
+                && lib.hasInfix run (oc s).ExecStart
+                && !((oc s) ? TemporaryFileSystem)
+                && (sc s) ? TemporaryFileSystem
+                && !((sc s) ? ExecStartPre)
+                &&
+                  lib.toList (sc s).ExecStopPost
+                  == [ "${pkgs.coreutils}/bin/rm -f ${snapshots}/${s}.%i.tar.zst.part" ]
               )
             );
           assert expect
-            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, under the slot's lock, takes one task dir and those, zstd, with user xattrs, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a .part file synced to disk and then moved into the slot's one snapshot"
+            "find, descending only the session dirs' parents and failing on any read error, lists the task's own Claude and Pi session dirs that exist; the tar, behind the slot's lock and worker-reset's --frozen gate, takes one task dir and those, zstd, with user xattrs, owned by the guest user, failing on any unreadable file, with the build dirs excluded, to a per-task .part file; no later line moves it, since the gate syncs and renames it into the slot's one snapshot and syncs the dir while it still holds the lock"
             (
               every (
                 s:
@@ -62,13 +78,14 @@ in
                   tar = lib.elemAt (execStart s) 1;
                   part = "${snapshots}/${s}.%i.tar.zst.part";
                 in
-                lib.length (execStart s) == 4
+                lib.length (execStart s) == 2
                 && (sc s).PrivateTmp
                 && (sc s).WorkingDirectory == "${workers.stateDir}/${s}/home"
                 &&
                   lib.head (execStart s)
                   == "${pkgs.findutils}/bin/find . -mindepth 1 -maxdepth 4 ( -path ./.claude/projects/-home-lukas-work-%i-repo -o -path ./.pi/agent/sessions/--home-lukas-work-%i-repo-- ) -fprint0 /tmp/sessions -prune -o ( -path ./.claude -o -path ./.claude/projects -o -path ./.pi -o -path ./.pi/agent -o -path ./.pi/agent/sessions ) -o -prune"
-                && lib.hasInfix (flock s) tar
+                && lib.hasPrefix "${lib.getExe' pkgs.util-linux "flock"} ${snapshots}/${s}.lock " tar
+                && lib.hasInfix " --frozen " tar
                 && !(lib.hasInfix "ignore-failed-read" tar)
                 && !(lib.hasInfix "result" tar)
                 && lib.all (f: lib.hasInfix " ${f}" tar) [
@@ -86,8 +103,7 @@ in
                 && lib.hasInfix " -cf ${part} " tar
                 && lib.hasSuffix " work/%i --null -T /tmp/sessions" tar
                 && !(lib.hasInfix ".codex" tar)
-                && lib.elemAt (execStart s) 2 == "${pkgs.coreutils}/bin/sync ${part}"
-                && lib.last (execStart s) == "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${s}.tar.zst"
+                && lib.hasInfix " ${part} ${snapshots}/${s}.tar.zst ${pkgs.gnutar}/bin/tar " tar
               )
             );
           assert expect
@@ -112,10 +128,16 @@ in
               nativeBuildInputs = [
                 pkgs.gnutar
                 (lib.getBin pkgs.zstd)
+                pkgs.ruff
+                pkgs.mypy
               ];
             }
             ''
+              ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../scripts/worker-snapshot.py}
+              mypy --strict --cache-dir="$TMPDIR/mypy" ${../scripts/worker-snapshot.py}
               state=$TMPDIR/state
+              events=$TMPDIR/cgroup.events
+              printf 'populated 1\nfrozen 1\n' > $events
               run() {
                 local id=''${1:-t1}
                 set -f
@@ -125,8 +147,8 @@ in
                 let
                   argv =
                     lib.replaceStrings
-                      [ workers.stateDir "%i" " /tmp/sessions" "( " " )" ]
-                      [ "$state" "$id" " $TMPDIR/sessions" "\\( " " \\)" ]
+                      [ (events "dev1") workers.stateDir "%i" " /tmp/sessions" "( " " )" ]
+                      [ "$events" "$state" "$id" " $TMPDIR/sessions" "\\( " " \\)" ]
                       line;
                 in
                 if lib.hasPrefix "-" argv then "  ${lib.removePrefix "-" argv} || true" else "  ${argv} || exit 1"
@@ -208,6 +230,14 @@ in
               tar --zstd -tf $state/snapshots/dev1.tar.zst | grep '\.claude' > /dev/null \
                 && { echo "worker-snapshot: a slot without sessions archived a .claude entry" >&2; exit 1; }
               cp $state/snapshots/dev1.tar.zst $TMPDIR/good.tar.zst
+              printf 'populated 1\nfrozen 0\n' > $events
+              if run; then
+                echo "worker-snapshot: a guest running unfrozen still gave a snapshot" >&2
+                exit 1
+              fi
+              printf 'populated 1\nfrozen 1\n' > $events
+              cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
+                || { echo "worker-snapshot: a refused snapshot of a running guest replaced the slot's snapshot" >&2; exit 1; }
               mv $src/work/t1/task.json $TMPDIR/task.json
               if run; then
                 echo "worker-snapshot: a task whose task.json went after the start still gave a snapshot" >&2
@@ -227,7 +257,7 @@ in
               other=work/t2
               tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -x "$other/task.json" > /dev/null \
                 || { echo "worker-snapshot: t2 did not replace a snapshot of t1, still in work/" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, or a task.json gone, fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back" | tee $out
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, a guest running unfrozen or a task.json gone fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back" | tee $out
             '';
       };
     };

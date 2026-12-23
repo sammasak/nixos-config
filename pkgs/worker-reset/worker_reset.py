@@ -2,8 +2,9 @@
 """Give a worker slot a fresh task scratch area without losing work (#1688, worker-reset@SLOT).
 
 worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md, under worker-reset.
-worker-reset --frozen EVENTS TASK SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest, with
-TASK's task.json in place and SNAPSHOT holding TASK or a task still in work/.
+worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
+with TASK's task.json in place and SNAPSHOT holding TASK or a task still in work/; PART, synced, then replaces SNAPSHOT
+only after COMMAND succeeds, and the rename is synced too.
 """
 
 from __future__ import annotations
@@ -199,16 +200,37 @@ def replaces(task: Path, snapshot: Path) -> str | None:
     return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
 
 
+def fsync(path: Path, flags: int = os.O_RDONLY) -> None:
+    fd = os.open(path, flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[str]) -> int:
+    if why := (guest_busy(events) or (None if (task / "task.json").is_file() else f"{task}/task.json is gone")
+               or replaces(task, snapshot)):
+        print(f"worker-reset: {why}: {command[0]} does not run", file=sys.stderr)
+        return 1
+    if code := subprocess.run(command, check=False).returncode:
+        print(f"worker-reset: {command[0]} failed ({code}): {snapshot} is kept", file=sys.stderr)
+        return 1
+    try:
+        fsync(part)
+        os.replace(part, snapshot)
+        fsync(snapshot.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        print(f"worker-reset: {part} did not become {snapshot} ({e.strerror})", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
-    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 5:
-        task, snapshot = Path(sys.argv[3]), Path(sys.argv[4])
-        if why := (guest_busy(Path(sys.argv[2])) or (None if (task / "task.json").is_file() else
-                                                     f"{task}/task.json is gone") or replaces(task, snapshot)):
-            print(f"worker-reset: {why}: {sys.argv[5]} does not run", file=sys.stderr)
-            return 1
-        os.execv(sys.argv[5], sys.argv[5:])
+    if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 6:
+        return frozen(*(Path(a) for a in sys.argv[2:6]), sys.argv[6:])
     if len(sys.argv) != 5:
-        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK SNAPSHOT COMMAND...",
+        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK PART SNAPSHOT COMMAND...",
               file=sys.stderr)
         return 2
     work, snapshot, events, lock = (Path(a) for a in sys.argv[1:])
