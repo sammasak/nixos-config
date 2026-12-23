@@ -238,8 +238,8 @@ in
                   (lib.replaceStrings [ "\\\n" "\n" ] [ " " " " ] (discard exec))
               } > exporter.log 2>&1 &
               exporter=$!
-              # bounded, and a clear failure rather than a partial scrape read as missing metrics (scripts/wait-metrics.sh)
-              bash ${../scripts/wait-metrics.sh} gpu-exporter http://127.0.0.1:${toString gpuHost.services.prometheus.exporters.nvidia-gpu.port}/metrics \
+              # bounded, and a clear failure rather than a partial scrape read as missing metrics (scripts/wait-metrics.py)
+              python3 -I ${../scripts/wait-metrics.py} gpu-exporter http://127.0.0.1:${toString gpuHost.services.prometheus.exporters.nvidia-gpu.port}/metrics \
                 metrics exporter.log "$exporter" 120 ${lib.concatMapStringsSep " " (m: "'^${m}{'") needed}
               cat exporter.log
               for m in ${lib.concatStringsSep " " needed}; do
