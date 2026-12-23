@@ -238,13 +238,14 @@ in
               printf 'populated 1\nfrozen 1\n' > $events
               cmp $TMPDIR/good.tar.zst $state/snapshots/dev1.tar.zst \
                 || { echo "worker-snapshot: a refused snapshot of a running guest replaced the slot's snapshot" >&2; exit 1; }
-              mv $src/work/t1/task.json $TMPDIR/task.json
+              mv $src/work/t1/repo/.git/HEAD $TMPDIR/HEAD
               if run; then
-                echo "worker-snapshot: a task whose task.json went after the start still gave a snapshot" >&2
+                echo "worker-snapshot: a task whose repo/.git/HEAD went after the start still gave a snapshot" >&2
                 exit 1
               fi
-              mv $TMPDIR/task.json $src/work/t1/task.json
-              echo '{"id":"t2"}' > $src/work/t2/task.json
+              mv $TMPDIR/HEAD $src/work/t1/repo/.git/HEAD
+              mkdir -p $src/work/t2/repo/.git
+              echo head > $src/work/t2/repo/.git/HEAD
               mv $src/work/t1 $TMPDIR/t1
               if run t2; then
                 echo "worker-snapshot: a snapshot of t2 replaced the only copy of the discarded t1" >&2
@@ -255,9 +256,9 @@ in
               mv $TMPDIR/t1 $src/work/t1
               run t2
               other=work/t2
-              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -x "$other/task.json" > /dev/null \
+              tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -x "$other/repo/.git/HEAD" > /dev/null \
                 || { echo "worker-snapshot: t2 did not replace a snapshot of t1, still in work/" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, a guest running unfrozen or a task.json gone fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back" | tee $out
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, a guest running unfrozen or a repo/.git/HEAD gone fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back" | tee $out
             '';
       };
     };

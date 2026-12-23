@@ -125,7 +125,7 @@ in
               )
             );
           assert expect
-            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar unit runs tar only through the checker's --frozen gate on the reset's cgroup.events, the task dir, its .part and the slot's snapshot, so a thaw that won the lock first, a task.json gone or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy, and the .part replaces the snapshot inside the lock; a container start waits for the reset"
+            "the reset and the slot's snapshot exclude each other on the slot's lock: the checker holds it, and each thaw and the snapshot's tar wait for it; under the lock the tar unit runs tar only through the checker's --frozen gate on the reset's cgroup.events, the task dir, its .part and the slot's snapshot, so a thaw that won the lock first, a repo/.git/HEAD gone (the reset unlinks it first) or a snapshot of a discarded task fails the snapshot instead of archiving a running guest, a remnant or over the only copy, and the .part replaces the snapshot inside the lock; a container start waits for the reset"
             (
               every (
                 s:

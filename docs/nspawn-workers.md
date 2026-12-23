@@ -231,8 +231,11 @@ the start, so the slot's last good snapshot stays and that run's own `.part` (`<
 tar runs as root but sees only the store, `/bin/sh`, the slot's home, the snapshots directory and, read-only, the
 environments' cgroups, so a symlink in a guest's home leads nowhere else. The guest is frozen for the whole tar: tar
 starts only under the slot's lock (`snapshots/<slot>.lock`) through `worker-reset --frozen`, which fails the snapshot
-unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/task.json` is still there and the slot's snapshot
-holds this task or one whose `task.json` is still in `work/`. Only after tar succeeds does the gate, still under the
+unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/repo/.git/HEAD` is still there (a regular file,
+with no symlink on the way) and the slot's snapshot holds this task or one whose `repo/.git/HEAD` is still in `work/`.
+The gate reads no `task.json`: a task is its GitHub issue (its `agent:pool-*` labels, `Slot:` comment and branch
+`pool/<repo>-<N>`), and its id is the `~/work/<repo>-<N>` dir that holds the issue's checkout at `repo`, so the
+checkout's `HEAD` marks the task as present. Only after tar succeeds does the gate, still under the
 lock, sync the `.part`, rename it over `<slot>.tar.zst` and sync the snapshots directory, so a reset that takes the
 lock next reads the new archive whole and a failed or killed tar never replaces the last good one. The outer unit's
 thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
@@ -278,7 +281,9 @@ loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules 
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
 that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
 existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no
-discard stops partway for want of permission. One blocked dir keeps them all and the unit fails naming it and why; a
+discard stops partway for want of permission. Before it removes a task dir the checker unlinks its
+`repo/.git/HEAD`, never through a symlink, so a discard that stops partway leaves a remnant the snapshot's gate
+refuses, and the slot's snapshot stays that task's only full copy. One blocked dir keeps them all and the unit fails naming it and why; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
 snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze

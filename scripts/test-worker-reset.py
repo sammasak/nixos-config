@@ -778,6 +778,11 @@ def gate(home: Path, *command: str, wrap: tuple[str, ...] = ()) -> subprocess.Co
                           capture_output=True, text=True, timeout=60)
 
 
+def relink(p: Path) -> None:
+    p.rename(p.with_name(p.name + ".real"))
+    p.symlink_to(p.name + ".real")
+
+
 def discarded(home: Path) -> None:
     task(home / "work", "t1")
     snapshot(home, "t1")
@@ -794,11 +799,21 @@ for what, events, setup, ran, needle in (
         ("a stopped guest", "populated 0\nfrozen 0\n", None, True, ""),
         ("a running guest", THAWED, None, False, "the guest runs unfrozen"),
         ("an unreadable cgroup.events", "garbage\n", None, False, "cgroup.events is unreadable"),
-        ("a task whose task.json is gone", FROZEN, lambda home: (home / "work" / "t2" / "task.json").unlink(), False,
-         "work/t2/task.json is gone"),
+        ("a task whose repo/.git/HEAD is gone", FROZEN,
+         lambda home: (home / "work" / "t2" / "repo" / ".git" / "HEAD").unlink(), False, "work/t2/repo/.git/HEAD is gone"),
+        ("a task whose repo/.git/HEAD is a symlink", FROZEN, lambda home: relink(home / "work" / "t2" / "repo" / ".git" / "HEAD"),
+         False, "work/t2/repo/.git/HEAD is gone"),
+        ("a task whose repo is a symlink to a checkout", FROZEN, lambda home: relink(home / "work" / "t2" / "repo"), False,
+         "work/t2/repo/.git/HEAD is gone"),
+        ("a task with repo/.git/HEAD and no task.json", FROZEN, lambda home: (home / "work" / "t2" / "task.json").unlink(),
+         True, ""),
         ("a slot snapshot of a task since discarded", FROZEN, discarded, False,
          "holds work/t1, which is no longer in work/: move or remove it first"),
         ("a slot snapshot of a task still in work/", FROZEN, kept_t1, True, ""),
+        ("a slot snapshot of a task still in work/ with repo/.git/HEAD and no task.json", FROZEN,
+         lambda home: kept_t1(home) or (home / "work" / "t1" / "task.json").unlink(), True, ""),
+        ("a slot snapshot of a task whose remnant kept its task.json but not repo/.git/HEAD", FROZEN,
+         lambda home: discarded(home) or (task(home / "work", "t1") / ".git" / "HEAD").unlink(), False, "holds work/t1, which is no longer in work/"),
         ("a slot snapshot of a task a partway reset left as work/t1/repo", FROZEN,
          lambda home: discarded(home) or (home / "work" / "t1" / "repo").mkdir(parents=True), False,
          "holds work/t1, which is no longer in work/"),
@@ -858,6 +873,37 @@ def _(name, home):
             kinds.append("rename")
     check(p.returncode == 0 and kinds == ["part", "rename", "dir"] and (home / "slot.tar.zst").read_text() == "new\n",
           f"{name} ({p.returncode}, {kinds})")
+
+
+@case("a reset that stops partway has unlinked the task's repo/.git/HEAD first, so the gate refuses a snapshot of the "
+      "remnant and keeps the slot's snapshot")
+def _(name, home):
+    t1 = home / "work" / "t1"
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    good = (home / "slot.tar.zst").read_bytes()
+    events_fifo(home, FROZEN, FROZEN, hook=lambda: t1.chmod(0o300))
+    rc, out, before, after = run(home, None)
+    t1.chmod(0o755)
+    (home / "cgroup.events").unlink()
+    (home / "cgroup.events").write_text(FROZEN)
+    part = home / "t1.part"
+    p = subprocess.run([PROGRAM, "--frozen", str(home / "cgroup.events"), str(t1), str(part), str(home / "slot.tar.zst"),
+                        "sh", "-c", 'echo new > "$1"', "sh", str(part)], capture_output=True, text=True, timeout=60)
+    check(rc == 1 and "work/t1: discard failed partway" in out and (t1 / "repo" / "a.txt").is_file()
+          and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == 1 and "repo/.git/HEAD is gone" in p.stderr
+          and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr!r})")
+
+
+@case("a task whose repo is a symlink to a checkout elsewhere in the home goes without touching that checkout's HEAD")
+def _(name, home):
+    (home / "keep").mkdir()
+    elsewhere = task(home / "keep", "t1")
+    (home / "work" / "t1").mkdir()
+    (home / "work" / "t1" / "repo").symlink_to(elsewhere)
+    snapshot(home, "t1")
+    rc, out, before, after = run(home)
+    check(rc == 0 and after == [] and (elsewhere / ".git" / "HEAD").is_file(), f"{name} ({rc}, {out!r})")
 
 
 @case("a held slot lock keeps every task")
