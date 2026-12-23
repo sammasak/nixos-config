@@ -356,23 +356,30 @@ let
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
       '';
 
+  flakeSystemd = ''
+    systemd=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#systemd^out')
+    export PATH="$systemd/bin:$PATH"
+  '';
+
   systemdCalendarTest =
     gate "systemd-calendar-test"
       (with pkgs; [
+        nix
         python3
-        systemd
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-calendar.py
       '';
 
   systemdVerifyTest =
     gate "systemd-verify-test"
       (with pkgs; [
+        nix
         python3
-        systemd
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
       '';
 
