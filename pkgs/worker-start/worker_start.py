@@ -43,11 +43,12 @@ def checkout(url: str, root: pathlib.Path, branch: str) -> None:
     if origin != url:
         raise Refused(f"{root} has origin {origin}, not {url}")
     must("fetch", "--quiet", "origin", cwd=root)
+    pushed = git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", cwd=root).returncode == 0
     if git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=root).returncode == 0:
         must("switch", "--quiet", branch, cwd=root)
-        if git("rev-parse", "--verify", "--quiet", "@{upstream}", cwd=root).returncode == 0:
-            must("merge", "--quiet", "--ff-only", "@{upstream}", cwd=root)
-    elif git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", cwd=root).returncode == 0:
+        if pushed:
+            must("merge", "--quiet", "--ff-only", f"refs/remotes/origin/{branch}", cwd=root)
+    elif pushed:
         must("switch", "--quiet", "--track", f"origin/{branch}", cwd=root)
     else:
         must("remote", "set-head", "origin", "--auto", cwd=root)

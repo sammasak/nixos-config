@@ -181,6 +181,41 @@ def main() -> int:
         r = start(home, "o/r", "7")
         refused("a branch that diverged from its upstream", r, home, state, git("rev-parse", "HEAD", cwd=tracked) == diverged)
 
+        unset = home / "work/r-14/repo"
+        start(home, "o/r", "14")
+        git("commit", "-q", "--allow-empty", "-m", "slot work", cwd=unset)
+        git("push", "-q", "origin", "pool/r-14", cwd=unset)
+        moved = push(bare, "pool/r-14", "pushed by another slot")
+        r = start(home, "o/r", "14")
+        check("fast-forwards a branch pushed without an upstream to origin's head after origin moved",
+              r.returncode == 0 and r.stdout == f"{unset}\n" and git("rev-parse", "HEAD", cwd=unset) == moved,
+              (r.returncode, r.stderr[-200:]))
+        dirty = home / "work/r-13/repo"
+        start(home, "o/r", "13")
+        git("push", "-q", "origin", "pool/r-13", cwd=dirty)
+        git("switch", "-q", "--detach", cwd=dirty)
+        git("branch", "-q", "-D", "pool/r-13", cwd=dirty)
+        (dirty / "f").write_text("uncommitted\n")
+        r = start(home, "o/r", "13")
+        check("tracks origin's branch on a dirty reused checkout and keeps the change",
+              r.returncode == 0 and git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=dirty) == "origin/pool/r-13"
+              and (dirty / "f").read_text() == "uncommitted\n", (r.returncode, r.stderr[-200:]))
+        headless = remote(remotes, "o", "h")
+        hroot = home / "work/h-5/repo"
+        start(home, "o/h", "5")
+        git("switch", "-q", "--detach", cwd=hroot)
+        git("branch", "-q", "-D", "pool/h-5", cwd=hroot)
+        git("symbolic-ref", "HEAD", "refs/heads/gone", cwd=headless)
+        state = (home / ".claude.json").read_text()
+        r = start(home, "o/h", "5")
+        refused("a new branch when origin's default branch cannot be resolved", r, home, state,
+                git("rev-parse", "--abbrev-ref", "HEAD", cwd=hroot) == "HEAD")
+
+        (home / "work/r-12").mkdir()
+        (home / "work/r-12/repo").symlink_to(pathlib.Path(d, "nowhere"))
+        r = start(home, "o/r", "12")
+        refused("a repo that is a dangling symlink without trying to clone into it", r, home, state,
+                "clone" not in r.stderr and not pathlib.Path(d, "nowhere").exists())
         (home / "work/r-8").mkdir()
         (home / "work/r-8/repo").symlink_to(root)
         (home / "work/r-9/repo").mkdir(parents=True)
