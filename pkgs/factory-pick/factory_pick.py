@@ -74,6 +74,7 @@ class Claim(NamedTuple):
 @dataclass
 class Host:
     runs: dict[str, list[str]] = field(default_factory=dict)
+    tails: dict[str, list[str]] = field(default_factory=dict)
     idle: set[str] = field(default_factory=set)
     roots: dict[str, str] = field(default_factory=dict)
     machines: dict[str, str] = field(default_factory=dict)
@@ -148,6 +149,7 @@ def read_host(host: str, slots: list[str]) -> Host:
             for proc in procs:
                 argv = [str(a) for a in proc.get("argv") or []]
                 if proc["name"] == "machinectl" and "shell" in argv:
+                    out.tails[pane] = argv[argv.index("-c") + 2:] if "-c" in argv else []
                     for a in argv:
                         if a.startswith(f"{USER}@"):
                             out.runs.setdefault(a.removeprefix(f"{USER}@"), []).append(pane)
@@ -329,10 +331,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         h = hosts.get(s["host"]) if s else None
         if s and h and c.slot in busy and last is c:
             on = h.runs[s["slot"]]
-            if len(on) == 1:
-                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0]})
-            else:
+            if len(on) != 1:
                 log(f"{c.slot}: {it.key} is closed, but {len(on)} panes run it, not reaped")
+            elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)]:
+                log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, not reaped")
+            else:
+                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0]})
         if steps:
             groups.append(steps)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),

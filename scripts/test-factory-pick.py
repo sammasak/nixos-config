@@ -139,8 +139,8 @@ class Prometheus(BaseHTTPRequestHandler):
 SHELL = [{"argv": ["fish"], "name": "fish", "pid": 2}]
 
 
-def proc(slot, name="machinectl", argv0="claude", verb="shell"):
-    return [{"argv": [argv0, verb, f"lukas@{slot}", "/run/current-system/sw/bin/fish", "-l", "-c", "x"],
+def proc(slot, name="machinectl", argv0="claude", verb="shell", tail=("o/r", "20")):
+    return [{"argv": [argv0, verb, f"lukas@{slot}", "/run/current-system/sw/bin/fish", "-l", "-c", "x", *tail],
              "name": name, "pid": 1}]
 
 
@@ -674,6 +674,16 @@ def check_close(tmp):
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
           f"a closed claim that is not the slot's latest applies its labels but reaps nothing ({r.mutations()}, {r.err[-200:]})")
+    for what, tail in [("another repository's", ("o/s", "20")), ("another issue's", ("o/r", "7")), ("a hand-started", ())]:
+        world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+                 "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]},
+                 "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+        world["herdr"]["acer-swift"]["procs"]["w1:p1"] = proc("dev1", tail=tail)
+        r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running")] and not r.herdrwrites()
+              and "not reaped" in r.err,
+              f"a closed claim whose slot pane runs {what} session {tail} applies its labels but reaps nothing "
+              f"({r.mutations()}, {r.err[-200:]})")
 
 
 def fenced(skills):
@@ -786,10 +796,10 @@ def check_unit(tmp, path):
           f"the unit applies to sammasak/herman only ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    want = [slot(d, ["implement"], host=h) for h in ("acer-swift", "asus-b460m", "msi-ms7758") for d in ("dev1", "dev2")]
+    want = [slot(d, ["implement"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer, asus and msi, implement only, no Pi slot; empty when a host "
+          f"the unit's slots are dev1 and dev2 on acer and msi, implement only, no Pi slot and no asus slot; empty when a host "
           f"leaves the always-on set, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM

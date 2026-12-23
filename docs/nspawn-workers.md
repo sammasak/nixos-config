@@ -139,8 +139,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   makes the pass exit 1.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
-pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host for `implement`
-only, filling every host's dev1 before any dev2; each step is a JSON line in the journal
+pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host but asus for
+`implement` only, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). nixos-config and skills stay out until a dev guest is shown to run their hooks
 and narrow check. The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.

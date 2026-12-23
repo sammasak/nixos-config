@@ -27,7 +27,7 @@ let
   inherit (config.sam.fleet) night;
   slots = lib.concatMap (
     m:
-    lib.optionals (alwaysOn config.sam.fleet.hosts.${m.label}) (
+    lib.optionals (alwaysOn config.sam.fleet.hosts.${m.label} && m.label != "asus-b460m") (
       map (slot: {
         host = m.label;
         inherit slot;
