@@ -126,15 +126,19 @@ LANGS = {".nix": "nix", ".py": "python", ".sh": "shell"}
 ALLOW = "scripts/glue-ratchet.allow"
 
 
+def present(path: str) -> bool:
+    return (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
+            if staged() else (ROOT / path).is_file())
+
+
 def allowed() -> dict[tuple[str, str], int]:
+    return allow_rows(head_text(ALLOW)) if present(ALLOW) else {}
+
+
+def allow_rows(text: str) -> dict[tuple[str, str], int]:
     out: dict[tuple[str, str], int] = {}
-    if staged():
-        if subprocess.run(["git", "cat-file", "-e", f":{ALLOW}"], cwd=ROOT, capture_output=True).returncode:
-            return out
-    elif not (ROOT / ALLOW).exists():
-        return out
     adr = (ROOT / "docs" / "adr").resolve()
-    for n, line in enumerate(head_text(ALLOW).splitlines(), 1):
+    for n, line in enumerate(text.splitlines(), 1):
         fields = line.split("\t")
         if len(fields) != 5 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[2]) or not (
                 re.fullmatch(r"#[0-9]+", fields[3])
@@ -226,12 +230,12 @@ def glue(path: str, text: str) -> Counter:
 def stale_allowances(allow: dict[tuple[str, str], int], base: str, changed: Iterable[str] = ()) -> list[str]:
     """An allow line whose path is gone, whose ceiling is above the file's count, below its count at base or, for a
     file this diff changes, equal to it; unless base is HEAD and the count unchanged (a gate on main). A ceiling equal
-    to the base count on an unchanged file grants nothing but is not wrong: the commit after a raise lands passes."""
+    to the base count on an unchanged file grants nothing but is not wrong when base's allow file lists it: the commit
+    after a raise lands passes; one base does not list, such as a line main dropped that a merge brought back, fails."""
     problems = []
+    listed = allow_rows(blob(base, ALLOW)) if verified(f"{base}:{ALLOW}") else {}
     for (path, cat), ceiling in sorted(allow.items()):
-        present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
-                   if staged() else (ROOT / path).is_file())
-        if not present:
+        if not present(path):
             problems.append(f"{ALLOW}: {path} is gone, drop its line")
             continue
         now = glue(path, head_text(path))[cat]
@@ -241,6 +245,9 @@ def stale_allowances(allow: dict[tuple[str, str], int], base: str, changed: Iter
         if (ceiling < then or ceiling == then and path in changed) and not (
                 then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
+        elif ceiling <= then and (path, cat) not in listed:
+            problems.append(f"{ALLOW}: {path} {cat} is not in {base[:12]}'s allow file and grants nothing, "
+                            "drop its line")
     return problems
 
 
@@ -248,8 +255,8 @@ def glue_check(files: list[str]) -> int:
     base = base_ref()
     changed, gone = changes(base, glue_covers, follow=True)
     scope = [p for p in changed if p not in gone and (not files or p in files)]
-    problems: list[str] = []
     allow = allowed()
+    problems = stale_allowances(allow, base, changed)
     counts: dict[str, tuple[Counter, Counter]] = {}
     for path, old in changed.items():
         if path not in gone and not glue_covers(path, None):
@@ -274,7 +281,6 @@ def glue_check(files: list[str]) -> int:
             elif shrunk[held]:
                 problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]} while held {held} glue shrank by "
                                 f"{shrunk[held]} in this diff: a move into a test")
-    problems += stale_allowances(allow, base, changed)
     if not files and not staged():
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):
