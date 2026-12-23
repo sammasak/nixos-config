@@ -432,7 +432,8 @@ BOOT = 'max by (node) (node_boot_time_seconds{job="node-exporter"})'
 
 def query(url: str, promql: str) -> dict[str, float]:
     """An instant vector aggregated to one label, as {that label's value: sample value}."""
-    with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}", timeout=20) as r:
+    with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}",
+                                timeout=budget([url, promql], 20)) as r:
         return {next(iter(s["metric"].values())): float(s["value"][1]) for s in json.loads(r.read())["data"]["result"]}
 
 
@@ -547,7 +548,8 @@ def main(argv: list[str] | None = None) -> int:
     hosts = json.loads(pathlib.Path(a.probes).read_text())
     try:
         passed, boot = query(a.prometheus, PROBES), query(a.prometheus, BOOT)
-    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException) as e:
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException,
+            subprocess.TimeoutExpired) as e:
         print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
         passed, boot = {}, {}
     whole = all(t["node"] in boot and all(n in passed for n in t["probes"]) for t in hosts.values())
@@ -581,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
             if pr.get("mergedAt"):
                 merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
     if a.loki:
-        whole = pr_tokens.export(out.add, a.loki, merged, a.days, started + 200,
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
