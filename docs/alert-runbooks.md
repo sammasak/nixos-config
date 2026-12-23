@@ -110,9 +110,10 @@ Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
 
 ## FlakeCheckStuck
 
-Fires: `flake-check.service` has been activating for 6 hours. It waits up to 6 hours for the heavy-work lock, then
-runs its check units one at a time; `TimeoutStartSec` kills it at 12 hours, and its `ExecStopPost` stops the check
-units with it.
+Fires: `flake-check.service` has been activating for 6 hours. It runs its check units one at a time, each holding
+the heavy-work lock only while it runs (up to 6 hours' wait per unit, each wait in its gate-step record's
+`wait_seconds`), so reviews interleave and stretch the run; `TimeoutStartSec` kills it at 12 hours, and its
+`ExecStopPost` stops the check units with it.
 First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
 and `journalctl -u flake-check -n 50`.
 
@@ -438,9 +439,12 @@ key. A usage limit clears at its reset time: send nothing.
 
 ## HerdrPaneIdle
 
-Fires: a Herdr agent pane has been idle or done for over 15 minutes while at least one actionable issue carries the
+Fires: a Herdr agent pane has been idle or done past its limit (15 minutes) while at least one actionable issue carries the
 `approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
-lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30).
+lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane whose status
+bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
+itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
+likely stale: read the pane and ask it to check its shells.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 

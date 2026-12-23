@@ -158,7 +158,7 @@ Configuration lives in `modules/programs/cli/codex/`:
 
 | File | Scope | Purpose |
 |------|-------|---------|
-| `default.nix` | All `devTools` hosts (shared HM module) | Codex config, hooks, shared skill links, activation-time skill sync |
+| `default.nix` | All `devTools` hosts and their environments (NixOS module, imported by `fleetHome`) | `/etc/codex/hooks.json`; through `home-manager.sharedModules`, Codex config, shared skill links, activation-time skill sync |
 | `context-hook.sh` | All `devTools` hosts | Injects workspace routing hints for `~/knowledge`, workflows, and `skills` |
 | `validate-bash.sh` | All `devTools` hosts | Blocks force pushes and other unsafe bash patterns |
 | `sync-codex-skills.sh` | All `devTools` hosts | Regenerates Codex-local workflow skill wrappers after each activation |
@@ -170,6 +170,13 @@ Configuration lives in `modules/programs/cli/codex/`:
 - `sync-codex-skills.sh` then overlays Codex-local wrappers for canonical workspace workflows from `~/knowledge/workflows/*/CONTEXT.md`
 
 The overlay is regenerated automatically by Home Manager activation on every rebuild. No manual Codex skill sync step is required after `nixos-rebuild switch`.
+
+**Hooks** live in Codex's system layer, `/etc/codex/hooks.json`. Codex runs system hooks as managed: they get no trust
+review, and no `hooks.state` `trusted_hash` sits in `~/.codex/config.toml`. A user-layer hook's hash covers its
+command, store path included, so a deploy that moved a hook script's store path stopped every fresh pane on the "Hooks
+need review" screen. A hook left untrusted or modified does not run at all, the Bash guard included.
+`checks.x86_64-linux.codex-hook-trust` runs Codex's own `hooks/list` (`codex app-server`) on the rendered files of
+lenovo and acer's dev1, inside a bubblewrap root.
 
 ### Tailscale Remote Access
 
@@ -185,7 +192,7 @@ runbook above — never rotate the authkey while an auth URL is pending.
 
 ### Key Inputs
 
-See `flake.nix`. factum, nix-audit, llm-gateway and herman are pinned by `?rev=` in their URL, so `nix flake update`
+See `flake.nix`. factum, nix-audit, llm-gateway, herman and pi-harness are pinned by `?rev=` in their URL, so `nix flake update`
 does not move them: edit the rev.
 
 ## Comment Ban
@@ -259,7 +266,9 @@ either side is only reported.
   Prefer native nspawn for new service tests; keep legacy runtime assertions until equivalent native proof.
   For a selected check, record its exact attribute, admitted builder, result and elapsed on the session head;
   without capacity mark it owed/UNTESTED and name the owner/constraint. A drvPath or debug session is not PASS.
-  No extra current-main merge check or change to the scheduled gate.
+  Before `gh pr merge`, the coordinator proves the PR with current main on acer: `refs/pull/N/merge` with parents
+  origin/main and the head, the PR's narrow check on it and the toplevel drvPath eval of each host it touches.
+  Whether the grade survives that main merge is skills `global-context.md` rule 2; the scheduled gate is unchanged.
 
 ## Adding a New Host
 
@@ -289,7 +298,5 @@ dual boot: `docs/new-host.md`.
 
 ## Further Documentation
 
-The vault (`~/knowledge`) owns concepts, runbooks, and ADRs for everything
-this repo touches — route via `~/knowledge/CLAUDE.md`; start at `nix/` for
-NixOS concepts and `homelab/` for runbooks and decisions (ADR-025 kernel choice is referenced
-from code here; ADR-024's rebuild trigger was deleted by #1514).
+Decisions are ADRs in `docs/adr/`, runbooks and reference are in `docs/`; the vault (`~/knowledge`) holds private
+reference only (ADR-025, the kernel choice that `modules/core/boot.nix` links, is still there).

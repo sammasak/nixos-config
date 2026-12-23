@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -110,6 +111,9 @@ METRICS = {
     "issue that ran (not review fix rounds).",
     "factory_triage_relabels": "Triage verdicts corrected in the last --days days: a class label swapped for another "
     "after a pool label, or ready to hold before running.",
+    "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki up to its merge, by type.",
+    "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
+    "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -504,6 +508,10 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
+    import pr_tokens
+
+    started = time.monotonic()
+
     if (sys.argv[1:] if argv is None else argv) == ["--list"]:
         print("\n".join(METRICS))
         return 0
@@ -513,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--prometheus", required=True)
     p.add_argument("--probes", required=True)
     p.add_argument("--remote")
+    p.add_argument("--loki")
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
     p.add_argument("--max-pages", type=int, default=20)
@@ -533,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
     whole = all(t["node"] in boot and all(n in passed for n in t["probes"]) for t in hosts.values())
     out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
     loop = Loop(hosts, passed, boot, pathlib.Path(a.deploy_dir))
+    merged: list[tuple[str, str, float, list[str]]] = []
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -557,6 +567,12 @@ def main(argv: list[str] | None = None) -> int:
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
         for pr in nodes:
             emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state, epoch(a.live_since), loop)
+            if pr.get("mergedAt"):
+                merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
+    if a.loki:
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, started + 200,
+                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
+        out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
