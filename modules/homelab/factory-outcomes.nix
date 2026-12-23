@@ -73,6 +73,8 @@ in
         listeners.prometheus.url
         "--probes"
         probes
+        "--loki"
+        listeners.loki.url
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
