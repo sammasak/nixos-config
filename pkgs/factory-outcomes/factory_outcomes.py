@@ -26,11 +26,12 @@ their read, <repo>-issue-timeline truncated when an issue's timeline was cut and
 
 The item states of nixos-config#1860, from the same reads: an open issue is ready, running or hold by its newest pool
 label, since that label; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
-head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since that verdict), and a merged
-PR awaiting live is merged_not_live since its merge. LIMITS holds each state's time limit. Per repository read whole:
-items and the oldest age per state, and as counters kept in the state file a breach per entry into a state past its
-limit, the time an item spent in a state it left (dwell), and merged PRs with a closing issue whose comments up to the
-merge are all Slot:, Grade:, Evidence: or merge comments (unattended). Slots of running workers (worker_work_entries
+head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
+newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
+state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
+file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell), and merged PRs
+whose closing issue's comments from its implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines
+or a merge comment (unattended). Slots of running workers (worker_work_entries
 on Prometheus) are busy with a worker_task_info naming a running or fix item, free when empty, else stuck.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
@@ -72,7 +73,9 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
       nodes {
         number state body createdAt updatedAt mergedAt closedAt headRefOid isDraft
         mergeCommit { oid }
-        closingIssuesReferences(first: 1) { nodes { number createdAt } }
+        closingIssuesReferences(first: 1) {
+          nodes { number createdAt comments(last: 100) { nodes { body createdAt } } }
+        }
         commits(last: 100) { nodes { commit { oid committedDate } } }
         comments(last: 100) { nodes { body createdAt } }
         reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) { nodes { body createdAt: submittedAt } }
@@ -135,8 +138,8 @@ METRICS = {
     "factory_state_dwell_seconds_sum": "Seconds items spent in a state they left.",
     "factory_state_dwell_seconds_count": "Items that left the state.",
     "factory_slots": "Worker slots by host and busy, free or stuck.",
-    "factory_unattended_merges_total": "Merged PRs with a closing issue and only Slot:, Grade:, Evidence: or merge "
-    "comments up to the merge.",
+    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
+    "lines or merge comments from its implement claim to the merge.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -152,7 +155,8 @@ LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("
 ITEM_STATES = tuple(dict.fromkeys(s for s, _ in LIMITS))
 EXEMPT = {"needs-owner", "tracking", "epic"}
 SLOT_STATES = ("busy", "free", "stuck")
-MACHINE = re.compile(r"^\W*(?:Slot|Grade|Evidence):|\ACoordinator merge", re.MULTILINE)
+MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Evidence):.*")
+CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -481,7 +485,9 @@ def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple
     head = (pr.get("headRefOid") or "").lower()
     on_head = [g for g in verdicts if head and head.startswith(g.head)]
     if on_head:
-        return "mergeable" if on_head[-1].grade >= 9 else "fix", epoch(on_head[-1].at)
+        ok = on_head[-1].grade >= 9
+        run = list(itertools.takewhile(lambda g: (g.grade >= 9) == ok, reversed(on_head)))
+        return "mergeable" if ok else "fix", epoch(run[-1].at)
     pushed = [epoch(n["commit"]["committedDate"]) for n in (pr.get("commits") or {}).get("nodes") or []
               if n["commit"]["oid"].lower() == head and n["commit"].get("committedDate")]
     return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)])
@@ -549,11 +555,16 @@ def thread(pr: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def unattended(pr: dict[str, Any]) -> bool:
-    if not pr.get("mergedAt") or not ((pr.get("closingIssuesReferences") or {}).get("nodes")):
+    refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+    if not pr.get("mergedAt") or not refs:
         return False
     merged = epoch(pr["mergedAt"])
-    return all(MACHINE.search(c.get("body") or "") for c in thread(pr)
-               if (c.get("body") or "").strip() and c.get("createdAt") and epoch(c["createdAt"]) <= merged)
+    said = sorted((c for c in (refs[0].get("comments") or {}).get("nodes") or []
+                   if (c.get("body") or "").strip() and c.get("createdAt") and epoch(c["createdAt"]) <= merged),
+                  key=lambda c: c["createdAt"])
+    claim = next((i for i, c in enumerate(said) if CLAIMED.search(c["body"])), None)
+    return claim is not None and all(c["body"].startswith("Coordinator merge") or all(
+        MACHINE.fullmatch(line) for line in c["body"].splitlines() if line.strip()) for c in said[claim:])
 
 
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
