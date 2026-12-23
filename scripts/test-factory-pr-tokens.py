@@ -3,8 +3,9 @@ merged PR's body is summed from Loki's api_request events of that session.id (pa
 agent-harness dashboard, by session, line filter first) in the window ending at the PR's merge into
 factory_pr_tokens{repo,pr,type} and factory_pr_cost_usd{repo,pr}; a session with no events, or a type one session
 lacks, gives no series for it and factory_pr_tokens_unknown 1, never a partial sum or 0; an open PR and a PR without
-a Session line give nothing; a Loki that fails, answers garbage or hangs marks source="loki" failed and still writes
-the file in time; with no --loki nothing is queried.
+a Session line give nothing; a known PR's values are kept in the state dir's pr-tokens.txt, one line per PR, and
+never queried again, while an unknown one is retried each run; a Loki that fails, answers garbage or hangs marks
+source="loki" failed, keeps the known values and still writes the file in time; with no --loki nothing is queried.
 Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES"""
 
 import json
@@ -162,15 +163,28 @@ def main(exe):
               f"five Loki queries per merged PR with sessions, line filter before | json, anchored at its merge "
               f"({per}, {FakeLoki.queries[:1]})")
 
+        known = (tmp / "state" / "pr-tokens.txt").read_text().splitlines() if (tmp / "state" / "pr-tokens.txt").exists() else []
+        check(known == ["nixos-config 201 101 22 5003 304 1.75"],
+              f"only the PR whose tokens and cost are all known is kept, one plain line in the state dir ({known})")
+        first = toks(201)
+        FakeLoki.queries.clear()
+        r, rows = run(exe, tmp, "--loki", loki)
+        again = {n: sum(1 for _, t in FakeLoki.queries if t == at[n]) for n in MERGED}
+        check(r.returncode == 0 and again == {201: 0, 204: 5, 206: 5, 207: 5} and toks(201) == first
+              and unknown(201) == 0,
+              f"a known PR is never queried again and keeps its values; an unknown one is retried ({again})")
+        check((tmp / "state" / "pr-tokens.txt").read_text().splitlines() == known,
+              "a second run adds no line for a PR already kept")
+
         for mode, what in (("fail", "a failing Loki"), ("garbage", "a Loki answering garbage (HTTPException)")):
             FakeLoki.queries.clear()
             FakeLoki.mode = mode
             r, rows = run(exe, tmp, "--loki", loki)
-            tokens = [k for k in rows if k.startswith(("factory_pr_tokens{", "factory_pr_cost_usd{"))]
+            tokens = [k for k in rows if k.startswith(("factory_pr_tokens{", "factory_pr_cost_usd{")) and lab(201) not in k]
             check(r.returncode == 0 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1 and not tokens
-                  and all(unknown(n) == 1 for n in MERGED)
+                  and all(unknown(n) == 1 for n in (204, 206, 207)) and toks(201) == first and unknown(201) == 0
                   and 'factory_pr_merged_timestamp_seconds{harness="claude",model="unknown",pr="201",repo="nixos-config",task="none"}' in rows,
-                  f"{what} is source loki failed, every PR unknown, the rest written (rc {r.returncode}, {tokens}, "
+                  f"{what} is source loki failed, every PR not yet known unknown, a known PR kept, the rest written (rc {r.returncode}, {tokens}, "
                   f"{r.stderr[-300:]})")
 
         FakeLoki.queries.clear()
@@ -179,7 +193,7 @@ def main(exe):
         r, rows = run(exe, tmp, "--loki", loki, timeout=230)
         took = time.monotonic() - began
         check(r.returncode == 0 and took < 60 and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
-              and all(unknown(n) == 1 for n in MERGED),
+              and all(unknown(n) == 1 for n in (204, 206, 207)),
               f"a hanging Loki costs at most 10 s per PR, well inside the unit's 240 s ({took:.0f} s, rc {r.returncode})")
 
         FakeLoki.queries.clear()
