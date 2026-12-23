@@ -511,6 +511,10 @@ def check_bound(tmp):
           f"with the hold removed after a Held: comment, counting restarts and the issue is claimed ({r.claims()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-hold")]}, "comments": {"o/r#20": after}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.plan == [] and not r.mutations(), f"a second tick after the hold makes no writes ({r.plan})")
+    for lb in ("agent:pool-hold", "blocked"):
+        r = run(tmp, {"issues": {"o/r": [issue(20, 1, lb)]}, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.plan == [] and not r.mutations(),
+              f"three dead claims on an issue that already has the stop label {lb} are not held again: no writes ({r.plan})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": [*dead[:2], claim(3, "dev1", "triage")]},
                   "herdr": {"acer-swift": herdr(dev1="w1:p1")}}, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.plan == [] and not r.mutations(), f"a third claim still in flight is not fruitless: no hold ({r.plan})")
@@ -534,14 +538,14 @@ def check_null_author(tmp):
 
 def check_work(tmp):
     world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
-    for what, work, rc, want in [
-            ("a non-empty work dir on dev1", {"acer-swift/dev1": 2, "acer-swift/pi1": 0}, 0, [("acer-swift-pi1", "o/r#7", "triage")]),
-            ("no series for dev1", {"acer-swift/pi1": 0}, 1, [("acer-swift-pi1", "o/r#7", "triage")]),
-            ("dev1's series on another node", {"msi-ms7758/dev1": 0, "acer-swift/pi1": 0}, 1, [("acer-swift-pi1", "o/r#7", "triage")]),
-            ("a failing query", "down", 1, []), ("an unparsable answer", "garbage", 1, [])]:
+    for what, work, rc, want, logged in [
+            ("a non-empty work dir on dev1", {"acer-swift/dev1": 2, "acer-swift/pi1": 0}, 0, [("acer-swift-pi1", "o/r#7", "triage")], "dev1"),
+            ("no series for dev1: unknown, skipped and logged", {"acer-swift/pi1": 0}, 0, [("acer-swift-pi1", "o/r#7", "triage")], "dev1"),
+            ("dev1's series on another node", {"msi-ms7758/dev1": 0, "acer-swift/pi1": 0}, 0, [("acer-swift-pi1", "o/r#7", "triage")], "dev1"),
+            ("a failing query", "down", 1, [], "prometheus"), ("an unparsable answer", "garbage", 1, [], "prometheus")]:
         r = run(tmp, {**world, "work": work})
-        check(r.rc == rc and r.claims() == want and (rc == 0 or "dev1" in r.err or "prometheus" in r.err.lower()),
-              f"{what}: {want} with rc {rc} ({r.rc}, {r.claims()}, {r.err[-200:]})")
+        check(r.rc == rc and r.claims() == want and logged in r.err,
+              f"{what}: {want} with rc {rc}, {logged!r} logged ({r.rc}, {r.claims()}, {r.err[-200:]})")
 
 
 def check_third_party(tmp):
