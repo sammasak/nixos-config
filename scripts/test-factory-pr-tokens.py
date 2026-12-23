@@ -274,6 +274,16 @@ def main(exe, skills):
               f"a Loki hanging 60 s costs at most 20 s per unknown PR (3 x 20 s), inside the unit's 240 s "
               f"({took:.0f} s, rc {r.returncode})")
 
+        FakeLoki.queries.clear()
+        FakeLoki.mode = "ok"
+        r, rows = run(exe, tmp, "--loki", loki, "--deadline-seconds", "15", now=later(340))
+        tokens = [k for k in rows if k.startswith(("factory_pr_tokens{", "factory_pr_cost_usd{"))
+                  and lab(201) not in k and lab(208) not in k]
+        check(r.returncode == 0 and not FakeLoki.queries and rows.get('factory_outcomes_source_failed{source="loki"}') == 1
+              and not tokens and all(unknown(n) == 1 for n in (204, 206, 207)) and toks(201) == first,
+              f"a 15 s run deadline leaves Loki no budget (it ends 20 s before the deadline): no query, source loki "
+              f"failed, every PR not yet known unknown and no zeros ({FakeLoki.queries[:1]}, {tokens}, {r.stderr[-300:]})")
+
         kept.write_text("nixos-config 150 1 1 1 1 1\nnixos-config 151 tried 1\nother-repo 7 1 1 1 1 1\n")
         FakeLoki.queries.clear()
         FakeLoki.mode = "ok"
