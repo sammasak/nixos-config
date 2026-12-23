@@ -46,8 +46,9 @@ issues = any("issues(" in a for a in args)
 if issues:
     name += "-issues-" + "".join(states).lower()
 f = pathlib.Path(os.environ["FIXTURE_DIR"], name + ("@" + after[0] if after else "") + ".json")
-window = since == (["2026-12-07T12:00:00Z"] if states == ["CLOSED"] else [])
-if args[:2] != ["api", "graphql"] or not f.exists() or (issues and not window):
+window = since == (["2026-12-07T12:00:00Z"] if "CLOSED" in states else [])
+owner = any("createdBy: $owner" in a for a in args) and "owner=sammasak" in args
+if args[:2] != ["api", "graphql"] or not f.exists() or (issues and not (window and owner)):
     print(f"gh: no fixture for {args}", file=sys.stderr)
     sys.exit(1)
 sys.stdout.write(f.read_text())
@@ -313,7 +314,8 @@ def check_run(exe, tmp, src, shas):
 
 def check_issues(rows):
     """skills' issues (scripts/fixtures/factory-outcomes/skills-issues-*.json, NOW 2026-12-21T12:00Z, window from
-    2026-12-07T12:00Z), the closed ones of the window and every open one on two pages. #1 ready, running, back to ready
+    2026-12-07T12:00Z), every open one on two pages, then the open and closed ones of the window, the later read
+    winning (#2 read open, then closed). #1 ready, running, back to ready
     and running again (one rework round), then ready to hold after running (no relabel); #2 held as needs-owner, then
     needs-owner swapped for question in one group (a relabel), closed at 10:00; #3 closed for a day and reopened, running,
     hold and resumed (no rework), then unblocked (no relabel); #4 no state label, question added before blocked
@@ -322,24 +324,23 @@ def check_issues(rows):
     before the window (no relabel), ready to hold on 12-14 (a relabel), clipped to the window's 14 days; #8 a class
     swap before any pool label, then epic and needs-owner added over the held class (no relabel, herman#27's shape);
     #9 twice ready, unlabelled a while, then hold (two relabels); #10 closed in November after a rework round before the
-    window (0)."""
+    window (no rework series); #11 ready since 11-05, 14 days of ready."""
     h = 3600
     sk = {"repo": "skills"}
     seconds = {(c, s): v * h for c, s, v in [
-        ("none", "unlabelled", 1 + 1 + 2 + 1 + 1 + 2.5), ("none", "ready", 4 + 16 + 1.5), ("none", "running", 6 + 2),
+        ("none", "unlabelled", 1 + 1 + 2 + 1 + 1 + 2.5), ("none", "ready", 4 + 16 + 1.5 + 14 * 24), ("none", "running", 6 + 2),
         ("none", "hold", 1 + 2), ("needs-owner", "hold", 1), ("question", "hold", 8), ("question", "unlabelled", 3),
         ("blocked", "running", 2 + 1), ("blocked", "hold", 1), ("blocked", "unlabelled", 0.5),
         ("tracking", "unlabelled", 0.5), ("epic", "hold", 2 + 10), ("epic", "ready", 3),
         ("tracking", "hold", 4 + 7 * 24), ("tracking", "ready", 7 * 24)]}
     want = {key("factory_issue_state_seconds", **sk, **{"class": c, "state": s}): v for (c, s), v in seconds.items()}
-    open_now = {("none", "hold"): 2, ("none", "running"): 1, ("question", "unlabelled"): 1, ("tracking", "hold"): 2,
+    open_now = {("none", "ready"): 1, ("none", "hold"): 2, ("none", "running"): 1, ("question", "unlabelled"): 1, ("tracking", "hold"): 2,
                 ("epic", "hold"): 1}
     want |= {key("factory_issues", **sk, **{"class": c, "state": s}): open_now.get((c, s), 0)
              for c in ("epic", "question", "needs-owner", "blocked", "tracking", "none")
              for s in ("ready", "running", "hold", "parked", "unlabelled")}
     want |= {key("factory_issue_rework_rounds", **sk, issue="1"): 1,
              key("factory_issue_rework_rounds", **sk, issue="3"): 0,
-             key("factory_issue_rework_rounds", **sk, issue="10"): 0,
              key("factory_triage_relabels", **sk): 6,
              key("factory_outcomes_source_failed", source="skills-issues"): 0,
              key("factory_outcomes_source_truncated", source="skills-issues"): 0,

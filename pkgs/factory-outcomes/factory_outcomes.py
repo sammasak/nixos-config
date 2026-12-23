@@ -284,12 +284,12 @@ def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dic
 
 
 def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
-    """Every open issue `owner` opened and the closed ones updated since `since`, page by page, in two passes because
-    filterBy.since alone drops an open issue not updated since, the closed first so that one reopened between them is
-    read open; True when the page cap stopped short."""
+    """Every open issue `owner` opened, then the open and closed ones updated since `since` (filterBy.since alone drops
+    an open issue not updated since), page by page, the later read winning so that one closed or reopened between the
+    passes is read as it is now; True when the page cap stopped short."""
     found: dict[int, dict[str, Any]] = {}
     truncated = False
-    for fields in (["states[]=CLOSED", f"since={since}"], ["states[]=OPEN"]):
+    for fields in (["states[]=OPEN"], ["states[]=OPEN", "states[]=CLOSED", f"since={since}"]):
         after: str | None = None
         for _ in range(max_pages):
             page = graphql(ISSUES, owner, repo, after, *fields)["issues"]
@@ -308,9 +308,9 @@ def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
     holds, else none. Each interval while open counts to the (class, state) of its start, clipped to [start, now]; `now`
     is the (class, state) at the end. Only groups at or after `start` count rework and relabels, each comparing with the
     last pool state before the group, unlabelled gaps skipped. Rework is an entry into running from ready after the
-    first entry into running (a resume from hold is none), None when it never ran. A relabel is triage's verdict
-    corrected: once a pool label was held, one group taking a class label off and adding a different one, or the state
-    going from ready to hold before the first entry into running."""
+    first entry into running (a resume from hold is none), None when it was not running inside [start, now]. A
+    relabel is triage's verdict corrected: once a pool label was held, one group taking a class label off and adding a
+    different one, or the state going from ready to hold before the first entry into running."""
     held: list[str] = []
     seconds: dict[tuple[str, str], float] = {}
     at, is_open, ran, rework, relabels = epoch(issue["createdAt"]), True, False, 0, 0
@@ -342,7 +342,8 @@ def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
     span = now - max(at, start)
     if is_open and span > 0:
         seconds[cls, state] = seconds.get((cls, state), 0.0) + span
-    return Timeline(seconds, (cls, state), is_open, rework if ran else None, relabels)
+    return Timeline(seconds, (cls, state), is_open, rework if any(s == "running" for _, s in seconds) else None,
+                    relabels)
 
 
 def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, now: float) -> bool:
