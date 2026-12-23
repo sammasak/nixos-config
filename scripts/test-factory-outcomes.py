@@ -1,5 +1,5 @@
 """pkgs/factory-outcomes on fixture GraphQL (scripts/fixtures/factory-outcomes), a fake gh and a real git repository:
-a verdict is a comment's last `Grade: N/10 (head <sha>)`, indented or inline and emphasised as relayed ones are, never
+a verdict is a comment's or submitted review's last `Grade: N/10 (head <sha>)`, indented or inline and emphasised as relayed ones are, never
 on a quoted line, and only when its head is one of the PR's commits (real comments of #1684, #1651, #1645 and #1702);
 the first grade and the rounds to reach 9 come from the verdicts in order; the newest `Live: PASS|FAIL (<sha>) <host>`
 line wins; harness and model are whole `Harness:`/`Model:` lines with a known harness, else unknown; every page of a
@@ -44,8 +44,17 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
 FAKE_GH = r'''
-import os, pathlib, sys
+import os, pathlib, re, sys
 args = sys.argv[1:]
+query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
+review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
+if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
+    print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
+    sys.exit(1)
+selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{([^{}]*)\}", query)
+if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submittedAt"):
+    print("gh: a review's own createdAt is when its draft was started; the query must select exactly { body createdAt: submittedAt } so reviews sort with comments by submission", file=sys.stderr)
+    sys.exit(1)
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
 after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
 states = [a.split("=", 1)[1] for a in args if a.startswith("states[]=")]
@@ -258,6 +267,7 @@ def check_run(exe, tmp, src, shas):
     pr104 = {**nc, "task": "none", "pr": "104", "harness": "claude", "model": "claude-opus-5-5"}
     pr105 = {**nc, "task": "none", "pr": "105", "harness": "claude", "model": "claude-opus-5-5"}
     pr110 = {**nc, "task": "none", "pr": "110", "harness": "unknown", "model": "unknown"}
+    pr112 = {**nc, "task": "none", "pr": "112", "harness": "claude", "model": "claude-opus-5-5"}
     pr111 = {**nc, "task": "none", "pr": "111", "harness": "codex", "model": "unknown"}
     sk7 = {"repo": "skills", "task": "3", "pr": "7", "harness": "pi", "model": "homelab/local"}
     want = {
@@ -280,6 +290,10 @@ def check_run(exe, tmp, src, shas):
         key("factory_review_rounds", **sk7): 1,
         key("factory_outcomes_source_failed", source="herman"): 1,
         key("factory_pr_ready_timestamp_seconds", **pr105): 1797849000,
+        key("factory_review_first_grade", **pr112): 4,
+        key("factory_review_rounds", **pr112): 3,
+        key("factory_review_reached", **pr112): 1,
+        key("factory_pr_ready_timestamp_seconds", **pr112): 1797849000,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"): 1797843600,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"): 1797843600,
         key("factory_outcomes_source_failed", source="prometheus"): 1,
@@ -291,7 +305,9 @@ def check_run(exe, tmp, src, shas):
         key("factory_outcomes_deploy_unknown", host="acer-swift"): 0,
     }
     wrong = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
-    check(not wrong, f"the fixture's series and values, the second page's PR 110 and the closed PR 111 included ({wrong})")
+    check(not wrong, f"the fixture's series and values, the second page's PR 110, the closed PR 111 and PR 112's grade"
+          f" posted as a PR review, after a review's 4 and an issue comment's 6, in time order, from a query that asks GitHub"
+          f" for approving, change-requesting and commenting reviews only ({wrong}, {r.stderr[-800:]})")
     absent = [k for k in rows if 'repo="herman"' in k] + [k for k in rows if 'pr="50"' in k] \
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
@@ -299,8 +315,8 @@ def check_run(exe, tmp, src, shas):
         + [k for k in rows if k.startswith("factory_pr_closed_timestamp_seconds") and 'pr="111"' not in k]
     check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, or a merged PR's close ({absent})")
     ready = sorted(k for k in rows if k.startswith("factory_pr_ready_timestamp_seconds{"))
-    check(ready == [key("factory_pr_ready_timestamp_seconds", **pr105)],
-          f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more: not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
+    check(ready == sorted([key("factory_pr_ready_timestamp_seconds", **pr105), key("factory_pr_ready_timestamp_seconds", **pr112)]),
+          f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more, from a comment or a PR review (112): not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
     awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"),
                               key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"),
