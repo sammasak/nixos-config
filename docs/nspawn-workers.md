@@ -210,10 +210,19 @@ build in an environment spikes to 4 to 5G.
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
 
-`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
+`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
+sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, it would tar an unfrozen guest), which tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
 and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
+The freeze and thaw run in the unsandboxed outer unit: `systemctl` inside the tar unit's empty root finds no `/proc`,
+takes itself to be in a chroot and ignores both, which the first live move showed (#1688 gap 7). Stopping the outer
+unit, or its timeout, stops the tar unit before the thaw, so a cut-short tar never replaces the last good snapshot;
+`checks.x86_64-linux.worker-snapshot-vm` reads `FreezerState=frozen` while the tar runs. After a good snapshot the
+outer unit (`scripts/worker-snapshot.py`) writes `worker_snapshot_bytes`, `worker_snapshot_seconds` (the tar unit's
+run) and `worker_snapshot_last_timestamp_seconds`, labelled `slot` and `host`, to
+`/run/node-exporter-textfile/worker-snapshot-<slot>.prom`; a failed one leaves the last good snapshot's file, and a good
+one whose metrics cannot be written logs that and still succeeds.
 It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
 median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
 parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before

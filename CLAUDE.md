@@ -158,7 +158,7 @@ Configuration lives in `modules/programs/cli/codex/`:
 
 | File | Scope | Purpose |
 |------|-------|---------|
-| `default.nix` | All `devTools` hosts (shared HM module) | Codex config, hooks, shared skill links, activation-time skill sync |
+| `default.nix` | All `devTools` hosts and their environments (NixOS module, imported by `fleetHome`) | `/etc/codex/hooks.json`; through `home-manager.sharedModules`, Codex config, shared skill links, activation-time skill sync |
 | `context-hook.sh` | All `devTools` hosts | Injects workspace routing hints for `~/knowledge`, workflows, and `skills` |
 | `validate-bash.sh` | All `devTools` hosts | Blocks force pushes and other unsafe bash patterns |
 | `sync-codex-skills.sh` | All `devTools` hosts | Regenerates Codex-local workflow skill wrappers after each activation |
@@ -170,6 +170,13 @@ Configuration lives in `modules/programs/cli/codex/`:
 - `sync-codex-skills.sh` then overlays Codex-local wrappers for canonical workspace workflows from `~/knowledge/workflows/*/CONTEXT.md`
 
 The overlay is regenerated automatically by Home Manager activation on every rebuild. No manual Codex skill sync step is required after `nixos-rebuild switch`.
+
+**Hooks** live in Codex's system layer, `/etc/codex/hooks.json`. Codex runs system hooks as managed: they get no trust
+review, and no `hooks.state` `trusted_hash` sits in `~/.codex/config.toml`. A user-layer hook's hash covers its
+command, store path included, so a deploy that moved a hook script's store path stopped every fresh pane on the "Hooks
+need review" screen. A hook left untrusted or modified does not run at all, the Bash guard included.
+`checks.x86_64-linux.codex-hook-trust` runs Codex's own `hooks/list` (`codex app-server`) on the rendered files of
+lenovo and acer's dev1, inside a bubblewrap root.
 
 ### Tailscale Remote Access
 
