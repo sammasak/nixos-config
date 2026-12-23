@@ -8,11 +8,15 @@ merged more than 15 min ago, and never queried again, while an unknown one gets 
 at most once an hour; each query may take 20 s, no more; rows for a listed repo's PRs no longer in the --days
 window are pruned; a Loki that fails, answers garbage or hangs marks
 source="loki" failed, keeps the known values and still writes the file in time; with no --loki nothing is queried.
-Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES"""
+The factory-loop skill's work prompt asks for whole Harness:, Model: and Session: lines and names each harness's
+session variable, and its PR body template, filled in for claude, pi and codex, gives each PR its harness, its model
+and its session's tokens (#1797).
+Run: python3 scripts/test-factory-pr-tokens.py FACTORY_OUTCOMES FACTORY_LOOP_SKILL_DIR"""
 
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,6 +40,10 @@ LOKI = {S1: {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 5000
         S2: {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3, "cache_creation_tokens": 4, "cost_usd": 0.5},
         S3: {"input_tokens": 7, "output_tokens": 7, "cache_read_tokens": 7, "cache_creation_tokens": 7, "cost_usd": 7},
         S5: {"input_tokens": 9, "output_tokens": 9, "cache_read_tokens": 9, "cache_creation_tokens": 9}}
+VARIABLES = {"claude": "CLAUDE_CODE_SESSION_ID", "pi": "PI_SESSION_ID", "codex": "CODEX_THREAD_ID"}
+BRIEFED = {301: ("claude", "claude-opus-5-5", "6b0e3c1a-5d2f-4e8a-9b7c-1d2e3f4a5b6c"),
+           302: ("pi", "homelab/local", "019b4c7e-2f1a-7c3d-9e8f-0a1b2c3d4e5f"),
+           303: ("codex", "gpt-5-codex", "019b4c80-1a2b-7c3d-8e9f-a0b1c2d3e4f5")}
 FAKE_GH = r'''
 import os, pathlib, sys
 sys.stdout.write(pathlib.Path(os.environ["FIXTURE"]).read_text())
@@ -125,20 +133,47 @@ def run(exe, tmp, *extra, timeout=120, now=NOW):
     return r, series(out.read_text()) if out.exists() else {}
 
 
-def main(exe):
+def world(tmp, page):
+    for sub in ("bin", "state", "deploy", "out"):
+        (tmp / sub).mkdir(parents=True)
+    (tmp / "page.json").write_text(json.dumps(page))
+    (tmp / "probes.json").write_text(json.dumps(TARGETS))
+    gh = tmp / "bin" / "gh"
+    gh.write_text(f"#!{sys.executable}" + FAKE_GH)
+    gh.chmod(0o755)
+
+
+def check_brief(exe, loki, skills, tmp):
+    skill, template = skills / "SKILL.md", skills / "templates" / "PR_BODY.md"
+    found = re.search(r"^Work prompt.*?^```text\n(.+?)\n```", skill.read_text() if skill.exists() else "",
+                      re.MULTILINE | re.DOTALL)
+    work = found.group(1) if found else ""
+    check(all(f"{k}:" in work for k in ("Harness", "Model", "Session")) and all(v in work for v in VARIABLES.values()),
+          f"the work prompt asks for whole Harness:, Model: and Session: lines and names {sorted(VARIABLES.values())}")
+    body = template.read_text() if template.exists() else ""
+    nodes = [pr(n, "MERGED", body.replace("<claude|codex|pi>", h).replace("<model>", m).replace("<session>", s))
+             for n, (h, m, s) in BRIEFED.items()]
+    world(tmp, {"data": {"repository": {"pullRequests": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}})
+    LOKI.update({s: LOKI[S2] for _, _, s in BRIEFED.values()})
+    r, rows = run(exe, tmp, "--loki", loki)
+    labelled = {n: any(k.startswith("factory_pr_merged_timestamp_seconds{")
+                       and f'harness="{h}",model="{m}",pr="{n}",' in k for k in rows)
+                for n, (h, m, _) in BRIEFED.items()}
+    known = {n: rows.get(f'factory_pr_tokens_unknown{{pr="{n}",repo="nixos-config"}}') for n in BRIEFED}
+    check(r.returncode == 0 and all(labelled.values()) and set(known.values()) == {0},
+          f"the skill's PR body template, filled in for each harness, gives its harness, model and session's tokens "
+          f"(rc {r.returncode}, {labelled}, {known})")
+
+
+def main(exe, skills):
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLoki)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     loki = f"http://127.0.0.1:{server.server_port}"
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)
-        for sub in ("bin", "state", "deploy", "out"):
-            (tmp / sub).mkdir()
-        (tmp / "page.json").write_text(json.dumps(PAGE))
-        (tmp / "probes.json").write_text(json.dumps(TARGETS))
-        gh = tmp / "bin" / "gh"
-        gh.write_text(f"#!{sys.executable}" + FAKE_GH)
-        gh.chmod(0o755)
+        world(tmp, PAGE)
 
         r, rows = run(exe, tmp, "--loki", loki)
         check(r.returncode == 0, f"a run with --loki writes the file (rc {r.returncode}: {r.stderr[-400:]})")
@@ -246,9 +281,10 @@ def main(exe):
 
         listed = subprocess.run([sys.executable, exe, "--list"], capture_output=True, text=True, timeout=30).stdout.split()
         check({"factory_pr_tokens", "factory_pr_cost_usd"} <= set(listed), "--list names both new metrics")
+        check_brief(exe, loki, pathlib.Path(skills), tmp / "brief")
     server.shutdown()
     finish()
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2])

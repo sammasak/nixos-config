@@ -575,11 +575,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1798024614,
-        "narHash": "sha256-Tr1pcK5OrAe/015dc1t62RhSESQZLCceB5kDy1F1m4g=",
-        "ref": "refs/heads/main",
-        "rev": "d2b1fc2798116d85aed14a3de818ab8d00de4ab1",
-        "revCount": 592,
+        "lastModified": 1798029744,
+        "narHash": "sha256-EdX6YmbIA0ondYrWfYCCEDz130gt0MjKnEdTJKUv+eM=",
+        "ref": "pool/nixos-config-1797",
+        "rev": "767e02dde65568d92228578319de1143697d48d0",
+        "revCount": 616,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },
