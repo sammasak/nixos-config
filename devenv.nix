@@ -282,6 +282,20 @@ let
   typedInterfacesTest = gate "typed-interfaces-test" (with pkgs; [ python3 ]) ''
     ${pkgs.python3}/bin/python scripts/test-typed-interfaces.py
   '';
+  hostsTableTest =
+    gate "hosts-table-test"
+      (with pkgs; [
+        python3
+        just
+        bash
+        coreutils
+        gawk
+        git
+        gnugrep
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-hosts-table.py
+      '';
   deployRecipesTest =
     gate "deploy-recipes-test"
       (with pkgs; [
@@ -583,6 +597,7 @@ let
     nightQuietTest
     typedInterfacesTest
     deployRecipesTest
+    hostsTableTest
     systemdCalendarTest
     systemdVerifyTest
     platformRecordsTest
@@ -944,6 +959,8 @@ in
       task "Navigation collector on fixture transcripts: counts, misses and repeat reads by role, no prompt, command or path in the textfile, a thin role writes its sample size alone, a failed section is a series" navMetricsTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
+    "nixos:hosts-table-test" =
+      task "scripts/hosts-table.py on seeded tables: nodes, hostnames, check NAME refusing a non-entry with exit 1, exit 2 on no entry before the arguments or on bad usage, HOSTS_TABLE unset or empty reads flake-modules/hosts.nix; its shebang, stdlib only, no process; its glue-ratchet line; the Justfile HOST recipes and ssh-known-hosts-verify.sh call it; while origin/main has the shell version, only #1746's files differ from the merge base with it" hostsTableTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/sudo/systemctl: deploy starts the host's deploy unit and keeps its status; dry-activate runs in the nixwork slice behind the deploy lane, and a failed dry activation or closure diff fails it though deploy-rs reports success" deployRecipesTest;
     "nixos:qa" = task "Every gate above, in order" qa;
