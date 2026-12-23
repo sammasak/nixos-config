@@ -4,13 +4,13 @@
 worker-assign SLOT [--wait SECONDS] [--config PATH] < task.json
     checks task.json against the task contract (sammasak/skills factory-loop/task.schema.json: its 14 fields, branch
     pool/<id>, slot SLOT, paused_reason exactly when paused) and writes it to the slot's work/<id>/task.json as the
-    slot's own uid. A new assignment whose harness SLOT does not run headless (the config maps each slot to its
-    headlessAgents) exits 1 naming the slot's agents and writes nothing. While another task in the slot is not done
-    (or its task.json is unreadable), or another assignment holds the slot's lock, it waits up to SECONDS (default
-    600), then exits 75 naming the holder and writes nothing. A task that is itself live in the slot
-    may always be rewritten (a state change is an update, not a competing assignment), and a write marking a task
-    done always goes through, since it adds no live task; a done one coming back is a new assignment. Run as root
-    (sudo -n from the coordinator); root only opens the slot's home (refusing one owned by root) and the slot's
+    slot's own uid. A task whose harness SLOT does not run headless (the config maps each slot to its headlessAgents)
+    exits 1 naming the slot's agents and writes nothing, unless the write marks it done. While another task in the
+    slot is not done (or its task.json is unreadable), or another assignment holds the slot's lock, it waits up to
+    SECONDS (default 600), then exits 75 naming the holder and writes nothing. A task that is itself live in the slot
+    may be rewritten without waiting (a state change is an update, not a competing assignment), and a write marking
+    a task done always goes through, since it adds no live task; a done one coming back is a new assignment. Run as
+    root (sudo -n from the coordinator); root only opens the slot's home (refusing one owned by root) and the slot's
     lock; every guest path is then opened
     as the slot's uid, relative to that home (the slot's own directory is root's 0700), never through a symlink,
     and a task.json is read only when it is a regular file of at most 64 KiB: a FIFO, a device or a link the
@@ -51,7 +51,7 @@ def text(v: Any, pattern: re.Pattern[str] | None = None) -> bool:
     return isinstance(v, str) and v != "" and (pattern is None or pattern.fullmatch(v) is not None)
 
 
-def invalid(task: Any, slot: str) -> str | None:
+def invalid(task: Any, slot: str, agents: list[str]) -> str | None:
     if not isinstance(task, dict) or set(task) != FIELDS:
         return f"needs exactly the fields {sorted(FIELDS)}"
     tid, session = task["id"], task["session"]
@@ -67,6 +67,8 @@ def invalid(task: Any, slot: str) -> str | None:
         (text(task["check"]), "check is empty"),
         (text(task["host"], NAME), "host is not [a-z0-9][a-z0-9-]*"),
         (task["harness"] in {"claude", "codex", "pi"}, "harness is not claude, codex or pi"),
+        (task["state"] == "done" or task["harness"] in agents,
+         f"harness: {slot} runs {', '.join(agents) or 'no agent'} headless, not {task['harness']}"),
         (session is None or text(session), "session is not null or a non-empty string"),
         (task["harness"] != "claude" or text(session, UUID), "a claude task's session is not a UUID"),
         (task["state"] in STATES, f"state is not one of {sorted(STATES)}"),
@@ -187,7 +189,7 @@ def main() -> int:
         task = json.loads(body)
     except ValueError as e:
         return fail(f"task.json is not JSON: {e}")
-    why = invalid(task, args.slot)
+    why = invalid(task, args.slot, agents)
     if why:
         return fail(f"task.json {why}: nothing written")
     try:
@@ -227,11 +229,7 @@ def main() -> int:
             time.sleep(0.1)
         try:
             own = state_of(work, tid)
-            update = task["state"] == "done" or own in STATES - {"done"}
-            if not update and task["harness"] not in agents:
-                return fail(f"task.json harness: {args.slot} runs {', '.join(agents) or 'no agent'} headless, not "
-                            f"{task['harness']}: nothing written")
-            held = [] if update else holders(work, tid)
+            held = [] if task["state"] == "done" or own in STATES - {"done"} else holders(work, tid)
             if not held:
                 write(work, tid, body)
         except OSError as e:
