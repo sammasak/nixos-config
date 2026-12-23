@@ -26,6 +26,7 @@ STUBS = {
     # `nix run … deploy-rs -- … --dry-activate` is deploy-rs, which prints success over a failed dry activation
     "bin/nix": """echo "nix $*" >> "$LOG"
 case "$*" in
+  "flake archive"*) echo "archive NIX_SSHOPTS=$NIX_SSHOPTS" >> "$LOG"; [ -z "${ARCHIVE_ERR:-}" ] || { echo "error: $ARCHIVE_ERR" >&2; exit 1; } ;;
   run*--dry-activate*) echo "Completed dry-activate!" ;;
   *toplevel*) printf '%s' "$FIX/top" ;;
   *hostname*) printf target ;;
@@ -36,13 +37,14 @@ esac""",
 [ -z "${STDIN_PROBE:-}" ] || ! IFS= read -r -t 1 line || echo "ssh read stdin: $line" >> "$LOG"
 exec bash -c "$*"
 """,
+    "bin/gh": 'echo "gh $*" >> "$LOG"',
     "bin/sudo": 'echo "sudo $*" >> "$LOG"; exec "$@"',
     "bin/systemctl": 'echo "systemctl $*" >> "$LOG"; case "$*" in start*) exit "${START_RC:-0}" ;; esac',
     "top/bin/switch-to-configuration": 'echo "would restart: x.service"; [ "$1" = dry-activate ]; exit "${DRY_RC:-0}"',
 }
 
 
-def run(recipe, host="acer-swift", stdin=None, lane=None, **env):
+def run(recipe, host="acer-swift", *args, stdin=None, lane=None, **env):
     """stdin: text on the recipe's stdin (default: the test's own); lane: the deploy lane file (default: a fresh one)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
@@ -52,7 +54,7 @@ def run(recipe, host="acer-swift", stdin=None, lane=None, **env):
             (tmp / rel).chmod(0o755)
         (tmp / "log").touch()
         proc = subprocess.Popen([shutil.which("just"), "--justfile", str(ROOT / "Justfile"), "--working-directory", str(tmp),
-                                 recipe, host], stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE,
+                                 recipe, host, *args], stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                 env=dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", FIX=str(tmp),
                                          LOG=str(tmp / "log"), DEPLOY_LANE=str(lane or tmp / "lane"), **env))
@@ -115,6 +117,20 @@ check("would restart: x.service" in out and "diff-closures" in log,
 rc, out, log = run("dry-activate", DIFF_RC="1")
 check(rc != 0 and "closure diff on acer-swift failed (exit 1)" in out,
       f"dry-activate: a failing closure diff fails the recipe (rc {rc}: {out.strip()[-200:]})")
+
+SHA = "d5838fdb106cc3d1ffcaaf46ec9b91b6b60bf373"
+rc, out, log = run("check-commit", SHA, "a", "b")
+lines = log.splitlines()
+archive = [i for i, l in enumerate(lines) if l.startswith("nix flake archive --to ssh-ng://deploy@acer-swift github:sammasak/nixos-config/" + SHA)]
+build = [i for i, l in enumerate(lines) if l.startswith("ssh ") and "#checks.x86_64-linux." in l]
+check(rc == 0 and len(archive) == 1 and len(build) == 2 and archive[0] < build[0]
+      and "archive NIX_SSHOPTS=-o BatchMode=yes -o ConnectTimeout=5" in lines
+      and sum("state=success" in l for l in lines if l.startswith("gh ")) == 2,
+      f"check-commit: copies the commit's inputs to the builder in batch mode before it builds each check (rc {rc}: {log!r})")
+rc, out, log = run("check-commit", SHA, "a", "b", ARCHIVE_ERR="Failed to fetch git repository")
+gh = [l for l in log.splitlines() if l.startswith("gh ")]
+check(rc == 1 and "ssh " not in log and len(gh) == 2 and all("state=error" in l and "Failed to fetch" in l for l in gh),
+      f"check-commit: a failed archive posts error for every check and builds nothing (rc {rc}: {log!r})")
 
 # the activation's user-unit warning (scripts/shadowed-user-units.sh), on homes in a temporary directory
 with tempfile.TemporaryDirectory() as tmp:
