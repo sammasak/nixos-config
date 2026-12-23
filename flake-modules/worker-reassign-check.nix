@@ -18,7 +18,7 @@ let
       checker
     ];
   subst = {
-    ${events} = "$events";
+    ${builtins.unsafeDiscardStringContext events} = "$events";
     ${workers.stateDir} = "$state";
     "${workers.paths.home}/" = "$src/";
     "/tmp/sessions" = "$TMPDIR/sessions";
