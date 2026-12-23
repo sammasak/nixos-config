@@ -14,12 +14,31 @@ let
   systemctl = "${config.systemd.package}/bin/systemctl";
   textfiles = "/run/node-exporter-textfile";
   task = name: "${cfg.stateDir}/${name}/home/work/%i/repo/.git/HEAD";
+  resetter = lib.getExe (pkgs.callPackage ../../../pkgs/worker-reset/package.nix { });
+  lock = name: "${snapshots}/${name}.lock";
+  tombstone = name: "${snapshots}/${name}.discarded";
+  mapped = name: id: toString (config.containers.${name}.privateUsers + id);
+  flock = name: "${lib.getExe' pkgs.util-linux "flock"} ${lock name}";
+  home = name: "${cfg.stateDir}/${name}/home";
+  container = name: "container@${name}.service";
+  events =
+    name:
+    let
+      parts = lib.splitString "-" (
+        lib.removeSuffix ".slice" config.systemd.services."container@${name}".serviceConfig.Slice
+      );
+    in
+    "/sys/fs/cgroup/${
+      lib.concatMapStringsSep "/" (i: "${lib.concatStringsSep "-" (lib.take i parts)}.slice") (
+        lib.range 1 (lib.length parts)
+      )
+    }/${container name}/cgroup.events";
   snapshot = name: {
     description = "Snapshot of task %i in worker slot ${name}, the slot frozen while worker-snapshot-tar-${name}@%i reads it";
     unitConfig.AssertPathExists = task name;
     serviceConfig = {
       Type = "oneshot";
-      ExecStartPre = "${systemctl} freeze container@${name}.service";
+      ExecStartPre = "${systemctl} freeze ${container name}";
       ExecStart = lib.concatStringsSep " " [
         "${pkgs.python3}/bin/python3 -I ${../../../scripts/worker-snapshot.py}"
         systemctl
@@ -31,7 +50,7 @@ let
       ];
       ExecStopPost = [
         "-${systemctl} stop worker-snapshot-tar-${name}@%i.service"
-        "${systemctl} thaw container@${name}.service"
+        "${flock name} ${systemctl} thaw ${container name}"
       ];
       TimeoutStartSec = "6min";
     };
@@ -39,16 +58,16 @@ let
   tar =
     name:
     let
-      part = "${snapshots}/${name}.tar.zst.part";
-      home = "${cfg.stateDir}/${name}/home";
+      part = "${snapshots}/${name}.%i.tar.zst.part";
+      home' = home name;
       sessions = "/tmp/sessions";
     in
     {
-      description = "The tar of task %i in worker slot ${name}, started only by worker-snapshot-${name}@%i, which freezes the slot first";
+      description = "The tar of task %i in worker slot ${name}, started by worker-snapshot-${name}@%i, which freezes the slot first; it refuses a guest that is not frozen";
       unitConfig.AssertPathExists = task name;
       serviceConfig = {
         Type = "oneshot";
-        WorkingDirectory = home;
+        WorkingDirectory = home';
         PrivateTmp = true;
         ExecStart = [
           (lib.concatStringsSep " " [
@@ -59,8 +78,11 @@ let
             "-o -prune"
           ])
           (lib.concatStringsSep " " [
+            (flock name)
+            "${resetter} --frozen ${events name} ${home'}/work/%i ${part} ${snapshots}/${name}.tar.zst"
             "${pkgs.gnutar}/bin/tar"
             "--zstd"
+            "--xattrs"
             "--numeric-owner"
             "--owner=${toString cfg.uid}"
             "--group=${toString gid}"
@@ -68,17 +90,15 @@ let
             "--exclude=.devenv"
             "--exclude=.direnv"
             "--exclude=node_modules"
-            "--exclude=result*"
             "-cf"
             part
             "-C"
-            home
+            home'
             "work/%i"
             "--null"
             "-T"
             sessions
           ])
-          "${pkgs.coreutils}/bin/mv -f ${part} ${snapshots}/${name}.tar.zst"
         ];
         ExecStopPost = "${pkgs.coreutils}/bin/rm -f ${part}";
         TimeoutStartSec = "5min";
@@ -87,7 +107,8 @@ let
         BindReadOnlyPaths = [
           "/nix/store"
           "/bin/sh"
-          home
+          home'
+          "-${cfg.paths.cgroup}"
         ];
         PrivateDevices = true;
         BindPaths = [ snapshots ];
@@ -95,13 +116,90 @@ let
         NoNewPrivileges = true;
       };
     };
+  reset = name: {
+    description = "Fresh task scratch for worker slot ${name}: the slot frozen while worker-reset-checker@${name} discards its work dirs";
+    before = [ (container name) ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStartPre = "-${systemctl} freeze ${container name}";
+      ExecStart = "${systemctl} start worker-reset-checker@${name}.service";
+      ExecStopPost = [
+        "-${systemctl} stop worker-reset-checker@${name}.service"
+        "-${flock name} ${systemctl} thaw ${container name}"
+      ];
+      TimeoutStartSec = "11min";
+    };
+  };
+  checker =
+    name:
+    let
+      base = config.containers.${name}.privateUsers;
+      snapshot = "${snapshots}/${name}.tar.zst";
+    in
+    {
+      description = "The check and discard of worker slot ${name}'s work dirs, started by worker-reset@${name}, which freezes the slot first; it refuses a guest that is not frozen";
+      path = [ pkgs.git ];
+      environment = {
+        GIT_CONFIG_NOSYSTEM = "1";
+        GIT_CONFIG_GLOBAL = "/dev/null";
+        HOME = "/";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        User = toString (base + cfg.uid);
+        Group = toString (base + gid);
+        ExecStart = "${resetter} ${cfg.paths.home}/work ${snapshot} ${events name} ${lock name}";
+        TimeoutStartSec = "10min";
+        TemporaryFileSystem = "/";
+        BindReadOnlyPaths = [
+          "/nix/store"
+          "-${snapshot}"
+          "-${lock name}"
+          "-${cfg.paths.cgroup}"
+        ];
+        BindPaths = [
+          "-${home name}:${cfg.paths.home}"
+          (tombstone name)
+        ];
+        PrivateDevices = true;
+        PrivateNetwork = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        SystemCallFilter = [ "@system-service" ];
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        PrivateIPC = true;
+        ProcSubset = "pid";
+        ProtectProc = "invisible";
+      };
+    };
 in
 {
   config = lib.mkIf (cfg.instances != { }) {
-    systemd.tmpfiles.rules = [ "d ${snapshots} 0700 root root -" ];
+    systemd.tmpfiles.rules = [
+      "d ${snapshots} 0700 root root -"
+    ]
+    ++ lib.concatLists (
+      lib.mapAttrsToList (name: _: [
+        "f ${lock name} 0644 root root -"
+        "f ${tombstone name} 0600 ${mapped name cfg.uid} ${mapped name gid} -"
+        "h ${tombstone name} - - - - +a"
+      ]) cfg.instances
+    );
     systemd.services = lib.concatMapAttrs (name: _: {
       "worker-snapshot-${name}@" = snapshot name;
       "worker-snapshot-tar-${name}@" = tar name;
+      "worker-reset@${name}" = reset name;
+      "worker-reset-checker@${name}" = checker name;
     }) cfg.instances;
     assertions = [
       {

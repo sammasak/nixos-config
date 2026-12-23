@@ -14,8 +14,8 @@ hunk only to judge it. A unit's own grade comes only from a whole-unit regrade o
 Each criterion, and the overall grade, is an integer from 0 to 10. 9 or more means approve unchanged, 8 sound with
 findings worth a follow-up, 7 or less a defect the diff should not ship with or an anchor below that caps it there.
 
-A pull request passes at an overall 9 or more with every criterion at 8 or more, on the exact head graded. The
-overall is the reviewer's own and is never above what the findings justify.
+A pull request passes at the overall bar that skills `global-context.md` rule 2 names, with every criterion at 8 or
+more, on the exact head graded. The overall is the reviewer's own and is never above what the findings justify.
 
 ## The five criteria
 

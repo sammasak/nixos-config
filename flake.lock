@@ -252,16 +252,16 @@
     "herman": {
       "flake": false,
       "locked": {
-        "lastModified": 1798004617,
-        "narHash": "sha256-8+q1LRxtMS3bNsbQY2I16p2EjrpacjZA7SFcJBczo3U=",
+        "lastModified": 1798019511,
+        "narHash": "sha256-VO6KJlaFOxtvo7aP/LSuPudgSHcaoAiJeqgqAUSMHak=",
         "ref": "refs/heads/main",
-        "rev": "601d5754e164b6742f91ae576216e3a2bc2da474",
-        "revCount": 1442,
+        "rev": "f2129a88aeaa987254582f0bc68a2e470034d430",
+        "revCount": 1443,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       },
       "original": {
-        "rev": "601d5754e164b6742f91ae576216e3a2bc2da474",
+        "rev": "f2129a88aeaa987254582f0bc68a2e470034d430",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       }
@@ -489,6 +489,23 @@
         "url": "ssh://git@github.com/sammasak/paddock"
       }
     },
+    "pi-harness": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797853770,
+        "narHash": "sha256-hwQlAd30CqAH69bJNYrKaSpmQwwg/B1IjSVMfs6JE5A=",
+        "ref": "refs/heads/main",
+        "rev": "176ea6c4de2ac31627d37cc5e990533f7a4ef588",
+        "revCount": 55,
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/pi-harness"
+      },
+      "original": {
+        "rev": "176ea6c4de2ac31627d37cc5e990533f7a4ef588",
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/pi-harness"
+      }
+    },
     "root": {
       "inputs": {
         "deploy-rs": "deploy-rs",
@@ -506,6 +523,7 @@
         "nur": "nur",
         "paddock": "paddock",
         "paddock-serve": "paddock-serve",
+        "pi-harness": "pi-harness",
         "rust-overlay": "rust-overlay_2",
         "skills": "skills",
         "sops-nix": "sops-nix",
@@ -557,11 +575,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797970714,
-        "narHash": "sha256-zqR9xwhAuu8TXcfi8ez4MsOZcHYXPo6z5wyO4VSjeUw=",
+        "lastModified": 1798024614,
+        "narHash": "sha256-Tr1pcK5OrAe/015dc1t62RhSESQZLCceB5kDy1F1m4g=",
         "ref": "refs/heads/main",
-        "rev": "a162b82b052bf479fc2b3180125ad8adf6630882",
-        "revCount": 590,
+        "rev": "d2b1fc2798116d85aed14a3de818ab8d00de4ab1",
+        "revCount": 592,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },

@@ -412,7 +412,6 @@ in
       default = map (r: "sammasak/${r}") [
         "nixos-config"
         "skills"
-        "alert-bridge"
         "factum"
         "nix-audit"
         "llm-gateway"
@@ -600,6 +599,7 @@ in
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
+            PICODE_MAX_TASK_CHARS = "0";
           };
           guest.config =
             { devEnvironment, ... }:
