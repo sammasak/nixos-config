@@ -943,7 +943,7 @@
     {
       "id": 28,
       "type": "row",
-      "title": "Coordinator cost (#1704)",
+      "title": "Workers",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -954,7 +954,278 @@
       "panels": []
     },
     {
+      "id": 30,
+      "type": "stat",
+      "title": "Slot utilisation",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 4,
+        "x": 0,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count(count by (node, slot) (worker_task_info{node=~\"(?i:$node)\"})) or vector(0)) / count(worker_up{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "legendFormat": "utilisation",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "description": "Busy slots over worker slots, slots down included: a slot is busy while a process in it has its working directory inside a pool/<repo>-<N> checkout. A slot with two busy checkouts counts once, so the value is at most 100%, and a finished task's leftover checkout does not count. No data when no slot reports."
+    },
+    {
       "id": 29,
+      "type": "table",
+      "title": "Worker slots: task, memory, uptime, freeze and snapshot age",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 20,
+        "x": 4,
+        "y": 61
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (node, slot) (worker_up{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (node, slot) (worker_frozen{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max by (node, slot) (worker_memory_bytes{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "max by (node, slot) (time() - worker_started_timestamp_seconds{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "E",
+          "expr": "max by (node, slot) (time() - worker_snapshot_last_timestamp_seconds{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "F",
+          "expr": "max by (node, slot, repo, issue) (worker_task_info{node=~\"(?i:$node)\"})",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #F": true
+            },
+            "renameByName": {
+              "Value #A": "up",
+              "Value #B": "frozen",
+              "Value #C": "memory",
+              "Value #D": "uptime",
+              "Value #E": "snapshot age"
+            },
+            "indexByName": {
+              "node": 0,
+              "slot": 1,
+              "repo": 2,
+              "issue": 3,
+              "Value #B": 4,
+              "Value #A": 5,
+              "Value #C": 6,
+              "Value #D": 7,
+              "Value #E": 8
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "memory"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "uptime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "snapshot age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "frozen"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "running"
+                      },
+                      "1": {
+                        "text": "FROZEN",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "up"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "down",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "up",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "One row per slot from worker-metrics (worker_*), and one per task busy in it: a ~/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its working directory in, its repo and issue. An unreadable slot has no row: unknown, not down. Snapshot age stays empty until a slot has a snapshot (#1713)."
+    },
+    {
+      "id": 31,
+      "type": "row",
+      "title": "Coordinator cost (#1704)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 71
+      },
+      "panels": []
+    },
+    {
+      "id": 32,
       "type": "timeseries",
       "title": "Claude cache-read tokens, last 24 h: coordinator and workers",
       "description": "Claude Code's OTLP export: the coordinator is the session started with ~/.claude/coordinator-settings.json (worker=\"coordinator\", #1696); every other session is a worker. Main thread and subagents apart.",
@@ -966,7 +1237,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 61
+        "y": 72
       },
       "targets": [
         {
@@ -996,7 +1267,7 @@
       }
     },
     {
-      "id": 30,
+      "id": 33,
       "type": "stat",
       "title": "Coordinator cache reads, OTLP over transcript (24 h)",
       "description": "The coordinator's main-thread cache reads in the OTLP export over the same tokens counted from its transcript by the navigation collector (one per message id), both over the 24 h up to the hour the collector's window ends. Green within 10 %; outside it one of the two readings is wrong. No reading while the collector's window is over an hour old. The transcript side leaves out compaction calls.",
@@ -1008,7 +1279,7 @@
         "h": 8,
         "w": 4,
         "x": 8,
-        "y": 61
+        "y": 72
       },
       "targets": [
         {
@@ -1060,7 +1331,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 34,
       "type": "stat",
       "title": "Coordinator cache-read tokens per live outcome (24 h)",
       "description": "Main-thread coordinator cache reads (OTLP) over the distinct PRs with a Live: PASS marker in the last 24 h. #1704 target: 3M or fewer (baseline 21 Dec: 11.1M). No outcome in the window, no reading.",
@@ -1072,7 +1343,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 61
+        "y": 72
       },
       "targets": [
         {
@@ -1120,7 +1391,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 35,
       "type": "stat",
       "title": "Coordinator turns per live outcome (24 h)",
       "description": "Coordinator turns from its transcript, as #1704's baseline counts them (each user line that is not a tool result) over the distinct PRs with a Live: PASS marker in the last 24 h. Target 5 or fewer (#1688 assignment 8; #1704 sets 6, then 3; baseline 21 Dec: 11.9).",
@@ -1132,7 +1403,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 61
+        "y": 72
       },
       "targets": [
         {
@@ -1180,7 +1451,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 36,
       "type": "timeseries",
       "title": "Turns and API calls in the last 24 h by role and guest (transcripts)",
       "description": "The navigation collector's counts from the main-session transcripts on each host and in each guest (worker label; empty for the owner's own sessions, where role comes from the session name).",
@@ -1192,7 +1463,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 80
       },
       "targets": [
         {

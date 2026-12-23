@@ -64,7 +64,37 @@ STARTUP_SECONDS = 30
 API_LOOPBACK = "http://127.0.0.1:9"
 
 
-def startup_screen(host, extra=(), flag=True):
+def git_checkout(path):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True, env=env)
+    subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                    "-m", "init"], check=True, env=env)
+
+
+def worker_start(home, owner_repo, n):
+    remotes = home / "remotes"
+    (home / "gitconfig").write_text(f'[url "file://{remotes}/"]\n\tinsteadOf = "https://github.com/"\n')
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
+           "GIT_CONFIG_NOSYSTEM": "1"}
+    bare = remotes / owner_repo
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True, env=env)
+    with tempfile.TemporaryDirectory() as d:
+        git_checkout(pathlib.Path(d))
+        subprocess.run(["git", "-C", d, "push", "-q", str(bare), "main"], check=True, env=env)
+    return subprocess.run([P[WORKER]["workerStart"], owner_repo, n], env=env, capture_output=True, text=True,
+                          check=False, timeout=60)
+
+
+MODE_DIALOGS = ("Yes,Iaccept", "setautomode", "automodeon")
+
+
+def activate(host, home):
+    """The host's own accept-claude-startup-dialogs over HOME's ~/.claude.json, as its Home Manager activation runs it."""
+    script = re.search(r"/nix/store/[^ ]+-accept-claude-startup-dialogs", P[host]["activation"]).group(0)
+    subprocess.run([script], check=True, env={**os.environ, "HOME": str(home)})
+
+
+def startup_screen(host, extra=(), flag=True, trusted="work", cwd="work", git=False, prepare=None, activated=False):
     """What `coord:spawn`'s argv shows at startup under the host's rendered settings.json and its pinned Claude Code,
     in a throwaway HOME prepared like a provisioned host (onboarding done, cwd trusted, a dummy API key approved).
 
@@ -75,12 +105,19 @@ def startup_screen(host, extra=(), flag=True):
     files, claude = P[host]["home-files"], P[host]["finalPackage"]
     key = "sk-ant-api03-hermetic-startup-check-00000000"
     with tempfile.TemporaryDirectory() as home:
-        work = pathlib.Path(home, "work"); work.mkdir()
+        work = pathlib.Path(home, cwd); work.mkdir(parents=True)
+        pathlib.Path(home, trusted).mkdir(parents=True, exist_ok=True)
         pathlib.Path(home, ".claude").mkdir()
         pathlib.Path(home, ".claude/settings.json").write_text(pathlib.Path(files, ".claude/settings.json").read_text())
         pathlib.Path(home, ".claude.json").write_text(json.dumps({
-            "hasCompletedOnboarding": True, "projects": {str(work): {"hasTrustDialogAccepted": True}},
+            "hasCompletedOnboarding": True, "projects": {str(pathlib.Path(home, trusted)): {"hasTrustDialogAccepted": True}},
             "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []}}))
+        if activated:
+            activate(host, pathlib.Path(home))
+        if git:
+            git_checkout(work)
+        if prepare:
+            prepare(pathlib.Path(home))
         argv = " ".join([f"{claude}/bin/claude", *extra, *([FLAG] if flag else []), "--model", "claude-opus-5-5"])
         env = {"HOME": home, "PATH": os.environ["PATH"], "SHELL": os.environ.get("SHELL", "/bin/sh"), "TERM": "xterm-256color", "ANTHROPIC_API_KEY": key,
                "ANTHROPIC_BASE_URL": API_LOOPBACK}
@@ -159,7 +196,7 @@ def main():
                  "upgrade dropped or renamed the setting and peer messages across permission modes are held again")
 
     home, got = trusted_after_activation(WORKER)
-    want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt")), "/tmp"}
+    want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt", "work")), "/tmp"}
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
     check(trusted == want, f"{WORKER}: activation trusts $HOME and the declared dirs only (got {sorted(trusted)})")
     check(got.get("hasSeenAutoDefaultNudge") is True, f"{WORKER}: activation dismisses the auto-mode default nudge")
@@ -173,10 +210,35 @@ def main():
     worker_extra = launched(WORKER, [FLAG])[:2]
     # skills#28: the bare argv a Herdr restore types, through the worker's launcher, must also land in bypassPermissions
     # the three startups wait out their timeout, so they run side by side
+    trusted_roots = []
+
+    def started(home):
+        (home / "work/r-1/repo").rmdir()
+        r = worker_start(home, "o/r", "1")
+        trusted_roots.append((r.returncode, r.stdout, f"{home / 'work/r-1/repo'}\n", r.stderr.strip()))
+
     with ThreadPoolExecutor() as pool:
-        worker_screen, coordinator_screen, restored_screen = (f.result() for f in [
+        worker_screen, coordinator_screen, restored_screen, moved_screen, untrusted_screen, parent_screen = (f.result() for f in [
             pool.submit(startup_screen, WORKER, worker_extra), pool.submit(startup_screen, COORDINATOR),
-            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False)])
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/r-1/repo",
+                        prepare=started, activated=True),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, trusted="elsewhere", cwd="work/t1/repo",
+                        git=True, activated=True),
+            pool.submit(startup_screen, WORKER, launched(WORKER, []), flag=False, cwd="work/t1/repo", git=True,
+                        activated=True)])
+    check("trustthisfolder" in untrusted_screen,
+          f"{WORKER}: a git checkout under no trusted dir stops at the folder-trust dialog (this check sees it): {untrusted_screen[-160:]}")
+    check("trustthisfolder" in parent_screen,
+          f"{WORKER}: a git checkout in ~/work/<id>/repo with only ~/work trusted still stops at the folder-trust dialog, so the"
+          f" resume must trust the exact root: {parent_screen[-160:]}")
+    check(trusted_roots and trusted_roots[0][0] == 0 and trusted_roots[0][1] == trusted_roots[0][2],
+          f"{WORKER}: worker-start o/r 1 clones the task's checkout, trusts it and prints exactly its root ({trusted_roots})")
+    check("trustthisfolder" not in moved_screen and not any(d in moved_screen for d in MODE_DIALOGS)
+          and "bypasspermissionson" in moved_screen,
+          f"{WORKER}: `claude` in the git checkout ~/work/r-1/repo, after worker-start o/r 1 and with nothing else"
+          f" trusted beyond the guest's activation state, reaches its prompt in bypassPermissions with no trust dialog and no mode"
+          f" dialog ({', '.join(MODE_DIALOGS)}) (#1688 R2): {moved_screen[-160:]}")
     print(f"{WORKER} restored-pane screen: {restored_screen[-160:]}")
     check("bypasspermissionson" in restored_screen and "Yes,Iaccept" not in restored_screen and "automodeon" not in restored_screen,
           f"{WORKER}: a bare `claude` in a Herdr pane (a session restore) reaches its prompt in bypassPermissions, no dialog, not auto mode")
