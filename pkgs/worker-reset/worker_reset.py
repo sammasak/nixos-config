@@ -253,7 +253,8 @@ def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[s
 
 def main() -> int:
     if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 6:
-        return frozen(*(Path(a) for a in sys.argv[2:6]), sys.argv[6:])
+        events, task, part, snapshot = (Path(a) for a in sys.argv[2:6])
+        return frozen(events, task, part, snapshot, sys.argv[6:])
     if len(sys.argv) != 5:
         print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK PART SNAPSHOT COMMAND...",
               file=sys.stderr)

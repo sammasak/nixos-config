@@ -103,7 +103,7 @@ in
                 && lib.hasInfix " -cf ${part} " tar
                 && lib.hasSuffix " work/%i --null -T /tmp/sessions" tar
                 && !(lib.hasInfix ".codex" tar)
-                && lib.hasInfix " ${part} ${snapshots}/${s}.tar.zst ${pkgs.gnutar}/bin/tar " tar
+                && lib.hasInfix (builtins.unsafeDiscardStringContext " ${part} ${snapshots}/${s}.tar.zst ${pkgs.gnutar}/bin/tar ") tar
               )
             );
           assert expect

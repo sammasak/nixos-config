@@ -39,5 +39,3 @@ flake-modules/worker-snapshot-check.nix i/task.json
 # the owner's Codex API key, encrypted once the owner mints it (#1688 assignment 12); the openai site is inert until then
 modules/workers/default.nix ../../secrets/codex/api-key.yaml
 modules/workers/default.nix secrets/codex/api-key.yaml
-# a nixpkgs module path, named in disabledModules so the VM can stub containers.<name>.privateUsers
-flake-modules/worker-snapshot-vm-check.nix virtualisation/nixos-containers.nix
