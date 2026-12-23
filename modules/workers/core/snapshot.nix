@@ -13,7 +13,7 @@ let
   cwdSlug = "${lib.replaceStrings [ "/" ] [ "-" ] guestHome}-work-%i-repo";
   systemctl = "${config.systemd.package}/bin/systemctl";
   textfiles = "/run/node-exporter-textfile";
-  task = name: "${cfg.stateDir}/${name}/home/work/%i/task.json";
+  task = name: "${cfg.stateDir}/${name}/home/work/%i/repo/.git/HEAD";
   snapshot = name: {
     description = "Snapshot of task %i in worker slot ${name}, the slot frozen while worker-snapshot-tar-${name}@%i reads it";
     unitConfig.AssertPathExists = task name;
