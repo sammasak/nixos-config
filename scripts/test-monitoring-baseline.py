@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import sys
+import tempfile
 import unittest
 import urllib.error
 import urllib.parse
@@ -76,6 +77,48 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(sum(r["status"] == "error" for r in snapshot["queries"].values()), 1)
         self.assertEqual({urllib.parse.parse_qs(r.query)["time"][0] for r in requests}, {snapshot["observed_at"]})
         self.assertEqual({r.path for r in requests}, {"/api/v1/query", "/loki/api/v1/query"})
+
+    def read_dashboard(self, panels):
+        def fetch(url, timeout):
+            parsed = urllib.parse.urlparse(url)
+            expression = urllib.parse.parse_qs(parsed.query)["query"][0]
+            if expression == "fails":
+                return response({"status": "error", "errorType": "https://secret@receiver", "error": "private body"})
+            if expression == "loki_data" and parsed.netloc != "loki":
+                return response({"status": "success", "data": {"result": []}})
+            series = [{"value": [0, "1"]}] if expression in ("up[5m]", "loki_data") else []
+            return response({"status": "success", "data": {"result": series}})
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as dashboard:
+            json.dump({"panels": [{"type": "row", "panels": panels}]}, dashboard)
+            dashboard.flush()
+            output = io.StringIO()
+            argv = ["baseline", "--prometheus-url", "http://prom", "--loki-url", "http://loki", "--dashboard", dashboard.name]
+            with patch.object(sys, "argv", argv), patch.object(baseline.urllib.request, "urlopen", side_effect=fetch), \
+                    contextlib.redirect_stdout(output):
+                code = baseline.main()
+        return code, output.getvalue()
+
+    def test_dashboard_read_names_each_target_and_fails_on_unexplained_empty(self):
+        prometheus = {"type": "prometheus", "uid": "prometheus"}
+        with_data = {"id": 1, "title": "Up", "targets": [{"refId": "A", "datasource": prometheus, "expr": "up[$__rate_interval]"},
+                                                        {"refId": "B", "datasource": {"type": "loki"}, "expr": "loki_data"}]}
+        empty = {"id": 2, "title": "Quiet", "targets": [{"refId": "A", "datasource": prometheus, "expr": "quiet"}]}
+        marked = {"id": 3, "title": "Unwired", "description": "Why.\nExpected empty: no producer yet.",
+                  "targets": [{"refId": "A", "datasource": prometheus, "expr": "quiet"}]}
+        failing = {"id": 4, "title": "Broken", "targets": [{"refId": "A", "datasource": prometheus, "expr": "fails"}]}
+        code, output = self.read_dashboard([with_data, empty, marked, failing])
+        self.assertEqual(code, 1)
+        self.assertEqual(output.splitlines(), ["1 A Up: data", "1 B Up: data", "2 A Quiet: empty",
+                                               "3 A Unwired: expected-empty", "4 A Broken: error"])
+        self.assertNotIn("secret", output)
+        self.assertNotIn("private", output)
+        self.assertNotIn("http", output)
+        self.assertEqual(self.read_dashboard([with_data, marked]), (0, "1 A Up: data\n1 B Up: data\n3 A Unwired: expected-empty\n"))
+
+    def test_dashboard_variables_become_fixed_values(self):
+        self.assertEqual(baseline.expand("rate(x{node=~\"$node|${node:pipe}\"}[$__rate_interval]) [$__interval] [$__range]"),
+                         "rate(x{node=~\".*|.*\"}[5m]) [5m] [24h]")
 
 
 if __name__ == "__main__":
