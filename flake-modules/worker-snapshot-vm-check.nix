@@ -114,7 +114,7 @@
             assert during.count("activating frozen") >= 3, f"container@dev1 was never frozen while the snapshot ran: {during}"
             assert state(unit, "Result") == "success"
             assert thawed(), "container@dev1 is not thawed after the snapshot"
-            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -qx $t/task.json")
+            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -x $t/task.json > /dev/null")
 
             size = int(machine.succeed(f"stat -c %s {snap}"))
             text = machine.succeed(f"cat {prom}")
@@ -161,7 +161,7 @@
             machine.fail(f"systemctl start {reset}")
             assert thawed(), "a refused reset left container@dev1 frozen"
             machine.succeed(f"test -f {task}/repo/late && test -f {task}/repo/blob && test -f {task}/repo/.git/HEAD")
-            machine.succeed(f"journalctl -u {checker} | grep -q 'work/{tid}: repo/late is not in the snapshot: refused'")
+            machine.succeed(f"journalctl -u {checker} | grep 'work/{tid}: repo/late is not in the snapshot: refused' > /dev/null")
             machine.succeed(f"rm {task}/repo/late")
 
             samples = run_sampled(reset, checker)
