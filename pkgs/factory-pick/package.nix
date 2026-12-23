@@ -22,7 +22,6 @@ stdenvNoCC.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    ruff check --no-cache --line-length 120 factory_pick.py
     ruff check --no-cache --line-length 120 --select E,F,W,I,UP,B factory_pick.py
     MYPY_CACHE_DIR=$TMPDIR/mypy mypy --strict --python-executable ${lib.getExe python3} factory_pick.py
     runHook postCheck
@@ -33,7 +32,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   meta = {
-    description = "One pass of the label-driven picker: reap finished worker slots and claim the next GitHub item for each free one";
+    description = "One stateless pass of the label-driven picker: reap finished worker slots and launch the next GitHub job in each free one";
     mainProgram = "factory-pick";
   };
 }

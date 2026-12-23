@@ -83,21 +83,38 @@ Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits a
 ## Picking the next job (factory-pick)
 
 `factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
-`pkgs/factory-pick/factory_pick.py` every five minutes, one pass and no daemon, and only on items authored by
-`sammasak`. It reaps first: on an open `agent:pool-running` item, a slot's latest `Slot: <host>-<slot>` comment
-followed by a `Done: <host>-<slot>` comment frees the slot, and the `Next:` line of that comment (`ready`, `hold`,
-`parked`, `review` or `none`) swaps `agent:pool-running` for that `agent:pool-*` label (`review` and `none` add
-none). A `Done:` without a known `Next:` leaves the item running and is logged. A claim with no later `Done:` keeps
-the slot busy. Each free slot whose window is open (all of them today) and whose Herdr pane runs
-`machinectl shell lukas@<slot>` then takes the oldest job its kinds allow (Pi slots `triage` and `review`, dev slots
-also `fix` and `ready`): `triage` an issue with no `agent:pool-*` or reason label, `ready` an `agent:pool-ready`
-issue, `review` a `pool/*` PR with no `Grade:` on its head (never by the slot that claimed it last), and `fix` one
-graded under 9 on its head after fewer than three grades. `fix` and `ready` wait while factory-outcomes' textfile
-shows two or more PRs awaiting live on a host, or is missing or stale. A claim swaps the labels, comments
-`Slot: <host>-<slot>` and `Job: <kind>`, and sends the pane `work on <owner>/<repo>#<n>` and Enter. The unit runs
-the dry run, the default, for `sammasak/herman` alone: it prints each step as a JSON line to the journal
-(`journalctl --user -u factory-pick`) and changes nothing until `--apply` is added. A failed gh or herdr read
-stops the pass before any step. The `factory-pick` check runs it against a fake gh and herdr.
+`pkgs/factory-pick/factory_pick.py` every five minutes: one pass, no daemon and no state of its own. Each pass reads
+the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak`, and each slot
+host's Herdr panes. A slot is busy while a pane on its host runs `machinectl shell lukas@<slot>`; a host whose herdr
+fails or answers garbage has its slots skipped, and the pass exits 1. Only always-on hosts get slots (`power` null or
+`alwaysOnUntilOwnerSays` set in `modules/core/fleet.nix`), so a power-windowed host is never contacted.
+
+- **Link.** A PR is linked to issue N of its repository by a `Closes`, `Fixes`, `Resolves` or `Refs #N` in its body
+  or by its head `pool/<repo>-<N>`. A PR with no link to an open sammasak issue is never a job.
+- **Stop labels.** `agent:pool-hold`, `agent:pool-parked`, `epic`, `question`, `needs-owner`, `blocked`, `tracking`,
+  `duplicate` and `wontfix`: an item, or a PR's linked issue, carrying one is never a job.
+- **In flight.** An item is in flight while the latest `Slot: <host>-<slot>` claim on it, or on its linked issue or
+  PR, names a busy slot. A failed launch or an exited worker frees it on the next pass.
+- **Jobs**, oldest first (then repository, then number): `triage` an issue with no `agent:pool-*` label;
+  `implement` an `agent:pool-ready` issue; `review` a linked PR with no sammasak `Grade: N/10 (head <sha>)` on its
+  head, never by a slot holding an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9
+  on its head after fewer than three grades. At three grades, the last under 9, the PR is labelled
+  `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
+  `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
+  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` (and `Head: <sha>` for `fix`) on the item; for
+  `implement`, `agent:pool-running` added, then `agent:pool-ready` removed; then the slot's workspace (labelled
+  `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
+  `OWNER/REPO N` (the linked issue's N for review and fix) with the prompt `work on OWNER/REPO#M`. Triage's line
+  has no `worker-start` and starts in the guest's home.
+- **Reap.** A busy slot whose latest claim is finished gets `/exit` in its pane: triage once the issue has an
+  `agent:pool-*`, `duplicate` or `wontfix` label or a later `Triage:` comment, implement once a linked PR is open or
+  the issue has a stop label, review after a later `Grade:`, fix once the head moved past the claim's `Head:`.
+
+A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
+pass. The unit runs the dry run, the default, for `sammasak/herman` alone: it prints each step as a JSON line to the
+journal (`journalctl --user -u factory-pick`) and changes nothing until `--dry-run` is replaced by `--apply`. The
+`factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
 
 ## Run a task
 

@@ -1,4 +1,7 @@
-{ lib, ... }:
+{ config, lib, ... }:
+let
+  lenovo = config.flake.nixosConfigurations.lenovo.config;
+in
 {
   perSystem =
     { pkgs, system, ... }:
@@ -10,7 +13,8 @@
           cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
           python3 scripts/test-factory-pick.py ${
             lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
-          } | tee $out
+          } ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} | tee log
+          grep -c '^PASS' log > $out
         '';
       };
     };

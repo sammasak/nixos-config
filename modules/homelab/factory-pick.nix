@@ -23,26 +23,29 @@ let
       "dev2"
     ];
   };
+  alwaysOn = h: h.power == null || h.alwaysOnUntilOwnerSays != null;
+  inherit (config.sam.fleet) night;
   slots = lib.concatMap (
     m:
-    map (slot: {
-      host = m.label;
-      inherit slot;
-      kinds =
-        if lib.hasPrefix "pi" slot then
-          [
-            "triage"
-            "review"
-          ]
-        else
-          [
-            "triage"
-            "fix"
-            "review"
-            "ready"
-          ];
-      window = null;
-    }) (shells.${m.label} or [ ])
+    lib.optionals (alwaysOn config.sam.fleet.hosts.${m.label}) (
+      map (slot: {
+        host = m.label;
+        inherit slot;
+        kinds =
+          if lib.hasPrefix "pi" slot then
+            [
+              "triage"
+              "review"
+            ]
+          else
+            [
+              "triage"
+              "implement"
+              "review"
+              "fix"
+            ];
+      }) (shells.${m.label} or [ ])
+    )
   ) config.sam.herdr.machines;
 in
 {
@@ -55,10 +58,6 @@ in
         pkgs.herdr
         pkgs.openssh
       ];
-      environment = {
-        GH_NO_UPDATE_NOTIFIER = "1";
-        GH_PROMPT_DISABLED = "1";
-      };
       serviceConfig = {
         Type = "oneshot";
         TimeoutStartSec = 240;
@@ -73,6 +72,8 @@ in
           (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots))
           "--wip-file"
           "/var/lib/factory-outcomes/factory.prom"
+          "--night"
+          "${night.start}-${night.end}"
         ];
       };
     };
