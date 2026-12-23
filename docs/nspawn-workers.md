@@ -260,7 +260,7 @@ lock next reads the new archive whole and a failed or killed tar never replaces 
 thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
 reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
 reset discarded, even when its id comes back to the slot. After a reset, move the slot's snapshot (below) and then
-move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
+move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A reload of `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
@@ -397,7 +397,7 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 
 | Event | Effect |
 |-------|--------|
-| Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live |
+| Fleet-wide guest change (a module, Home Manager, nixpkgs) | the switch skips a running slot (`restartIfChanged = false`, no reload); `container-idle-restart-<slot>` restarts an idle slot into the new system, a busy one moves at its next start |
 | Change of `memory` or `cpu` | the container unit's cgroup properties change at the daemon-reload, live |
 | The guest user's manager killed | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes |
 | Removed from the config, deployed | units stop, the home is kept |
