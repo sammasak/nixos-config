@@ -365,6 +365,10 @@ let
       dashboard = seed ''sum by (node) (count_over_time({job="platform", kind="deploy"} | logfmt | node=~"$node" [5m]))'' "loki";
       reason = "node=~'$node' matches no node value of the deploy records for node option 'lenovo-21CB001PMX'";
     };
+    live-result-case = {
+      dashboard = seed ''count(factory_pr_live_timestamp_seconds{result="PASS"})'' "prometheus";
+      reason = "result='PASS' matches no result value of factory-outcomes' Live markers";
+    };
     duplicate-uid = {
       dashboard = seed "up" "prometheus" // {
         inherit (lib.head (lib.attrValues dashboards)) uid;
@@ -677,6 +681,16 @@ in
                         loki.job = "codex";
                       }
                     )
+                    {
+                      label = "result";
+                      prefixes = [ "factory_pr_live_" ];
+                      values = [
+                        "pass"
+                        "fail"
+                      ];
+                      source = "of factory-outcomes' Live markers";
+                      literal = true;
+                    }
                     {
                       label = "node";
                       loki = {
