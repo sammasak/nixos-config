@@ -463,9 +463,9 @@ key. A usage limit clears at its reset time: send nothing.
 
 ## HerdrPaneIdle
 
-Fires: a Herdr agent pane has been idle or done past its limit (15 minutes) while at least one actionable issue carries the
-`approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
-lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane whose status
+Fires: a Herdr agent pane has been idle or done past its limit (15 minutes) while at least one issue carries
+`agent:pool-ready` (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `factory_issues{state="ready"}` from
+lenovo's factory-outcomes collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane whose status
 bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
 itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
 likely stale: read the pane and ask it to check its shells.
