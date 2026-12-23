@@ -23,6 +23,8 @@ UNITS = {
     "dev4": "ActiveState=deactivating\nFreezerState=running\nActiveEnterTimestamp=@1797450000\nMemoryCurrent=8192\n",
     "dev3": "ActiveState=active\nFreezerState=freezing\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
     "thaw": "ActiveState=active\nFreezerState=thawing\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
+    "nest": "ActiveState=active\nFreezerState=frozen-by-parent\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
+    "nesting": "ActiveState=active\nFreezerState=freezing-by-parent\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
     "odd": "ActiveState=active\nFreezerState=melting\nActiveEnterTimestamp=@17975e5\nMemoryCurrent=\u00b2\n",
     **{s: "ActiveState=active\nActiveEnterTimestamp=\nMemoryCurrent=[not set]\n" for s in ("crowd", "pids", "cgroups", "deep")},
 }
@@ -250,7 +252,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake,
            "--cgroup-root", cg, "--proc", "/proc"]
-    done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias", "pids", "cgroups", "deep", "thaw", "odd"])
+    done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias", "pids", "cgroups", "deep", "thaw", "nest", "nesting", "odd"])
     os.close(fifo)
     check("a run over hostile slots exits 0 and writes worker.prom", (done.returncode, done.stderr[-400:], "written" if out.exists() else "missing"),
           (0, done.stderr[-400:], "written"))
@@ -280,7 +282,9 @@ with tempfile.TemporaryDirectory() as tmp:
           [u for u in ("container@broken", "container@gone") if u not in done.stderr], [])
     check("a unit with no FreezerState has no frozen series", rows.get('worker_frozen{slot="crowd"}'), None)
     check("a slot systemd is thawing is not frozen", rows.get('worker_frozen{slot="thaw"}'), "0")
-    check("a FreezerState outside systemd's four, a MemoryCurrent or start time that is no plain integer, give no series",
+    check("a slot frozen or freezing by its parent slice counts as frozen",
+          [rows.get(f'worker_frozen{{slot="{s}"}}') for s in ("nest", "nesting")], ["1", "1"])
+    check("a FreezerState outside systemd's six, a MemoryCurrent or start time that is no plain integer, give no series",
           [k for k in rows if 'slot="odd"' in k], ['worker_up{slot="odd"}'])
     odd = [line for line in done.stderr.splitlines() if "container@odd" in line]
     check("each odd value is one stderr line naming the slot, the property and the value",
