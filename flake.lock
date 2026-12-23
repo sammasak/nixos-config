@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1798055224,
-        "narHash": "sha256-uV0la/c77Dh7F78m+T7WViy+cub/Lafy7d4whK6wnkg=",
+        "lastModified": 1798059798,
+        "narHash": "sha256-7M1XFmtr5jordk0SeTcdJUrXtFYlMO1k52FaTjTIt0Q=",
         "ref": "asus/integration-28f7234",
-        "rev": "507575d670c7736250c167ded285a752c2801bac",
-        "revCount": 248,
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
+        "revCount": 268,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/integration-28f7234",
-        "rev": "507575d670c7736250c167ded285a752c2801bac",
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
@@ -474,17 +474,17 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1798055224,
-        "narHash": "sha256-uV0la/c77Dh7F78m+T7WViy+cub/Lafy7d4whK6wnkg=",
+        "lastModified": 1798059798,
+        "narHash": "sha256-7M1XFmtr5jordk0SeTcdJUrXtFYlMO1k52FaTjTIt0Q=",
         "ref": "asus/integration-28f7234",
-        "rev": "507575d670c7736250c167ded285a752c2801bac",
-        "revCount": 248,
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
+        "revCount": 268,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/integration-28f7234",
-        "rev": "507575d670c7736250c167ded285a752c2801bac",
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
