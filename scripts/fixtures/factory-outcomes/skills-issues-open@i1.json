@@ -1,0 +1,114 @@
+{
+ "data": {
+  "repository": {
+   "issues": {
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": "i2"
+    },
+    "nodes": [
+     {
+      "number": 3,
+      "createdAt": "2026-12-19T12:00:00Z",
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-19T14:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "ClosedEvent",
+         "createdAt": "2026-12-19T20:00:00Z"
+        },
+        {
+         "__typename": "ReopenedEvent",
+         "createdAt": "2026-12-20T20:00:00Z"
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T06:00:00Z",
+         "label": {
+          "name": "blocked"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T08:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T08:00:00Z",
+         "label": {
+          "name": "agent:pool-hold"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T09:00:00Z",
+         "label": {
+          "name": "agent:pool-hold"
+         }
+        },
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-21T09:00:00Z",
+         "label": {
+          "name": "agent:pool-running"
+         }
+        },
+        {
+         "__typename": "UnlabeledEvent",
+         "createdAt": "2026-12-21T10:00:00Z",
+         "label": {
+          "name": "blocked"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "number": 6,
+      "createdAt": "2026-12-01T00:00:00Z",
+      "timelineItems": {
+       "pageInfo": {
+        "hasNextPage": true
+       },
+       "nodes": [
+        {
+         "__typename": "LabeledEvent",
+         "createdAt": "2026-12-01T00:00:00Z",
+         "label": {
+          "name": "agent:pool-ready"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ }
+}
