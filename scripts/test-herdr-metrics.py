@@ -65,6 +65,23 @@ Which branch should the fix go on?
 
 Enter to select · ↑/↓ to navigate · Esc to cancel
 """
+CLAUDE_SHELLS = """\
+✻ Crunched for 33s · done 10:32 AM · 11 shells still running
+────────────────────
+❯
+────────────────────
+  ~/scratch/fx3 on pool/safe-reassign Opus 5.5 ctx 29%
+  ⏵⏵ bypass permissions on · 11 shells · ↓ to manage
+  ● main
+  ◯ general-purpose  waiting on 10 shells · Port #1714
+"""
+CLAUDE_SHELLS_OVER = """\
+✻ Crunched for 33s · done 10:32 AM · 1 shell still running
+────────────────────
+❯
+────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+"""
 OLD_LIMIT_THEN_WORK = "You've hit your weekly limit · resets Dec 24\n" + "\n".join(
     f"line {i}" for i in range(30)) + "\n> \n"
 
@@ -112,6 +129,13 @@ check("blocked with an unrecognised tail is other", panes["w3:p2"].reason, "othe
 check("a working pane is never read nor blocked", (panes["w4:p1"].reason, panes["w4:p1"].blocked), ("", False))
 check("a limit scrolled out of the tail does not count", (panes["w4:p2"].reason, panes["w4:p2"].blocked), ("", False))
 check("an unknown harness is other", panes["w5:p1"].harness, "other")
+waiting = hm.panes_of([{"agent": "claude", "agent_status": "done", "pane_id": p, "state_change_seq": 1}
+                        for p in ("w6:p1", "w6:p2")], {"w6:p1": CLAUDE_SHELLS, "w6:p2": CLAUDE_SHELLS_OVER}.__getitem__)
+check("a done pane whose status bar counts shells is idle and waiting on them; a turn footer naming shells since ended is not",
+      [(p.idle, p.shells) for p in waiting], [(True, True), (True, False)])
+check("the idle series says which pane waits on its shells",
+      [line.split(" ")[0][-11:] for line in hm.render(True, waiting, hm.since(waiting, {}, 0), 60).splitlines()
+       if line.startswith("herdr_pane_idle_seconds{")], ['shells="1"}', 'shells="0"}'])
 
 listed = list(panes.values())
 unread = [hm.Pane(**{**vars(p), "reason": ""}) if p.pane == "w1:p1" else p for p in listed]
@@ -148,8 +172,8 @@ for line in [
     'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude",role="worker"} 600',
     'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex",role="worker"} 0',
     'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex",role="worker"} 600',
-    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle",role="worker"} 1600',
-    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done",role="worker"} 600',
+    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle",role="worker",shells="0"} 1600',
+    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done",role="worker",shells="0"} 600',
 ]:
     check(f"textfile has {line}", line in text.splitlines(), True)
 idle = [line for line in text.splitlines() if line.startswith("herdr_pane_idle_seconds{")]
@@ -192,7 +216,7 @@ role_text = hm.render(True, roles, hm.since(roles, {}, 0), 700).splitlines()
 for line in [
     'herdr_pane_blocked_seconds{pane="w0:p1",name="",harness="claude",role="coordinator"} 700',
     'herdr_pane_blocked_seconds{pane="w9:p7",name="",harness="pi",role="viewer"} 700',
-    'herdr_pane_idle_seconds{pane="w0:p2",name="",harness="claude",status="done",role="coordinator"} 700',
+    'herdr_pane_idle_seconds{pane="w0:p2",name="",harness="claude",status="done",role="coordinator",shells="0"} 700',
     'herdr_pane_blocked_seconds{pane="w8:p1",name="a3-pi1",harness="pi",role="worker"} 700',
 ]:
     check(f"textfile has {line}", line in role_text, True)
