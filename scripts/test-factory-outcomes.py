@@ -19,14 +19,22 @@ cap and the time left and starts none once it is gone, so a slow gh, fetch or cl
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
 writes the same textfile with the flag as without it, with no series main's program did not write; git(), has() and
 refresh() called without main() have no deadline.
+write_atomic() on real failures, nothing patched, each call in a child with a timeout: a rename onto an existing
+directory (EISDIR) and a write past RLIMIT_FSIZE (EFBIG) leave no temp file beside the target and the old target
+untouched, and raise their OSError, not wrapped, to the caller (the rename's own, unchanged); main() reports it and
+exits 1 with its state file still written, mode 0644; a successful write, under umask 077 and over a 0600 target, leaves
+only the target, mode 0644, with the exact text. A failing chmod is not exercised (#1749's goal names it, no criterion
+does).
 Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
 
+import errno
 import importlib.machinery
 import importlib.util
 import json
 import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,6 +70,33 @@ with open(os.environ["CALL_LOG"], "a") as log:
     log.write(" ".join([repr(time.time()), os.path.basename(sys.argv[0]), *words]) + "\n")
 '''
 SLOW_GH = LOGGED + 'time.sleep(float(os.environ.get("GH_SLEEP", "0")))\n' + FAKE_GH
+WRITE_ATOMIC = r'''
+import importlib.machinery, importlib.util, json, os, pathlib, resource, signal, sys
+loader = importlib.machinery.SourceFileLoader("factory_outcomes", sys.argv[1])
+fo = importlib.util.module_from_spec(importlib.util.spec_from_loader("factory_outcomes", loader))
+sys.modules["factory_outcomes"] = fo
+loader.exec_module(fo)
+case, path, text = sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4]
+limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+if case == "fsize":
+    text = "x 1\n" * 16384
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, limit[1]))
+os.umask(0o077)
+def name(x):
+    return None if x is None else os.fsdecode(x) if isinstance(x, (str, bytes, os.PathLike)) else repr(x)
+try:
+    fo.write_atomic(path, text)
+    got = None
+except BaseException as e:
+    got = {"type": type(e).__name__, "oserror": isinstance(e, OSError), "errno": getattr(e, "errno", None),
+           "filename": name(getattr(e, "filename", None)), "filename2": name(getattr(e, "filename2", None)),
+           "cause": None if e.__cause__ is None else repr(e.__cause__),
+           "context": None if e.__context__ is None else repr(e.__context__), "repr": repr(e)}
+finally:
+    resource.setrlimit(resource.RLIMIT_FSIZE, limit)
+print(json.dumps(got))
+'''
 SLOW_GIT = LOGGED + '''if set(args) & set(os.environ.get("GIT_SLOW", "fetch").split(",")):
     time.sleep(float(os.environ.get("GIT_SLEEP", "0")))
 os.execv(REAL_GIT, ["git", *args])
@@ -302,7 +337,7 @@ def check_run(exe, tmp, src, shas):
     record("acer-swift", c3, 1797850000)
     record("lenovo", c4, 1797860000)
     r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills")
-    rows = series(out.read_text())
+    rows = series(out.read_text() if out.exists() else "")
     deployed = {k: v for k, v in rows.items() if k.startswith("factory_pr_deployed_timestamp_seconds")}
     want = {key("factory_pr_deployed_timestamp_seconds", **pr101, host="acer-swift"): 1797850000,
             key("factory_pr_deployed_timestamp_seconds", **pr104, host="acer-swift"): 1797850000,
@@ -314,7 +349,8 @@ def check_run(exe, tmp, src, shas):
 
     record("acer-swift", c3, 1797900000)
     r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills")
-    got = series(out.read_text()).get(key("factory_pr_deployed_timestamp_seconds", **pr101, host="acer-swift"))
+    got = series(out.read_text() if out.exists() else "").get(
+        key("factory_pr_deployed_timestamp_seconds", **pr101, host="acer-swift"))
     check(r.returncode == 0 and got == 1797850000, f"a deploy's time is kept after the record is rewritten ({got}, {r.stderr[-300:]})")
 
     capped = tmp / "out" / "capped.prom"
@@ -667,6 +703,91 @@ def check_loop(exe, fo, tmp, src, shas):
     server.shutdown()
 
 
+def check_write_atomic(exe, tmp):
+    """write_atomic() on failures the kernel makes, whatever call writes or renames, each call in a child (WRITE_ATOMIC,
+    umask 077, 30 s) that reports what it raised, SystemExit included: a rename onto an existing directory fails with
+    EISDIR, and a write past RLIMIT_FSIZE (SIGXFSZ ignored) with EFBIG, at the write or the close; a success, new and
+    over a 0600 target; then main() under umask 077 whose --out is a directory, with its own fake gh."""
+    def left(d):
+        def body(p):
+            if not stat.S_ISREG(p.lstat().st_mode):
+                return sorted(os.listdir(p)) if p.is_dir() else None
+            return p.read_text() if p.stat().st_size <= 200 else f"<{p.stat().st_size} bytes>"
+        return sorted((p.name, oct(stat.S_IMODE(p.lstat().st_mode)), body(p)) for p in d.iterdir())
+
+    def real(name):
+        return os.path.realpath(name) if isinstance(name, str) else None
+
+    def child(case, path, text=""):
+        try:
+            r = subprocess.run([sys.executable, "-I", "-B", "-c", WRITE_ATOMIC, exe, case, str(path), text],
+                               capture_output=True, text=True, check=False, timeout=30)
+        except subprocess.TimeoutExpired as e:
+            return f"killed after {e.timeout} s"
+        try:
+            return json.loads(r.stdout.splitlines()[-1]) if r.returncode == 0 else f"rc {r.returncode}"
+        except (ValueError, IndexError):
+            return f"rc {r.returncode}, stdout {r.stdout[-200:]!r}, stderr {r.stderr[-300:]!r}"
+
+    d = tmp / "write-atomic-replace"
+    (d / "factory.prom").mkdir(parents=True)
+    e = child("rename", d / "factory.prom", "x 1\n")
+    want, temp = real(str(d / "factory.prom")), real(e["filename"]) if isinstance(e, dict) else None
+    own = (temp is not None and e["type"] == "IsADirectoryError" and e["errno"] == errno.EISDIR
+           and os.path.dirname(temp) == real(str(d)) and temp != want and real(e["filename2"]) == want
+           and e["cause"] is None and e["context"] is None)
+    check(own and [(n, c) for n, _, c in left(d)] == [("factory.prom", [])],
+          f"when the rename fails (the target is an existing directory) write_atomic removes its temp file and raises"
+          f" the rename's own OSError to the caller, not a new, wrapped or swallowed one: IsADirectoryError, errno"
+          f" EISDIR, naming the temp beside the target and the target (raised {e!r}; left {left(d)})")
+
+    d = tmp / "write-atomic-fsize"
+    d.mkdir()
+    (d / "factory.prom").write_text("old\n")
+    (d / "factory.prom").chmod(0o644)
+    e = child("fsize", d / "factory.prom")
+    check(isinstance(e, dict) and e["oserror"] and e["errno"] == errno.EFBIG and e["cause"] is None
+          and left(d) == [("factory.prom", "0o644", "old\n")],
+          f"when writing the text fails (64 KiB past a 4 KiB RLIMIT_FSIZE) write_atomic removes its temp file and"
+          f" raises the OSError (EFBIG), not wrapped, to the caller, the old target untouched (raised {e!r};"
+          f" left {left(d)})")
+
+    text = "# HELP x y\n# TYPE x gauge\nx 1\n"
+    got = {}
+    for name, old in (("new", None), ("over", "stale\n")):
+        d = tmp / f"write-atomic-{name}"
+        d.mkdir()
+        if old is not None:
+            (d / "factory.prom").write_text(old)
+            (d / "factory.prom").chmod(0o600)
+        e = child("ok", d / "factory.prom", text)
+        got[name] = left(d) if e is None else e
+    want = [("factory.prom", "0o644", text)]
+    check(got == {"new": want, "over": want},
+          f"a successful write still leaves only the target file in the directory, mode 0644 with the exact text, under"
+          f" umask 077 and over a 0600 target ({got})")
+
+    d = tmp / "write-atomic-cli"
+    state, out = d / "state", d / "out" / "factory.prom"
+    for p in (state, out, d / "deploy", d / "bin"):
+        p.mkdir(parents=True)
+    (d / "bin" / "gh").write_text(f"#!{sys.executable}" + FAKE_GH)
+    (d / "bin" / "gh").chmod(0o755)
+    mask = os.umask(0o077)
+    try:
+        r = run(exe, tmp, d / "deploy", d / "clone.git", state, out, "herman", "--remote", "file:///nonexistent/repo",
+                bindir="write-atomic-cli/bin")
+    finally:
+        os.umask(mask)
+    got = {"state": [(n, m) for n, m, _ in left(state)], "out": left(out.parent)}
+    check(r.returncode == 1 and "factory-outcomes: cannot write: [Errno 21] Is a directory" in r.stderr
+          and "Traceback" not in r.stderr and got["state"] == [("deployed.json", "0o644")]
+          and [(n, c) for n, _, c in got["out"]] == [("factory.prom", [])],
+          f"a run under umask 077 whose --out is a directory writes its state file alone, mode 0644, reports `cannot"
+          f" write: [Errno 21] Is a directory` and exits 1, leaving no temp file beside the state file or the textfile"
+          f" (rc {r.returncode}, {r.stderr[-300:]!r}, left {got})")
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
@@ -690,6 +811,7 @@ def main():
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)
         check_default_deadline(exe, fo, tmp)
+        check_write_atomic(exe, tmp)
     finish()
 
 
