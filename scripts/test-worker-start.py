@@ -262,11 +262,15 @@ def main() -> int:
         def launched() -> list[str] | None:
             return log.read_text().splitlines() if log.exists() else None
 
-        r = run("o/r", "3", "--", "claude", "--dangerously-skip-permissions")
+        fresh = home / "work/r-15/repo"
+        r = run("o/r", "15", "--", "claude", "--dangerously-skip-permissions")
         check("with -- CMD, runs CMD from PATH in the repo root with its arguments and the prompt last, nothing on stdout",
-              r.returncode == 0 and r.stdout == "" and launched() == [str(root), "--dangerously-skip-permissions",
-                                                                       "work on o/r#3"],
+              r.returncode == 0 and r.stdout == "" and launched() == [str(fresh), "--dangerously-skip-permissions",
+                                                                       "work on o/r#15"],
               (r.returncode, r.stdout, launched(), r.stderr[-300:]))
+        check("with -- CMD on a fresh issue, checks out pool/r-15 and trusts that root before CMD starts",
+              git("rev-parse", "--abbrev-ref", "HEAD", cwd=fresh) == "pool/r-15"
+              and trusted(home)["projects"].get(str(fresh)) == {"hasTrustDialogAccepted": True}, trusted(home))
         state = (home / ".claude.json").read_text()
         for args, why in ((["o/r", "0", "--", "claude"], "issue 0 with -- CMD"),
                           (["o;x/r", "3", "--", "claude"], "a bad owner with -- CMD"),
