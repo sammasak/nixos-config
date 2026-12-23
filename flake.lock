@@ -575,11 +575,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1798035766,
-        "narHash": "sha256-7OVddrRnNGX8zfGLWGVQPMoCMpN6XqyHzACBv3tS/n4=",
+        "lastModified": 1798036587,
+        "narHash": "sha256-wuhR8C1dFBPaDxzR/OGv3C6v3yOi42389ZLLPPW8VJQ=",
         "ref": "refs/heads/main",
-        "rev": "77cb5bb4d7370d692460c61c7c8ea97e7d9a5108",
-        "revCount": 598,
+        "rev": "fce5f026b8328ec70a21a994f6a31387978f163d",
+        "revCount": 599,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },
