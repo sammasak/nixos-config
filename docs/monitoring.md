@@ -63,6 +63,8 @@ What a host writes into node-exporter's textfile directory (`/run/node-exporter-
   activation)
 - lenovo: `adguard.prom`, AdGuard's status and query counts, read from its loopback API every minute
   (`scripts/adguard-textfile.py`, `adguardhome.nix`)
+- a host with worker slots (acer, msi, asus): `worker-snapshot-<slot>.prom`, the slot's last good snapshot's size,
+  tar seconds and finish time, written by each snapshot (`scripts/worker-snapshot.py`, `modules/workers/core/snapshot.nix`)
 
 Two collectors keep their own textfile directory, which node-exporter also reads: `shipping.prom` on lenovo
 (`shipping-metrics.nix`) and `nav.prom` on acer, lenovo, asus and msi (`nav-metrics.nix`), plus one
