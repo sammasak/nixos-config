@@ -78,11 +78,11 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual({urllib.parse.parse_qs(r.query)["time"][0] for r in requests}, {snapshot["observed_at"]})
         self.assertEqual({r.path for r in requests}, {"/api/v1/query", "/loki/api/v1/query"})
 
-    def read_dashboard(self, panels):
+    def read_dashboard(self, panels, fleet_fails=False):
         def fetch(url, timeout):
             parsed = urllib.parse.urlparse(url)
             expression = urllib.parse.parse_qs(parsed.query)["query"][0]
-            if expression == "fails":
+            if expression == "fails" or (fleet_fails and expression == "count by (node) (up)"):
                 return response({"status": "error", "errorType": "https://secret@receiver", "error": "private body"})
             if expression == "count by (node) (up)":
                 return response({"status": "success", "data": {"result": [{"metric": {"node": "b"}}, {"metric": {}}, {"metric": {"node": "a"}}]}})
@@ -117,6 +117,11 @@ class BaselineTests(unittest.TestCase):
         self.assertNotIn("private", output)
         self.assertNotIn("http", output)
         self.assertEqual(self.read_dashboard([with_data, marked]), (0, "1 A Up: data\n1 B Up: data\n3 A Unwired: expected-empty\n"))
+        self.assertEqual(self.read_dashboard([with_data, empty])[0], 1)
+        self.assertEqual(self.read_dashboard([with_data, failing])[0], 1)
+        self.assertEqual(self.read_dashboard([]), (1, "no panel targets\n"))
+        marked_fleet = dict(with_data, description="Expected empty: none.")
+        self.assertEqual(self.read_dashboard([marked_fleet], fleet_fails=True), (1, "1 A Up: data\n1 B Up: error\n"))
 
     def test_dashboard_variables_become_fixed_values(self):
         self.assertEqual(baseline.expand("rate(x{node=~\"$node\",n=\"${node:pipe}\"}[$__rate_interval]) [$__interval] [$__range]", "a|b", "7d"),
