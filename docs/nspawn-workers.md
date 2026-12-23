@@ -118,7 +118,9 @@ fails or answers garbage has its slots skipped, and the pass exits 1. Only alway
   - implement, review and fix: a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
     `hold`, `parked` or `none`. On an implement issue `hold` and `parked` add `agent:pool-hold` or
     `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
-    add their label and `review` and `none` add none.
+    add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
+    reason label, and `Next: none` on an implement issue with no linked PR leaves it with no pool label, so the next
+    tick triages it again.
 
   Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
   comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
