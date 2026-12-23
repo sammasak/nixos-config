@@ -174,6 +174,14 @@ heavy-busy:
       else echo "busy: $lock is held by pid $pids:"; ps -o pid=,etime=,args= -p "$pids" || true; fi; \
       exit 0
 
+# The PR-plus-main proof a merge comment pastes (#1863), on a build host, never lenovo: a fresh clone, the PRs merged
+# onto origin/main in order, the checks once on the final tree under the heavy-work lock; a conflict exits 8.
+# `just prove-pr herman 132 133`, or `just prove-pr nixos-config 1845 --check 'nix build .#checks.x86_64-linux.X'`
+[positional-arguments]
+prove-pr REPO +ARGS:
+    @[ "{{host}}" != lenovo ] || { echo "prove-pr: run it on a build host, not lenovo" >&2; exit 2; }
+    python3 -I scripts/prove-pr.py "$@"
+
 # Run this after a refactor that is meant to change nothing. Deliberately NOT part
 # of `check` or `verify`: a change that legitimately moves the derivation should
 # not fail the build gates. Runs under `capped`: needs a user systemd manager and
