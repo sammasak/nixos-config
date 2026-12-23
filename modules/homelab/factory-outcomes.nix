@@ -74,7 +74,7 @@ in
         "--probes"
         probes
         "--loki"
-        config.sam.fleet.listeners.loki.url
+        listeners.loki.url
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
