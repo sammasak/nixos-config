@@ -102,8 +102,10 @@ class DocsCheck(unittest.TestCase):
         git(repo, "commit", "-q", "-m", "head")
         return repo
 
-    def run_check(self, repo, *args, cwd=None):
+    def run_check(self, repo, *args, cwd=None, path=None):
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        if path:
+            env["PATH"] = f"{path}:{env['PATH']}"
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=cwd or repo, capture_output=True,
                               text=True, env=env)
 
@@ -148,6 +150,73 @@ class DocsCheck(unittest.TestCase):
         r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("docs/hosts.md:3: removed name jumpHosts", r.stdout.splitlines())
+
+    def test_prose_recording_the_removal_is_not_flagged(self):
+        head = {**self.HEAD, "docs/hosts.md": "# Hosts\n\nSet jumpHosts per host.\njumpHosts is gone since #1514.\n"
+                "repo-sweep was removed.\n", "README.md": "Deleted: repo-sweep.\n"}
+        r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
+        self.assertEqual((r.returncode, r.stdout), (1, "docs/hosts.md:3: removed name jumpHosts\n"), r.stderr)
+
+    def test_a_wrapped_sentence_that_records_the_removal(self):
+        adr = ("`storeCacheKey`, every host with `storeCacheCaller`. A host sets at\n"
+               "most one of the two; fleet.nix asserts it. A sleeping cache admits `sam.fleet.storeUploadReceiver`\n"
+               "alone. The receiver is a typed fleet fact, read by store-upload.nix (deleted). fleet.nix asserts it.\n"
+               "\n"
+               "store-upload and `just prebuild` are deleted: black-pi deploys with `remoteBuild = false`, and lenovo\n"
+               "sends its aarch64 build to `sam.fleet.builder` (msi) inside msi's window. `sam.fleet.storeUploadReceiver`,\n"
+               "`aarch64Builder` and `prebuilt` are gone; a sleeping cache now admits no host.\n")
+        base = {"m.nix": "{\n  options.sam.fleet = {\n    storeUploadReceiver = lib.mkOption { };\n  };\n}\n",
+                "docs/adr/0085.md": adr}
+        r = self.run_check(self.repo(base, {"m.nix": "{ }\n"}), "HEAD~1")
+        self.assertEqual((r.returncode, r.stdout), (1, "docs/adr/0085.md:2: removed name storeUploadReceiver\n"),
+                         r.stderr)
+
+    def test_list_items_and_table_rows_are_their_own_sentences(self):
+        head = {**self.HEAD, "docs/hosts.md": "# Hosts\n\n- the old relay was removed\n- set jumpHosts per host\n"
+                "  on every relay\n", "README.md": "| unit | state |\n| repo-sweep | nightly |\n| old-relay | gone |\n"}
+        r = self.run_check(self.repo(self.BASE, head), "HEAD~1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["README.md:2: removed name repo-sweep", "docs/hosts.md:4: removed name jumpHosts"])
+
+    def test_git_grep_error_exits_2(self):
+        repo = self.repo(self.BASE, self.HEAD)
+        real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+        shim = repo / ".shim"
+        shim.mkdir()
+        (shim / "git").write_text(f'#!/bin/sh\ncase "$1" in grep) echo boom >&2; exit 128;; esac\nexec {real} "$@"\n')
+        (shim / "git").chmod(0o755)
+        r = self.run_check(repo, "HEAD~1", path=shim)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("boom", r.stderr)
+
+    def test_reads_head_not_the_working_tree(self):
+        repo = self.repo(self.BASE, self.HEAD)
+        (repo / "docs/hosts.md").write_text("# Hosts\n")
+        (repo / "README.md").write_text("nightly.\n")
+        r = self.run_check(repo, "HEAD~1")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["README.md:1: removed name repo-sweep", "docs/hosts.md:3: removed name jumpHosts"])
+
+    def test_three_dot_ignores_what_base_added_later(self):
+        repo = self.repo(self.BASE, self.HEAD)
+        git(repo, "checkout", "-q", "-b", "later", "HEAD~1")
+        write(repo, {"late.nix": "{\n  lateOpt = lib.mkOption { };\n}\n", "docs/late.md": "Use lateOpt.\n"})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base moves on")
+        git(repo, "checkout", "-q", "main")
+        write(repo, {"docs/plan.md": "lateOpt comes later.\n"})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "plan")
+        r = self.run_check(repo, "later")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("lateOpt", r.stdout)
+
+    def test_outside_a_repository_one_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_check(pathlib.Path(d), "HEAD")
+        self.assertEqual((r.returncode, r.stdout, len(r.stderr.splitlines())), (2, "", 1), r.stderr)
 
     def test_bad_base_exits_2(self):
         repo = self.repo(self.BASE, self.HEAD)

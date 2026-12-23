@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
-SESSION = re.compile(r"^Session:[ \t]*([0-9a-f][0-9a-f-]{7,63})[ \t]*$", re.MULTILINE)
+SESSION = re.compile(r"^Session:[ \t]*([0-9a-f][0-9a-f-]{7,63})[ \t\r]*$", re.MULTILINE)
 FIELDS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
           "cache_creation": "cache_creation_tokens", "cost": "cost_usd"}
 FAILED = (OSError, ValueError, KeyError, TypeError, http.client.HTTPException)

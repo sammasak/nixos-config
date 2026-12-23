@@ -248,27 +248,50 @@ def main() -> int:
         (bin_dir / "machinectl").write_text(
             f"#!{sys.executable} -I\nimport json, os, sys\n"
             f"open({str(log) + '.machine'!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
-            f"script = sys.argv[6].replace('(worker-start ', '({bin_dir}/worker-start ')"
-            f".replace('and exec claude ', 'and exec {bin_dir}/claude ').replace('and exec pi ', 'and exec {bin_dir}/pi ')\n"
-            f"os.execv({FISH!r}, [{FISH!r}, '--no-config', '-c', script, *sys.argv[7:]])\n")
+            f"os.execv({FISH!r}, [{FISH!r}, '--no-config', *sys.argv[5:]])\n")
         for name in ("claude", "pi"):
             (bin_dir / name).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" > {log}\n")
         for name in ("machinectl", "claude", "pi"):
             (bin_dir / name).chmod(0o755)
+
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            env = {"PATH": f"{bin_dir}:{pathlib.Path(d, 'nogit')}", "HOME": str(home), **GIT_ENV}
+            log.unlink(missing_ok=True)
+            return subprocess.run([EXE, *args], cwd=d, env=env, capture_output=True, text=True, check=False, timeout=120)
+
+        def launched() -> list[str] | None:
+            return log.read_text().splitlines() if log.exists() else None
+
+        fresh = home / "work/r-15/repo"
+        r = run("o/r", "15", "--", "claude", "--dangerously-skip-permissions")
+        check("with -- CMD, runs CMD from PATH in the repo root with its arguments and the prompt last, nothing on stdout",
+              r.returncode == 0 and r.stdout == "" and launched() == [str(fresh), "--dangerously-skip-permissions",
+                                                                       "work on o/r#15"],
+              (r.returncode, r.stdout, launched(), r.stderr[-300:]))
+        check("with -- CMD on a fresh issue, checks out pool/r-15 and trusts that root before CMD starts",
+              git("rev-parse", "--abbrev-ref", "HEAD", cwd=fresh) == "pool/r-15"
+              and trusted(home)["projects"].get(str(fresh)) == {"hasTrustDialogAccepted": True}, trusted(home))
+        state = (home / ".claude.json").read_text()
+        for args, why in ((["o/r", "0", "--", "claude"], "issue 0 with -- CMD"),
+                          (["o;x/r", "3", "--", "claude"], "a bad owner with -- CMD"),
+                          (["o2/r", "3", "--", "claude"], "a refused checkout with -- CMD"),
+                          (["o/r", "3", "--"], "-- without CMD"), (["o/r", "3", "-x", "claude"], "a third argument not --")):
+            r = run(*args)
+            refused(why + " and runs no CMD", r, home, state, launched() is None)
+
         lines = re.findall(r"`(bash -c 'exec -a (claude|pi) machinectl shell lukas@((?:dev|pi)<n>) [^`]*worker-start[^`]*)`", DOC)
         check("the doc has one worker-start launch line for the dev slots and one for the pi slots",
               sorted((h, s) for _, h, s in lines) == [("claude", "dev<n>"), ("pi", "pi<n>")], lines)
-        prompt = "Work on o/r#3. Say \"Progress (head <sha>):\", it's $HOME"
+        check("no documented launch line takes a typed work prompt", all("<work prompt>" not in line for line, _, _ in lines),
+              lines)
         for line, harness, slot in lines:
             flags = {"claude": ["--dangerously-skip-permissions"], "pi": ["--model", "homelab/local"]}[harness]
-            script = (f"set -l root (worker-start $argv[1] $argv[2]); and cd -- $root; and exec {harness} {' '.join(flags)}"
-                      " $argv[3]")
+            script = f"exec worker-start $argv[1] $argv[2] -- {harness} {' '.join(flags)}"
             for args, ok in (("o/r 3", True), ("o/r 0", False)):
                 log.unlink(missing_ok=True)
                 pathlib.Path(f"{log}.machine").unlink(missing_ok=True)
                 cmd = line.replace(slot, slot.replace("<n>", "1")).replace("OWNER/REPO N", args).replace(
                     " machinectl ", f" {bin_dir}/machinectl ", 1)
-                cmd = cmd.replace("'<work prompt>'", "'" + prompt.replace("'", "\\'") + "'")
                 env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), **GIT_ENV}
                 r = subprocess.run([FISH, "--no-config", "-c", cmd], cwd=d, env=env, capture_output=True, text=True,
                                    timeout=120, check=False)
@@ -277,12 +300,12 @@ def main() -> int:
                 check(f"the documented {slot} launch with {args} runs machinectl shell lukas@{slot[:-3]}1 with the guest's"
                       " login fish, the script and the task as arguments",
                       argv == ["shell", f"lukas@{slot[:-3]}1", "/run/current-system/sw/bin/fish", "-l", "-c", script,
-                               *args.split(), prompt], (argv, r.returncode, r.stderr[-300:]))
-                got = log.read_text().splitlines() if log.exists() else None
-                want = [str(root), *flags, prompt] if ok else None
+                               *args.split()], (argv, r.returncode, r.stderr[-300:]))
+                want = [str(root), *flags, "work on o/r#3"] if ok else None
                 check(f"the documented {slot} launch with {args} "
-                      + ("runs " + harness + " in the repo root with the prompt as one argument" if ok else "never launches"),
-                      got == want, (got, r.returncode, r.stdout, r.stderr))
+                      + ("runs " + harness + " in the repo root with the prompt as its last argument" if ok
+                         else "never launches"),
+                      launched() == want, (launched(), r.returncode, r.stdout, r.stderr))
 
         recipe = re.search(r"```fish\n(set -l root \(worker-start .*?)```", DOC, re.S)
         check("the doc keeps a fish resume recipe through worker-start", recipe is not None)
