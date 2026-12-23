@@ -400,6 +400,43 @@ for what, plant in (
         kept(name, home, "lies in a git dir")
 
 
+def pushed(home: Path) -> Path:
+    repo = task(home / "work")
+    ignore(repo, "target/\n")
+    git(home, "init", "-q", "--bare", str(home / "origin.git"))
+    git(repo, "remote", "add", "origin", str(home / "origin.git"))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    doc = repo / "target" / "doc" / "crate" / "refs"
+    doc.mkdir(parents=True)
+    (doc / "index.html").write_text("rustdoc\n")
+    return repo
+
+
+@case("a pushed, clean checkout whose ignored target/ reads as a git dir (rustdoc's refs/) lets the task go")
+def _(name, home):
+    pushed(home)
+    snapshot(home, "t1")
+    gone(name, home)
+
+
+for what, plant, needle in (
+        ("an untracked file git does not ignore", lambda repo: (repo / "notes.md").write_text("draft\n"),
+         "the checkout has changes"),
+        ("an edited tracked file", lambda repo: (repo / "a.txt").write_text("edited\n"), "the checkout has changes"),
+        ("an unpushed commit", lambda repo: (repo / "a.txt").write_text("two\n") and commit(repo, "a.txt"),
+         "a commit is on no remote branch"),
+        ("a stash", lambda repo: (repo / "a.txt").write_text("two\n") and git(repo, "stash", "-q"),
+         "a commit is on no remote branch"),
+        ("a filter driver in the repo's git config", lambda repo: git(repo, "config", "filter.x.clean", "false"),
+         "its git config names a filter command"),
+        ("a nested repo beside the build output", lambda repo: nested(repo, "target/dep"), "lies in a git dir")):
+    @case(f"{what} beside ignored build output that reads as a git dir keeps the task")
+    def _(name, home, plant=plant, needle=needle):
+        plant(pushed(home))
+        snapshot(home, "t1")
+        kept(name, home, "lies in a git dir", needle)
+
+
 @case("build output inside a nested repo outside the build dirs keeps the task")
 def _(name, home):
     repo = task(home / "work")
