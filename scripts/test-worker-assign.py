@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 PROGRAM = sys.argv[1]
+SLOTS = {"dev1": ["claude"], "dev2": ["claude", "pi"], "pi1": ["pi"], "ticket1": []}
 failures = 0
 
 
@@ -37,25 +38,26 @@ def task(tid: str, **over: object) -> dict[str, object]:
 
 
 class Slot:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, name: str) -> None:
         self.root = root
-        self.work = root / "state" / "dev1" / "home" / "work"
+        self.name = name
+        self.work = root / "state" / name / "home" / "work"
         self.work.mkdir(parents=True)
         self.config = root / "worker-assign.json"
-        self.config.write_text(json.dumps({"stateDir": str(root / "state"), "slots": ["dev1", "dev2"],
+        self.config.write_text(json.dumps({"stateDir": str(root / "state"), "slots": SLOTS,
                                            "lockDir": str(root / "locks")}))
 
     def plant(self, tid: str, body: str) -> None:
         (self.work / tid).mkdir()
         (self.work / tid / "task.json").write_text(body)
 
-    def run(self, body: str, slot: str = "dev1", wait: float = 0) -> tuple[int, str]:
-        p = subprocess.run([PROGRAM, slot, "--wait", str(wait), "--config", str(self.config)], input=body,
+    def run(self, body: str, wait: float = 0) -> tuple[int, str]:
+        p = subprocess.run([PROGRAM, self.name, "--wait", str(wait), "--config", str(self.config)], input=body,
                            capture_output=True, text=True, timeout=60)
         return p.returncode, p.stdout + p.stderr
 
     def start(self, body: str, wait: float) -> subprocess.Popen[str]:
-        p = subprocess.Popen([PROGRAM, "dev1", "--wait", str(wait), "--config", str(self.config)],
+        p = subprocess.Popen([PROGRAM, self.name, "--wait", str(wait), "--config", str(self.config)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert p.stdin is not None
         p.stdin.write(body)
@@ -63,10 +65,10 @@ class Slot:
         return p
 
 
-def case(name: str):
+def case(name: str, slot: str = "dev1"):
     def wrap(fn):
         with tempfile.TemporaryDirectory() as t:
-            fn(name, Slot(Path(t)))
+            fn(name, Slot(Path(t), slot))
         return fn
     return wrap
 
@@ -145,9 +147,9 @@ for label, body, slot in [
     ("a done task without a pr", json.dumps(task("t1", state="done")), "dev1"),
     ("a task.json over 64 KiB", json.dumps(task("t1", check="x" * 70000)), "dev1"),
 ]:
-    @case(f"{label} is refused and nothing is written")
-    def _(name, s, body=body, slot=slot):
-        rc, out = s.run(body, slot=slot)
+    @case(f"{label} is refused and nothing is written", slot)
+    def _(name, s, body=body):
+        rc, out = s.run(body)
         check(rc == 1 and list(s.work.iterdir()) == [] and "worker-assign:" in out, f"{name} ({rc}, {out!r})")
 
 
@@ -255,10 +257,35 @@ def _(name, s):
     check(codes == [0, 75, 75, 75, 75, 75] and len(written) == 1, f"{name} ({codes}, {written})")
 
 
-@case("a pi task with no session yet is taken")
+@case("a pi task with no session yet is taken by a slot whose headless agents include pi", "dev2")
 def _(name, s):
-    rc, out = s.run(json.dumps(task("t1", harness="pi", session=None)))
-    check(rc == 0, f"{name} ({rc}, {out!r})")
+    rc, out = s.run(json.dumps(task("t1", harness="pi", session=None, slot="dev2")))
+    check(rc == 0 and (s.work / "t1" / "task.json").exists(), f"{name} ({rc}, {out!r})")
+
+
+for label, slot, over, says in [
+    ("a pi task to a slot that runs only claude headless", "dev1", {"harness": "pi", "session": None},
+     "dev1 runs claude headless, not pi"),
+    ("a claude task to a slot that runs only pi headless", "pi1", {}, "pi1 runs pi headless, not claude"),
+    ("a codex task to a slot that runs claude and pi headless", "dev2", {"harness": "codex", "session": None},
+     "dev2 runs claude, pi headless, not codex"),
+    ("a claude task to a slot that runs no agent headless", "ticket1", {},
+     "ticket1 runs no agent headless, not claude"),
+]:
+    @case(f"{label} is refused, naming the slot's agents, and nothing is written", slot)
+    def _(name, s, slot=slot, over=over, says=says):
+        rc, out = s.run(json.dumps(task("t1", slot=slot, **over)))
+        check(rc == 1 and says in out and list(s.work.iterdir()) == [], f"{name} ({rc}, {out!r})")
+
+
+@case("a live task whose harness the slot does not run may still change state, and marking it done frees the slot")
+def _(name, s):
+    s.plant("t1", json.dumps(task("t1", harness="pi", session=None)))
+    moving = s.run(json.dumps(task("t1", harness="pi", session=None, state="moving")))
+    done = s.run(json.dumps(task("t1", harness="pi", session=None, state="done", pr=5)))
+    rc, out = s.run(json.dumps(task("t2")))
+    check(moving[0] == 0 and done[0] == 0 and rc == 0 and (s.work / "t2" / "task.json").exists(),
+          f"{name} ({moving}, {done}, {rc}, {out!r})")
 
 
 @case("a --wait outside 0..86400 is a usage error")
@@ -343,11 +370,13 @@ for label, broken in [
     ("missing", lambda s: s.config.unlink()),
     ("not JSON", lambda s: s.config.write_text("{")),
     ("without a lockDir", lambda s: s.config.write_text(json.dumps({"stateDir": str(s.root / "state"),
-                                                                    "slots": ["dev1"]}))),
+                                                                    "slots": {"dev1": ["claude"]}}))),
     ("naming a lock dir that cannot be made", lambda s: (
         (s.root / "file").write_text(""),
-        s.config.write_text(json.dumps({"stateDir": str(s.root / "state"), "slots": ["dev1"],
+        s.config.write_text(json.dumps({"stateDir": str(s.root / "state"), "slots": {"dev1": ["claude"]},
                                         "lockDir": str(s.root / "file" / "locks")})))),
+    ("listing its slots without their agents", lambda s: s.config.write_text(json.dumps({
+        "stateDir": str(s.root / "state"), "slots": ["dev1"], "lockDir": str(s.root / "locks")}))),
 ]:
     @case(f"a config {label} is a worker-assign error with exit 1, not a traceback")
     def _(name, s, broken=broken):
