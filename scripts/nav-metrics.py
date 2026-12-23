@@ -372,7 +372,7 @@ def api_response(rec):
     ID_MAX characters is no response: a guest writes its own ids (real ones are about 30 characters), and ID_MAX with
     RESPONSES_MAX bounds the set to a few MB."""
     m = rec.get("message")
-    if rec.get("type") != "assistant" or not isinstance(m, dict):
+    if rec.get("type") != "assistant" or not isinstance(m, dict) or m.get("model") == "<synthetic>":
         return None
     mid, usage = m.get("id"), m.get("usage")
     if not isinstance(mid, str) or len(mid) > ID_MAX:

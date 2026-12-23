@@ -184,6 +184,8 @@ with tempfile.TemporaryDirectory() as tmp:
     w.api("msg_negative", -5)
     w.api("msg_now", 4242, hours_ago=0)
     w.api("msg_" + "x" * 200, 31337)
+    w.raw(json.dumps({"type": "assistant", "timestamp": iso(1), "message": {"id": "msg_synthetic", "model": "<synthetic>",
+                      "usage": {"cache_read_input_tokens": 0}, "content": [{"type": "text", "text": "No response"}]}}))
     for flag in ("isMeta", "isCompactSummary"):
         w.raw(json.dumps({"type": "user", flag: True, "timestamp": iso(1),
                           "message": {"role": "user", "content": "PROMPT-SECRET-meta"}}))
@@ -262,7 +264,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "API calls and cache reads: 62 tool calls and 5 responses, one in a session titled "
           "pool/coordinator-cost-r2, a split one once, one without usage or with a "
           "negative count as 0; not before the window, in the current hour, a subagent's or one whose id is over "
-          "ID_MAX")
+          "ID_MAX or a <synthetic> one")
     check(m.get(f"agent_nav_api_calls{{{C}}}") == 6 and m.get(f"agent_nav_cache_read_tokens{{{C}}}") == 201000,
           "the coordinator's cost is its own, written however thin its navigation sample, and a session renamed "
           "(/rename's custom-title) to a coordinator name is the coordinator's")
