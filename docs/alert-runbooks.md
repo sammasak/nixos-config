@@ -144,14 +144,6 @@ shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears 
 scrape and one group_interval (about 11 min).
 First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
 
-## FactoryMergedNotLive
-
-Fires: `factory_pr_awaiting_live_timestamp_seconds` without a `host` label says a PR of a repository other than
-nixos-config, merged since the exporter's `--live-since`, carries no `Live: PASS|FAIL (<sha>) <host> <command>` comment
-2 h after its merge. Any Live: marker, a FAIL too, clears it: a FAIL is a recorded outcome, not a missing one. A
-nixos-config merge is followed to its hosts instead (FactoryNotLiveOnHost).
-First: the merge's live acceptance (verify-service) and the marker on the PR.
-
 ## FactoryNotLiveOnHost
 
 Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
@@ -165,8 +157,8 @@ First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a
 ## FactoryOutcomesStale
 
 Fires: `factory_outcomes_last_run_timestamp_seconds` on lenovo is over 20 min old; the timer writes it every 5 min.
-While it fires, FactoryPrReadyToMerge, FactoryMergedNotLive and FactoryNotLiveOnHost read the last textfile and neither
-fire nor clear on news.
+While it fires, FactoryPrReadyToMerge and FactoryNotLiveOnHost read the last textfile and neither fire nor clear on
+news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 

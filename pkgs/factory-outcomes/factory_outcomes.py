@@ -5,8 +5,8 @@ Per pull request updated in the window (open, merged or closed, read page by pag
 repository: opened, merged, or closed without a merge, its closing issue's open time, the first `Grade: N/10 (head
 <sha>)` verdict (a comment's last one naming one of the PR's commits, indented or relayed inline, never quoted), the
 rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
-the newest `Live: PASS|FAIL (<sha>) <host>` marker, the merge time of a PR merged since --live-since with no marker
-(awaiting live), and for the deploy repository the time a host's deploy record first contained its merge commit (`git
+the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy repository the merge time of a PR merged since
+--live-since that awaits live on a host and the time a host's deploy record first contained its merge commit (`git
 merge-base --is-ancestor` in a cached clone); a merge already in the record when the host is first seen is unknown, not
 stamped. Labels: repo, task (closing issue or none), pr, harness and model (whole `Harness:` and `Model:` lines of the
 PR body, else unknown), and host where one applies. A repository whose query fails leaves its series out and is marked
@@ -101,8 +101,8 @@ METRICS = {
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
-    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since and not yet live: by "
-    "scheduled host for the deploy repository, else while it has no Live: marker.",
+    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --live-since and "
+    "not yet live on a scheduled host.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_issues": "Open issues by current class and state.",
@@ -490,10 +490,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         return
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     recent = epoch(pr["mergedAt"]) >= live_since
-    if deploys is None:
-        if marker is None and recent:
-            out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
-    elif recent:
+    if deploys is not None and recent:
         settled = marker is not None and (marker.result == "fail" or marker.host == "none")
         for host, t in loop.targets.items():
             key, rec = f"{repo}#{pr['number']}@{host}", deploys.get(host)

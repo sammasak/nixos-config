@@ -51,26 +51,6 @@ tests:
         alertname: FactoryPrReadyToMerge
         exp_alerts: []
 
-  - interval: 1m
-    input_series:
-      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1688",pr="1694",harness="claude",model="claude-opus-5-5"}'
-        values: '0x200'
-      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",task="none",pr="261",harness="unknown",model="unknown"}'
-        values: '0x100 _x100'
-    alert_rule_test:
-      - eval_time: 119m
-        alertname: FactoryMergedNotLive
-        exp_alerts: []
-      - eval_time: 121m
-        alertname: FactoryMergedNotLive
-        exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, task: "1688", pr: "1694", harness: claude, model: claude-opus-5-5}
-            exp_annotations:
-              summary: "nixos-config#1694 merged with no Live marker"
-              description: "nixos-config#1694 was merged 2h 1m 0s ago and carries no Live: marker. Deploy it if it is not deployed, run its live acceptance (verify-service) and post Live: PASS|FAIL (<sha>) <host> <command> on the PR."
-              query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host=""}'
-              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergednotlive"
-
   - interval: 1h
     input_series:
       - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="1730",host="acer-swift"}'
@@ -84,9 +64,6 @@ tests:
     alert_rule_test:
       - eval_time: 2h
         alertname: FactoryNotLiveOnHost
-        exp_alerts: []
-      - eval_time: 4h
-        alertname: FactoryMergedNotLive
         exp_alerts: []
       - eval_time: 4h
         alertname: FactoryNotLiveOnHost
@@ -174,7 +151,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
             exp_annotations:
               summary: "factory-outcomes has not run for 21m 0s"
-              description: "The factory-outcomes exporter on lenovo-21CB001PMX last wrote its textfile 21m 0s ago (every 5 min when well): FactoryPrReadyToMerge and FactoryMergedNotLive read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
+              description: "The factory-outcomes exporter on lenovo-21CB001PMX last wrote its textfile 21m 0s ago (every 5 min when well): FactoryPrReadyToMerge and FactoryNotLiveOnHost read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
               query: 'time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesstale"
 
