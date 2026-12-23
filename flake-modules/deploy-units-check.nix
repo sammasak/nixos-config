@@ -57,7 +57,15 @@ let
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
-  duty = since: [ { sam.fleet.hosts.msi-ms7758.alwaysOnUntilOwnerSays = lib.mkForce since; } ];
+  duty = since: [
+    {
+      sam.fleet.hosts.msi-ms7758 = {
+        alwaysOnUntilOwnerSays = lib.mkForce since;
+        power.wake = lib.mkForce "Mon-Fri 08:30";
+        power.off = lib.mkForce "Mon-Fri 21:00";
+      };
+    }
+  ];
   offDuty = duty null;
   dutyAt =
     since: calendar: extra:
