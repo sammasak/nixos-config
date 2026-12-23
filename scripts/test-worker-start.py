@@ -156,7 +156,8 @@ def main() -> int:
         for line, harness, slot in lines:
             for args, ok in (("o/r 3", True), ("o/r 0", False)):
                 log.unlink(missing_ok=True)
-                cmd = line.replace(slot, slot.replace("<n>", "1")).replace("OWNER/REPO N", args)
+                cmd = line.replace(slot, slot.replace("<n>", "1")).replace("OWNER/REPO N", args).replace(
+                    " machinectl ", f" {bin_dir}/machinectl ", 1)
                 cmd = cmd.replace("'<work prompt>'", "'" + prompt.replace("'", "\\'") + "'")
                 env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home), "WORKER_START_BASE_URL": base, **GIT_ENV}
                 r = subprocess.run(["fish", "--no-config", "-c", cmd], cwd=d, env=env, capture_output=True, text=True,
