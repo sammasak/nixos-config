@@ -232,14 +232,22 @@ existing path in the task the snapshot lacks (an object store moved into `target
 discard stops partway for want of permission. Before it removes a task dir the checker unlinks its
 `repo/.git/HEAD`, never through a symlink, so a discard that stops partway leaves a remnant the snapshot's gate
 refuses, and the slot's snapshot stays that task's only full copy. Before that first unlink it appends the
-snapshot's sha256 to `snapshots/<slot>.discarded` and syncs it: a 0600 file tmpfiles makes for the checker's uid in
-the root-only snapshots dir the guest never sees, bound into the checker without a leading `-`, opened to append and
-never created, so a missing or unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to
-replace an archive whose sha256 is listed there, so neither a task id dispatched to the slot again (`<repo>-<N>` can
-come back) nor a `git init` in a remnant replaces the only copy of a discarded task. To clear it, move the archive
-(below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and blocks nothing, and a
-copy of that archive put back is refused again. `sudo truncate -s 0 /var/lib/workers/snapshots/<slot>.discarded`
-lifts every record at once; do it only once each listed archive is held elsewhere. A refused reset, or one stopped by
+snapshot's sha256, on a line of its own, to `snapshots/<slot>.discarded` and syncs it: a 0600 file tmpfiles makes for
+the checker's uid, append-only (`chattr +a`, so even root only appends), in the root-only snapshots dir the guest
+never sees, bound into the checker without a leading `-`, opened to append and never created, so a missing or
+unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to replace an archive whose
+sha256 is listed there, and refuses any replacement while the file is missing or unreadable (`sudo
+systemd-tmpfiles --create` restores an empty one) or holds a token that is no sha256 (a torn record: repair it by
+hand). So neither a task id dispatched to the slot again (`<repo>-<N>` can come back) nor a `git init` in a remnant
+replaces the only copy of a discarded task. The checker binds the archive as a file, so a reset started while a
+snapshot renamed its `.part` over it would see the old one: it refuses, discarding nothing, when that archive has no
+link left, once after it takes the lock and again before its record; start it again. The record holds the archive,
+not the task: restoring a discarded task on the same slot and snapshotting it again is refused until the archive is
+moved off the slot, and so is every snapshot after a reset that was stopped just after writing its record. To clear
+it, move the archive (below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and
+blocks nothing, and a copy of that archive put back is refused again. To lift every record at once, only once each
+listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
+it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
 a thaw before its first discard, records nothing. One blocked dir keeps them all and the unit fails naming it and why; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the

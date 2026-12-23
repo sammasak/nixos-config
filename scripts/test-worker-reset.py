@@ -834,6 +834,11 @@ for what, events, setup, ran, needle in (
         ("a slot snapshot of the same task", FROZEN, lambda home: snapshot(home, "t2"), True, ""),
         ("a slot snapshot beside an unreadable slot.discarded", FROZEN,
          lambda home: kept_t1(home) or (home / "slot.discarded").chmod(0), False, "slot.discarded is unreadable"),
+        ("a slot snapshot of a task still in work/ with no slot.discarded", FROZEN,
+         lambda home: kept_t1(home) or (home / "slot.discarded").unlink(), False, "slot.discarded is unreadable"),
+        ("a slot snapshot beside a slot.discarded holding a token that is no sha256", FROZEN,
+         lambda home: kept_t1(home) or (home / "slot.discarded").write_text("\n" + "A" * 64 + "\n"), False,
+         "slot.discarded holds a record that is no sha256"),
         ("an unreadable slot snapshot", FROZEN, lambda home: (home / "slot.tar.zst").write_bytes(b"junk"), False,
          "is unreadable (ReadError): move or remove it first")):
     @case(f"the snapshot's gate {'runs' if ran else 'refuses'} tar on {what}")
@@ -969,6 +974,54 @@ def _(name, home):
     check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == 1 and BURIED in q.stderr
           and sha(home / "slot.tar.zst") == buried(home)[0],
           f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode}, {q.stderr.replace(str(home), 'HOME')!r})")
+
+
+@case("a torn record left in slot.discarded does not fuse with the next one, so a re-dispatched id is still refused")
+def _(name, home):
+    (home / "slot.discarded").write_text("0123abc")
+    task(home / "work", "repo-7")
+    snapshot(home, "repo-7")
+    good = (home / "slot.tar.zst").read_bytes()
+    rc, out, before, after = run(home)
+    task(home / "work", "repo-7")
+    p = regate(home, "repo-7")
+    check(rc == 0 and after == [] and hashlib.sha256(good).hexdigest() in buried(home) and p.returncode == 1
+          and "slot.discarded" in p.stderr and (home / "slot.tar.zst").read_bytes() == good,
+          f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r})")
+
+
+def bound(home: Path) -> int:
+    real = home / "bound.tar.zst"
+    (home / "slot.tar.zst").rename(real)
+    fd = os.open(real, os.O_RDONLY)
+    (home / "slot.tar.zst").symlink_to(f"/proc/{os.getpid()}/fd/{fd}")
+    return fd
+
+
+@case("a reset whose bound snapshot was renamed over before it took the lock refuses, discarding and recording nothing")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    fd = bound(home)
+    (home / "bound.tar.zst").unlink()
+    try:
+        kept(name, home, "was replaced before this reset took the lock")
+    finally:
+        os.close(fd)
+
+
+@case("a reset whose bound snapshot is renamed over while it checks refuses before its record, discarding nothing")
+def _(name, home):
+    task(home / "work")
+    snapshot(home, "t1")
+    fd = bound(home)
+    events_fifo(home, FROZEN, FROZEN, hook=lambda: (home / "bound.tar.zst").unlink())
+    try:
+        rc, out, before, after = run(home, None)
+    finally:
+        os.close(fd)
+    check(rc == 1 and before == after and "was replaced while this reset checked it" in out and buried(home) == [],
+          f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
 @case("a missing slot.discarded keeps every task, and the reset does not create it")
