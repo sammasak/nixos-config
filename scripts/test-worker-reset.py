@@ -806,6 +806,8 @@ for what, events, setup, ran, needle in (
          False, "work/t2/repo/.git/HEAD is gone"),
         ("a task whose repo is a symlink to a checkout", FROZEN, lambda home: relink(home / "work" / "t2" / "repo"), False,
          "work/t2/repo/.git/HEAD is gone"),
+        ("a task whose repo cannot be searched", FROZEN, lambda home: (home / "work" / "t2" / "repo").chmod(0), False,
+         "work/t2/repo/.git/HEAD is gone"),
         ("a task with repo/.git/HEAD and no task.json", FROZEN, lambda home: (home / "work" / "t2" / "task.json").unlink(),
          True, ""),
         ("a slot snapshot of a task since discarded", FROZEN, discarded, False,

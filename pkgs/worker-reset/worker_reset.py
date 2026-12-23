@@ -220,7 +220,7 @@ def replaces(task: Path, snapshot: Path) -> str | None:
         return None
     except Exception as e:
         return f"{snapshot} is unreadable ({type(e).__name__}): move or remove it first"
-    if prior == task.name or present(task.parent / prior):
+    if present(task.parent / prior):
         return None
     return f"{snapshot} holds work/{prior}, which is no longer in work/: move or remove it first"
 
