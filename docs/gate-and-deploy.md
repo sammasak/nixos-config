@@ -87,11 +87,12 @@ same caps and lane.
 
 `nixpkgs-weekly-lane.service` on lenovo (`modules/homelab/nixpkgs-weekly-lane.nix`, Mon 11:00, no catch-up, skipped
 while msi or acer does not answer ssh) runs as lukas with lukas's own `gh` login: `nixos-config-flake-update` pushes
-`pool/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
+`lane/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
 `nixpkgs-weekly-pull@<sha>` on acer start over the `deploy` login, and the PR opens (or its body is replaced) with a
 row per host: drvPath, outPath, acer's cache, kernel and systemd, closure change, predicted mode, and a watchlist
-(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR with the journal's tail, class Review, and fails
-the unit, which pages.
+(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR, class Review, naming the step, its exit
+code and the `journalctl` command to read it (never the output: the repo is public, some inputs are not), and fails
+the unit, which pages. The lane builds only a head it validated as one commit on main moving only its lock.
 
 ### The wake timers
 
