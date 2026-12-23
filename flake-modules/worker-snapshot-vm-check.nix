@@ -77,8 +77,8 @@
             start_all()
             machine.wait_for_unit("container@dev1.service")
             machine.succeed(
-                f"mkdir -p {home}/work/{tid}/repo"
-                f" && echo '{{\"id\":\"{tid}\"}}' > {home}/work/{tid}/task.json"
+                f"mkdir -p {home}/work/{tid}/repo/.git"
+                f" && echo head > {home}/work/{tid}/repo/.git/HEAD"
                 f" && head -c 400M /dev/urandom > {home}/work/{tid}/repo/blob"
                 f" && chown -R 1000:100 {home}"
             )
@@ -90,7 +90,7 @@
             assert during.count("activating frozen") >= 3, f"container@dev1 was never frozen while the snapshot ran: {during}"
             assert state(unit, "Result") == "success"
             assert thawed(), "container@dev1 is not thawed after the snapshot"
-            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -qx $t/task.json")
+            machine.succeed(f"t=work/{tid}; tar --zstd -tf {snap} | grep -qx $t/repo/.git/HEAD")
 
             size = int(machine.succeed(f"stat -c %s {snap}"))
             text = machine.succeed(f"cat {prom}")
@@ -128,8 +128,8 @@
             machine.succeed(f"rm -r {drop} && systemctl daemon-reload")
 
             machine.fail("systemctl start worker-snapshot-dev1@absent.service")
-            assert thawed(), "a task with no task.json froze container@dev1"
-            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no task.json changed the last good snapshot"
+            assert thawed(), "a task with no checkout froze container@dev1"
+            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no checkout changed the last good snapshot"
           '';
         };
       };
