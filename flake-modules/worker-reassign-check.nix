@@ -211,7 +211,7 @@ in
               snapshot || fail "the snapshot of t1 failed"
               reset || fail "a task its snapshot fully holds was refused"
               cp $snap $TMPDIR/t1.tar.zst
-              [ "$(cat $state/snapshots/dev1.discarded)" = "$(sha256sum < $snap | cut -d' ' -f1)" ] \
+              [ "$(grep -v '^$' $state/snapshots/dev1.discarded)" = "$(sha256sum < $snap | cut -d' ' -f1)" ] \
                 || fail "the reset did not record t1's snapshot as the only copy of a discarded task"
               task t2
               git init -q -b main $src/work/t2/repo
