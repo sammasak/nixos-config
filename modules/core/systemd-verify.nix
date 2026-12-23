@@ -104,7 +104,7 @@ in
         [ -z "$found" ] || { echo "unit lines systemd rejects, ignores or warns about, reaching $target:"; echo "$found"; exit 1; }
       done
 
-      hmverify() { SYSTEMD_UNIT_PATH="$PWD/hm:" systemd-analyze --user verify --man=no "$PWD/$1" 2>&1 || true; }
+      hmverify() { SYSTEMD_UNIT_PATH="$PWD/hm" systemd-analyze --user verify --man=no "$PWD/$1" 2>&1 || true; }
       n=0
       for tree in ${hmTrees}; do
         user=''${tree%%=*}
