@@ -22,6 +22,8 @@ let
     "claude.nightlyRetro.enable" = pin types.bool false;
     "claude.autoCompactWindow" = pin (types.nullOr (types.ints.between 100000 1000000)) null;
     "claude.telemetry.enable" = pin types.bool profile.nativeOtel;
+    "claude.telemetry.endpoint" =
+      pin (types.strMatching "http://[0-9.]+:[0-9]+") "http://127.0.0.1:4319";
     "claude.telemetry.resourceAttributes" = pin (types.attrsOf (types.strMatching "[A-Za-z0-9._-]+")) {
       "host.name" = lib.toLower profile.hostname;
     };

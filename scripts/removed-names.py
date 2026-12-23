@@ -1,6 +1,9 @@
 """List option and systemd unit names removed in a unified diff."""
 
+import os
 import re
+import subprocess
+import sys
 
 _OPTION_RE = re.compile(
     r"^\s*([a-zA-Z0-9_.\"'-]+)\s*=\s*(?:lib\.)?mk(?:Enable)?Option\b"
@@ -30,3 +33,36 @@ def _extract(diff: str, sign: str) -> set[str]:
 
 def removed_names(diff: str) -> set[str]:
     return _extract(diff, "-") - _extract(diff, "+")
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print("usage: removed-names.py BASE", file=sys.stderr)
+        return 2
+    os.chdir(_git("rev-parse", "--show-toplevel").stdout.strip() or ".")
+    diff = _git("diff", "--no-ext-diff", f"{argv[0]}...HEAD")
+    if diff.returncode:
+        print(diff.stderr, end="", file=sys.stderr)
+        return 2
+    names = removed_names(diff.stdout)
+    left = []
+    for name in sorted(names):
+        if _git("grep", "-q", "-w", "-F", "-e", name, "--", ":!*.md").returncode == 0:
+            continue
+        hits = _git("grep", "-n", "-w", "-F", "-e", name, "--", "*.md", ":!docs/records/").stdout
+        for hit in hits.splitlines():
+            path, line, _ = hit.split(":", 2)
+            left.append(f"{path}:{line}: removed name {name}")
+    if left:
+        print("\n".join(sorted(left)))
+        return 1
+    print(f"removed names: {len(names)} removed, none left in docs")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

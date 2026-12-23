@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, inputs, ... }:
 {
   perSystem =
     { pkgs, system, ... }:
@@ -18,7 +18,7 @@
               cp ${../scripts/test-factory-pr-tokens.py} scripts/test-factory-pr-tokens.py
               python3 scripts/test-factory-pr-tokens.py ${
                 lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })
-              } | tee $out
+              } ${inputs.skills}/skills/factory-loop | tee $out
             '';
       };
     };
