@@ -212,9 +212,11 @@ build in an environment spikes to 4 to 5G.
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
-sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, it would tar an unfrozen guest), which tars
+sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, its gate refuses an unfrozen guest), which tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
 `.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from its issue)
 to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
@@ -226,12 +228,26 @@ outer unit (`scripts/worker-snapshot.py`) writes `worker_snapshot_bytes`, `worke
 run) and `worker_snapshot_last_timestamp_seconds`, labelled `slot` and `host`, to
 `/run/node-exporter-textfile/worker-snapshot-<slot>.prom`; a failed one leaves the last good snapshot's file, and a good
 one whose metrics cannot be written logs that and still succeeds.
-It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
-median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
-parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
-the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar runs as root but sees only the
-store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
-guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
+It keeps modes and `user.*` xattrs and leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays
+near its measured size (16M median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist,
+entering only their parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails
+the start, so the slot's last good snapshot stays and that run's own `.part` (`<slot>.<id>.tar.zst.part`) is removed.
+tar runs as root but sees only the store, `/bin/sh`, the slot's home, the snapshots directory and, read-only, the
+environments' cgroups, so a symlink in a guest's home leads nowhere else. The guest is frozen for the whole tar: tar
+starts only under the slot's lock (`snapshots/<slot>.lock`) through `worker-reset --frozen`, which fails the snapshot
+unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/repo/.git/HEAD` is still there (a regular file,
+with no symlink on the way) and the slot's snapshot holds this task or one whose `repo/.git/HEAD` is still in `work/`,
+and is no archive a reset recorded in `snapshots/<slot>.discarded` (below).
+The gate reads no `task.json`: a task is its GitHub issue (its `agent:pool-*` labels, `Slot:` comment and branch
+`pool/<repo>-<N>`), and its id is the `~/work/<repo>-<N>` dir that holds the issue's checkout at `repo`, so the
+checkout's `HEAD` marks the task as present. Only after tar succeeds, and `cgroup.events` still shows the guest frozen
+or stopped (else the `.part` is dropped and the snapshot fails), does the gate, still under the
+lock, sync the `.part`, rename it over `<slot>.tar.zst` and sync the snapshots directory, so a reset that takes the
+lock next reads the new archive whole and a failed or killed tar never replaces the last good one. The outer unit's
+thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
+reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
+reset discarded, even when its id comes back to the slot. After a reset, move the slot's snapshot (below) and then
+move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
@@ -252,12 +268,73 @@ root from the host. The guest's transient unit has no `tar` or `zstd` on its PAT
 ```sh
 ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
   | ssh deploy@<dst> sudo -n systemd-run -q --wait --pipe -M <dst-slot> --uid=lukas \
-      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd -x -C /home/lukas
+      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd --xattrs -x -C /home/lukas
 ```
 
 Removing a declaration only stops the environment: nothing deletes its home.
-The store is the host's, read-only, with builds going through the host's
-daemon, so anything one environment or the host built is there for the next.
+
+`worker-reset@<slot>` freezes the guest, then its sandboxed `worker-reset-checker@<slot>` drops every `~/work/<id>`
+only when the slot's snapshot holds it: take a
+fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
+stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
+target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
+times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
+real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
+exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
+`repo` down to it is a git dir (a `.git` entry in any case, a `refs` entry, a `packed-refs`, `gitdir` or `commondir`
+file, or `HEAD` with `objects`) and the path is no git pack, index or reverse index (by name and magic) and no
+loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
+`objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
+that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
+existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no
+discard stops partway for want of permission. Before it removes a task dir the checker unlinks its
+`repo/.git/HEAD`, never through a symlink, so a discard that stops partway leaves a remnant the snapshot's gate
+refuses, and the slot's snapshot stays that task's only full copy. Before that first unlink it appends the
+snapshot's sha256, on a line of its own, to `snapshots/<slot>.discarded` and syncs it: a 0600 file tmpfiles makes for
+the checker's uid, append-only (`chattr +a`, so even root only appends), in the root-only snapshots dir the guest
+never sees, bound into the checker without a leading `-`, opened to append and never created, so a missing or
+unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to replace an archive whose
+sha256 is listed there, and refuses any replacement while the file is missing or unreadable (`sudo
+systemd-tmpfiles --create` restores an empty one) or holds a token that is no sha256 (a torn record: repair it by
+hand). So neither a task id dispatched to the slot again (`<repo>-<N>` can come back) nor a `git init` in a remnant
+replaces the only copy of a discarded task. The checker binds the archive as a file, so a reset started while a
+snapshot renamed its `.part` over it would see the old one: it refuses, discarding nothing, when that archive has no
+link left, once after it takes the lock and again before its record; start it again. The record holds the archive,
+not the task: restoring a discarded task on the same slot and snapshotting it again is refused until the archive is
+moved off the slot, and so is every snapshot after a reset that was stopped just after writing its record. To clear
+it, move the archive (below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and
+blocks nothing, and a copy of that archive put back is refused again. To lift every record at once, only once each
+listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
+it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
+a thaw before its first discard, records nothing. One blocked dir keeps them all and the unit fails naming it and why; a
+dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
+copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
+snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze
+and thaw run in the unsandboxed `worker-reset@<slot>`, which in ExecStopPost stops the checker before it thaws, so a
+stopped or timed-out reset never discards after the thaw; `checks.x86_64-linux.worker-snapshot-vm` reads
+`FreezerState=frozen` while the checker runs, and has it refuse a task with a file the snapshot lacks and discard
+the task once it matches. The checker runs as the slot's mapped guest
+user in an empty root with no network, devices or capabilities, since `git ls-files` reads a repo the guest wrote; it
+binds the slot's home, whose parent is root's, at the guest's own home path, so the guest's absolute symlinks resolve
+as they do in the guest, and refuses a symlinked `~/work`, so the guest cannot point it at another host dir. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
+unit's thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work, and a
+container start waits for `worker-reset@<slot>`. The checker re-reads `cgroup.events` before each discard and stops, discarding
+nothing more, once the guest is neither frozen nor stopped. The reset's thaw also resumes a `usage_limit` pause. The
+freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a missing file is
+a stopped slot and counts as not running. The reset still needs a running slot: on a stopped one the checker fails
+at 217/USER, since the slot's mapped uid has a user record only while its container runs, and discards nothing.
+Resetting a stopped slot is a known follow-up. The path follows the container's slice (the agent slots sit in
+`environments-agents.slice`, nested under `environments.slice`), and the
+`worker-reset` check pins it for every slot.
+
+`worker-reset` guards against accidental loss and against git layouts that make archived git data depend on paths the
+snapshot leaves out. Anything else a guest deliberately places under a build dir is disposable by policy. A task id
+may come back to a slot; `snapshots/<slot>.discarded` (above) keeps the old task's archive. A repo that does not ignore its build dirs cannot reset, because tar leaves out a
+`target` or `node_modules` at any depth. A link the snapshot holds into build output keeps the task, failing safe: remove the
+link or keep its target outside the build dirs before the snapshot.
+
+The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
+built is there for the next.
 
 ## Alerts
 

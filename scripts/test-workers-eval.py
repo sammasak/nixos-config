@@ -84,6 +84,8 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/labels", False), ("PATCH", "/repos/o/r.s/labels/approved", False),
     ("PATCH", "/repos/o/r.s/labels/bug", False), ("PATCH", "/repos/o/r.s/labels/needs-live", False),
     ("DELETE", "/repos/o/r.s/labels/approved", False), ("PUT", "/repos/o/r.s/issues/12/labels", False),
+    ("POST", "/repos/o/r.s/statuses/" + "0123456789abcdef" * 2 + "01234567", False), ("POST", "/repos/o/r.s/check-runs", False),
+    ("PATCH", "/repos/o/r.s/check-runs/1", False), ("POST", "/repos/o/r.s/check-suites", False),
     # a repository off the list: a public fetch passes (unsigned), a push, its advertisement or its REST does not
     ("GET", "/x/pub/info/refs?service=git-upload-pack", True), ("POST", "/x/pub.git/git-upload-pack", True),
     ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", 502),
@@ -710,6 +712,10 @@ def filtered_slot(what, site, upstream_re):
                                   ("PATCH", "/repos/sammasak/nixos-config/issues/comments/5", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/comments/5", False),
                                   ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False),
+                                  ("POST", "/repos/sammasak/nixos-config/statuses/" + "0" * 40, False),
+                                  ("POST", "/repos/sammasak/nixos-config/check-runs", False),
+                                  ("PATCH", "/repos/sammasak/nixos-config/check-runs/1", False),
+                                  ("POST", "/repos/sammasak/nixos-config/check-suites", False),
                                   ("GET", "/repos/sammasak/nixos-config/pulls?override", True,
                                    {"X-HTTP-Method-Override": "PATCH"}, 2)],
                                f"http://127.0.0.1:{upstream.server_port}")
