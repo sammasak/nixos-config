@@ -5,7 +5,8 @@ schema and the gate-step and gate records (mode=scheduled); a check's `same-topl
 check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel); a failed git ls-remote skips with a
 line on stderr; the module stops the check units with the service. With --lock, each unit runs holding the heavy-work
 lock and the lock is free between units, so a review blocked meanwhile runs next, and each gate-step record carries its
-wait_seconds; ExecStart no longer wraps the whole run in flock. An --in-window host (asus's CUDA closure) while the
+wait_seconds; it waits a second between units, a failed unit frees the lock too, and a lock wait past --lock-wait
+records a lock-timeout step and turns the gate red; ExecStart no longer wraps the whole run in flock. An --in-window host (asus's CUDA closure) while the
 builder window's machines file is absent: built only when its dry run fetches everything, else deferred (exit 3,
 result=deferred, green_deferred, deferred=1) and never built here, its same-toplevel claim deferred, not red; with the
 window open, or for a host only evaluated, no dry run; a failed dry run fails the host. A green head with a host
@@ -13,12 +14,14 @@ deferred is due again once the window opens (due --builders), and that run gates
 green_deferred, or turning the head red when one fails.
 Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE GATE_STEPS"""
 
+import fcntl
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 from gate_probe import check, finish
 
@@ -62,7 +65,11 @@ if name == "systemd-run":
         with open(log, "a") as f:
             f.write(json.dumps(["overlap"]) + "\n")
     try:
+        began = time.time()
         rc = subprocess.run(cmd, cwd=cwd).returncode
+        if lock:
+            with open(log, "a") as f:
+                f.write(json.dumps(["span", unit, began, time.time()]) + "\n")
     finally:
         mark.unlink(missing_ok=True)
     sys.exit(rc)
@@ -204,6 +211,42 @@ def main():
               and steps.get("alpha", {}).get("wait_seconds") == "0"
               and int(steps.get("beta", {}).get("wait_seconds", "0")) >= 1,
               f"--lock: each gate-step record carries its lock wait, beta's the review's hold ({steps})")
+        spans = [e[2:] for e in log if e[0] == "span"]
+        gaps = [b[0] - a[1] for a, b in zip(spans, spans[1:])]
+        check(len(gaps) >= 4 and min(gaps) >= 0.9,
+              f"--lock: the runner leaves the lock free about a second between units, so a waiter gets it ({gaps})")
+
+        sf.unlink(missing_ok=True)
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
+                              FAKE_LOCK=str(lock), FAKE_REVIEW_AFTER="check-alpha", FAKE_FAIL="alpha")
+        steps = {s["check"]: s for s in records(log, "gate-step")}
+        review = [e for e in log if e[0] == "review"]
+        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run" and "--unit=check-beta" in e]
+        with open(lock) as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free = True
+            except BlockingIOError:
+                free = False
+        check(rc == 0 and steps.get("alpha", {}).get("result") == "fail" and len(review) == 1 and starts
+              and log.index(review[0]) < starts[0] and not any(e[0] == "unlocked" for e in log) and free,
+              f"--lock: a failed check frees the lock too: a review blocked during it runs before the next, and the "
+              f"lock is free after the run ({steps.get('alpha')}, {review}, free={free})")
+
+        sf.unlink(missing_ok=True)
+        with open(lock) as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            began = time.time()
+            rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
+                                  "--lock-wait", "1", FAKE_LOCK=str(lock))
+            took = time.time() - began
+        st = json.loads(sf.read_text()) if sf.exists() else {}
+        steps = records(log, "gate-step")
+        check(rc == 0 and took < 10 and st.get("result") == "fail" and st.get("step") == "prepare"
+              and any(s["step"] == "prepare" and s["result"] == "lock-timeout" for s in steps)
+              and not any(e[0] == "systemd-run" for e in log) and "lock" in err,
+              f"--lock-wait: a lock held past it records a lock-timeout step and turns the gate red, running no unit "
+              f"({rc}, {took:.1f} s, {st.get('result')}/{st.get('step')}, {steps}, {err[-200:]!r})")
 
         sf.unlink(missing_ok=True)
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner",
