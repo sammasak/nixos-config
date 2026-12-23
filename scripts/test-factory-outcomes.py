@@ -247,7 +247,8 @@ def check_states(fo, exe):
     counted once per entry into a state, a left state adds its time to the dwell sum and count, both kept through the
     state file across runs, and an unread repository's items are kept as they were. A slot is busy with a live claim
     (running or fix), free with an empty work dir, else stuck. A merged PR with a closing issue is unattended when every
-    comment up to its merge is a Slot:, Grade:, Evidence: or merge comment. Two merged PRs sharing a Session: export
+    issue comment from the implement claim to the merge is only Slot:, Job:, Grade: and Evidence: lines or a merge
+    comment. Two merged PRs sharing a Session: export
     tokens unknown and no number, never a query, even over a kept known row (#1856)."""
     now = datetime.fromisoformat(NOW).timestamp()
 
@@ -268,10 +269,11 @@ def check_states(fo, exe):
         6: issue((90, "agent:pool-running"))}.items()}
     head = "a" * 40
 
-    def pr(n, issue=None, merged=None, draft=False, created=30, comments=()):
+    def pr(n, issue=None, merged=None, draft=False, created=30, comments=(), on_issue=()):
         return {"number": n, "state": "MERGED" if merged else "OPEN", "createdAt": ago(created), "isDraft": draft,
                 "mergedAt": merged and ago(merged), "headRefOid": head, "commits": {"nodes": [{"commit": {"oid": head}}]},
-                "closingIssuesReferences": {"nodes": [{"number": issue, "createdAt": ago(99)}] if issue else []},
+                "closingIssuesReferences": {"nodes": [{"number": issue, "createdAt": ago(99), "comments": {
+                    "nodes": [{"body": b, "createdAt": ago(m)} for m, b in on_issue]}}] if issue else []},
                 "comments": {"nodes": [{"body": b, "createdAt": ago(m)} for m, b in comments]}, "reviews": {"nodes": []}}
 
     prs = [(pr(20, issue=6), []), (pr(21), [fo.Grade(5, head[:7], ago(10))]), (pr(22), [fo.Grade(9, head, ago(5))]),
@@ -281,6 +283,15 @@ def check_states(fo, exe):
             None, None]
     check(got == want, f"a PR's state: review, fix, mergeable, merged_not_live while awaiting live, none merged and "
           f"live or a draft ({got})")
+    twice = [fo.Grade(9, head, ago(40)), fo.Grade(9, head, ago(5))]
+    again = fo.State({}, set())
+    for v in (twice[:1], twice):
+        fo.settle(again, fo.items("r", {}, [(pr(26), fo.pr_state(pr(26), v, False))]), {"r"}, now)
+    check(fo.pr_state(pr(26), twice, False) == ("mergeable", now - 2400)
+          and fo.pr_state(pr(26), [fo.Grade(5, head, ago(40)), twice[1]], False) == ("mergeable", now - 300)
+          and again.counters == {"breaches\tr\tmergeable": 1},
+          f"a second verdict on the same side of 9 on the head keeps the state's start at the first, so no second "
+          f"breach and no dwell; crossing 9 starts it anew ({again.counters})")
     current = fo.items("r", tl, [(p, s) for (p, _), s in zip(prs, got)])
     by = {s: sorted(k for k, it in current.items() if it.state == s) for s in fo.ITEM_STATES}
     check(by == {"ready": ["r#1"], "running": ["r#2", "r#3", "r#5"], "hold": ["r#4"], "review": ["r#6"],
@@ -301,14 +312,16 @@ def check_states(fo, exe):
     kept = fo.load_state(path)
     later = dict(current)
     later["r#1"] = fo.Item("r", "running", now + 300, 75 * 60)
+    later["r#2"] = fo.Item("r", "fix", now + 300, 60 * 60)
     del later["r!23"]
     fo.settle(kept, later, {"r"}, now + 600)
     c = kept.counters
     check(c.get("breaches\tr\trunning") == 1 and c.get("dwell_sum\tr\tready") == 900
           and c.get("dwell_count\tr\tready") == 1 and c.get("dwell_sum\tr\tmerged_not_live") == 4200
-          and c.get("dwell_count\tr\tmerged_not_live") == 1 and not c.get("dwell_count\tr\trunning"),
-          f"through the state file: the breach kept, not counted again, ready left at the running label after 15 min, "
-          f"merged_not_live left by the run that no longer sees it ({c})")
+          and c.get("dwell_count\tr\tmerged_not_live") == 1 and c.get("dwell_sum\tr\trunning") == 3300
+          and c.get("dwell_count\tr\trunning") == 1,
+          f"through the state file: the breach of r#2, which left running, kept and not counted again, ready left at "
+          f"the running label after 15 min, merged_not_live left by the run that no longer sees it ({c})")
     fo.settle(kept, {}, set(), now + 900)
     check(kept.items.keys() == later.keys() and kept.counters == c,
           f"an unread repository's items and counters are kept as they were ({sorted(kept.items)})")
@@ -322,14 +335,20 @@ def check_states(fo, exe):
                   ("msi-ms7758", "busy"): 0, ("msi-ms7758", "free"): 0, ("msi-ms7758", "stuck"): 1},
           f"a slot is busy on a running claim, free when empty, stuck with work and no live claim (a held issue) ({got})")
 
-    machine = [(50, "Slot: acer-swift-dev1\nJob: implement"), (20, "Review by a subagent.\n\nGrade: 9/10 (head "
-               + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10 on head")]
-    cases = [pr(30, issue=9, merged=4, comments=machine), pr(31, issue=9, merged=4, comments=[*machine, (10, "Also fix x.")]),
-             pr(32, issue=9, merged=4, comments=[*machine, (1, "Live: PASS (aaaaaaa) lenovo")]),
-             pr(33, merged=4, comments=machine), pr(34, issue=9, comments=machine)]
+    machine = [(60, "Triage: s, implement."), (50, "Slot: acer-swift-dev1\nJob: implement"),
+               (20, "Grade: 9/10 (head " + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10")]
+    steer = [(15, "Also fix x.")]
+    cases = [pr(30, issue=9, merged=4, on_issue=machine, comments=steer),
+             pr(31, issue=9, merged=4, on_issue=[*machine, *steer]),
+             pr(32, issue=9, merged=4, on_issue=[*machine, (1, "Live: PASS (aaaaaaa) lenovo")]),
+             pr(33, merged=4, comments=machine), pr(34, issue=9, on_issue=machine),
+             pr(35, issue=9, merged=4, on_issue=[*machine, (10, "Grade: 9/10 (head " + head + ")\nAlso fix x.")]),
+             pr(36, issue=9, merged=4, on_issue=[*machine, (10, "> Slot: acer-swift-dev1")]),
+             pr(37, issue=9, merged=4, on_issue=machine[2:])]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, False, True, False, False], f"unattended: merged with a closing issue and only Slot:, Grade:, "
-          f"Evidence: and merge comments up to its merge ({got})")
+    check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
+          f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
+          f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
 
     sys.path.insert(0, str(pathlib.Path(exe).resolve().parent))
     import pr_tokens
@@ -521,8 +540,9 @@ def check_run(exe, tmp, src, shas):
     check(r.returncode == 0 and rows.get(key("factory_outcomes_source_truncated", source="nixos-config")) == 1
           and not any('pr="110"' in k for k in rows)
           and rows.get(key("factory_outcomes_source_truncated", source="skills-issues")) == 1
-          and not any('issue="3"' in k for k in rows),
-          f"a page cap that stops before the window's end marks the repository truncated, and skills' issues before their second open page ({ {k: v for k, v in rows.items() if 'truncated' in k} })")
+          and not any('issue="3"' in k for k in rows)
+          and not any(k.startswith(("factory_state_", "factory_unattended_")) for k in rows),
+          f"a page cap that stops before the window's end marks the repository truncated, and skills' issues before their second open page, with no state series ({ {k: v for k, v in rows.items() if 'truncated' in k or 'factory_state_' in k} })")
 
     window = tmp / "out" / "window.prom"
     r = run(exe, tmp, deploy, clone, tmp / "state", window, "pi-harness", "--max-pages", "1")
