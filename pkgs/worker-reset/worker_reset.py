@@ -132,14 +132,15 @@ def lost(d: Path, missing: list[str]) -> str | None:
     tops = [os.path.relpath(p, repo) for p in missing if os.path.dirname(p) not in gone]
     try:
         git = subprocess.run(["git", "--literal-pathspecs", f"--git-dir={repo}/.git", f"--work-tree={repo}", "-C",
-                              repo, "-c", "core.fsmonitor=false", "ls-files", "-z", "--", *tops], capture_output=True)
+                              repo, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others",
+                              "--exclude-standard", "--", *tops], capture_output=True)
     except OSError as e:
         return f"git ls-files could not run ({e.strerror})"
     if git.returncode:
         err = os.fsdecode(git.stderr).strip().splitlines() or [f"exit {git.returncode}"]
         return f"no readable git repo (git ls-files: {err[0]})"
     listed = os.fsdecode(git.stdout).split("\0")[0]
-    return f"repo/{listed} is tracked and not in the snapshot" if listed else None
+    return f"repo/{listed} is tracked or not ignored, and not in the snapshot" if listed else None
 
 
 def gap(d: Path, held: dict[str, Entry]) -> str | None:

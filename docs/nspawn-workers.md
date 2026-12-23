@@ -194,10 +194,10 @@ stay. Every regular file must equal a member's bytes (a hard link member counts 
 target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
 times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
 real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
-exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there, and no dir from
+exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
 `repo` down to it is a git dir (a `.git` entry in any case, a `refs` entry, a `packed-refs`, `gitdir` or `commondir`
 file, or `HEAD` with `objects`) and the path is no git pack, index or reverse index (by name and magic) and no
-loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules do not matter. Any
+loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
 that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
 existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no
@@ -218,7 +218,8 @@ a stopped slot and counts as not running. The path follows the container's slice
 
 `worker-reset` guards against accidental loss and against git layouts that make archived git data depend on paths the
 snapshot leaves out. Anything else a guest deliberately places under a build dir is disposable by policy. Task ids
-are never reused on a slot. A link the snapshot holds into build output keeps the task, failing safe: remove the
+are never reused on a slot. A repo that does not ignore its build dirs cannot reset, because tar leaves out a
+`target` or `node_modules` at any depth. A link the snapshot holds into build output keeps the task, failing safe: remove the
 link or keep its target outside the build dirs before the snapshot.
 
 The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host

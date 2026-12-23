@@ -233,6 +233,7 @@ def _(name, home):
 @case("a non-UTF-8 name in build output the snapshot left out does not stop the discard")
 def _(name, home):
     repo = task(home / "work")
+    ignore(repo, "target/\n")
     (repo / "target").mkdir()
     os.close(os.open(os.fsencode(repo / "target") + b"/\xff", os.O_CREAT | os.O_WRONLY))
     snapshot(home, "t1")
@@ -336,7 +337,7 @@ def _(name, home):
     commit(repo, "target/keep.txt")
     snapshot(home, "t1")
     (repo / "target" / "keep.txt").write_text("edited\n")
-    kept(name, home, "repo/target/keep.txt is tracked")
+    kept(name, home, "repo/target/keep.txt is tracked or not ignored")
 
 
 @case("build output beside repo, which the snapshot left out, keeps the task")
@@ -426,12 +427,13 @@ def _(name, home):
     keep.write_text("tracked\n")
     commit(repo, ":(literal):(attr:x)foo/target/keep.txt")
     snapshot(home, "t1")
-    kept(name, home, "keep.txt is tracked")
+    kept(name, home, "keep.txt is tracked or not ignored")
 
 
 @case("the guest repo's core.fsmonitor command never runs in the checker")
 def _(name, home):
     repo = task(home / "work")
+    ignore(repo, "target/\n")
     (repo / "target").mkdir()
     (repo / "target" / "out").write_text("build\n")
     ran, hook = home / "fsmonitor-ran", home / "fsmonitor"
@@ -666,6 +668,7 @@ for what, gc in (("loose", False), ("packed", True)):
 @case("a cache file named .pack that is no git pack, in build output, does not stop the discard")
 def _(name, home):
     repo = task(home / "work")
+    ignore(repo, "node_modules/\ntarget/\n")
     cache = repo / "node_modules" / ".cache" / "webpack" / "default"
     cache.mkdir(parents=True)
     (cache / "0.pack").write_bytes(b"wpck" + bytes(64))
@@ -675,6 +678,29 @@ def _(name, home):
     snapshot(home, "t1")
     gone(name, home)
 
+
+for what, ignored, plant in (("src/target/mod.rs, with only /target ignored", "/target\n", "src/target/mod.rs"),
+                             ("src/node_modules/x.js, with only /node_modules ignored", "/node_modules\n",
+                              "src/node_modules/x.js")):
+    @case(f"untracked {what}, which the snapshot left out though git does not ignore it, keeps the task")
+    def _(name, home, ignored=ignored, plant=plant):
+        repo = task(home / "work")
+        ignore(repo, ignored)
+        (repo / plant).parent.mkdir(parents=True)
+        (repo / plant).write_text("only copy\n")
+        (repo / "src" / "lib.rs").write_text("mod target;\n")
+        snapshot(home, "t1")
+        kept(name, home, f"repo/{plant} is tracked or not ignored, and not in the snapshot")
+
+
+@case("build output under an ignored /target goes")
+def _(name, home):
+    repo = task(home / "work")
+    ignore(repo, "/target\n")
+    (repo / "target" / "debug").mkdir(parents=True)
+    (repo / "target" / "debug" / "app").write_text("build\n")
+    snapshot(home, "t1")
+    gone(name, home)
 
 @case("objects borrowed through objects/info/alternates from a dir the snapshot left out keep the task")
 def _(name, home):
