@@ -431,18 +431,18 @@ in
                   candidate: lib.hasPrefix title (candidate.title or "")
                 ) (throw "grafana-workers: no ${title} panel") board.panels;
               in
-              lib.replaceStrings [ "$node" ] [ ".*" ]
+              lib.replaceStrings [ "$node" ] [ "acer-swift" ]
                 (lib.findFirst (
                   target: target.refId == refId
                 ) (throw "grafana-workers: no query ${refId} in ${title}") panel.targets).expr;
             tasks = query "Worker slots" "F";
             utilisation = query "Slot utilisation" "A";
-            up = slot: value: {
-              series = ''worker_up{node="acer-swift",slot="${slot}",job="node-exporter"}'';
+            up = node: slot: value: {
+              series = ''worker_up{node="${node}",slot="${slot}",job="node-exporter"}'';
               values = "${value}x5";
             };
-            task = slot: repo: issue: {
-              series = ''worker_task_info{node="acer-swift",slot="${slot}",repo="${repo}",issue="${issue}",job="node-exporter"}'';
+            task = node: slot: repo: issue: {
+              series = ''worker_task_info{node="${node}",slot="${slot}",repo="${repo}",issue="${issue}",job="node-exporter"}'';
               values = "1x5";
             };
             row = slot: repo: issue: {
@@ -455,12 +455,16 @@ in
                   {
                     interval = "1m";
                     input_series = [
-                      (up "dev1" "1")
-                      (up "dev2" "1")
-                      (up "pi1" "0")
-                      (up "pi2" "1")
-                      (task "dev1" "nixos-config" "1761")
-                      (task "dev2" "herman" "12")
+                      (up "acer-swift" "dev1" "1")
+                      (up "acer-swift" "dev2" "1")
+                      (up "acer-swift" "pi1" "0")
+                      (up "acer-swift" "pi2" "1")
+                      (task "acer-swift" "dev1" "nixos-config" "1761")
+                      (task "acer-swift" "dev1" "herman" "13")
+                      (task "acer-swift" "dev2" "herman" "12")
+                      (up "msi-ms7758" "dev1" "1")
+                      (task "msi-ms7758" "dev1" "paddock" "7")
+                      (task "msi-ms7758" "dev1" "factum" "8")
                     ];
                     promql_expr_test = [
                       {
@@ -469,7 +473,7 @@ in
                         exp_samples = [
                           {
                             labels = "{}";
-                            value = 0.5;
+                            value = 0.75;
                           }
                         ];
                       }
@@ -478,6 +482,7 @@ in
                         eval_time = "2m";
                         exp_samples = [
                           (row "dev1" "nixos-config" "1761")
+                          (row "dev1" "herman" "13")
                           (row "dev2" "herman" "12")
                         ];
                       }
@@ -486,8 +491,8 @@ in
                   {
                     interval = "1m";
                     input_series = [
-                      (up "dev1" "1")
-                      (up "dev2" "0")
+                      (up "acer-swift" "dev1" "1")
+                      (up "acer-swift" "dev2" "0")
                     ];
                     promql_expr_test = [
                       {
@@ -784,6 +789,7 @@ in
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
                 node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
+                node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

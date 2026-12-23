@@ -153,6 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "remote": b"ref: refs/remotes/pool/x-8\n",
         "no-prefix": b"refs/heads/pool/x-8\n",
         "sha": b"4326c7c04326c7c04326c7c04326c7c04326c7c0\n",
+        "two-newlines": b"ref: refs/heads/pool/x-9\n\n",
     }
     for name, body in malformed.items():
         head(hostile, name, body)
@@ -160,11 +161,12 @@ with tempfile.TemporaryDirectory() as tmp:
     head(work3, "longest", b"ref: refs/heads/pool/" + b"r" * 100 + b"-" + b"9" * 10 + b"\n")
     head(work3, "dashes", b"ref: refs/heads/pool/a-b--c-42\n")
     head(work3, "dots", b"ref: refs/heads/pool/a.b_c-9\n")
+    head(work3, "d" * 200, b"ref: refs/heads/pool/name200-5\n")
     crowd = state / "crowd" / "home" / "work"
-    for i in range(10):
+    for i in (j * 77 % 200 for j in range(200)):
+        head(crowd, f"t{i:03}", f"ref: refs/heads/pool/r-{i + 100}\n".encode())
+    for i in reversed(range(10)):
         head(crowd, f"a{i:02}", b"ref: refs/heads/pool/same-1\n")
-    for i in range(40):
-        head(crowd, f"t{i:02}", f"ref: refs/heads/pool/r-{i + 100}\n".encode())
     stall = state / "stall" / "home" / "work" / "fifo" / "repo" / ".git"
     stall.mkdir(parents=True)
     os.mkfifo(stall / "HEAD")
@@ -174,11 +176,6 @@ with tempfile.TemporaryDirectory() as tmp:
     (state / "alias" / "home").symlink_to(state / "dev1" / "home")
     head(state / "broken" / "home" / "work", "t", b"ref: refs/heads/pool/broken-1\n")
     head(state / "gone" / "home" / "work", "t", b"ref: refs/heads/pool/gone-1\n")
-    (state / "snapshots").mkdir()
-    for slot in ("dev2", "broken", "gone"):
-        snap = state / "snapshots" / f"{slot}.tar.zst"
-        snap.write_bytes(b"")
-        os.utime(snap, (1797900000, 1797900000))
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake]
     done = collect([*run, "dev1", "dev2", "dev3", "dev4", "pi1", "broken", "gone", "crowd", "alias"])
@@ -205,14 +202,11 @@ with tempfile.TemporaryDirectory() as tmp:
           ["0", None, None])
     check("a stopped slot has no start time, though systemd keeps its last ActiveEnterTimestamp",
           rows.get('worker_started_timestamp_seconds{slot="pi1"}'), None)
-    check("a slot systemctl cannot read or has not loaded gets no series at all, its snapshot and tasks included",
+    check("a slot systemctl cannot read or has not loaded gets no series at all, its tasks included",
           [k for k in rows if 'slot="broken"' in k or 'slot="gone"' in k], [])
     check("an unknown slot is named on stderr",
           [u for u in ("container@broken", "container@gone") if u not in done.stderr], [])
     check("a unit with no FreezerState has no frozen series", rows.get('worker_frozen{slot="crowd"}'), None)
-    check("the snapshot's age comes from its mtime; a slot without one has none",
-          {s: rows.get(f'worker_snapshot_timestamp_seconds{{slot="{s}"}}') for s in ("dev2", "dev1")},
-          {"dev2": "1797900000", "dev1": None})
     check("one info series per git checkout on a pool/<repo>-<N> branch, by slot, repo and issue, each value 1",
           {k: rows[k] for k in task_rows(rows, "dev1")},
           {info("dev1", "herman", "12"): "1", info("dev1", "nixos-config", "1761"): "1"})
@@ -234,14 +228,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a hostile slot's only series is its one well-formed HEAD, written without a newline: every malformed ref is"
           " dropped, none of them a partial match", task_rows(rows, "dev2"), [info("dev2", "ok", "7")])
     check("repo is the part before the last '-', may hold dots, underscores and dashes, and is capped at 100 characters,"
-          " the issue at 10 digits",
+          " the issue at 10 digits, from a checkout directory name of up to 200 characters",
           task_rows(rows, "dev3"),
-          sorted([info("dev3", "a-b--c", "42"), info("dev3", "a.b_c", "9"), info("dev3", "r" * 100, "9" * 10)]))
-    crowded = task_rows(rows, "crowd")
-    check("a slot reports at most 32 distinct tasks, the first by directory name, duplicates not counted",
-          (len(crowded), info("crowd", "same", "1") in crowded, info("crowd", "r", "130") in crowded,
-           info("crowd", "r", "131") in crowded),
-          (32, True, True, False))
+          sorted([info("dev3", "a-b--c", "42"), info("dev3", "a.b_c", "9"), info("dev3", "r" * 100, "9" * 10),
+                  info("dev3", "name200", "5")]))
+    check("a slot reports at most 32 distinct tasks, the first by directory name whatever order the directory lists"
+          " them in, duplicates not counted",
+          task_rows(rows, "crowd"),
+          sorted([info("crowd", "same", "1"), *(info("crowd", "r", str(i + 100)) for i in range(31))]))
     text = out.read_text(encoding="utf-8")
     drop = [sys.executable, HERE / "worker-metrics.py", "--drop-stale", out]
     after = {}
@@ -269,11 +263,16 @@ with tempfile.TemporaryDirectory() as tmp:
     edge = state / "edge" / "home" / "work"
     head(edge, "exact", b"x" * wm.MAX_HEAD)
     head(edge, "over", b"x" * (wm.MAX_HEAD + 1))
+    pool_ref = b"ref: refs/heads/pool/x-5\n"
+    head(edge, "256", pool_ref + b"x" * (256 - len(pool_ref)))
+    head(edge, "257", pool_ref + b"x" * (257 - len(pool_ref)))
     edge_fd = os.open(edge, os.O_RDONLY | os.O_DIRECTORY)
     try:
         check("a HEAD of exactly MAX_HEAD bytes is read and one byte more raises, so no guest file is read whole",
               [attempt(lambda n=n: len(wm.read_head(edge_fd, n))) for n in ("exact", "over")],
               [wm.MAX_HEAD, "raised ValueError"])
+        check("a HEAD of 256 bytes is read and one of 257 bytes raises, whatever MAX_HEAD says",
+              [attempt(lambda n=n: len(wm.read_head(edge_fd, n))) for n in ("256", "257")], [256, "raised ValueError"])
     finally:
         os.close(edge_fd)
     check("MAX_HEAD holds the longest pool ref the pattern accepts", wm.MAX_HEAD >= len("ref: refs/heads/pool/") + 100 + 1 + 10 + 1,

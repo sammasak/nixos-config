@@ -31,7 +31,7 @@ in
     systemd = {
       tmpfiles.rules = [ "d ${dir} 0755 root root -" ];
       services.worker-metrics = {
-        description = "Each worker slot's state, memory, uptime, snapshot age and tasks, for node-exporter";
+        description = "Each worker slot's state, memory, uptime and tasks, for node-exporter";
         serviceConfig = {
           Type = "oneshot";
           TimeoutStartSec = 10;

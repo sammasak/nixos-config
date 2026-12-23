@@ -1049,7 +1049,7 @@
         },
         {
           "refId": "E",
-          "expr": "max by (node, slot) (time() - worker_snapshot_timestamp_seconds{node=~\"(?i:$node)\"})",
+          "expr": "max by (node, slot) (time() - worker_snapshot_last_timestamp_seconds{node=~\"(?i:$node)\"})",
           "instant": true,
           "range": false,
           "format": "table",

@@ -27,7 +27,6 @@ METRICS = {
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
     "worker_memory_bytes": "MemoryCurrent of the slot's container@ unit, while it runs.",
     "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
-    "worker_snapshot_timestamp_seconds": "The mtime of the slot's snapshot, <state-dir>/snapshots/<slot>.tar.zst.",
     "worker_task_info": "1 per task checked out in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue>, by repo and issue.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp")
@@ -127,11 +126,6 @@ def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str]) -> list
     started = props.get("ActiveEnterTimestamp", "").removeprefix("@")
     if active and started.isdigit():
         rows.append(("worker_started_timestamp_seconds", started, {}))
-    try:
-        rows.append(("worker_snapshot_timestamp_seconds",
-                     int((state_dir / "snapshots" / f"{slot}.tar.zst").stat().st_mtime), {}))
-    except OSError:
-        pass
     return rows + [("worker_task_info", 1, t) for t in tasks(state_dir / slot / "home")]
 
 
