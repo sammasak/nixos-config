@@ -91,7 +91,7 @@ Prometheus (`--prometheus`). A slot is busy while a pane on its host runs `machi
 fails or answers garbage has its slots skipped, and the pass exits 1. Only always-on hosts get slots (`power` null or
 `alwaysOnUntilOwnerSays` set in `modules/core/fleet.nix`), so a power-windowed host is never contacted. A slot
 takes a new job only after its work dir is emptied, by worker-reset: its `worker_work_entries{node="<host>",slot="<slot>"}`
-must be 0, and a missing series or a failed query skips the slot and makes the pass exit 1.
+must be 0; a missing series skips the slot, and a failed query skips every slot and makes the pass exit 1.
 
 - **Link.** A PR is linked to issue N of its repository by a `Closes`, `Fixes`, `Resolves` or `Refs #N` in its body
   or by its head `pool/<repo>-<N>`. A PR with no link to an open sammasak issue is never a job.
@@ -108,7 +108,7 @@ must be 0, and a missing series or a failed query skips the slot and makes the p
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
   the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
 - **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
-  in flight; an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
+  in flight (a latest claim on a slot outside `--slots` counts as in flight: the pass cannot see it); an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
   it. At three fruitless claims on an item since
   its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
@@ -139,8 +139,12 @@ must be 0, and a missing series or a failed query skips the slot and makes the p
   makes the pass exit 1.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
-pass. The unit runs the dry run, the default, for `sammasak/herman` alone: it prints each step as a JSON line to the
-journal (`journalctl --user -u factory-pick`) and changes nothing until `--dry-run` is replaced by `--apply`. The
+pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host but asus for
+`implement` only, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+step is a JSON line in the journal
+(`journalctl --user -u factory-pick`). nixos-config and skills stay out until a dev guest is shown to run their hooks
+and narrow check. The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
 
 ## Run a task
@@ -260,7 +264,7 @@ lock next reads the new archive whole and a failed or killed tar never replaces 
 thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
 reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
 reset discarded, even when its id comes back to the slot. After a reset, move the slot's snapshot (below) and then
-move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A deploy that reloads `container@<slot>` meanwhile fails at once rather than
+move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A reload of `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
@@ -400,7 +404,7 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 
 | Event | Effect |
 |-------|--------|
-| Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live |
+| Fleet-wide guest change (a module, Home Manager, nixpkgs) | the switch skips a running slot (`restartIfChanged = false`, no reload); `container-idle-restart-<slot>` restarts an idle slot into the new system, a busy one moves at its next start |
 | Change of `memory` or `cpu` | the container unit's cgroup properties change at the daemon-reload, live |
 | The guest user's manager killed | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes |
 | Removed from the config, deployed | units stop, the home is kept |

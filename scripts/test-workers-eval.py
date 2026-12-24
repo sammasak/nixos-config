@@ -271,11 +271,15 @@ let
   flake = builtins.getFlake (toString %(root)s);
   msi = flake.nixosConfigurations.msi-ms7758.config;
   acer = flake.nixosConfigurations.acer-swift.config;
+  asus = flake.nixosConfigurations.asus-b460m.config;
+  switch = c: builtins.mapAttrs (n: _: builtins.filter (l: builtins.isString l && builtins.match "X-[A-Za-z]+IfChanged=.*" l != null)
+    (builtins.split "\n" c.systemd.units."container@${n}.service".text)) c.services.devEnvironments.instances;
 in {
+  switch = builtins.mapAttrs (_: switch) { inherit msi asus acer; };
   acer = builtins.mapAttrs (n: _: acer.systemd.services."container-idle-restart-${n}".enable) acer.services.devEnvironments.instances;
   msi = builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
   inherit (u) restartTriggers wantedBy before;
-  reload = msi.systemd.services."container@${n}".reloadIfChanged;
+  container = { inherit (msi.systemd.services."container@${n}") wantedBy restartTriggers; };
   condition = u.unitConfig.ConditionDirectoryNotEmpty or null;
   inherit (u.serviceConfig) Type ExecCondition ExecStart;
   RemainAfterExit = u.serviceConfig.RemainAfterExit or false;
@@ -384,20 +388,27 @@ def guard_exit(argv, tree):
 def check_idle_restart():
     out = run_eval(IDLE % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
-    slots, acer = got.get("msi", {}), got.get("acer", {})
+    slots, acer, switch = got.get("msi", {}), got.get("acer", {}), got.get("switch", {})
     check(bool(slots), f"msi's slots each have an idle-restart unit ({out.stderr.strip()[-300:]})")
     agents = {n: on for n, on in acer.items() if n.startswith("agent") or n.startswith("ticket")}
     check(agents and not any(agents.values()) and any(on for n, on in acer.items() if n not in agents),
           f"acer's ephemeral agent and ticket containers get no idle-restart unit, its dev slots do ({acer})")
+    check(sorted(switch) == ["acer", "asus", "msi"] and all(switch.values()), f"msi, asus and acer each have slots ({switch})")
+    for host, units in switch.items():
+        for n, lines in units.items():
+            check(lines == ["X-RestartIfChanged=false"],
+                  f"{host} {n}: a switch skips the running guest whatever changed in its unit, no reload and no restart ({lines})")
     for n, u in slots.items():
         container = f"container@{n}.service"
         argv = u["ExecCondition"].split()
-        check(u["reload"] is True and u["restartTriggers"] == [] and u["before"] == [container]
+        check(u["restartTriggers"] == [] and u["before"] == [container]
               and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is False
               and u["ExecStart"].endswith(f"/systemctl --no-block try-restart {container}")
               and argv[0].endswith("/bin/find") and argv[1] == f"/sys/fs/cgroup/environments.slice/{container}/payload",
               f"{n}: every start and every switch restart it, so a second start runs again, only while work/ is empty, judged from the host's "
-              f"cgroup tree, and a slot with a checkout keeps reloadIfChanged ({u})")
+              f"cgroup tree ({u})")
+        check("machines.target" in u["container"]["wantedBy"] and u["container"]["restartTriggers"] == [],
+              f"{n}: machines.target starts it at boot and a switch never reloads it into a new guest system ({u['container']})")
         busy = {what: guard_exit(argv, IDLE_TREE + [rel]) for what, rel in BUSY.items()}
         check(guard_exit(argv, IDLE_TREE) == 0 and all(busy.values()) and guard_exit(argv, None) != 0,
               f"{n}: the guard passes a lingering user manager alone, skips {', '.join(BUSY)}, and skips when the "
