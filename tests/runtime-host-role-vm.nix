@@ -64,7 +64,7 @@ let
       failed = machine.succeed("systemctl list-units --failed --plain --no-legend").strip()
       assert failed == "", f"failed units after boot:\n{failed}"
 
-      machine.succeed("install -m 600 ${pkgs.writeText "id" keys.snakeOilPrivateKey} /root/id")
+      machine.succeed("install -m 600 ${keys.snakeOilPrivateKey} /root/id")
       ssh = "ssh -i /root/id -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null lukas@localhost"
       out = machine.succeed(f"{ssh} 'for i in 1 2; do echo $i; done; [[ a == a ]] && echo bash-ok'")
       assert out.split() == ["1", "2", "bash-ok"], f"a non-interactive ssh command did not run in bash: {out!r}"
