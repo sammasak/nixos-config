@@ -34,7 +34,7 @@ IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
-                   r"(?:.*\.md|dashboards/.*\.json)")
+                   r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
     "lane", Path(__file__).resolve().parent.parent / "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py")
 assert _spec is not None and _spec.loader is not None
@@ -136,6 +136,11 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     name, (url, ref, old, _), (_, _, new, _) = moves[0]
     print(f"Pin bump #{n} head {head}: {name} {old} -> {new}")
     why = lane.refusal(str(clone), git(clone, "rev-parse", "origin/main").stdout.strip(), head, name, new)
+    if not why:
+        locks = [json.loads(git(clone, "show", f"{c}:flake.lock").stdout) for c in (parent, head)]
+        own = locks[1]["nodes"][locks[1]["root"]]["inputs"][name]
+        nodes = [{k: v for k, v in lk["nodes"].items() if k != own} for lk in locks]
+        why = None if nodes[0] == nodes[1] else f"changes a flake.lock node other than {name}'s own node {own}"
     if why:
         print(f"- REFUSED: the head {why}")
         return 1

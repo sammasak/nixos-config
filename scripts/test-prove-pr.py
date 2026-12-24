@@ -128,11 +128,12 @@ with tempfile.TemporaryDirectory() as t:
     def flake(rev: str, ref: str = "") -> str:
         return f'{{\n  inputs = {{\n    herman.url = "git+{url}?{ref}rev={rev}";\n    herman.flake = false;\n  }};\n}}\n'
 
-    def lock(rev: str, nixpkgs: str = "n1") -> str:
+    def lock(rev: str, nixpkgs: str = "n1", inner: str = "t1") -> str:
         return json.dumps({"root": "root", "version": 7, "nodes": {
             "root": {"inputs": {"herman": "herman", "nixpkgs": "nixpkgs"}},
             "herman": {"locked": {"rev": rev, "type": "git", "url": url}},
-            "nixpkgs": {"locked": {"rev": nixpkgs}}}}, indent=2) + "\n"
+            "nixpkgs": {"inputs": {"inner": "nixpkgs_2"}, "locked": {"rev": nixpkgs}},
+            "nixpkgs_2": {"locked": {"rev": inner}}}}, indent=2) + "\n"
 
     heads = {n: f"{n}" * 40 for n in (5, 6, 7, 8)}
     graded = {5: [], 6: [], 7: [f"LGTM\nGrade: 6/10 (head {heads[7][:12]})", f"Grade: 10/10 (head {heads[7][:12]})"],
@@ -158,7 +159,8 @@ with tempfile.TemporaryDirectory() as t:
         63: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3]), "other": "x\n"},
         64: {"flake.nix": flake(revs[0]), "flake.lock": lock(revs[0])},
         65: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3])},
-        66: {"flake.nix": flake(side), "flake.lock": lock(side)}})
+        66: {"flake.nix": flake(side), "flake.lock": lock(side)},
+        68: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3], inner="t2")}})
     before = refs(cfg)
     dev, _ = remote(tmp, "pins-dev", {"flake.nix": flake(revs[1], "ref=dev&"), "flake.lock": lock(revs[1])},
                     {67: {"flake.nix": flake(revs[3], "ref=dev&"), "flake.lock": lock(revs[3])}})
@@ -193,6 +195,9 @@ with tempfile.TemporaryDirectory() as t:
     p = pin(62)
     check("pin: a second lock node exits 1",
           (p.returncode, "moves a root input's lock other than herman's" in p.stdout), (1, True))
+    p = pin(68)
+    check("pin: a changed transitive lock node exits 1",
+          (p.returncode, "changes a flake.lock node other than herman's own node herman" in p.stdout), (1, True))
     p = pin(63)
     check("pin: another file exits 2", (p.returncode, "not a pin bump" in p.stdout + p.stderr), (2, True))
     p = pin(65, ("exit 4",))
@@ -223,6 +228,15 @@ with tempfile.TemporaryDirectory() as t:
         "comments": [], "files": [{"path": "fixtures/captures/msi/level1.txt"}]}})
     check("pin: an ungraded .txt fixture PR is not prose-only",
           (p.returncode, f"#6 no grade found on head {heads[6][:12]}: REFUSED" in p.stdout), (1, True))
+    for kind, path in (("a skill", "skills/x/SKILL.md"), ("a root rule file", "global-context.md"),
+                       ("a fixture .md", "fixtures-impact/include_targets/docs/guide.md"),
+                       ("an agent file", ".claude/agents/x.md"), ("a nested CLAUDE.md", "docs/CLAUDE.md"),
+                       ("a skill under docs", "docs/skills/x/SKILL.md"), ("an agent under docs", "docs/agents/x.md"),
+                       ("a .claude file under docs", "docs/.claude/x.md")):
+        p = pin_with({"pr view 6 -R sammasak/herman --json comments,files": {
+            "comments": [], "files": [{"path": "README.md"}, {"path": path}]}})
+        check(f"pin: an ungraded PR with {kind} is not prose-only",
+              (p.returncode, f"#6 no grade found on head {heads[6][:12]}: REFUSED" in p.stdout), (1, True))
     real_git = shutil.which("git")
     (tmp / "bin" / "git").write_text(f'#!/bin/sh\ncase "$*" in *--reverse*) exit 128;; esac\nexec {real_git} "$@"\n')
     (tmp / "bin" / "git").chmod(0o755)
