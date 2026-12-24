@@ -75,6 +75,7 @@ let
       assert re.search(r"shell=[0-9]", out), f"an interactive ssh login did not land in fish: {out!r}"
       out = machine.succeed(f"{ssh} -n 'echo echo inner=\\$BASH_VERSION | bash -i 2>/dev/null'")
       assert re.search(r"inner=[0-9]", out), f"an interactive bash under a non-fish parent was swallowed into fish: {out!r}"
+      machine.succeed("test -x /run/current-system/sw/bin/fish")
 
       rc, out = machine.execute("/run/current-system/specialisation/failing-unit/bin/switch-to-configuration test 2>&1")
       print(out)

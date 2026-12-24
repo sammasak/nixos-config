@@ -31,6 +31,8 @@ in
   config = {
     programs.dconf.enable = true;
 
+    environment.systemPackages = lib.mkIf (user.shell != pkgs.fish) [ pkgs.fish ];
+
     programs.bash.interactiveShellInit = lib.mkIf (user.shell != pkgs.fish) (
       lib.mkBefore ''
         if [[ $USER == ${username} && -z ''${BASH_EXECUTION_STRING-} ]] && shopt -q login_shell && [[ $(${pkgs.procps}/bin/ps -o comm= -p $PPID) != fish ]]; then

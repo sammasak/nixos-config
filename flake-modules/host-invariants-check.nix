@@ -421,6 +421,7 @@ in
               lib.getName c.users.users.${c.sam.profile.username}.shell == "bash-interactive"
               && lib.hasInfix "shopt -q login_shell" c.environment.etc.bashrc.text
               && lib.hasInfix "/bin/fish --login" c.environment.etc.bashrc.text;
+            fishOnPath = c: lib.any (p: lib.getName p == "fish") c.environment.systemPackages;
           in
           assert lib.all (
             h:
@@ -428,6 +429,23 @@ in
               bashLogin hosts.${h}.config
             )
           ) (lib.attrNames hosts);
+          assert lib.all (
+            h:
+            x "${h}: fish stays in /run/current-system/sw/bin, so a stale SHELL or an sshd master still starts"
+              (fishOnPath hosts.${h}.config)
+          ) (lib.attrNames hosts);
+          assert x "seeded: fish dropped from the system path is caught" (
+            !fishOnPath (
+              extend "acer-swift" [
+                (
+                  { lib, ... }:
+                  {
+                    environment.systemPackages = lib.mkForce [ ];
+                  }
+                )
+              ]
+            )
+          );
           assert x "seeded: a fish login shell is caught" (
             !bashLogin (
               extend "acer-swift" [
