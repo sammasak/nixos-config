@@ -307,12 +307,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
 
     def running(it: Item) -> bool:
         c = latest(it)
-        if c is None or c.slot not in busy:
-            return False
-        if max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c:
-            return True
         try:
-            return close(c) is None
+            return bool(c and c.slot in busy and (c is max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
+                                                  or close(c) is None))
         except Failed:
             return True
 
