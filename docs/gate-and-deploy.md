@@ -6,8 +6,15 @@ The detail behind CLAUDE.md's command list (Build & Deploy Commands). The schedu
 ## Checks before a merge
 
 The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
-<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
-a commit status each; a host's toplevel is `deploy-activate-<host>`.
+<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer and posts a commit status
+each; a host's toplevel is `deploy-activate-<host>`. It first copies the commit's flake inputs to the builder with
+`nix flake archive --to ssh-ng://deploy@<builder>`: the builder's deploy user has no GitHub key, so a private `git+ssh`
+input pinned to a rev no store has yet (paddock after #1724) could not be fetched there. The recipe takes no work lock:
+it runs `nix build` over ssh as `deploy`. The check `checks.x86_64-linux.pre-push` (`just check-commit <sha> pre-push`)
+runs three of the pre-push hook's steps on the commit's own tree: the format check, `nixos-lint-nix` (statix and
+deadnix) and `nixos-lint-shell` (shellcheck). Statix, deadnix and shellcheck come from devenv.lock's nixpkgs, as in the
+hook; the formatter is the flake's own, as in `nix fmt`. The hook's other steps, secrets-verify among them, and the
+commit-msg rules are not in it (#1754).
 
 ## Hooks
 
@@ -64,8 +71,9 @@ No gate while that host is deployed or switched: a deploy takes no heavy lock, a
 ## The deploy units
 
 lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
-(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer daily 08:50, msi Mon-Fri
-09:10, asus Mon-Fri 09:50, black-pi Mon-Fri 10:30). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
+(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer hourly 08:50 to 19:50, so a slow
+last run ends before the 21:00 quiet, msi Mon-Fri 09:10, asus Mon-Fri 09:50, black-pi hourly Mon-Fri 09:30 to 12:30, its last 6 h bound two hours before msi's
+power-off). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
 magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 6 h), behind
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
@@ -75,7 +83,9 @@ it waits for `systemctl is-system-running` on the target and writes the `deploy`
 `/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
 the host's toplevel that are not `preferLocalBuild` and that neither the building store (the target's with
 `remoteBuild`, else lenovo's) nor its substituters, signed by a key it trusts, hold (`unknown` when a query fails); `homelab.deployUnits.refuseHeavyBuilds` (off) refuses a deploy above 0 or unknown; a failed deploy, check or record fails the unit, which pages once
-(`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
+per failure streak (`homelab.failurePages`; its pager's condition `deploy-due --first-failure` is quiet while the
+pager has run since the last good deploy's `<host>.sha`, so an hourly acer failing all day pages once, #1876) and is
+not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo, the deployer, has the same unit
 without a timer, run only by `just deploy lenovo`, which deploys main over loopback and writes its deploy record
 (a `just switch` writes none, so HostBehindMain reads lenovo from its last `just deploy`); no switch restarts a
@@ -87,11 +97,12 @@ same caps and lane.
 
 `nixpkgs-weekly-lane.service` on lenovo (`modules/homelab/nixpkgs-weekly-lane.nix`, Mon 11:00, no catch-up, skipped
 while msi or acer does not answer ssh) runs as lukas with lukas's own `gh` login: `nixos-config-flake-update` pushes
-`pool/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
+`lane/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
 `nixpkgs-weekly-pull@<sha>` on acer start over the `deploy` login, and the PR opens (or its body is replaced) with a
 row per host: drvPath, outPath, acer's cache, kernel and systemd, closure change, predicted mode, and a watchlist
-(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR with the journal's tail, class Review, and fails
-the unit, which pages.
+(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR, class Review, naming the step, its exit
+code and the `journalctl` command to read it (never the output: the repo is public, some inputs are not), and fails
+the unit, which pages. The lane builds only a head it validated as one commit on main moving only its lock.
 
 ### The wake timers
 

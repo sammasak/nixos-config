@@ -218,6 +218,54 @@
             "closedAt": null
           },
           {
+            "number": 112,
+            "body": "Harness: claude\nModel: claude-opus-5-5\n",
+            "createdAt": "2026-12-21T09:45:00Z",
+            "updatedAt": "2026-12-21T10:30:00Z",
+            "mergedAt": null,
+            "mergeCommit": null,
+            "closingIssuesReferences": {
+              "nodes": []
+            },
+            "comments": {
+              "nodes": [
+                {
+                  "body": "Grade: 6/10 (head cccccccc)",
+                  "createdAt": "2026-12-21T10:00:00Z"
+                }
+              ]
+            },
+            "reviews": {
+              "nodes": [
+                {
+                  "body": "Grade: 4/10 (head cccccccc)",
+                  "createdAt": "2026-12-21T09:50:00Z"
+                },
+                {
+                  "body": "",
+                  "createdAt": "2026-12-21T10:10:00Z"
+                },
+                {
+                  "body": "Looks right now.\n\nGrade: 9/10 (head cccccccc)\nEvidence: ran it",
+                  "createdAt": "2026-12-21T10:30:00Z"
+                }
+              ]
+            },
+            "isDraft": false,
+            "headRefOid": "cccccccccccccccccccccccccccccccccccccccc",
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "cccccccccccccccccccccccccccccccccccccccc"
+                  }
+                }
+              ]
+            },
+            "state": "OPEN",
+            "closedAt": null
+          },
+          {
             "number": 106,
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,

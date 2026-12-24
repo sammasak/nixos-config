@@ -333,7 +333,7 @@ let
           if [[ -n $TARGET ]]; then
             export PICODE_EP=${lane}
             export PICODE_GATE_TIMEOUT_MS=20000
-            export PI_OFFLOAD_HARNESS=${../home/pi-harness/ticket.bundle.mjs}
+            export PI_OFFLOAD_HARNESS=${pkgs.piHarness}/ticket.mjs
             export PI_OFFLOAD_TARGET="$TARGET"
             export PATH=${lib.makeBinPath [ pkgs.nodejs ]}:$PATH
           fi
@@ -492,6 +492,7 @@ in
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
+            PICODE_MAX_TASK_CHARS = "0";
           };
         };
       };
@@ -516,7 +517,10 @@ in
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
       services =
-        lib.genAttrs (map (n: "container@${n}") names) (_: {
+        lib.genAttrs (map (n: "container-idle-restart-${n}") names) (_: {
+          enable = false;
+        })
+        // lib.genAttrs (map (n: "container@${n}") names) (_: {
           unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
           onFailure = lib.mkForce [ ];
           serviceConfig = {

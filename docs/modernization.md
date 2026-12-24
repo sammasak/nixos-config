@@ -281,7 +281,7 @@ and names its plan rows).
 | path | lines | responsibility | hosts | opts | grade | top deficiencies |
 |---|---|---|---|---|---|---|
 | modules/home/default.nix | 35 | HM entry point, imports by osConfig flags | all | 0 | 6 | Gates imports on osConfig while nixos-configurations.nix:18-38 gates more HM modules on the same flags: two wiring points |
-| modules/home/pi-harness/ | 480 | pi binary and vendored extension bundle | lenovo, acer, msi, asus | 0 | 5 | Gated on devTools, not `profile.pi`; pi-coding-agent also in programs/cli/pi:135; 468-line generated bundle vendored |
+| modules/home/pi-harness/ | 480 | pi binary and vendored extension bundle | lenovo, acer, msi, asus | 0 | 5 | Gated on devTools, not `profile.pi`; pi-coding-agent also in programs/cli/pi:135; 468-line generated bundle vendored (gone, #1764) |
 | modules/programs/cli/fish.nix | 36 | fish, starship, fzf | all | 0 | 6 | fastfetch in every interactive shell, binary from cli-tools; fzf needs fd from core/packages.nix |
 | modules/programs/cli/cli-tools/ | 26 | fastfetch, tree; the `sam.cliTools` options | all | 2 | 6 | R8 (comment 7282995720, main 7d7ef2ef) on options.nix with the directory: 9/8/7/9/6, overall 6; not done. (1) the options sit beside a module that never reads them; their consumers are factum.nix and nix-audit.nix, wired from flake-modules/nixos-configurations.nix (R8-U7, D3); (2) hand-rolled bool options where `mkEnableOption` fits (R8-U8); (3) every change needs the pin changed too, and no test checks which hosts get the tools (R8-U9) |
 | modules/programs/cli/git/ | 28 | git identity, difftastic | all | 0 | 8 | Reads `osConfig.sam.userConfig`; long comment for one setting |

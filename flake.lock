@@ -93,11 +93,11 @@
     "devenv-platform": {
       "flake": false,
       "locked": {
-        "lastModified": 1797949040,
-        "narHash": "sha256-YjtuhY6slsZXgNrkj75OvmGe7L+QyAkF9TP+H1IbmWI=",
+        "lastModified": 1798025203,
+        "narHash": "sha256-O7cueMPqEI3LjPCiO6tShq7uUid1N63HD2xWQUW1t48=",
         "ref": "refs/heads/main",
-        "rev": "2482227b84c1c715a70ae5a610d6ee1efd2ed6bc",
-        "revCount": 355,
+        "rev": "c3c9ca06623015fc727f0fb3d9ae8a4bcdf17500",
+        "revCount": 366,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/devenv-platform"
       },
@@ -252,16 +252,16 @@
     "herman": {
       "flake": false,
       "locked": {
-        "lastModified": 1797412741,
-        "narHash": "sha256-B3+qISTW5jxqfEJeTz7JQXmXk58/VkjOmn82jNw4oXU=",
+        "lastModified": 1798069244,
+        "narHash": "sha256-7FlLJku6qs9Nv8Zvn7XIsIJJX7JR60xmPwETG2rIcuw=",
         "ref": "refs/heads/main",
-        "rev": "02c6afce621f9d1b6615b45fc03c69ee4a176a3e",
-        "revCount": 1431,
+        "rev": "2a95035e3cab74ed6903556d8cdc28984bb84e9c",
+        "revCount": 1484,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       },
       "original": {
-        "rev": "02c6afce621f9d1b6615b45fc03c69ee4a176a3e",
+        "rev": "2a95035e3cab74ed6903556d8cdc28984bb84e9c",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       }
@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797949049,
-        "narHash": "sha256-0dKs1sKzg1Thex1/E8GkkC39IWVStRseqfMOc57EDlg=",
+        "lastModified": 1798059798,
+        "narHash": "sha256-7M1XFmtr5jordk0SeTcdJUrXtFYlMO1k52FaTjTIt0Q=",
         "ref": "asus/integration-28f7234",
-        "rev": "28f72341279f5cb8e86e40b3df6bf568be8146a7",
-        "revCount": 228,
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
+        "revCount": 268,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/integration-28f7234",
-        "rev": "28f72341279f5cb8e86e40b3df6bf568be8146a7",
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
@@ -474,19 +474,36 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1797949049,
-        "narHash": "sha256-0dKs1sKzg1Thex1/E8GkkC39IWVStRseqfMOc57EDlg=",
+        "lastModified": 1798059798,
+        "narHash": "sha256-7M1XFmtr5jordk0SeTcdJUrXtFYlMO1k52FaTjTIt0Q=",
         "ref": "asus/integration-28f7234",
-        "rev": "28f72341279f5cb8e86e40b3df6bf568be8146a7",
-        "revCount": 228,
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
+        "revCount": 268,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/integration-28f7234",
-        "rev": "28f72341279f5cb8e86e40b3df6bf568be8146a7",
+        "rev": "82728ac9cacdf262db3d49876549e5ca72a7ec63",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
+      }
+    },
+    "pi-harness": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797853770,
+        "narHash": "sha256-hwQlAd30CqAH69bJNYrKaSpmQwwg/B1IjSVMfs6JE5A=",
+        "ref": "refs/heads/main",
+        "rev": "176ea6c4de2ac31627d37cc5e990533f7a4ef588",
+        "revCount": 55,
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/pi-harness"
+      },
+      "original": {
+        "rev": "176ea6c4de2ac31627d37cc5e990533f7a4ef588",
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/pi-harness"
       }
     },
     "root": {
@@ -506,6 +523,7 @@
         "nur": "nur",
         "paddock": "paddock",
         "paddock-serve": "paddock-serve",
+        "pi-harness": "pi-harness",
         "rust-overlay": "rust-overlay_2",
         "skills": "skills",
         "sops-nix": "sops-nix",
@@ -557,11 +575,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797949307,
-        "narHash": "sha256-ckVXg0ZcQ1s/y9n6mM199x1GiyAGTto4oQ5mEA8VdZ4=",
+        "lastModified": 1798070338,
+        "narHash": "sha256-XBDsOMsjUgMuDil8/P2NKx5cX2QpkuGgq1897G70mKI=",
         "ref": "refs/heads/main",
-        "rev": "580881f6c7846755a6634ab76debd94aa5bce64c",
-        "revCount": 571,
+        "rev": "696eb52e05b5da4d8ac539f10c19a49008769497",
+        "revCount": 622,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },

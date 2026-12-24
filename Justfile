@@ -44,7 +44,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # deploy-HOST`); a failed deploy fails the unit, which pages. It deploys main, never this checkout.
 [doc("Deploy origin/main to HOST now through its deploy-HOST.service, and wait for its result")]
 deploy HOST:
-    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
+    @python3 -I {{quote(justfile_directory() / "scripts/hosts-table.py")}} check {{quote(HOST)}}
     sudo systemctl start --wait deploy-{{HOST}}.service
 
 # What `just deploy HOST` would do, without activating it: deploy-rs's
@@ -64,7 +64,7 @@ deploy HOST:
 # units an activation script restarts are only partly predicted.
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
-    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
+    @python3 -I {{quote(justfile_directory() / "scripts/hosts-table.py")}} check {{quote(HOST)}}
     {{in-slice}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
     exec </dev/null; top=$({{in-slice}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \
@@ -91,7 +91,7 @@ lint-comments:
 
 check-builder := env("CHECK_BUILDER", "acer-swift")
 
-[doc("Build checks.x86_64-linux.NAME of the pushed commit SHA (40 hex) on CHECK_BUILDER and post one check/NAME commit status each")]
+[doc("Copy the flake's inputs of the pushed commit SHA (40 hex) to CHECK_BUILDER (nix flake archive: its private git+ssh inputs by narHash, the builder has no GitHub key), build checks.x86_64-linux.NAME there and post one check/NAME commit status each")]
 [positional-arguments]
 check-commit SHA +NAMES:
     #!/usr/bin/env bash
@@ -101,6 +101,15 @@ check-commit SHA +NAMES:
     for n in "$@"; do
       [[ $n =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad check name: $n" >&2; exit 2; }
     done
+    if ! NIX_SSHOPTS="-o BatchMode=yes -o ConnectTimeout=5" nix flake archive --to "ssh-ng://deploy@{{check-builder}}" "github:sammasak/nixos-config/$sha" 2>"$err"; then
+      cat "$err" >&2
+      desc=$(grep -E '^error:' "$err" | tail -n1)
+      for n in "$@"; do
+        echo "check/$n: error"
+        gh api "repos/sammasak/nixos-config/statuses/$sha" -f state=error -f context="check/$n" -f description="flake archive to {{check-builder}}: ${desc:0:110}" --silent
+      done
+      exit 1
+    fi
     for n in "$@"; do
       out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 deploy@{{check-builder}} "d=/var/cache/nix-check; { [ -d \$d ] && [ -O \$d ] && [ ! -L \$d ]; } || { d=/tmp/nix-check-cache; mkdir -m 700 -p \$d && [ -O \$d ] && [ ! -L \$d ]; } && XDG_CACHE_HOME=\$d nix build --no-link --print-out-paths github:sammasak/nixos-config/$sha#checks.x86_64-linux.$n" 2>"$err"); s=$?
       if [ $s -eq 0 ]; then
@@ -164,6 +173,14 @@ heavy-busy:
       if [ -z "$pids" ]; then echo "busy: $lock is held, by a pid not visible here (another PID namespace, or its locker exited)"; \
       else echo "busy: $lock is held by pid $pids:"; ps -o pid=,etime=,args= -p "$pids" || true; fi; \
       exit 0
+
+# The PR-plus-main proof a merge comment pastes (#1863), on a build host, never lenovo: a fresh clone, the PRs merged
+# onto origin/main in order, the checks once on the final tree under the heavy-work lock; a conflict exits 8.
+# `just prove-pr herman 132 133`, or `just prove-pr nixos-config 1845 --check 'nix build .#checks.x86_64-linux.X'`
+[positional-arguments]
+prove-pr REPO +ARGS:
+    @[ "{{host}}" != lenovo ] || { echo "prove-pr: run it on a build host, not lenovo" >&2; exit 2; }
+    python3 -I scripts/prove-pr.py "$@"
 
 # Run this after a refactor that is meant to change nothing. Deliberately NOT part
 # of `check` or `verify`: a change that legitimately moves the derivation should

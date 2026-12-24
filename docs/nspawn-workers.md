@@ -35,8 +35,16 @@ call to acer's fleet listener `github-egress` (port 4190, admitting msi and asus
 which signs it with acer's token and sends pushes, pull requests and issue writes through acer's push filter as
 slot `msi-ms7758` or `asus-b460m`, named by the caller's address. Start one with `systemctl start container@dev<n>` on its host. The
 pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
-then in that pane
-`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`
+then in that pane, for issue `N` of `OWNER/REPO`,
+`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "exec worker-start \$argv[1] \$argv[2] -- claude --dangerously-skip-permissions" "$@"' bash OWNER/REPO N`
+`worker-start OWNER/REPO N -- CMD [ARG...]`
+(`pkgs/worker-start`, in every guest) makes `~/work/<repo>-<N>/repo` a checkout of `https://github.com/OWNER/REPO` on
+`pool/<repo>-<N>` (cloned if missing, origin fetched, the local branch fast-forwarded to origin's pool branch and refused if
+it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code, then replaces itself with `CMD ARG... PROMPT` in that
+root, where PROMPT is the skills input's factory-loop work prompt, fixed at build time, with `<owner>`, `<repo>`
+and `<N>` replaced by the validated names (#1855), so the session starts with its cwd in the task's checkout, the busy signal of the slot task metric (#1761);
+without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
+`worker-start`. The names reach the guest's fish as `$argv` and the harness as argv, never re-parsed by a shell
 (no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
 `ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`.
@@ -52,7 +60,7 @@ the local compaction override, the spill and subagent extensions); its homelab p
 with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `held-by-the-host`. Start it with
 `systemctl start container@pi<n>`, then from acer's Herdr:
 `herdr --machine acer-swift workspace create --label pi<n> --cwd /home/lukas --no-focus`, and in that pane
-`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "pi --model homelab/local"'`
+`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "exec worker-start \$argv[1] \$argv[2] -- pi --model homelab/local" "$@"' bash OWNER/REPO N`
 (`pi` is Herdr's canonical executable for its `pi` agent kind; `pi1` and `pi2` set `shell = true`, so the rule lists them too).
 `homelab/local` is Paddock on asus, so it answers only in asus's window; `homelab/auto` does not need it.
 
@@ -73,58 +81,71 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
-## Each slot's task on its Herdr pane
+## Picking the next job (factory-pick)
 
-`worker-task-pane.timer` (`modules/workers/task-pane.nix`) runs once a minute on every devTools host with a
-`shell = true` instance. It reads only those slots; headless ones (`agent<n>`, `ticket1`) are left out. It has two
-steps:
+`factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
+`pkgs/factory-pick/factory_pick.py` every five minutes: one pass, no daemon and no state of its own. Each pass reads
+the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak` (an item or
+comment with a null or login-less author is dropped), each slot host's Herdr panes, and `worker_work_entries` from
+Prometheus (`--prometheus`). A slot is busy while a pane on its host runs `machinectl shell lukas@<slot>`; a host whose herdr
+fails or answers garbage has its slots skipped, and the pass exits 1. Only always-on hosts get slots (`power` null or
+`alwaysOnUntilOwnerSays` set in `modules/core/fleet.nix`), so a power-windowed host is never contacted. A slot
+takes a new job only after its work dir is emptied, by worker-reset: its `worker_work_entries{node="<host>",slot="<slot>"}`
+must be 0; a missing series skips the slot, and a failed query skips every slot and makes the pass exit 1.
 
-- **collect** (`ExecStartPre`), as root with only `CAP_DAC_READ_SEARCH`, reads each slot's `~/work/<id>/task.json`,
-  the `Head:` of its `HANDOFF.md` header and the session the guest's harness last wrote (the newest `.claude/projects`
-  or `.pi/agent/sessions` transcript of `~/work/<id>/repo`). It writes `/run/worker-task-pane/<slot>.json`: the
-  directory is 2750 root and the files 0640, so root and `lukas`'s primary group (`users`) can read them.
-- **report** (`ExecStart`), as `lukas`, finds the pane whose foreground process is `machinectl shell lukas@<slot>`
-  (`herdr pane process-info`; never the label, since host panes share it). It sets that pane's title to
-  `<id> #<issue>` and four tokens, `issue`, `branch`, `session` and `handoff`, and sets the same tokens on its
-  workspace, with `branch` named `task` there (`report-metadata --source worker-task`, three minutes' TTL). The
-  sidebar's workspace rows and pane (agent) rows show them (`modules/programs/cli/herdr/default.nix`).
+- **Link.** A PR is linked to issue N of its repository by a `Closes`, `Fixes`, `Resolves` or `Refs #N` in its body
+  or by its head `pool/<repo>-<N>`. A PR with no link to an open sammasak issue is never a job.
+- **Stop labels.** `agent:pool-hold`, `agent:pool-parked`, `epic`, `question`, `needs-owner`, `blocked`, `tracking`,
+  `duplicate` and `wontfix`: an item, or a PR's linked issue, carrying one is never a job.
+- **In flight.** An item is in flight while the latest `Slot: <host>-<slot>` claim on it, or on its linked issue or
+  PR, names a busy slot. A failed launch or an exited worker frees it on the next pass.
+- **Jobs**, oldest first (then repository, then number): `triage` an issue with no `agent:pool-*` label;
+  `implement` an `agent:pool-ready` issue; `review` a linked PR with no grade on its head, never by a slot holding
+  an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9 on its head after fewer than
+  three grades. A grade is a `Grade: N/10 (head <sha>)` line only inside a review job: after a `Job: review` claim
+  on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
+  `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
+  `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
+  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+- **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
+  in flight (a latest claim on a slot outside `--slots` counts as in flight: the pass cannot see it); an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
+  claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
+  it. At three fruitless claims on an item since
+  its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
+  `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
+  `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
+  `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
+  `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start`,
+  starts in the guest's home and passes the prompt `work on OWNER/REPO#M` itself. A failed launch leaves the item as it was, with a claim naming a free slot, so the next
+  pass takes it again.
+- **Close.** A worker writes no label (a guest may not edit an issue, #1780). It ends its job with one closing
+  comment on the claimed item, after the latest claim on it, in the grammar of the skills repository's factory-loop
+  skill (its triage prompt and the "An issue's state is a label" paragraph of the skill), and the picker
+  applies the labels:
+  - triage: a first line `Triage: <class>`. `duplicate` and `wontfix` add that label, `ready` adds
+    `agent:pool-ready`, and `tracking`, `needs-owner`, `epic`, `blocked` or `question` add `agent:pool-hold` and the
+    class.
+  - implement, review and fix: a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
+    `hold`, `parked` or `none`. On an implement issue `hold` and `parked` add `agent:pool-hold` or
+    `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
+    add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
+    reason label, and `Next: none` on an implement issue with no linked PR leaves it with no pool label, so the next
+    tick triages it again, until the bound holds it.
 
-The task contract is in [skills#265](https://github.com/sammasak/skills/pull/265), still open. collect checks only
-these fields: `schema` 1, `id` equal to the dir name, `issue` a positive integer, `branch` `pool/<id>`, `state`
-(`working`, `paused`, `moving` or `done`), `paused_reason` (one of `usage_limit`, `power_window`, `deploy` or
-`operator` when paused, otherwise null), `harness` (`claude`, `codex` or `pi`) and `session` (present; null or a
-string, a UUID for Claude). It does not check `repo`, `base`, `pr`, `check`, `host` or `slot`.
+  Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
+  comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
+  `/exit`. A closing comment outside the grammar applies nothing, reaps nothing, keeps the item from new jobs and
+  makes the pass exit 1.
 
-What the pane shows:
-
-- `session` is the first eight characters of the transcript the guest wrote, or `none`. It is not Herdr's
-  `agent_session`, because Herdr sees only the host's `machinectl`. If task.json names a different session, the
-  value ends in `≠task`. Codex transcripts are not read, so a codex task always shows `none`, never `≠task`.
-- `handoff` is the seven-character `Head:` of the `HANDOFF.md` header, `none` without a `HANDOFF.md`, or `unknown`
-  when no header line is in its first five lines.
-- `conflict` (title `conflict <ids>`) when a slot has more than one task that is not `done` or is `unknown`, or
-  (title `conflict <slot> on <n> panes`) when two panes run the same slot.
-- `unknown` (title `<id> unknown`) when a task dir cannot be read, its task.json breaks the contract, or its
-  `HANDOFF.md` header names another branch. collect logs why. A symlinked task.json or `HANDOFF.md` is never followed
-  and makes the task `unknown`; a symlinked transcript dir is not followed either and observes no session. An
-  unreadable home or `work/` shows as `home unknown`.
-- Nothing for a link in `work/` itself, a name that is no task id, a dir without task.json, a `done` task, a slot
-  with no home yet, or a slot no pane runs (logged and skipped).
-- If two reported slot panes share a workspace, the workspace's own tokens are left unchanged; panes of slots with
-  nothing to show do not count.
-- Each report carries `--seq`, the current unix second. Herdr drops a report whose seq is lower than the last one,
-  so after the clock steps back the old values stay until their TTL lapses.
-
-Exit codes and Herdr's socket:
-
-- A missing socket, or one that refuses the connection (ECONNREFUSED): no server, nothing to show, exit 0, no log.
-- Any other connect error (a server that never accepts): herdr is still called and its pane list decides.
-- report exits 1 when the pane list is unreadable or every slot's report failed. collect exits 1 only when no
-  slot's summary could be written. A slot whose summary could not be written loses its file and is skipped, so its
-  pane's tokens lapse after the TTL.
-
-Logs: `journalctl -u worker-task-pane`; `systemctl start worker-task-pane` runs it once. The `worker-task-pane`
-check runs both steps against a fake herdr.
+A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
+pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host but asus for
+`implement` only, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+step is a JSON line in the journal
+(`journalctl --user -u factory-pick`). nixos-config and skills stay out until a dev guest is shown to run their hooks
+and narrow check. The
+`factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
 
 ## Run a task
 
@@ -204,31 +225,55 @@ build in an environment spikes to 4 to 5G.
 | Work | `agent-run` on the host (Run a task) |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
-| Assign a task | from lenovo: `ssh deploy@<host> sudo -n worker-assign <slot> < task.json` |
 | Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units |
 
-`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
+`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
+sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, its gate refuses an unfrozen guest), which tars
 `work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
-`.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
-and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
-It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
-median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
-parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
-the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar runs as root but sees only the
-store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
-guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
-hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
-a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-task-trust <id>` (`scripts/worker-task-trust.py`, in every guest) checks `work/<id>/task.json` names the task and `work/<id>/repo` is the root of a git worktree at its own path, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
+`.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from its issue)
+to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
+The freeze and thaw run in the unsandboxed outer unit: `systemctl` inside the tar unit's empty root finds no `/proc`,
+takes itself to be in a chroot and ignores both, which the first live move showed (#1688 gap 7). Stopping the outer
+unit, or its timeout, stops the tar unit before the thaw, so a cut-short tar never replaces the last good snapshot;
+`checks.x86_64-linux.worker-snapshot-vm` reads `FreezerState=frozen` while the tar runs. After a good snapshot the
+outer unit (`scripts/worker-snapshot.py`) writes `worker_snapshot_bytes`, `worker_snapshot_seconds` (the tar unit's
+run) and `worker_snapshot_last_timestamp_seconds`, labelled `slot` and `host`, to
+`/run/node-exporter-textfile/worker-snapshot-<slot>.prom`; a failed one leaves the last good snapshot's file, and a good
+one whose metrics cannot be written logs that and still succeeds.
+It keeps modes and `user.*` xattrs and leaves out `target`, `.devenv`, `.direnv` and `node_modules`, so a task stays
+near its measured size (16M median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist,
+entering only their parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails
+the start, so the slot's last good snapshot stays and that run's own `.part` (`<slot>.<id>.tar.zst.part`) is removed.
+tar runs as root but sees only the store, `/bin/sh`, the slot's home, the snapshots directory and, read-only, the
+environments' cgroups, so a symlink in a guest's home leads nowhere else. The guest is frozen for the whole tar: tar
+starts only under the slot's lock (`snapshots/<slot>.lock`) through `worker-reset --frozen`, which fails the snapshot
+unless `cgroup.events` shows the guest frozen or stopped, `work/<id>/repo/.git/HEAD` is still there (a regular file,
+with no symlink on the way) and the slot's snapshot holds this task or one whose `repo/.git/HEAD` is still in `work/`,
+and is no archive a reset recorded in `snapshots/<slot>.discarded` (below).
+The gate reads no `task.json`: a task is its GitHub issue (its `agent:pool-*` labels, `Slot:` comment and branch
+`pool/<repo>-<N>`), and its id is the `~/work/<repo>-<N>` dir that holds the issue's checkout at `repo`, so the
+checkout's `HEAD` marks the task as present. Only after tar succeeds, and `cgroup.events` still shows the guest frozen
+or stopped (else the `.part` is dropped and the snapshot fails), does the gate, still under the
+lock, sync the `.part`, rename it over `<slot>.tar.zst` and sync the snapshots directory, so a reset that takes the
+lock next reads the new archive whole and a failed or killed tar never replaces the last good one. The outer unit's
+thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
+reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
+reset discarded, even when its id comes back to the slot. After a reset, move the slot's snapshot (below) and then
+move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A reload of `container@<slot>` meanwhile fails at once rather than
+hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
+a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
 
-In the guest's fish, with `ID` and `SID` set, the resume launches only when the trust step succeeded (a refused task
+In the guest's fish, with `REPO` (`OWNER/REPO`), `N` and `SID` set, the resume launches only when `worker-start` succeeded (a refused task
 prints nothing, and a bare `cd` would go home and still launch):
 
 ```fish
-set -l root (worker-task-trust "$ID")
+set -l root (worker-start "$REPO" "$N")
 and cd -- "$root"
 and claude --resume "$SID"
 ```
@@ -240,25 +285,75 @@ root from the host. The guest's transient unit has no `tar` or `zstd` on its PAT
 ```sh
 ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
   | ssh deploy@<dst> sudo -n systemd-run -q --wait --pipe -M <dst-slot> --uid=lukas \
-      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd -x -C /home/lukas
+      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd --xattrs -x -C /home/lukas
 ```
 
 Removing a declaration only stops the environment: nothing deletes its home.
-The store is the host's, read-only, with builds going through the host's
-daemon, so anything one environment or the host built is there for the next.
 
-`worker-assign <slot>` (`pkgs/worker-assign`, #1688 assignment 3) is the one way a `task.json` (the factory-loop
-skill's task contract) enters a slot: it checks the contract's 14 fields and their rules (`branch` = `pool/<id>`,
-`slot` = the slot, a Claude session is a UUID, `paused_reason` exactly when paused, a `pr` when done), then writes
-`~/work/<id>/task.json` as the slot's own uid, mode 0644. One task per slot: while another task there is not `done`
-(or its `task.json` is unreadable) a competing assignment waits, `--wait` seconds (600 by default), then exits 75
-naming the holder and writes nothing. A task that is itself live in the slot may always be rewritten (a state
-change), and marking a task done always goes through; a done one coming back is a new assignment and waits like any
-other. Root only reads the slot's home and takes a per-slot lock in `/run/worker-assign`; every guest path is opened
-after dropping to the slot's uid, relative to its home and never through a symlink; another task's `task.json` is
-read only when it is a regular file of at most 64 KiB, so a FIFO or a link the guest planted holds the slot rather
-than hanging the call. `checks.x86_64-linux.worker-assign` runs the test as a user;
-`checks.x86_64-linux.worker-assign-root`, a VM, runs it as root, adding the uid drop and a root-owned home.
+`worker-reset@<slot>` freezes the guest, then its sandboxed `worker-reset-checker@<slot>` drops every `~/work/<id>`
+only when the slot's snapshot holds it: take a
+fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
+stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
+target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
+times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
+real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
+exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
+`repo` down to it is a git dir (a `.git` entry in any case, a `packed-refs`, `gitdir` or `commondir` file, `HEAD`
+with `objects` or `refs`, or a `refs` holding `heads`, so rustdoc's module dir `refs/` is no git dir, #1872) and the path is no git pack, index or reverse index (by name and magic) and no
+loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
+`objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
+that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
+existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no
+discard stops partway for want of permission. Before it removes a task dir the checker unlinks its
+`repo/.git/HEAD`, never through a symlink, so a discard that stops partway leaves a remnant the snapshot's gate
+refuses, and the slot's snapshot stays that task's only full copy. Before that first unlink it appends the
+snapshot's sha256, on a line of its own, to `snapshots/<slot>.discarded` and syncs it: a 0600 file tmpfiles makes for
+the checker's uid, append-only (`chattr +a`, so even root only appends), in the root-only snapshots dir the guest
+never sees, bound into the checker without a leading `-`, opened to append and never created, so a missing or
+unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to replace an archive whose
+sha256 is listed there, and refuses any replacement while the file is missing or unreadable (`sudo
+systemd-tmpfiles --create` restores an empty one) or holds a token that is no sha256 (a torn record: repair it by
+hand). So neither a task id dispatched to the slot again (`<repo>-<N>` can come back) nor a `git init` in a remnant
+replaces the only copy of a discarded task. The checker binds the archive as a file, so a reset started while a
+snapshot renamed its `.part` over it would see the old one: it refuses, discarding nothing, when that archive has no
+link left, once after it takes the lock and again before its record; start it again. The record holds the archive,
+not the task: restoring a discarded task on the same slot and snapshotting it again is refused until the archive is
+moved off the slot, and so is every snapshot after a reset that was stopped just after writing its record. To clear
+it, move the archive (below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and
+blocks nothing, and a copy of that archive put back is refused again. To lift every record at once, only once each
+listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
+it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
+a thaw before its first discard, records nothing. One blocked dir keeps them all and the checker names it and why, then
+exits 3, which its unit counts as success, so a refusal leaves no failed unit and no degraded host (#1875), and a
+clean unit does not mean `~/work` is empty. An unfrozen guest, before or after a discard, exits 1 and fails both units; a
+dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
+copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
+snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze
+and thaw run in the unsandboxed `worker-reset@<slot>`, which in ExecStopPost stops the checker before it thaws, so a
+stopped or timed-out reset never discards after the thaw; `checks.x86_64-linux.worker-snapshot-vm` reads
+`FreezerState=frozen` while the checker runs, and has it refuse a task with a file the snapshot lacks and discard
+the task once it matches. The checker runs as the slot's mapped guest
+user in an empty root with no network, devices or capabilities, since `git ls-files` reads a repo the guest wrote; it
+binds the slot's home, whose parent is root's, at the guest's own home path, so the guest's absolute symlinks resolve
+as they do in the guest, and refuses a symlinked `~/work`, so the guest cannot point it at another host dir. The checker holds the slot's lock (`snapshots/<slot>.lock`) and each
+unit's thaw and the snapshot's tar wait for it, so neither unit thaws the guest inside the other's work, and a
+container start waits for `worker-reset@<slot>`. The checker re-reads `cgroup.events` before each discard and stops, discarding
+nothing more, once the guest is neither frozen nor stopped. The reset's thaw also resumes a `usage_limit` pause. The
+freeze is by unit name, so a running guest is frozen before the checker reads its `cgroup.events`; a missing file is
+a stopped slot and counts as not running. The reset still needs a running slot: on a stopped one the checker fails
+at 217/USER, since the slot's mapped uid has a user record only while its container runs, and discards nothing.
+Resetting a stopped slot is a known follow-up. The path follows the container's slice (the agent slots sit in
+`environments-agents.slice`, nested under `environments.slice`), and the
+`worker-reset` check pins it for every slot.
+
+`worker-reset` guards against accidental loss and against git layouts that make archived git data depend on paths the
+snapshot leaves out. Anything else a guest deliberately places under a build dir is disposable by policy. A task id
+may come back to a slot; `snapshots/<slot>.discarded` (above) keeps the old task's archive. A repo that does not ignore its build dirs cannot reset, because tar leaves out a
+`target` or `node_modules` at any depth. A link the snapshot holds into build output keeps the task, failing safe: remove the
+link or keep its target outside the build dirs before the snapshot.
+
+The store is the host's, read-only, with builds going through the host's daemon, so anything one environment or the host
+built is there for the next.
 
 ## Alerts
 
@@ -308,7 +403,7 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 
 | Event | Effect |
 |-------|--------|
-| Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live |
+| Fleet-wide guest change (a module, Home Manager, nixpkgs) | the switch skips a running slot (`restartIfChanged = false`, no reload); `container-idle-restart-<slot>` restarts an idle slot into the new system, a busy one moves at its next start |
 | Change of `memory` or `cpu` | the container unit's cgroup properties change at the daemon-reload, live |
 | The guest user's manager killed | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes |
 | Removed from the config, deployed | units stop, the home is kept |
@@ -355,7 +450,9 @@ Work leaves an environment only by `git push` from inside it.
   instance's identity (ADR 0067). No guest binds a host socket; the proxy's one unix socket is the push filter's
   callback, `/run/dev-env-egress-push/push.sock` (its own runtime directory, since the filter has no network). `anthropic` adds the Claude login
   to `/v1/*`; the guest holds a placeholder and
-  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`.
+  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`. On a `nativeOtel` host, `otel` passes a claude instance's
+  `POST /v1/metrics` and `/v1/logs` to the host's native-otel-relay stamped `X-Otel-Worker: <name>`, so the guest's
+  Claude Code and Codex export to `http://10.233.<i>.1:4117` with no token.
   With `egress.github.repos`, `github` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.

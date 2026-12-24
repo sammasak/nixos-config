@@ -1,0 +1,313 @@
+"""Each nspawn worker slot on this host and the task checked out in it, as one node-exporter textfile (nixos-config#1688).
+
+Per slot, from one `systemctl show container@<slot>...`, the series METRICS names. A slot systemctl cannot read or
+has not loaded gets no series: unknown, never a 0. So does a FreezerState outside FREEZER or a MemoryCurrent or start
+time that is no plain ASCII integer, with one stderr line naming it. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
+branch pool/<repo>-<issue>; a detached HEAD, a linked worktree, another branch or a malformed name is none. A task
+counts only while it is busy: the slot is active and a process in its unit's cgroup tree has its working directory
+in the checkout or below it, so a finished task's leftover checkout counts for nothing. The guest owns its home:
+each path component is opened without following a symlink, HEAD only as a regular file of at most MAX_HEAD bytes,
+among at most 1024 entries of home/work with a plain name, and a slot reports at most 32 distinct tasks. A process's
+cwd is matched by device and inode, walking up with '..' from /proc/<pid>/cwd, never by a path string, for at most
+MAX_DEPTH directories until the slot's home; at most MAX_CGROUPS cgroups and MAX_PIDS pids are read per slot. A run
+that fails logs why, exits 1 and leaves no worker.prom; `--drop-stale` as the unit's ExecStopPost removes it too
+after a kill (SERVICE_RESULT other than success).
+
+Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] SLOT...
+       | --drop-stale FILE | --list
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import os
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+from typing import Literal
+
+Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_started_timestamp_seconds",
+                 "worker_task_info"]
+METRICS: dict[Metric, str] = {
+    "worker_up": "1 when the slot's container@ unit is active, else 0.",
+    "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
+    "worker_memory_bytes": "MemoryCurrent of the slot's container@ unit, while it runs.",
+    "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
+    "worker_work_entries": "The number of entries directly in the slot's home/work (0 when it has none), running or not.",
+    "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
+}
+PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp", "ControlGroup")
+FREEZER = {"running": 0, "thawing": 0, "freezing": 1, "frozen": 1, "freezing-by-parent": 1, "frozen-by-parent": 1}
+NOT_SET = ("", "[not set]")
+OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+CHECKOUT_NAME = re.compile(r"[A-Za-z0-9._-]{1,200}")
+POOL_HEAD = re.compile(rb"ref: refs/heads/pool/([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})\n?")
+MAX_HEAD = 256
+MAX_TASKS = 32
+MAX_SCAN = 1024
+MAX_LABEL = 200
+MAX_CGROUPS = 256
+MAX_PIDS = 1024
+MAX_DEPTH = 64
+Row = tuple[Metric, int, dict[str, str]]
+Ident = tuple[int, int]
+
+
+def escape(value: str) -> str:
+    value = value.encode("utf-8", "replace").decode("utf-8")[:MAX_LABEL]
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def series(metric: Metric, value: int, **kv: str) -> str:
+    labels = ",".join(f'{k}="{escape(v)}"' for k, v in kv.items())
+    return f"{metric}{{{labels}}} {value}"
+
+
+def units(systemctl: str, slots: list[str]) -> dict[str, dict[str, str]]:
+    if not slots:
+        return {}
+    done = subprocess.run([systemctl, "show", *(f"container@{s}" for s in slots), "--timestamp=unix",
+                           *(f"-p{p}" for p in PROPS)], capture_output=True, text=True, timeout=5, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"systemctl show: rc {done.returncode}: {done.stderr.strip()[-300:]}")
+    found = {}
+    for block in done.stdout.split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        slot = props.get("Id", "").removeprefix("container@").removesuffix(".service")
+        if props.get("LoadState") == "loaded" and "ActiveState" in props:
+            found[slot] = props
+    return found
+
+
+def ident(fd: int) -> Ident:
+    st = os.fstat(fd)
+    return st.st_dev, st.st_ino
+
+
+def slot_pids(cgroup: str) -> list[int]:
+    pids: list[int] = []
+    queue = [os.open(cgroup, OPEN | os.O_DIRECTORY)]
+    opened = 1
+    try:
+        while queue and len(pids) < MAX_PIDS:
+            fd = queue.pop(0)
+            try:
+                with open(os.open("cgroup.procs", OPEN, dir_fd=fd), "rb") as procs:
+                    pids += [int(line) for line in itertools.islice(procs, MAX_PIDS - len(pids)) if line.strip().isdigit()]
+            except OSError:
+                pass
+            try:
+                with os.scandir(fd) as entries:
+                    names = sorted(e.name for e in itertools.islice(entries, MAX_SCAN) if e.is_dir())
+                for name in names[:MAX_CGROUPS - opened]:
+                    queue.append(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd))
+                    opened += 1
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+    finally:
+        for fd in queue:
+            os.close(fd)
+    return pids
+
+
+def worked_in(proc: str, pids: list[int], home: Ident) -> set[Ident]:
+    found: set[Ident] = set()
+    for pid in pids:
+        try:
+            fd = os.open(f"{proc}/{pid}/cwd", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError:
+            continue
+        chain: list[Ident] = []
+        try:
+            for _ in range(MAX_DEPTH):
+                here = ident(fd)
+                if here == home:
+                    found.update(chain)
+                    break
+                chain.append(here)
+                up = os.open("..", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
+                os.close(fd)
+                fd = up
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return found
+
+
+def read_head(work: int, name: str) -> tuple[Ident, bytes]:
+    fd = os.open(name, OPEN | os.O_DIRECTORY, dir_fd=work)
+    try:
+        idents = []
+        for part in ("repo", ".git"):
+            inner = os.open(part, OPEN | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+            idents.append(ident(fd))
+        f = os.open("HEAD", OPEN | os.O_NONBLOCK, dir_fd=fd)
+    finally:
+        os.close(fd)
+    try:
+        if not stat.S_ISREG(os.fstat(f).st_mode):
+            raise ValueError("not a regular file")
+        data = os.read(f, MAX_HEAD + 1)
+    finally:
+        os.close(f)
+    if len(data) > MAX_HEAD:
+        raise ValueError(f"over {MAX_HEAD} bytes")
+    return idents[0], data
+
+
+def work_entries(home: pathlib.Path) -> int | None:
+    try:
+        h = os.open(home, OPEN | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        work = os.open("work", OPEN | os.O_DIRECTORY, dir_fd=h)
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    finally:
+        os.close(h)
+    try:
+        with os.scandir(work) as entries:
+            return sum(1 for _ in itertools.islice(entries, MAX_SCAN))
+    except OSError:
+        return None
+    finally:
+        os.close(work)
+
+
+def tasks(home: pathlib.Path, cgroup: str, proc: str) -> list[dict[str, str]]:
+    try:
+        h = os.open(home, OPEN | os.O_DIRECTORY)
+    except OSError:
+        return []
+    try:
+        busy = worked_in(proc, slot_pids(cgroup), ident(h))
+        if not busy:
+            return []
+        work = os.open("work", OPEN | os.O_DIRECTORY, dir_fd=h)
+    except OSError:
+        return []
+    finally:
+        os.close(h)
+    found: dict[tuple[str, str], None] = {}
+    try:
+        with os.scandir(work) as entries:
+            names = sorted(e.name for e in itertools.islice(entries, MAX_SCAN) if CHECKOUT_NAME.fullmatch(e.name))
+        for name in names:
+            if len(found) == MAX_TASKS:
+                break
+            try:
+                repo, data = read_head(work, name)
+            except (OSError, ValueError):
+                continue
+            branch = POOL_HEAD.fullmatch(data)
+            if branch and repo in busy:
+                found[(branch[1].decode("ascii"), branch[2].decode("ascii"))] = None
+    finally:
+        os.close(work)
+    return [{"repo": repo, "issue": issue} for repo, issue in found]
+
+
+def odd(slot: str, key: str, value: str, why: str) -> None:
+    print(f"worker-metrics: container@{slot} {key}={value!r} {why}: no series", file=sys.stderr)
+
+
+def integer(slot: str, props: dict[str, str], key: str, prefix: str = "") -> int | None:
+    raw = props.get(key, "")
+    if raw in NOT_SET:
+        return None
+    digits = raw.removeprefix(prefix)
+    if not (digits.isascii() and digits.isdigit()):
+        odd(slot, key, raw, "is no plain integer")
+        return None
+    return int(digits)
+
+
+def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_root: str, proc: str) -> list[Row]:
+    active = props["ActiveState"] == "active"
+    rows: list[Row] = [("worker_up", int(active), {})]
+    if "FreezerState" in props:
+        frozen = FREEZER.get(props["FreezerState"])
+        if frozen is None:
+            odd(slot, "FreezerState", props["FreezerState"], f"is none of {', '.join(FREEZER)}")
+        else:
+            rows.append(("worker_frozen", frozen, {}))
+    if active and (memory := integer(slot, props, "MemoryCurrent")) is not None:
+        rows.append(("worker_memory_bytes", memory, {}))
+    if active and (started := integer(slot, props, "ActiveEnterTimestamp", "@")) is not None:
+        rows.append(("worker_started_timestamp_seconds", started, {}))
+    entries = work_entries(state_dir / slot / "home")
+    if entries is not None:
+        rows.append(("worker_work_entries", entries, {}))
+    if not active or not props.get("ControlGroup", "").startswith("/"):
+        return rows
+    return rows + [("worker_task_info", 1, t) for t in tasks(state_dir / slot / "home", cgroup_root + props["ControlGroup"], proc)]
+
+
+def render(slots: list[str], state_dir: pathlib.Path, read: dict[str, dict[str, str]], cgroup_root: str, proc: str) -> str:
+    rows: dict[str, list[str]] = {m: [] for m in METRICS}
+    for slot in slots:
+        if slot in read:
+            for metric, value, kv in slot_rows(slot, state_dir, read[slot], cgroup_root, proc):
+                rows[metric].append(series(metric, value, slot=slot, **kv))
+        else:
+            print(f"worker-metrics: container@{slot} not loaded or unreadable: unknown", file=sys.stderr)
+    out = []
+    for metric, help_text in METRICS.items():
+        out += [f"# HELP {metric} {help_text}", f"# TYPE {metric} gauge", *rows[metric]]
+    return "\n".join(out) + "\n"
+
+
+def write(path: str, text: str) -> None:
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        pathlib.Path(tmp).unlink(missing_ok=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--drop-stale")
+    parser.add_argument("--out")
+    parser.add_argument("--state-dir")
+    parser.add_argument("--systemctl")
+    parser.add_argument("--cgroup-root", default="/sys/fs/cgroup")
+    parser.add_argument("--proc", default="/proc")
+    parser.add_argument("slots", nargs="*")
+    args = parser.parse_args()
+    if args.list:
+        print("\n".join(METRICS))
+        return 0
+    if args.drop_stale:
+        if os.environ.get("SERVICE_RESULT", "success") != "success":
+            print(f"worker-metrics: run ended {os.environ['SERVICE_RESULT']}; no worker.prom", file=sys.stderr)
+            pathlib.Path(args.drop_stale).unlink(missing_ok=True)
+        return 0
+    if not args.out or not args.state_dir or not args.systemctl:
+        parser.error("--out, --state-dir and --systemctl are required")
+    try:
+        write(args.out, render(args.slots, pathlib.Path(args.state_dir), units(args.systemctl, args.slots), args.cgroup_root,
+                               args.proc))
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as e:
+        print(f"worker-metrics: {e}; no worker.prom", file=sys.stderr)
+        pathlib.Path(args.out).unlink(missing_ok=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,8 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py and
-#   scripts/herdr-metrics.py print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom);
+#   the names the shipping, nav, shunt, herdr and worker *-metrics.py scripts and pkgs/factory-outcomes print with
+#   --list (shipping.prom, nav.prom, shunt.prom, herdr.prom, worker.prom, factory.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -365,6 +365,10 @@ let
       dashboard = seed ''sum by (node) (count_over_time({job="platform", kind="deploy"} | logfmt | node=~"$node" [5m]))'' "loki";
       reason = "node=~'$node' matches no node value of the deploy records for node option 'lenovo-21CB001PMX'";
     };
+    live-result-case = {
+      dashboard = seed ''count(factory_pr_live_timestamp_seconds{result="PASS"})'' "prometheus";
+      reason = "result='PASS' matches no result value of factory-outcomes' Live markers";
+    };
     duplicate-uid = {
       dashboard = seed "up" "prometheus" // {
         inherit (lib.head (lib.attrValues dashboards)) uid;
@@ -419,6 +423,122 @@ in
     }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
+        grafana-workers =
+          let
+            board = builtins.fromJSON (
+              builtins.readFile ../modules/homelab/monitoring/dashboards/dark-factory.json
+            );
+            query =
+              title: refId:
+              let
+                panel = lib.findFirst (
+                  candidate: lib.hasPrefix title (candidate.title or "")
+                ) (throw "grafana-workers: no ${title} panel") board.panels;
+              in
+              lib.replaceStrings [ "$node" ] [ "acer-swift" ]
+                (lib.findFirst (
+                  target: target.refId == refId
+                ) (throw "grafana-workers: no query ${refId} in ${title}") panel.targets).expr;
+            tasks = query "Worker slots" "F";
+            utilisation = query "Slot utilisation" "A";
+            up = node: slot: value: {
+              series = ''worker_up{node="${node}",slot="${slot}",job="node-exporter"}'';
+              values = "${value}x5";
+            };
+            task = node: slot: repo: issue: {
+              series = ''worker_task_info{node="${node}",slot="${slot}",repo="${repo}",issue="${issue}",job="node-exporter"}'';
+              values = "1x5";
+            };
+            row = slot: repo: issue: {
+              labels = ''{node="acer-swift",slot="${slot}",repo="${repo}",issue="${issue}"}'';
+              value = 1;
+            };
+            spec = pkgs.writeText "workers.yaml" (
+              builtins.toJSON {
+                tests = [
+                  {
+                    interval = "1m";
+                    input_series = [
+                      (up "acer-swift" "dev1" "1")
+                      (up "acer-swift" "dev2" "1")
+                      (up "acer-swift" "pi1" "0")
+                      (up "acer-swift" "pi2" "1")
+                      (task "acer-swift" "dev1" "nixos-config" "1761")
+                      (task "acer-swift" "dev1" "herman" "13")
+                      (task "acer-swift" "dev2" "herman" "12")
+                      (up "msi-ms7758" "dev1" "1")
+                      (task "msi-ms7758" "dev1" "paddock" "7")
+                      (task "msi-ms7758" "dev1" "factum" "8")
+                    ];
+                    promql_expr_test = [
+                      {
+                        expr = utilisation;
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = "{}";
+                            value = 0.5;
+                          }
+                        ];
+                      }
+                      {
+                        expr = tasks;
+                        eval_time = "2m";
+                        exp_samples = [
+                          (row "dev1" "nixos-config" "1761")
+                          (row "dev1" "herman" "13")
+                          (row "dev2" "herman" "12")
+                        ];
+                      }
+                    ];
+                  }
+                  {
+                    interval = "1m";
+                    input_series = [
+                      (up "acer-swift" "dev1" "1")
+                      (task "acer-swift" "dev1" "nixos-config" "1761")
+                      (task "acer-swift" "dev1" "herman" "13")
+                    ];
+                    promql_expr_test = [
+                      {
+                        expr = utilisation;
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = "{}";
+                            value = 1;
+                          }
+                        ];
+                      }
+                    ];
+                  }
+                  {
+                    interval = "1m";
+                    input_series = [
+                      (up "acer-swift" "dev1" "1")
+                      (up "acer-swift" "dev2" "0")
+                    ];
+                    promql_expr_test = [
+                      {
+                        expr = utilisation;
+                        eval_time = "2m";
+                        exp_samples = [
+                          {
+                            labels = "{}";
+                            value = 0;
+                          }
+                        ];
+                      }
+                    ];
+                  }
+                ];
+              }
+            );
+          in
+          pkgs.runCommand "grafana-workers" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
+            promtool test rules ${spec}
+            touch $out
+          '';
         grafana-dashboards =
           let
             toplevel =
@@ -562,6 +682,16 @@ in
                       }
                     )
                     {
+                      label = "result";
+                      prefixes = [ "factory_pr_live_" ];
+                      values = [
+                        "pass"
+                        "fail"
+                      ];
+                      source = "of factory-outcomes' Live markers";
+                      literal = true;
+                    }
+                    {
                       label = "node";
                       loki = {
                         job = "platform";
@@ -642,8 +772,8 @@ in
               } --path.procfs=fixtures/proc --path.sysfs=fixtures/sys --path.udev.data=fixtures/udev/data > exporter.log 2>&1 &
               exporter=$!
               # bounded, and a clear failure: a slow start under gate load once left a scrape the check read as metrics
-              # provided by nothing (scripts/wait-metrics.sh)
-              bash ${../scripts/wait-metrics.sh} node-exporter http://127.0.0.1:${toString node.port}/metrics node.prom \
+              # provided by nothing (scripts/wait-metrics.py)
+              python3 -I ${../scripts/wait-metrics.py} node-exporter http://127.0.0.1:${toString node.port}/metrics node.prom \
                 exporter.log "$exporter" 120 '^node_cpu_seconds_total{' '^homelab_nixos_generation '
               kill "$exporter"
               grep -qx 'homelab_nixos_generation 27' node.prom || {
@@ -681,6 +811,7 @@ in
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
               python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
+              python3 -I ${../scripts/worker-metrics.py} --list > worker.prom
               ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
@@ -691,7 +822,8 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=factory.prom node-exporter=push-filter.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
+                node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

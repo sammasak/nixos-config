@@ -39,13 +39,16 @@
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
     llm-gateway.flake = false;
 
-    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=02c6afce621f9d1b6615b45fc03c69ee4a176a3e";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=2a95035e3cab74ed6903556d8cdc28984bb84e9c";
     herman.flake = false;
+
+    pi-harness.url = "git+ssh://git@github.com/sammasak/pi-harness?rev=176ea6c4de2ac31627d37cc5e990533f7a4ef588";
+    pi-harness.flake = false;
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
-    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-28f7234&rev=28f72341279f5cb8e86e40b3df6bf568be8146a7";
-    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-28f7234&rev=28f72341279f5cb8e86e40b3df6bf568be8146a7";
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-28f7234&rev=82728ac9cacdf262db3d49876549e5ca72a7ec63";
+    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-28f7234&rev=82728ac9cacdf262db3d49876549e5ca72a7ec63";
     paddock-serve.flake = false;
 
     rust-overlay.url = "github:oxalica/rust-overlay";

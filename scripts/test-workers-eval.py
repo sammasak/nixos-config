@@ -84,6 +84,8 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/labels", False), ("PATCH", "/repos/o/r.s/labels/approved", False),
     ("PATCH", "/repos/o/r.s/labels/bug", False), ("PATCH", "/repos/o/r.s/labels/needs-live", False),
     ("DELETE", "/repos/o/r.s/labels/approved", False), ("PUT", "/repos/o/r.s/issues/12/labels", False),
+    ("POST", "/repos/o/r.s/statuses/" + "0123456789abcdef" * 2 + "01234567", False), ("POST", "/repos/o/r.s/check-runs", False),
+    ("PATCH", "/repos/o/r.s/check-runs/1", False), ("POST", "/repos/o/r.s/check-suites", False),
     # a repository off the list: a public fetch passes (unsigned), a push, its advertisement or its REST does not
     ("GET", "/x/pub/info/refs?service=git-upload-pack", True), ("POST", "/x/pub.git/git-upload-pack", True),
     ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", 502),
@@ -207,6 +209,14 @@ in {
         (lib.elem "multi-user.target" s.wantedBy || lib.elem "default.target" s.wantedBy)
         && (lib.elem (s.serviceConfig.Type or "simple") [ "oneshot" "notify" "forking" ] || s.preStart != "" || s.serviceConfig ? ExecStartPre)
         && lib.hasInfix acer.containers.${n}.hostAddress (s.script + s.preStart)) g.systemd.services);
+      otel = let e = hm.programs.claude-code.settings.env or { }; in {
+        endpoint = e.OTEL_EXPORTER_OTLP_ENDPOINT or null;
+        harness = e.HARNESS_OTLP_ENDPOINT or null;
+        enabled = e.CLAUDE_CODE_ENABLE_TELEMETRY or null;
+        disabled = e.DISABLE_TELEMETRY or null;
+        resource = e.OTEL_RESOURCE_ATTRIBUTES or null;
+        codex = hm.home.file.".codex/config.toml".text or "";
+      };
     });
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
@@ -256,6 +266,28 @@ in {
   };
 }
 """
+IDLE = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  msi = flake.nixosConfigurations.msi-ms7758.config;
+  acer = flake.nixosConfigurations.acer-swift.config;
+  asus = flake.nixosConfigurations.asus-b460m.config;
+  switch = c: builtins.mapAttrs (n: _: builtins.filter (l: builtins.isString l && builtins.match "X-[A-Za-z]+IfChanged=.*" l != null)
+    (builtins.split "\n" c.systemd.units."container@${n}.service".text)) c.services.devEnvironments.instances;
+in {
+  switch = builtins.mapAttrs (_: switch) { inherit msi asus acer; };
+  acer = builtins.mapAttrs (n: _: acer.systemd.services."container-idle-restart-${n}".enable) acer.services.devEnvironments.instances;
+  msi = builtins.mapAttrs (n: _: let u = msi.systemd.services."container-idle-restart-${n}"; in {
+  inherit (u) restartTriggers wantedBy before;
+  container = { inherit (msi.systemd.services."container@${n}") wantedBy restartTriggers; };
+  condition = u.unitConfig.ConditionDirectoryNotEmpty or null;
+  inherit (u.serviceConfig) Type ExecCondition ExecStart;
+  RemainAfterExit = u.serviceConfig.RemainAfterExit or false;
+  work = "${msi.services.devEnvironments.stateDir}/${n}/home/work";
+  uid = msi.services.devEnvironments.uid;
+}) msi.services.devEnvironments.instances;
+}
+"""
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
 PULLS = ["/repos/sammasak/nixos-config/pulls", "/REPOS/sammasak/nixos-config/PULLS/", "/repos/SAMMASAK/skills/pulls"]
 ISSUES = [("POST", "/repos/sammasak/nixos-config/issues"), ("PATCH", "/repos/sammasak/nixos-config/issues/3"),
@@ -273,7 +305,7 @@ def caddy_wrong(caddyfile):
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
              and not (b[0] == "http://:4190 {" and "".join(b[1:2]) == "log github-fleet")
-             and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
+             and not (re.fullmatch(r"http://:(4100|4102|4108|4110|4117) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
              and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112|4114|4115) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
@@ -332,6 +364,55 @@ def check_forward_site(site, url):
     check(wrong == [] and re.findall(r"reverse_proxy (\S+)", site) == [url] and len(GitHubRecorder.seen) == 4
           and all(a is None for _, a in GitHubRecorder.seen),
           f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen})")
+
+
+IDLE_TREE = ["system.slice/run-wrappers.mount", "user.slice/user-1000.slice/user@1000.service/init.scope",
+             "user.slice/user-1000.slice/user@1000.service/session.slice/dbus-broker.service",
+             "user.slice/user-1000.slice/user@1000.service/app.slice/dbus.socket"]
+BUSY = {"an open pane's session": "user.slice/user-1000.slice/session-c23.scope",
+        "an open pane's shell": "system.slice/system-container\\x2dshell.slice/container-shell@2.service",
+        "a detached systemd-run --user job": "user.slice/user-1000.slice/user@1000.service/app.slice/a14-probe.service",
+        "a background user scope": "user.slice/user-1000.slice/user@1000.service/background.slice/x.scope",
+        "a user unit one slice deeper": "user.slice/user-1000.slice/user@1000.service/app.slice/app-x.slice/x.service",
+        "a user scope two slices deeper": "user.slice/user-1000.slice/user@1000.service/app.slice/x.slice/y.slice/z.scope"}
+
+
+def guard_exit(argv, tree):
+    with tempfile.TemporaryDirectory() as d:
+        payload = os.path.join(d, "payload")
+        for rel in tree if tree is not None else []:
+            os.makedirs(os.path.join(payload, rel))
+        return subprocess.run([argv[0], payload, *argv[2:]], capture_output=True).returncode
+
+
+def check_idle_restart():
+    out = run_eval(IDLE % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    slots, acer, switch = got.get("msi", {}), got.get("acer", {}), got.get("switch", {})
+    check(bool(slots), f"msi's slots each have an idle-restart unit ({out.stderr.strip()[-300:]})")
+    agents = {n: on for n, on in acer.items() if n.startswith("agent") or n.startswith("ticket")}
+    check(agents and not any(agents.values()) and any(on for n, on in acer.items() if n not in agents),
+          f"acer's ephemeral agent and ticket containers get no idle-restart unit, its dev slots do ({acer})")
+    check(sorted(switch) == ["acer", "asus", "msi"] and all(switch.values()), f"msi, asus and acer each have slots ({switch})")
+    for host, units in switch.items():
+        for n, lines in units.items():
+            check(lines == ["X-RestartIfChanged=false"],
+                  f"{host} {n}: a switch skips the running guest whatever changed in its unit, no reload and no restart ({lines})")
+    for n, u in slots.items():
+        container = f"container@{n}.service"
+        argv = u["ExecCondition"].split()
+        check(u["restartTriggers"] == [] and u["before"] == [container]
+              and u["condition"] == "!" + u["work"] and u["Type"] == "oneshot" and u["RemainAfterExit"] is False
+              and u["ExecStart"].endswith(f"/systemctl --no-block try-restart {container}")
+              and argv[0].endswith("/bin/find") and argv[1] == f"/sys/fs/cgroup/environments.slice/{container}/payload",
+              f"{n}: every start and every switch restart it, so a second start runs again, only while work/ is empty, judged from the host's "
+              f"cgroup tree ({u})")
+        check("machines.target" in u["container"]["wantedBy"] and u["container"]["restartTriggers"] == [],
+              f"{n}: machines.target starts it at boot and a switch never reloads it into a new guest system ({u['container']})")
+        busy = {what: guard_exit(argv, IDLE_TREE + [rel]) for what, rel in BUSY.items()}
+        check(guard_exit(argv, IDLE_TREE) == 0 and all(busy.values()) and guard_exit(argv, None) != 0,
+              f"{n}: the guard passes a lingering user manager alone, skips {', '.join(BUSY)}, and skips when the "
+              f"slot's cgroup tree is unreadable ({busy})")
 
 
 def check_push_filter():
@@ -445,6 +526,7 @@ def check_push_filter():
           f"acer's one GitHub fleet listener is github-egress on 4190, admitting asus-b460m and msi-ms7758 alone; another on 4190, it on 4191 or lenovo among its callers is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
     check_guest_ip(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])})
+    check_otel(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])}, sites)
     check_twin_order(acer.get("caddy", ""))
     check_agent1(acer.get("agent1", {}))
 
@@ -650,6 +732,10 @@ def filtered_slot(what, site, upstream_re):
                                   ("PATCH", "/repos/sammasak/nixos-config/issues/comments/5", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/comments/5", False),
                                   ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False),
+                                  ("POST", "/repos/sammasak/nixos-config/statuses/" + "0" * 40, False),
+                                  ("POST", "/repos/sammasak/nixos-config/check-runs", False),
+                                  ("PATCH", "/repos/sammasak/nixos-config/check-runs/1", False),
+                                  ("POST", "/repos/sammasak/nixos-config/check-suites", False),
                                   ("GET", "/repos/sammasak/nixos-config/pulls?override", True,
                                    {"X-HTTP-Method-Override": "PATCH"}, 2)],
                                f"http://127.0.0.1:{upstream.server_port}")
@@ -816,6 +902,26 @@ def check_guest_ip(guests, hosts):
           f"gh's shim listens on the guest's /run/github-egress.sock and forwards to its own 10.233.<i>.1:4102 ({[g.get('shim') for g in (dev, pi, agent)]})")
 
 
+def check_otel(guests, hosts, sites):
+    """A claude guest's Claude Code, hooks and Codex export to its own otel egress, which passes only POST /v1/metrics
+    and /v1/logs to the host's relay, stamped with the guest's name; a pi or ticket guest has no route and no export."""
+    refused = [("GET", "/v1/metrics", False), ("PUT", "/v1/logs", False)] + [("POST", p, False) for p in (
+        "/v1/traces", "/v1/logs/", "/V1/logs", "/x/v1/logs", "/v1//logs", "/v1/%6cogs", "/v1/metrics/../logs", "/", "/v1/messages")]
+    for n in ("dev1", "agent1"):
+        h, g, site = hosts.get(n, ""), guests.get(n, {}).get("otel", {}), sites.get(f"otel-{n}", "")
+        url = f"http://{h}:4117"
+        codex = re.findall(r'"otlp-http" = \{ endpoint = "([^"]+)"', g.get("codex", ""))
+        check(h and g.get("endpoint") == g.get("harness") == url and g.get("enabled") == "1" and g.get("disabled") is None
+              and g.get("resource") == "host.name=acer-swift" and codex == [f"{url}/v1/metrics"],
+              f"{n}'s Claude Code, its hooks and Codex export to {url} as host acer-swift ({ {k: v for k, v in g.items() if k != 'codex'} }, codex {codex})")
+        wrong = site_wrong(site, r"http://127\.0\.0\.1:4319", [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True)] + refused) if site else ["no site"]
+        check(not wrong and f"header_up X-Otel-Worker {n}\n" in site,
+              f"{n}'s otel site stamps X-Otel-Worker {n} and passes only POST /v1/metrics and /v1/logs to the relay on 127.0.0.1:4319 ({wrong})")
+    pi = guests.get("pi1", {}).get("otel", {})
+    check(not any(f"otel-{n}" in sites for n in ("pi1", "ticket1")) and pi.get("endpoint") is None and pi.get("harness") is None,
+          f"pi1 and ticket1 get no otel site and pi1's Claude settings export nothing ({sorted(s for s in sites if s.startswith('otel-'))}, {pi.get('endpoint')})")
+
+
 def first_routes(routes):
     """The routes Caddy runs first for a site: through the single-route subroutes an address-only site is wrapped in."""
     while len(routes) == 1 and not routes[0].get("match") and [h.get("handler") for h in routes[0].get("handle", [])] == ["subroute"]:
@@ -886,15 +992,16 @@ def check_guard(acer, err):
     drop = re.fullmatch(r'ip daddr 10\.233\.0\.0/16 tcp dport \{ ([0-9, ]+) \} iifname != "ve-\*" drop', inp[0] if inp else "")
     accepts = [re.fullmatch(r'iifname "(ve-[a-z0-9-]+)" ip daddr (10\.233\.[0-9]+\.1) tcp dport \{ ([0-9, ]+) \} accept', rule) for rule in inp]
     got = {m[1]: (m[2], sorted(int(p) for p in m[3].split(", "))) for m in accepts if m}
-    check(drop is not None and sorted(int(p) for p in drop[1].split(", ")) == ports == [4100, 4102, 4108, 4110]
+    check(drop is not None and sorted(int(p) for p in drop[1].split(", ")) == ports == [4100, 4102, 4108, 4110, 4117]
           and inp[1:2] == ['iifname != "ve-*" accept'],
           f"acer's input chain first drops the egress ports to 10.233.0.0/16 from anything but a veth, then passes non-veth traffic ({inp[:2]})")
     want = {e["veth"]: (e["hostAddress"], sorted(e["ports"])) for e in listeners}
     last = max((i for i, m in enumerate(accepts) if m), default=-1)
     check(want and got == want and -1 < last < inp.index("ct state new drop") == len(inp) - 1,
           f"acer's input chain admits each egressed guest to its own veth host address and services only, before the new-connection drop ({got} vs {want})")
-    check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102],
-          f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic and github ({got})")
+    check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102, 4117]
+          and got.get("ve-agent1", ("", []))[1] == [4100, 4102, 4108, 4117],
+          f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic, github and otel, and agent1's also its lane ({got})")
     check(got.get("ve-ticket1", ("", []))[1] == [4102, 4108],
           "ticket1 reaches only GitHub and the ticket lane through its veth")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
@@ -966,6 +1073,7 @@ def main():
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()
+    check_idle_restart()
     check_host_guard()
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,

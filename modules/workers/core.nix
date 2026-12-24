@@ -300,9 +300,9 @@ let
 in
 {
   imports = [
-    ./core/assign.nix
     ./core/firewall.nix
     ./core/snapshot.nix
+    ./core/metrics.nix
   ];
 
   options.services.devEnvironments = {
@@ -528,7 +528,8 @@ in
           w:
           lib.nameValuePair w.name {
             ephemeral = true;
-            autoStart = false;
+            autoStart = true;
+            restartIfChanged = false;
             privateNetwork = true;
             inherit (w) hostAddress;
             localAddress = w.address;
@@ -556,10 +557,9 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        map (
-          w:
-          lib.nameValuePair "container@${w.name}" {
-            reloadIfChanged = true;
+        lib.concatMap (w: [
+          (lib.nameValuePair "container@${w.name}" {
+            restartTriggers = lib.mkForce [ ];
             onFailure = alertOn;
             startLimitIntervalSec = 600;
             startLimitBurst = 3;
@@ -569,8 +569,25 @@ in
               MemoryMin = w.memory.reserved;
               CPUWeight = 200;
             };
-          }
-        ) instances
+          })
+          (lib.nameValuePair "container-idle-restart-${w.name}" {
+            description = "Restart idle slot ${w.name} on every start and switch, even when it runs the current system: no checkout, session or transient unit";
+            wantedBy = [ "multi-user.target" ];
+            before = [ "container@${w.name}.service" ];
+            unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
+            serviceConfig = {
+              Type = "oneshot";
+              ExecCondition = lib.concatStringsSep " " [
+                "${pkgs.findutils}/bin/find"
+                "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
+                "( -name session-*.scope -o -name container-shell@*.service"
+                "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
+                "-exec ${pkgs.coreutils}/bin/false {} +"
+              ];
+              ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
+            };
+          })
+        ]) instances
       );
 
       networking = {

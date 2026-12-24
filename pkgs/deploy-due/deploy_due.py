@@ -7,13 +7,18 @@ deploy-due --repo URL HOST
     checked, goes to STATE/HOST.rev for --run. Exit 1, the reason on stderr, when it is not due or git ls-remote fails.
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --first-failure HOST
+    the ExecCondition of deploy-HOST's failure pager: exit 0, page, when the pager has not finished since STATE/HOST.sha
+    was written (its InactiveEnterTimestamp, kept across runs, 0 since boot) or that is unreadable; else exit 1, so a
+    failure streak pages once, at its first failure after a good deploy, and once more after the deployer boots (#1876).
 deploy-due --healthy HOST
     exit 0 when HOST is `running` and has no unit switch-to-configuration would count as failed (failed, or in
     auto-restart after a non-zero exit, which leaves is-system-running at `running`), or is `degraded` only by failed
-    nixpkgs-weekly@, nixpkgs-weekly-pull@ or nixpkgs-weekly-lane units, which switch-to-configuration resets before it
-    switches and whose failure the lane already pages (#1686); else exit 1, a skip, with one
-    deploy record result=skipped (reason: HOST's state, or auto-restart), since a switch there exits 4 and deploy-rs
-    rolls it back (17 Dec 13:09). An unreadable state is a skip too.
+    nixpkgs-weekly@, nixpkgs-weekly-pull@, nixpkgs-weekly-lane or input-bump-lane units, which
+    switch-to-configuration resets before it switches and whose failure the lane already pages (#1686), or by another
+    host's failed deploy-OTHER.service on the deployer, which says nothing of HOST (#1875); else exit 1, a
+    skip, with one deploy record result=skipped (reason: HOST's state, or auto-restart), since a switch there exits 4
+    and deploy-rs rolls it back (17 Dec 13:09). An unreadable state is a skip too.
 deploy-due --reachable TARGET
     exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
     254, and ssh's 255 would fail the unit instead (and page).
@@ -170,6 +175,18 @@ def due(a: argparse.Namespace) -> int:
     return 0
 
 
+def first_failure(a: argparse.Namespace) -> int:
+    out = subprocess.run(["systemctl", "show", "-P", "InactiveEnterTimestampMonotonic",
+                          f"deploy-{a.first_failure}-failed.service"], capture_output=True, text=True, check=False)
+    ended, sha = out.stdout.strip(), a.state / f"{a.first_failure}.sha"
+    if not ended.isdigit() or int(ended) == 0:
+        return 0
+    if time.time() - (time.monotonic() - int(ended) / 1e6) < (sha.stat().st_mtime if sha.exists() else 0):
+        return 0
+    say(f"already paged this failure streak of deploy-{a.first_failure}: no good deploy since the last page")
+    return 1
+
+
 def seconds(unit: str) -> str:
     out = subprocess.run(["systemctl", "show", "-P", "ExecMainStartTimestampMonotonic", unit], capture_output=True,
                          text=True, check=False)
@@ -304,7 +321,8 @@ def healthy(a: argparse.Namespace) -> int:
     running = state.stdout.strip() or "unreadable"
     rows = [r.split() for r in listed.stdout.splitlines() if r.split()]
     bad = [r[0] for r in rows if len(r) > 2 and r[2] == "failed"
-           and not re.fullmatch(r"nixpkgs-weekly(-lane|(-pull)?@[^.]+)\.service", r[0])]
+           and not re.fullmatch(r"nixpkgs-weekly(-lane|(-pull)?@[^.]+)\.service|input-bump-lane\.service", r[0])
+           and not re.fullmatch(rf"deploy-(?!{re.escape(host)}\.)[^.]+(?<!-reboot)(?<!-reboot-pending)\.service", r[0])]
     waiting = [r[0] for r in rows if len(r) > 3 and r[2] != "failed" and r[3] == "auto-restart"]
     if waiting:
         shown = subprocess.run([*SSH, f"deploy@{host}", "systemctl show -p Id -p ExecMainStatus "
@@ -383,6 +401,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("/var/lib/deploy"))
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary", metavar="UNIT")
+    mode.add_argument("--first-failure", metavar="HOST")
     mode.add_argument("--reachable", metavar="TARGET")
     mode.add_argument("--idle", metavar="TARGET")
     mode.add_argument("--pending", metavar="HOST")
@@ -416,6 +435,8 @@ def main(argv: list[str]) -> int:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")
         return run(a, prefix)
+    if a.first_failure:
+        return first_failure(a)
     if a.canary:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
         if failed:

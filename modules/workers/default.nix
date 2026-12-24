@@ -1,3 +1,4 @@
+skillsSrc:
 {
   config,
   lib,
@@ -230,6 +231,7 @@ let
     }
   '';
   headless = a: i: lib.elem a i.headlessAgents;
+  codexKey = ../../secrets/codex/api-key.yaml;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
       lib.filterAttrs (
@@ -260,10 +262,6 @@ let
       printf 'x-access-token:%s' "$tok" | base64 -w0 > ${githubToken}.basic
     '';
   };
-
-  workerTaskTrust = pkgs.writers.writePython3Bin "worker-task-trust" { doCheck = false; } (
-    builtins.readFile ../../scripts/worker-task-trust.py
-  );
 
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
@@ -328,7 +326,9 @@ let
       environment.systemPackages = [
         pkgs.time
         pkgs.bc
-        workerTaskTrust
+        (pkgs.callPackage ../../pkgs/worker-start/package.nix {
+          workPrompt = "${skillsSrc}/skills/factory-loop/prompts/work.md";
+        })
       ];
       networking.firewall.enable = false;
       programs = {
@@ -349,7 +349,6 @@ let
           theme = "dark";
           env = {
             DISABLE_UPDATES = "1";
-            DISABLE_TELEMETRY = "1";
             DISABLE_ERROR_REPORTING = "1";
             CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1";
           };
@@ -398,7 +397,6 @@ in
   imports = [
     ../core/work-locks.nix
     ./core.nix
-    ./task-pane.nix
   ];
 
   options.services.devEnvironments.instances = mkOption {
@@ -416,7 +414,6 @@ in
       default = map (r: "sammasak/${r}") [
         "nixos-config"
         "skills"
-        "alert-bridge"
         "factum"
         "nix-audit"
         "llm-gateway"
@@ -437,6 +434,12 @@ in
       type = types.nullOr types.str;
       default = null;
       description = "ntfy topic URL that hears of a failed environment or egress proxy, a kernel kill in the instances' slice and a low disk; null, no alerts.";
+    };
+    codexKeyFile = mkOption {
+      type = types.nullOr types.path;
+      default = if builtins.pathExists codexKey then codexKey else null;
+      defaultText = lib.literalExpression "secrets/codex/api-key.yaml once it exists, else null";
+      description = "The sops file whose codex_api_key, an OpenAI API key, the host's openai egress site signs its claude instances' Codex calls with; null, no instance gets the site.";
     };
     egressPagesOwner = lib.mkEnableOption "publishing to the homelab-owner topic through this host's ntfy egress, which only the coordinator's host (lenovo) may do";
     guestModules = mkOption {
@@ -551,6 +554,34 @@ in
             CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT = "1";
           };
         };
+        openai = {
+          for = i: cfg.codexKeyFile != null && headless "claude" i;
+          site = _: ''
+            ${refuseOddPath}
+            @other not path_regexp ^/v1/(responses|models)(/|$)
+            respond @other 403
+            reverse_proxy https://api.openai.com {
+              header_up Host {upstream_hostport}
+              header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/codex_api_key}"
+              header_up -Cookie
+              header_up -OpenAI-Organization
+              header_up -OpenAI-Project
+              flush_interval -1
+            }
+          '';
+          port = 4116;
+          secrets.codex_api_key = config.sops.secrets.codex_api_key.path or null;
+          missing = "sam.workers: a guest's Codex calls are signed with the host's sops secret codex_api_key (sam.workers.codexKeyFile), which this host does not declare.";
+          guest.config =
+            { devEnvironment, ... }:
+            {
+              home-manager.users.${user}.home.file.".codex/config.toml".text = lib.mkBefore ''
+                model_provider = "host"
+                model_providers.host = { name = "the host's openai egress", base_url = "http://${devEnvironment.hostAddress}:${toString dev.egress.openai.port}/v1", env_key = "CODEX_API_KEY" }
+              '';
+            };
+          guest.env.CODEX_API_KEY = "held-by-the-host";
+        };
         gateway = {
           for = headless "pi";
           site = _: ''
@@ -570,6 +601,7 @@ in
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
+            PICODE_MAX_TASK_CHARS = "0";
           };
           guest.config =
             { devEnvironment, ... }:
@@ -578,6 +610,33 @@ in
               home-manager.users.${user}.sam.pi = {
                 gatewayUrl = "http://${devEnvironment.hostAddress}:${toString dev.egress.gateway.port}";
                 apiKey = "held-by-the-host";
+              };
+            };
+        };
+        otel = {
+          for = i: profile.nativeOtel && headless "claude" i;
+          site = w: ''
+            ${refuseOddPath}
+            @other {
+              not {
+                method POST
+                path_regexp ^/v1/(metrics|logs)$
+              }
+            }
+            respond @other 403
+            reverse_proxy ${config.sam.claude.telemetry.endpoint} {
+              header_up X-Otel-Worker ${w.name}
+            }
+          '';
+          port = 4117;
+          missing = "";
+          guest.config =
+            { devEnvironment, ... }:
+            {
+              sam.claude.telemetry = {
+                enable = true;
+                endpoint = "http://${devEnvironment.hostAddress}:${toString dev.egress.otel.port}";
+                resourceAttributes."host.name" = lib.toLower profile.hostname;
               };
             };
         };
@@ -741,6 +800,12 @@ in
         claude_oauth_token = {
           sopsFile = ../../secrets/claude/oauth.yaml;
           owner = lib.mkForce "root";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
+      (lib.mkIf (lib.any dev.egress.openai.for (lib.attrValues dev.instances)) {
+        codex_api_key = {
+          sopsFile = cfg.codexKeyFile;
           restartUnits = [ "dev-env-egress.service" ];
         };
       })

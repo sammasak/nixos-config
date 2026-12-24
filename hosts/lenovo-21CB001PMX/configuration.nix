@@ -19,6 +19,7 @@
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/factory-outcomes.nix
+    ../../modules/homelab/factory-pick.nix
     ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/usage-reset-pages.nix
     ../../modules/homelab/nav-metrics.nix
@@ -153,16 +154,25 @@
     deployUnits = {
       enable = true;
       hosts = {
-        acer-swift.calendar = "*-*-* 08:50";
+        acer-swift.calendar = "*-*-* 08..19:50";
         msi-ms7758.calendar = "Mon-Fri 09:10";
         asus-b460m.calendar = "Mon-Fri 09:50";
         black-pi = {
-          calendar = "Mon-Fri 10:30";
+          calendar = "Mon-Fri 09..12:30";
           needs = [ "msi-ms7758" ];
         };
       };
     };
-    nixpkgsWeeklyLane.enable = true;
+    nixpkgsWeeklyLane = {
+      enable = true;
+      inputs = [
+        "herman"
+        "llm-gateway"
+        "factum"
+        "nix-audit"
+        "paddock"
+      ];
+    };
     journalCollector.enable = true;
     shuntMetrics.enable = true;
     alertFindings.enable = true;

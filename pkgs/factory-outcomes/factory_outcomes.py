@@ -3,39 +3,68 @@
 
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
 repository: opened, merged, or closed without a merge, its closing issue's open time, the first `Grade: N/10 (head
-<sha>)` verdict (a comment's last one naming one of the PR's commits, indented or relayed inline, never quoted), the
+<sha>)` verdict (the last one in an issue comment or a submitted, undismissed PR review, in time order, naming
+one of the PR's commits, indented or relayed inline, never quoted), the
 rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
-the newest `Live: PASS|FAIL (<sha>) <host>` marker, the merge time of a PR merged since --live-since with no marker
-(awaiting live), and for the deploy repository the time a host's deploy record first contained its merge commit (`git
+the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy repository the merge time of a PR merged since
+--live-since that awaits live on a host and the time a host's deploy record first contained its merge commit (`git
 merge-base --is-ancestor` in a cached clone); a merge already in the record when the host is first seen is unknown, not
-stamped. Labels: repo, task (closing issue or none), pr, harness and model (whole `Harness:` and `Model:` lines of the
-PR body, else unknown), and host where one applies. A repository whose query fails leaves its series out and is marked
+stamped. For each other repository the deploy repository's main pins as a root input of its flake.lock, the age of
+the oldest merged PR read that is not the pinned commit and merged after its lastModified, 0 when none. Labels: repo,
+task (closing issue or none), pr, harness and model (whole `Harness:` and `Model:` lines of the PR body, else unknown),
+and host where one applies. A repository whose query fails leaves its series out and is marked
 failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
 
+The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
+--probes when its record contains it, no <host>.boot is pending and each of the host's inside probes has its latest
+sample (PROBES, read from --prometheus) passing and later than both the record and the host's boot; the earliest of
+those samples is the stamp, kept from then on. Until then it awaits live on each scheduled host; a Live: FAIL or a
+text-only `Live: PASS (<sha>) none` marker settles it by hand.
+
+The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
+their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
+
+The item states of nixos-config#1860, from the same reads: an open issue is ready, running or hold by its newest pool
+label, since that label; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
+head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
+newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
+state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
+file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell), and merged PRs
+whose closing issue's comments from its implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines
+or a merge comment (unattended). Slots of running workers (worker_work_entries
+on Prometheus) are busy with a worker_task_info naming a running or fix item, free when empty, else stuck.
+
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
-       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601] [--max-pages N]
+       --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
+       [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
        factory-outcomes --list   (the metric names it can write, one per line)"""
 
 from __future__ import annotations
 
 import argparse
+import http.client
+import itertools
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
 LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+(\S+)", re.MULTILINE)
-HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
-MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
+HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
+MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
 QUERY = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 50, after: $after, states: [OPEN, MERGED, CLOSED],
@@ -44,9 +73,36 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
       nodes {
         number state body createdAt updatedAt mergedAt closedAt headRefOid isDraft
         mergeCommit { oid }
-        closingIssuesReferences(first: 1) { nodes { number createdAt } }
-        commits(last: 100) { nodes { commit { oid } } }
+        closingIssuesReferences(first: 1) {
+          nodes { number createdAt comments(last: 100) { nodes { body createdAt } } }
+        }
+        commits(last: 100) { nodes { commit { oid committedDate } } }
         comments(last: 100) { nodes { body createdAt } }
+        reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) { nodes { body createdAt: submittedAt } }
+      }
+    }
+  }
+}"""
+POOL = "agent:pool-"
+STATES = ("ready", "running", "hold", "parked")
+POOLS = {f"{POOL}{s}" for s in STATES}
+CLASSES = ("epic", "question", "needs-owner", "blocked", "tracking")
+ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number createdAt
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
+          pageInfo { hasNextPage }
+          nodes {
+            __typename
+            ... on LabeledEvent { createdAt label { name } }
+            ... on UnlabeledEvent { createdAt label { name } }
+            ... on ClosedEvent { createdAt }
+            ... on ReopenedEvent { createdAt }
+          }
+        }
       }
     }
   }
@@ -61,13 +117,46 @@ METRICS = {
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
-    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since with no Live: marker.",
+    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --live-since and "
+    "not yet live on a scheduled host.",
+    "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
+    "factory_pin_behind_seconds": "Age of the oldest merged PR of a repository the deploy repository's flake.lock "
+    "on main does not pin yet, 0 when it pins them all.",
+    "factory_issues": "Open issues by current class and state.",
+    "factory_issue_state_seconds": "Seconds the issues spent open in each class and state in the last --days days.",
+    "factory_issue_rework_rounds": "Returns from ready to running after the first run, in the last --days days, for an "
+    "issue that ran (not review fix rounds).",
+    "factory_triage_relabels": "Triage verdicts corrected in the last --days days: a class label swapped for another "
+    "after a pool label, or ready to hold before running.",
+    "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki up to its merge, by type.",
+    "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
+    "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
+    "factory_state_items": "Items in each state now.",
+    "factory_state_oldest_seconds": "Age in its state of the oldest item in each state, 0 when none.",
+    "factory_state_breaches_total": "Entries into a state that passed its limit.",
+    "factory_state_dwell_seconds_sum": "Seconds items spent in a state they left.",
+    "factory_state_dwell_seconds_count": "Items that left the state.",
+    "factory_slots": "Worker slots by host and busy, free or stuck.",
+    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
+    "lines or merge comments from its implement claim to the merge.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
-    "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end, else 0.",
+    "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
+    "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
     "factory_outcomes_last_run_timestamp_seconds": "Unix time of the run that wrote this file.",
 }
+
+COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count",
+            "factory_unattended_merges_total"}
+LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
+          ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
+          ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60}
+ITEM_STATES = tuple(dict.fromkeys(s for s, _ in LIMITS))
+EXEMPT = {"needs-owner", "tracking", "epic"}
+SLOT_STATES = ("busy", "free", "stuck")
+MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Evidence):.*")
+CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -82,6 +171,25 @@ class Review:
     first: int
     rounds: int
     reached: bool
+
+
+@dataclass(frozen=True)
+class Timeline:
+    seconds: dict[tuple[str, str], float]
+    now: tuple[str, str]
+    open: bool
+    rework: int | None
+    relabels: int
+    since: float
+    labels: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Item:
+    repo: str
+    state: str
+    since: float
+    limit: float | None
 
 
 @dataclass(frozen=True)
@@ -105,7 +213,8 @@ class Out:
     def text(self) -> str:
         body: list[str] = []
         for name, rows in self.rows.items():
-            body += [f"# HELP {name} {METRICS[name]}", f"# TYPE {name} gauge", *rows]
+            kind = "counter" if name in COUNTERS else "gauge"
+            body += [f"# HELP {name} {METRICS[name]}", f"# TYPE {name} {kind}", *rows]
         return "\n".join(body) + "\n"
 
 
@@ -159,28 +268,98 @@ def labels(body: str | None) -> tuple[str, str]:
     return harness, m.group(1) if m else UNKNOWN
 
 
-def git(clone: pathlib.Path, *argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(clone), *argv], capture_output=True, text=True, check=False, timeout=120)
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+SHA = re.compile(r"[0-9a-f]{7,40}")
+DEADLINE = [float("inf")]
+
+
+def budget(cmd: list[str], cap: float) -> float:
+    left = min(cap, DEADLINE[0] - time.monotonic())
+    if left <= 0:
+        raise subprocess.TimeoutExpired(cmd, 0)
+    return left
+
+
+def git(cwd: pathlib.Path, *argv: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    cmd = ["git", "-C", str(cwd), *argv]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, timeout),
+                              env={**os.environ, **GIT_ENV})
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return subprocess.CompletedProcess(cmd, -1, "", str(e))
 
 
 def has(clone: pathlib.Path, sha: str) -> bool:
-    return git(clone, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+    return SHA.fullmatch(sha) is not None and git(clone, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
 def contained(clone: pathlib.Path, merge: str, deployed: str) -> bool | None:
     """Whether `deployed` has `merge`; None when the clone lacks either commit or git fails."""
     if not (has(clone, merge) and has(clone, deployed)):
         return None
-    rc = git(clone, "merge-base", "--is-ancestor", merge, deployed).returncode
-    return {0: True, 1: False}.get(rc)
+    return {0: True, 1: False}.get(git(clone, "merge-base", "--is-ancestor", merge, deployed).returncode)
 
 
 def refresh(clone: pathlib.Path, remote: str) -> bool:
-    if not clone.exists():
-        r = subprocess.run(["git", "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(clone)],
-                           capture_output=True, text=True, check=False, timeout=300)
-        return r.returncode == 0
-    return git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main").returncode == 0
+    if clone.exists():
+        op, r = "fetch", git(clone, "fetch", "--quiet", "origin", "+refs/heads/main:refs/heads/main")
+    else:
+        part = clone.resolve().with_name(f"{clone.name}.part")
+        shutil.rmtree(part, ignore_errors=True)
+        op, r = "clone", git(part.parent, "clone", "--quiet", "--bare", "--filter=tree:0", remote, str(part),
+                             timeout=150)
+        if r.returncode == 0:
+            try:
+                part.rename(clone)
+            except OSError as e:
+                r = subprocess.CompletedProcess(r.args, -1, "", f"rename {part}: {e}")
+    if r.returncode != 0:
+        print(f"factory-outcomes: git {op}: rc {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
+    return r.returncode == 0
+
+
+PIN_URL = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def pins(clone: pathlib.Path, owner: str) -> dict[str, tuple[str, float]] | None:
+    """(rev, lastModified) of each of `owner`'s repositories a root input of flake.lock on main pins, the older when two
+    do; None when the lock is unread."""
+    r = git(clone, "show", "main:flake.lock")
+    if r.returncode != 0:
+        return None
+    try:
+        nodes = json.loads(r.stdout)["nodes"]
+        found: dict[str, tuple[str, float]] = {}
+        for ref in nodes["root"]["inputs"].values():
+            lock = nodes[ref]["locked"] if isinstance(ref, str) else {}
+            m = PIN_URL.search(lock.get("url", ""))
+            who, repo = m.groups() if m else ("", "")
+            if lock.get("type") == "github":
+                who, repo = lock.get("owner"), lock.get("repo")
+            if who == owner and repo and lock.get("rev"):
+                pin = (lock["rev"].lower(), float(lock["lastModified"]))
+                found[repo] = min(found.get(repo, pin), pin, key=lambda x: x[1])
+        return found
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"factory-outcomes: flake.lock: {e!r}", file=sys.stderr)
+        return None
+
+
+def behind(pin: tuple[str, float], merges: list[tuple[str, float]], now: float) -> float:
+    """Seconds since the oldest merge after the pinned commit's time that is not that commit, 0 when there is none."""
+    late = [t for oid, t in merges if t > pin[1] and oid.lower() != pin[0]]
+    return now - min(late) if late else 0.0
+
+
+def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) -> dict[str, Any]:
+    argv = ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={repo}"]
+    for f in (*fields, *([f"after={after}"] if after else [])):
+        argv += ["-f", f]
+    r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 120))
+    if r.returncode != 0:
+        raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
+    repository: dict[str, Any] = json.loads(r.stdout)["data"]["repository"]
+    return repository
 
 
 def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
@@ -188,19 +367,204 @@ def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dic
     nodes: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(max_pages):
-        argv = ["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={repo}"]
-        if after:
-            argv += ["-f", f"after={after}"]
-        r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
-        if r.returncode != 0:
-            raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
-        page = json.loads(r.stdout)["data"]["repository"]["pullRequests"]
+        page = graphql(QUERY, owner, repo, after)["pullRequests"]
         nodes += page["nodes"]
         recent = [n for n in nodes if epoch(n["updatedAt"]) >= since]
         if not page["pageInfo"]["hasNextPage"] or len(recent) < len(nodes) or not page["nodes"]:
             return recent, False
         after = page["pageInfo"]["endCursor"]
     return [n for n in nodes if epoch(n["updatedAt"]) >= since], True
+
+
+def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
+    """Every open issue `owner` opened, then the open and closed ones updated since `since` (filterBy.since alone drops
+    an open issue not updated since), page by page, the later read winning so that one closed or reopened between the
+    passes is read as it is now; True when the page cap stopped short."""
+    found: dict[int, dict[str, Any]] = {}
+    truncated = False
+    for fields in (["states[]=OPEN"], ["states[]=OPEN", "states[]=CLOSED", f"since={since}"]):
+        after: str | None = None
+        for _ in range(max_pages):
+            page = graphql(ISSUES, owner, repo, after, *fields)["issues"]
+            found |= {n["number"]: n for n in page["nodes"]}
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            after = page["pageInfo"]["endCursor"]
+        else:
+            truncated = True
+    return list(found.values()), truncated
+
+
+def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
+    """The issue's label timeline replayed from its creation, the events of one timestamp applied together as a group.
+    Its state is the most recently added agent:pool-* label it holds, else unlabelled; its class the first of CLASSES it
+    holds, else none. Each interval while open counts to the (class, state) of its start, clipped to [start, now]; `now`
+    is the (class, state) at the end. Only groups at or after `start` count rework and relabels, each comparing with the
+    last pool state before the group, unlabelled gaps skipped. Rework is an entry into running from ready after the
+    first entry into running (a resume from hold is none), None when it was not running inside [start, now]. A
+    relabel is triage's verdict corrected: once a pool label was held, one group taking a class label off and adding a
+    different one, or the state going from ready to hold before the first entry into running."""
+    held: list[str] = []
+    seconds: dict[tuple[str, str], float] = {}
+    at, is_open, ran, rework, relabels = epoch(issue["createdAt"]), True, False, 0, 0
+    cls, state, last, since = "none", "unlabelled", "", at
+    for stamp, group in itertools.groupby(issue["timelineItems"]["nodes"], key=lambda e: e["createdAt"]):
+        t = epoch(stamp)
+        span = min(t, now) - max(at, start)
+        if is_open and span > 0:
+            seconds[cls, state] = seconds.get((cls, state), 0.0) + span
+        at = max(at, t)
+        came: set[str] = set()
+        gone: set[str] = set()
+        for e in group:
+            kind, name = e["__typename"], (e.get("label") or {}).get("name", "")
+            if name in held:
+                held.remove(name)
+            if kind == "LabeledEvent":
+                held.append(name)
+            if name in CLASSES:
+                (came if kind == "LabeledEvent" else gone).add(name)
+            is_open = kind != "ClosedEvent" and (is_open or kind == "ReopenedEvent")
+        cls, was = next((c for c in CLASSES if c in held), "none"), state
+        state = next((n.removeprefix(POOL) for n in reversed(held) if n in POOLS), "unlabelled")
+        since = since if state == was else t
+        if t >= start:
+            relabels += bool(last and gone and came - gone) + (last == "ready" and state == "hold" and not ran)
+            rework += ran and last == "ready" and state == "running"
+        ran = ran or state == "running"
+        last = last if state == "unlabelled" else state
+    span = now - max(at, start)
+    if is_open and span > 0:
+        seconds[cls, state] = seconds.get((cls, state), 0.0) + span
+    return Timeline(seconds, (cls, state), is_open, rework if any(s == "running" for _, s in seconds) else None,
+                    relabels, since, frozenset(held))
+
+
+def emit_issues(out: Out, repo: str, nodes: list[dict[str, Any]], start: float, now: float
+                ) -> tuple[bool, dict[int, Timeline]]:
+    """The issue series of one repository, written only once all are read; True when an issue's timeline was cut short
+    (that issue left out), and each issue's timeline."""
+    counts = {(c, s): 0 for c in (*CLASSES, "none") for s in (*STATES, "unlabelled")}
+    seconds: dict[tuple[str, str], float] = {}
+    rework: list[tuple[str, int]] = []
+    relabels, cut, read = 0, False, {}
+    for issue in nodes:
+        if issue["timelineItems"]["pageInfo"]["hasNextPage"]:
+            cut = True
+            continue
+        tl = read[issue["number"]] = timeline(issue, start, now)
+        for k, v in tl.seconds.items():
+            seconds[k] = seconds.get(k, 0.0) + v
+        counts[tl.now] += tl.open
+        if tl.rework is not None:
+            rework.append((str(issue["number"]), tl.rework))
+        relabels += tl.relabels
+    for (c, s), n in counts.items():
+        out.add("factory_issues", n, repo=repo, state=s, **{"class": c})
+    for (c, s), v in seconds.items():
+        out.add("factory_issue_state_seconds", v, repo=repo, state=s, **{"class": c})
+    for number, rounds in rework:
+        out.add("factory_issue_rework_rounds", rounds, repo=repo, issue=number)
+    out.add("factory_triage_relabels", relabels, repo=repo)
+    return cut, read
+
+
+def limit(state: str, labels: frozenset[str]) -> float | None:
+    """The state's limit in seconds, by size label where LIMITS has one; None for a hold of an exempt class."""
+    if state == "hold" and labels & EXEMPT:
+        return None
+    size = next((x for x in sorted(labels) if (state, x) in LIMITS), "")
+    return LIMITS[state, size] * 60.0
+
+
+def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple[str, float] | None:
+    if pr.get("mergedAt"):
+        return ("merged_not_live", epoch(pr["mergedAt"])) if awaiting else None
+    if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
+        return None
+    head = (pr.get("headRefOid") or "").lower()
+    on_head = [g for g in verdicts if head and head.startswith(g.head)]
+    if on_head:
+        ok = on_head[-1].grade >= 9
+        run = list(itertools.takewhile(lambda g: (g.grade >= 9) == ok, reversed(on_head)))
+        return "mergeable" if ok else "fix", epoch(run[-1].at)
+    pushed = [epoch(n["commit"]["committedDate"]) for n in (pr.get("commits") or {}).get("nodes") or []
+              if n["commit"]["oid"].lower() == head and n["commit"].get("committedDate")]
+    return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)])
+
+
+def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, Any], tuple[str, float] | None]]
+          ) -> dict[str, Item]:
+    """Each item of one repository in its one state: an issue (repo#N) by its pool label, overridden by its PR's state
+    (the later when several), a PR without a closing issue as repo!N."""
+    found = {f"{repo}#{n}": Item(repo, tl.now[1], tl.since, limit(tl.now[1], tl.labels))
+             for n, tl in timelines.items() if tl.open and tl.now[1] in ("ready", "running", "hold")}
+    taken: dict[str, float] = {}
+    for pr, st in prs:
+        if st is None:
+            continue
+        refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+        key = f"{repo}#{refs[0]['number']}" if refs else f"{repo}!{pr['number']}"
+        if st[1] >= taken.get(key, -1.0):
+            taken[key] = st[1]
+            found[key] = Item(repo, st[0], st[1], limit(st[0], frozenset()))
+    return found
+
+
+def settle(state: State, current: dict[str, Item], read: set[str], now: float) -> None:
+    """Fold this run's items of the repositories read into the kept ones: an item that left its state adds the time
+    to its next state's start (now when none) to the dwell sum and count, an item past its limit one breach per entry,
+    each marked so no later run counts it again. An unread repository's items stay as they were."""
+    c = state.counters
+    for key, (repo, was, since) in state.items.items():
+        new = current.get(key)
+        if repo in read and (new is None or (new.state, new.since) != (was, since)):
+            left = new.since if new and since <= new.since <= now else now
+            c[f"dwell_sum\t{repo}\t{was}"] = c.get(f"dwell_sum\t{repo}\t{was}", 0.0) + left - since
+            c[f"dwell_count\t{repo}\t{was}"] = c.get(f"dwell_count\t{repo}\t{was}", 0.0) + 1
+    for key, it in current.items():
+        mark = f"{key}\t{it.state}\t{it.since!r}"
+        if it.limit is not None and now - it.since > it.limit and mark not in state.breached:
+            state.breached.add(mark)
+            c[f"breaches\t{it.repo}\t{it.state}"] = c.get(f"breaches\t{it.repo}\t{it.state}", 0.0) + 1
+    state.items = {k: v for k, v in state.items.items() if v[0] not in read}
+    state.items |= {k: (it.repo, it.state, it.since) for k, it in current.items()}
+    state.breached &= {f"{k}\t{s}\t{t!r}" for k, (_, s, t) in state.items.items()}
+
+
+def claims(kept: dict[str, tuple[str, str, float]]) -> set[tuple[str, str]]:
+    return {(repo, key.split("#", 1)[1]) for key, (repo, s, _) in kept.items()
+            if "#" in key and s in ("running", "fix")}
+
+
+def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]]
+          ) -> dict[tuple[str, str], int]:
+    busy = {(t.get("node"), t.get("slot")) for t in tasks if (t.get("repo", ""), t.get("issue", "")) in live}
+    found: dict[tuple[str, str], int] = {}
+    for m, entries in work:
+        host = m.get("node", "")
+        found |= {(host, s): found.get((host, s), 0) for s in SLOT_STATES}
+        st = "busy" if (host, m.get("slot")) in busy else "free" if entries == 0 else "stuck"
+        found[host, st] += 1
+    return found
+
+
+def thread(pr: dict[str, Any]) -> list[dict[str, Any]]:
+    return sorted(((pr.get("comments") or {}).get("nodes") or []) + ((pr.get("reviews") or {}).get("nodes") or []),
+                  key=lambda c: c.get("createdAt") or "")
+
+
+def unattended(pr: dict[str, Any]) -> bool:
+    refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+    if not pr.get("mergedAt") or not refs:
+        return False
+    merged = epoch(pr["mergedAt"])
+    said = sorted((c for c in (refs[0].get("comments") or {}).get("nodes") or []
+                   if (c.get("body") or "").strip() and c.get("createdAt") and epoch(c["createdAt"]) <= merged),
+                  key=lambda c: c["createdAt"])
+    claim = next((i for i, c in enumerate(said) if CLAIMED.search(c["body"])), None)
+    return claim is not None and all(c["body"].startswith("Coordinator merge") or all(
+        MACHINE.fullmatch(line) for line in c["body"].splitlines() if line.strip()) for c in said[claim:])
 
 
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
@@ -217,6 +581,19 @@ def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
 class State:
     deployed: dict[str, float | None]
     hosts: set[str]
+    live: dict[str, float] = field(default_factory=dict)
+    items: dict[str, tuple[str, str, float]] = field(default_factory=dict)
+    breached: set[str] = field(default_factory=set)
+    counters: dict[str, float] = field(default_factory=dict)
+    unattended: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Loop:
+    targets: dict[str, Any]
+    passed: dict[str, float]
+    boot: dict[str, float]
+    deploy_dir: pathlib.Path
 
 
 def load_state(path: pathlib.Path) -> State:
@@ -230,15 +607,57 @@ def load_state(path: pathlib.Path) -> State:
     if "deployed" not in data:
         return State({str(k): float(v) for k, v in data.items()}, {str(k).rsplit("@", 1)[-1] for k in data})
     deployed = {str(k): None if v is None else float(v) for k, v in data["deployed"].items()}
-    return State(deployed, {str(h) for h in data.get("hosts", [])})
+    live = {str(k): float(v) for k, v in (data.get("live") or {}).items()}
+    kept = {str(k): (str(r), str(s), float(t)) for k, (r, s, t) in (data.get("items") or {}).items()}
+    return State(deployed, {str(h) for h in data.get("hosts", [])}, live, kept,
+                 {str(m) for m in data.get("breached", [])},
+                 {str(k): float(v) for k, v in (data.get("counters") or {}).items()},
+                 {str(k): float(v) for k, v in (data.get("unattended") or {}).items()})
+
+
+def dump(state: State) -> str:
+    return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts), "live": state.live,
+                       "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
+                       "unattended": state.unattended}, sort_keys=True)
+
+
+PROBES = 'min by (name) (timestamp(probe_success{job="inside-names"}) * (probe_success{job="inside-names"} == bool 1))'
+BOOT = 'max by (node) (node_boot_time_seconds{job="node-exporter"})'
+WORK = "worker_work_entries and on (node, slot) (worker_up == 1)"
+TASKS = "worker_task_info"
+
+
+def vector(url: str, promql: str) -> list[tuple[dict[str, str], float]]:
+    with urllib.request.urlopen(f"{url}/api/v1/query?{urllib.parse.urlencode({'query': promql})}",
+                                timeout=budget([url, promql], 20)) as r:
+        return [(s["metric"], float(s["value"][1])) for s in json.loads(r.read())["data"]["result"]]
+
+
+def query(url: str, promql: str) -> dict[str, float]:
+    """An instant vector aggregated to one label, as {that label's value: sample value}."""
+    return {next(iter(m.values())): v for m, v in vector(url, promql)}
+
+
+def live_at(t: dict[str, Any], loop: Loop, record: float) -> float | None:
+    """The earliest of the host's probe samples when each passed later than the record and the boot, else None."""
+    times = [loop.passed.get(n, 0.0) for n in t["probes"]]
+    boot = loop.boot.get(t["node"])
+    return min(times) if boot is not None and all(s > max(record, boot) for s in times) else None
 
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def ready(pr: dict[str, Any], verdicts: list[Grade]) -> float | None:
@@ -251,7 +670,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade]) -> float | None:
 
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
-         clone: pathlib.Path, state: State, live_since: float) -> None:
+         clone: pathlib.Path, state: State, live_since: float, loop: Loop) -> tuple[str, float] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -261,7 +680,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_pr_closed_timestamp_seconds", epoch(pr["closedAt"]), **lab)
     if issues:
         out.add("factory_task_opened_timestamp_seconds", epoch(issues[0]["createdAt"]), **lab)
-    comments = (pr.get("comments") or {}).get("nodes") or []
+    comments = thread(pr)
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
     verdicts = grades(comments, commits)
     r = review(verdicts)
@@ -277,10 +696,23 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_pr_live_timestamp_seconds", epoch(marker.at), **lab, host=marker.host, result=marker.result)
     merge = (pr.get("mergeCommit") or {}).get("oid")
     if not pr.get("mergedAt") or not merge:
-        return
+        return pr_state(pr, verdicts, False)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
-    if marker is None and epoch(pr["mergedAt"]) >= live_since:
-        out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
+    if deploys is not None and recent:
+        settled = marker is not None and (marker.result == "fail" or marker.host == "none")
+        for host, t in loop.targets.items():
+            key, rec = f"{repo}#{pr['number']}@{host}", deploys.get(host)
+            if (key not in state.live and rec and not (loop.deploy_dir / f"{host}.boot").exists()
+                    and contained(clone, merge.lower(), rec[0])):
+                at = live_at(t, loop, rec[1])
+                if at is not None:
+                    state.live[key] = at
+            if key in state.live:
+                out.add("factory_pr_verified_live_timestamp_seconds", state.live[key], **lab, host=host)
+            elif t["scheduled"] and not settled:
+                awaiting = True
+                out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
         if key not in state.deployed and contained(clone, merge.lower(), sha):
@@ -288,20 +720,31 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         stamp = state.deployed.get(key)
         if stamp is not None:
             out.add("factory_pr_deployed_timestamp_seconds", stamp, **lab, host=host)
+    return pr_state(pr, verdicts, awaiting)
 
 
 def main(argv: list[str] | None = None) -> int:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import pr_tokens
+
+    started = time.monotonic()
+
     if (sys.argv[1:] if argv is None else argv) == ["--list"]:
         print("\n".join(METRICS))
         return 0
     p = argparse.ArgumentParser()
     for opt in ("--out", "--state", "--deploy-dir", "--clone", "--owner", "--repos", "--deploy-repo", "--live-since"):
         p.add_argument(opt, required=True)
+    p.add_argument("--prometheus", required=True)
+    p.add_argument("--probes", required=True)
     p.add_argument("--remote")
+    p.add_argument("--loki")
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
     p.add_argument("--max-pages", type=int, default=20)
+    p.add_argument("--deadline-seconds", type=float, default=220)
     a = p.parse_args(argv)
+    DEADLINE[0] = started + a.deadline_seconds
     now = datetime.fromisoformat(a.now) if a.now else datetime.now().astimezone()
     since = (now - timedelta(days=a.days)).timestamp()
     clone, state_file = pathlib.Path(a.clone), pathlib.Path(a.state) / "deployed.json"
@@ -309,9 +752,36 @@ def main(argv: list[str] | None = None) -> int:
     git_ok = refresh(clone, a.remote or f"https://github.com/{a.owner}/{a.deploy_repo}.git")
     out.add("factory_outcomes_source_failed", 0 if git_ok else 1, source="git")
     deploys = records(pathlib.Path(a.deploy_dir))
+    hosts = json.loads(pathlib.Path(a.probes).read_text())
+    try:
+        passed, boot = query(a.prometheus, PROBES), query(a.prometheus, BOOT)
+        work, tasks = vector(a.prometheus, WORK), [m for m, _ in vector(a.prometheus, TASKS)]
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, http.client.HTTPException,
+            subprocess.TimeoutExpired) as e:
+        print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
+        passed, boot, work, tasks = {}, {}, [], []
+    whole = all(t["node"] in boot and all(n in passed for n in t["probes"]) for t in hosts.values())
+    out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
+    loop = Loop(hosts, passed, boot, pathlib.Path(a.deploy_dir))
+    merged: list[tuple[str, str, float, list[str]]] = []
+    unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
+    window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    current: dict[str, Item] = {}
+    read: set[str] = set()
     for repo in a.repos.split(","):
+        timelines: dict[int, Timeline] | None = None
+        try:
+            found, capped = issues(a.owner, repo, window, a.max_pages)
+            cut, timelines = emit_issues(out, repo, found, since, now.timestamp())
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+            print(f"factory-outcomes: {repo} issues: {e}", file=sys.stderr)
+            out.add("factory_outcomes_source_failed", 1, source=f"{repo}-issues")
+        else:
+            out.add("factory_outcomes_source_failed", 0, source=f"{repo}-issues")
+            out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-issues")
+            out.add("factory_outcomes_source_truncated", 1 if cut else 0, source=f"{repo}-issue-timeline")
         try:
             nodes, truncated = pulls(a.owner, repo, since, a.max_pages)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
@@ -320,12 +790,50 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=repo)
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
+        if repo != a.deploy_repo:
+            unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
+                              for n in nodes if n.get("mergedAt")]
+        prs = []
         for pr in nodes:
-            emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state, epoch(a.live_since))
+            prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
+                                 epoch(a.live_since), loop)))
+            k = f"{repo}#{pr['number']}"
+            if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
+                state.unattended[k] = epoch(pr["mergedAt"])
+                state.counters[f"unattended\t{repo}"] = state.counters.get(f"unattended\t{repo}", 0.0) + 1
+            if pr.get("mergedAt"):
+                merged.append((repo, str(pr["number"]), epoch(pr["mergedAt"]), pr_tokens.sessions(pr.get("body"))))
+        if timelines is not None and not capped and not truncated:
+            read.add(repo)
+            current |= items(repo, timelines, prs)
+    settle(state, current, read, now.timestamp())
+    state.unattended = {k: t for k, t in state.unattended.items() if t >= since}
+    for repo in sorted(read):
+        for s in ITEM_STATES:
+            ages = [now.timestamp() - it.since for it in current.values() if (it.repo, it.state) == (repo, s)]
+            out.add("factory_state_items", len(ages), repo=repo, state=s)
+            out.add("factory_state_oldest_seconds", max(ages, default=0.0), repo=repo, state=s)
+            for name, counter in (("factory_state_breaches_total", "breaches"),
+                                  ("factory_state_dwell_seconds_sum", "dwell_sum"),
+                                  ("factory_state_dwell_seconds_count", "dwell_count")):
+                out.add(name, state.counters.get(f"{counter}\t{repo}\t{s}", 0.0), repo=repo, state=s)
+        out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
+    for (host, s), n in sorted(slots(work, tasks, claims(state.items)).items()):
+        out.add("factory_slots", n, host=host, state=s)
+    if unpinned:
+        locked = pins(clone, a.owner)
+        out.add("factory_outcomes_source_failed", 0 if locked is not None else 1, source="flake-lock")
+        for repo, done in unpinned.items():
+            if locked and repo in locked:
+                out.add("factory_pin_behind_seconds", behind(locked[repo], done, now.timestamp()), repo=repo)
+    if a.loki:
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
+                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
+        out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
-        write_atomic(state_file, json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts)}, sort_keys=True))
+        write_atomic(state_file, dump(state))
         write_atomic(pathlib.Path(a.out), out.text())
     except OSError as e:
         print(f"factory-outcomes: cannot write: {e}", file=sys.stderr)

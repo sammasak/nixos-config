@@ -80,6 +80,17 @@ let
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
     python3 scripts/test-lint-ratchet.py
   '';
+  removedNamesTest = gate "nixos-removed-names-test" ratchetInputs ''
+    python3 -I scripts/test-removed-names.py
+  '';
+  removedNames = gate "nixos-lint-removed-names" ratchetInputs ''
+    base=''${LINT_RATCHET_UPSTREAM:-origin/main}
+    if git diff --quiet "$base...HEAD" -- '*.md' '*.nix'; then
+      echo "removed names: no .md or .nix change since $base"
+    else
+      python3 scripts/removed-names.py "$base"
+    fi
+  '';
 
   # the flake's own formatter (nixfmt-tree, flake-modules/overlays.nix) in CI mode: it fails on any file it would
   # change, so formatting fails here first, not in a late step or review. It rewrites what it would change, so a
@@ -282,6 +293,20 @@ let
   typedInterfacesTest = gate "typed-interfaces-test" (with pkgs; [ python3 ]) ''
     ${pkgs.python3}/bin/python scripts/test-typed-interfaces.py
   '';
+  hostsTableTest =
+    gate "hosts-table-test"
+      (with pkgs; [
+        python3
+        just
+        bash
+        coreutils
+        gawk
+        git
+        gnugrep
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-hosts-table.py
+      '';
   deployRecipesTest =
     gate "deploy-recipes-test"
       (with pkgs; [
@@ -342,23 +367,30 @@ let
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
       '';
 
+  flakeSystemd = ''
+    systemd=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#systemd^out')
+    export PATH="$systemd/bin:$PATH"
+  '';
+
   systemdCalendarTest =
     gate "systemd-calendar-test"
       (with pkgs; [
+        nix
         python3
-        systemd
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-calendar.py
       '';
 
   systemdVerifyTest =
     gate "systemd-verify-test"
       (with pkgs; [
+        nix
         python3
-        systemd
       ])
       ''
+        ${flakeSystemd}
         ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
       '';
 
@@ -408,7 +440,7 @@ let
     lintPointers
     nixLint
     glueRatchet
-    lintRatchetTest
+    removedNames
     lintShell
     deployRsPins
   ];
@@ -569,6 +601,8 @@ let
     }
   '';
   tests = [
+    lintRatchetTest
+    removedNamesTest
     nvimCheck
     nativeOtelFishTest
     claudeSettingsTest
@@ -576,6 +610,7 @@ let
     nightQuietTest
     typedInterfacesTest
     deployRecipesTest
+    hostsTableTest
     systemdCalendarTest
     systemdVerifyTest
     platformRecordsTest
@@ -893,6 +928,10 @@ in
       task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
       task "lint_ratchet.py glue: the glue ratchet in a scratch repo" lintRatchetTest;
+    "nixos:lint-removed-names" =
+      task "removed-names.py: an option or unit name the change removes, left in a tracked .md outside docs/records/, when a .md or .nix file changed since origin/main" removedNames;
+    "nixos:removed-names-test" =
+      task "removed-names.py in scratch repos: test-removed-names.py" removedNamesTest;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
@@ -937,6 +976,8 @@ in
       task "Navigation collector on fixture transcripts: counts, misses and repeat reads by role, no prompt, command or path in the textfile, a thin role writes its sample size alone, a failed section is a series" navMetricsTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
+    "nixos:hosts-table-test" =
+      task "scripts/hosts-table.py on seeded tables: nodes, hostnames, check NAME refusing a non-entry with exit 1, exit 2 on no entry before the arguments or on bad usage, HOSTS_TABLE unset or empty reads flake-modules/hosts.nix; its shebang, stdlib only, no process; its glue-ratchet line; the Justfile HOST recipes and ssh-known-hosts-verify.sh call it; while origin/main has the shell version, only #1746's files differ from the merge base with it" hostsTableTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/sudo/systemctl: deploy starts the host's deploy unit and keeps its status; dry-activate runs in the nixwork slice behind the deploy lane, and a failed dry activation or closure diff fails it though deploy-rs reports success" deployRecipesTest;
     "nixos:qa" = task "Every gate above, in order" qa;

@@ -1,6 +1,7 @@
 """pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
-does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
+does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed;
+--first-failure pages only when the pager has not run since the last good deploy (one page per failure streak); --head
 prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev, live while the target
 runs the candidate's systemd and kernel (fake store paths), else with --boot, staged in STATE/HOST.boot and never
 rebooting; --record says mode=boot while it is staged; --record writes that rev,
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from gate_probe import check, finish
 
@@ -363,6 +365,21 @@ def main():
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
         rc, err = run("--canary", "deploy-acer-swift.service")
         check(rc == 0, f"a canary that is not failed: due ({rc}, {err!r})")
+        streak = t / "streak"
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC="0")
+        check(rc == 0, f"--first-failure: no good deploy and no page since boot: page ({rc}, {err!r})")
+        streak.mkdir()
+        (streak / "acer-swift.sha").write_text(HEAD + "\n")
+        paged = str(int(time.monotonic() * 1e6))
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC=paged)
+        check(rc == 1 and "already paged" in err,
+              f"--first-failure: the pager ran after the last good deploy: the second failure in a row is quiet "
+              f"({rc}, {err!r})")
+        (streak / "acer-swift.sha").write_text(HEAD + "\n")
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC=str(int(paged) - 10**6))
+        check(rc == 0, f"--first-failure: a good deploy after the last page: the next failure pages ({rc}, {err!r})")
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC="")
+        check(rc == 0, f"--first-failure: an unreadable pager state pages ({rc}, {err!r})")
         rc, err = run("--reachable", "acer-swift")
         check(rc == 0 and err == "", f"a host that answers ssh is reachable ({rc}, {err!r})")
         rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
@@ -455,9 +472,9 @@ def main():
         rc, err = run("--pending", "acer-swift")
         check(rc == 2 and "--target" in err, f"--pending without --target is a usage error ({rc}, {err!r})")
         check(not (t / "rebooted").exists(), "--pending and --idle never reboot")
-        def health(**env):
+        def health(host="asus-b460m", **env):
             journal.unlink(missing_ok=True)
-            rc, err = run("--state", str(state), "--healthy", "asus-b460m", **env)
+            rc, err = run("--state", str(state), "--healthy", host, **env)
             recs = journal.read_text().splitlines() if journal.exists() else []
             return rc, err, recs
 
@@ -481,20 +498,31 @@ def main():
         sha = "4e246c38" * 5
         weekly = (f"nixpkgs-weekly@{sha}.service loaded failed failed Weekly;"
                   f"nixpkgs-weekly-pull@{sha}.service loaded failed failed Pull;"
-                  "nixpkgs-weekly-lane.service loaded failed failed Lane")
+                  "nixpkgs-weekly-lane.service loaded failed failed Lane;"
+                  "input-bump-lane.service loaded failed failed Pins")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=weekly)
         check(rc == 0 and recs == [],
-              f"--healthy: degraded only by failed weekly-lane units, which s-t-c resets before it switches: due "
+              f"--healthy: degraded only by failed weekly-lane and input-bump-lane units, which s-t-c resets before it switches: due "
               f"(#1686) ({rc}, {recs}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{weekly};relay.service loaded failed failed Relay")
         check(rc == 1 and "relay.service" in err and "nixpkgs-weekly" not in err and len(recs) == 1
               and "reason=degraded" in recs[0],
               f"--healthy: a weekly failure beside another failed unit: skipped, naming only the other ({rc}, {err!r})")
         for near in ("nixpkgs-weekly-lane-x.service", "nixpkgs-weekly-pull-x.service", "xnixpkgs-weekly-lane.service",
-                     f"nixpkgs-weekly@{sha}.timer"):
+                     f"nixpkgs-weekly@{sha}.timer", "input-bump-lane-x.service", "xinput-bump-lane.service"):
             rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{near} loaded failed failed X")
             check(rc == 1 and near in err and len(recs) == 1 and "reason=degraded" in recs[0],
                   f"--healthy: {near}, a lookalike of a weekly-lane unit, still skips ({rc}, {err!r})")
+        rc, err, recs = health("lenovo", FAKE_SYSTEM="degraded",
+                               FAKE_UNITS="deploy-asus-b460m.service loaded failed failed Deploy asus")
+        check(rc == 0 and recs == [],
+              f"--healthy lenovo: degraded only by another host's failed deploy, which says nothing of lenovo: due "
+              f"(#1875) ({rc}, {recs}, {err!r})")
+        for near in ("deploy-lenovo.service", "deploy-asus-b460m-reboot.service",
+                     "deploy-asus-b460m-reboot-pending.service", "deploy-asus-b460m.timer", "xdeploy-asus-b460m.service"):
+            rc, err, recs = health("lenovo", FAKE_SYSTEM="degraded", FAKE_UNITS=f"{near} loaded failed failed X")
+            check(rc == 1 and near in err and len(recs) == 1 and "reason=degraded" in recs[0],
+                  f"--healthy lenovo: a failed {near}, no other host's deploy, still skips ({rc}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS="")
         check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0],
               f"--healthy: degraded with no failed unit listed: skipped, the cause is unknown ({rc}, {recs})")

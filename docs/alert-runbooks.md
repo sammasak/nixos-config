@@ -110,9 +110,10 @@ Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
 
 ## FlakeCheckStuck
 
-Fires: `flake-check.service` has been activating for 6 hours. It waits up to 6 hours for the heavy-work lock, then
-runs its check units one at a time; `TimeoutStartSec` kills it at 12 hours, and its `ExecStopPost` stops the check
-units with it.
+Fires: `flake-check.service` has been activating for 6 hours. It runs its check units one at a time, each holding
+the heavy-work lock only while it runs (up to 6 hours' wait per unit, each wait in its gate-step record's
+`wait_seconds`), so reviews interleave and stretch the run; `TimeoutStartSec` kills it at 12 hours, and its
+`ExecStopPost` stops the check units with it.
 First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
 and `journalctl -u flake-check -n 50`.
 
@@ -143,28 +144,67 @@ shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears 
 scrape and one group_interval (about 11 min).
 First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
 
-## FactoryMergedNotLive
+## FactoryNotLiveOnHost
 
-Fires: `factory_pr_awaiting_live_timestamp_seconds` says a PR merged since the exporter's `--live-since` carries no
-`Live: PASS|FAIL (<sha>) <host> <command>` comment 2 h after its merge, deployed or not. Any Live: marker, a FAIL too,
-clears it: a FAIL is a recorded outcome, not a missing one.
-First: whether the merge is deployed (`factory_pr_deployed_timestamp_seconds{pr=...}`, or `just deploy HOST`), then its
-live acceptance (verify-service) and the marker on the PR. A text-only PR gets `Live: PASS (<sha>) none text-only`.
+Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
+inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
+merged over 4 days ago. The rule that clears it is in pkgs/factory-outcomes' docstring: the host's record contains the
+merge, no reboot is pending, and each probe's own latest sample (`timestamp()`) passed after the record and the boot.
+A skipped deploy writes no record, so the merge stays outstanding.
+First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
+`probe_success{job="inside-names"}` series in Prometheus.
+
+## FactoryPinBehind
+
+Fires: `factory_pin_behind_seconds` says a repository that ships by a nixos-config pin (a root input of flake.lock on
+main: herman, skills, devenv-platform, paddock) has a PR merged over 3 days ago, after the pinned commit's
+`lastModified` and not that commit, so the merge reaches no host. A pin bump that contains it clears it; a failed read
+of the lock is FactoryOutcomesIncomplete (`source="flake-lock"`).
+First: `nix flake metadata --json | jq .locks.nodes.<input>.locked` on main against the repository's main, then a
+nixos-config PR that bumps the input.
 
 ## FactoryOutcomesStale
 
 Fires: `factory_outcomes_last_run_timestamp_seconds` on lenovo is over 20 min old; the timer writes it every 5 min.
-While it fires, FactoryPrReadyToMerge and FactoryMergedNotLive read the last textfile and neither fire nor clear on news.
+While it fires, FactoryPrReadyToMerge, FactoryNotLiveOnHost and FactoryPinBehind read the last textfile and neither
+fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
 ## FactoryOutcomesIncomplete
 
-Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed) or
-`factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start) is 1 for one `source`. That
-repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
+Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
+boot query failed or lacked a probe or node of `--probes`, so nothing new is verified live) or
+`factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start; for `<repo>-issue-timeline`,
+an issue's label timeline passed the 100 items the exporter reads, and that issue is left out) is 1 for one `source`.
+That repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
-modules/homelab/factory-outcomes.nix or shorten `--days`.
+modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
+and reopen events; it is left out of the series.
+
+## LocalLaneRescueHigh
+
+Fires: for 30 min, one served model's share is under 30 % with at least 10 tasks in 7 days (#807). The served model is
+the model Paddock reported for the run (the `served_model` field, the arm `modules/homelab/paddock-arms.nix` serves).
+The share is `served_model:pi_ticket_local_reviewed:count7d` over `served_model:pi_ticket_local_tasks:count7d`, both
+recorded by Loki's ruler on black-pi from pi-ticket's `issue_outcome` events. It resolves only once that model's 7-day
+count is under 10 or its share is 30 % or more, up to 7 days after its last local task: stopping the lane does not
+clear it, and the `team: shipping` route repeats it every 12 h by day. Once the lane is off, silence it for 7 days in
+black-pi's Alertmanager, matching `alertname` and `served_model`.
+Counted: events with `lane=local` and a served model. Left out: outcome `later` (the runner was unavailable and the
+issue was requeued), records without a served model (blocked before Pi ran), blocks at gates `stale`, `push`, `pr` and
+`internal` (pi-ticket, git or GitHub failures after a green G3, not the model's), and `pi-ticket --on pool` runs
+(`lane=pool`). G2 is the runner's check inside the guest and G3 is acer's independent check of the parked branch. The
+local lane never falls back to hosted inference, so outcome `review` or `review-flaky` (G2 and G3 green, a draft PR)
+is a task finished without rescue, and a task blocked at G2 or G3 needs a hosted agent. `status` is only the runner's
+G2 result: a task blocked at G3 carries `status=passed`. #807 defines the share on merged tasks, but `issue_outcome`
+has no merge field, so the share counts drafts, not merges (devenv-platform#199). pi-ticket pushes each outcome once,
+best effort (acer's `runs.jsonl` marks a failed push `outcome_push: false`), so both counts are lower bounds.
+First: the LLM dashboard's local-lane table, which counts the last 7 days and shows every gate the model's blocked
+tasks stopped at. If most blocks are at G2 or G3, stop dispatching `pi-ticket --local` while that arm serves: set
+`sam.pi.pollRepos = [ ]` to stop the timers (docs/pi.md) and run no manual `--local` ticket. If most are at `stale`,
+`push`, `pr` or `internal`, fix that cause instead. Keep a model on the lane while its 7-day share holds 50 % after 20
+tasks; that is a review rule, and no alert holds it.
 
 ## NodeSystemdCollectorFailed
 
@@ -424,9 +464,12 @@ key. A usage limit clears at its reset time: send nothing.
 
 ## HerdrPaneIdle
 
-Fires: a Herdr agent pane has been idle or done for over 15 minutes while at least one actionable issue carries the
-`approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
-lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30).
+Fires: a Herdr agent pane has been idle or done past its limit (15 minutes) while at least one issue carries
+`agent:pool-ready` (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `factory_issues{state="ready"}` from
+lenovo's factory-outcomes collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30). A pane whose status
+bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
+itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
+likely stale: read the pane and ask it to check its shells.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 
