@@ -213,7 +213,7 @@ def unmark(task: Path) -> None:
 
 def refuse(why: str) -> int:
     print(f"worker-reset: {why}: refused, nothing discarded", file=sys.stderr)
-    return 1
+    return 3
 
 
 def tombstone(snapshot: Path) -> Path:
@@ -322,12 +322,12 @@ def main() -> int:
         print(f"worker-reset: work/{d.name}: {why}: refused", file=sys.stderr)
     if refused:
         print("worker-reset: nothing discarded", file=sys.stderr)
-        return 1
+        return 3
     failed = buried = False
     for d in tasks:
         if busy := guest_busy(events):
             print(f"worker-reset: {busy} before work/{d.name} went: refused, nothing more discarded", file=sys.stderr)
-            return 1
+            return 3
         if not buried and (why := bury(snapshot)):
             return refuse(why)
         buried = True

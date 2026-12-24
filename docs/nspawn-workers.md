@@ -323,7 +323,8 @@ it, move the archive (below) and then `sudo mv` or `rm` it off the slot: a liste
 blocks nothing, and a copy of that archive put back is refused again. To lift every record at once, only once each
 listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
 it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
-a thaw before its first discard, records nothing. One blocked dir keeps them all and the unit fails naming it and why; a
+a thaw before its first discard, records nothing. One blocked dir keeps them all and the checker names it and why, then
+exits 3, which its unit counts as success, so a refusal leaves no failed unit and no degraded host (#1875); a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
 snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze
