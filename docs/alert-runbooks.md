@@ -184,9 +184,10 @@ and reopen events; it is left out of the series.
 
 ## FactoryReadyUnclaimed
 
-Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue is labelled ready
-(`factory_state_items{state="ready"}`): the label-driven picker factory-pick on lenovo has not claimed it. It goes to
-homelab-improvements, not the owner page.
+Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
+reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
+factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
+(rule 7). It goes to homelab-improvements, not the owner page.
 First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
 
 ## FactorySlotStuck

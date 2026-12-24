@@ -286,8 +286,8 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements}
             exp_annotations:
               summary: "1 picker slots are free while an issue is labelled ready"
-              description: "For 15 min a picker slot has been free while an issue is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
-              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",state="ready"})'
+              description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
+              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
 
   - interval: 1m
@@ -307,6 +307,8 @@ tests:
         values: '1x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '0x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="ready"}'
+        values: '1x20'
     alert_rule_test:
       - eval_time: 16m
         alertname: FactoryReadyUnclaimed
