@@ -3,17 +3,18 @@
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
 each under the heavy-work lock, and for nixos-config nixos:push-eval first, then a `--rebuild` build of each check
 that a changed test file (a flake-modules check or test module, a tests/*.nix, a scripts/test-*) maps to exactly one
-of (#1888; a cache hit is not a run, an unmapped test file is printed), and the glue ratchet. It prints main,
-then per PR its head, synthetic merge and tree, then each check with its rc. herman builds in a persistent per-host
-CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its own clone, by its literal
-path.
+of (#1888; a cache hit is not a run, each run bounded by --timeout once it holds the lock, an unmapped test file is
+printed), and the glue ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its
+rc, and for nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman
+builds in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only
+its own clone, by its literal path.
 
 With --pin (nixos-config, one PR, #1899) it prints the rule 2 pin-bump merge comment instead: the input moved by the
 PR's one `?rev=` and its lock node (the weekly lane's refusal rule), the ancestry and first-parent facts in a clone of
 the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
-Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--pin] REPO N...
+Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] REPO N...
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
 8 a PR conflicts (named), 9 the clone or a fetch failed.
 """
@@ -24,6 +25,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -72,10 +74,10 @@ def stack(clone: Path, prs: list[int]) -> int:
     return git(clone, "checkout", "-q", running).returncode and 9
 
 
-def rebuild(name: str) -> str:
+def rebuild(name: str, timeout: int) -> str:
     c = f".#checks.x86_64-linux.{name}"
-    return (f"if nix path-info {c} >/dev/null 2>&1; then nix build --no-link --rebuild {c}; "
-            f"else nix build --no-link {c}; fi")
+    return f"timeout -k 30 {timeout} bash -c " + shlex.quote(
+        f"if nix path-info {c} >/dev/null 2>&1; then nix build --no-link --rebuild {c}; else nix build --no-link {c}; fi")
 
 
 def defined(text: str, names: list[str]) -> list[tuple[int, str]]:
@@ -107,20 +109,21 @@ def inside(lines: list[str], start: int, at: int) -> bool:
                for ln in lines[start + 1:at + 1] if ln.strip())
 
 
-def test_checks(clone: Path, lock: str) -> tuple[list[str], int]:
+def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, list[str]]:
     changed = [f for f in git(clone, "diff", "--name-only", "origin/main", "HEAD").stdout.split()
                if TEST_FILE.fullmatch(f) or re.fullmatch(r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file()
                and "checks" in (clone / f).read_text()]
-    for f in [f for f in changed if not (clone / f).is_file()]:
+    unknown = [f for f in changed if not (clone / f).is_file()]
+    for f in unknown:
         print(f"unmapped: {f} (deleted)")
         changed.remove(f)
     if not changed:
-        return [], 0
+        return [], 0, unknown
     p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_NAMES], cwd=clone, capture_output=True, text=True)
     if p.returncode:
         print(f"[{CHECK_NAMES}] rc={p.returncode}")
         print("\n".join(p.stderr.splitlines()[-8:]))
-        return [], 1
+        return [], 1, unknown
     names = json.loads(p.stdout)
     found: list[str] = []
     for f in changed:
@@ -130,23 +133,24 @@ def test_checks(clone: Path, lock: str) -> tuple[list[str], int]:
             found += [] if hit[0] in found else hit
         else:
             print(f"unmapped: {f}" + (f" (maps to {len(hit)} checks: {', '.join(hit)})" if hit else ""))
-    return [rebuild(n) for n in found], 0
+            unknown.append(f)
+    return [rebuild(n, timeout) for n in found], 0, unknown
 
 
-def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
+def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> int:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
-    failed = 0
+    failed, unknown, extra = 0, list[str](), list[str]()
     if repo == "nixos-config":
-        extra, failed = test_checks(clone, lock)
+        extra, failed, unknown = test_checks(clone, lock, timeout)
         cmds = [*cmds, *extra]
     for cmd in cmds:
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
                            text=True)
         lines = (p.stdout + p.stderr).splitlines()
-        print(f"[{cmd}] rc={p.returncode}")
+        print(f"[{cmd}] rc={p.returncode}" + (f" (timed out after {timeout} s)" if p.returncode == 124 and cmd in extra else ""))
         if repo in SUMMARY:
             print("\n".join([ln for ln in lines if SUMMARY[repo].search(ln)][-3:]))
         if p.returncode:
@@ -157,6 +161,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
+        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}" if unknown else "PASS"))
     return failed
 
 
@@ -287,6 +292,7 @@ def main() -> int:
     ap.add_argument("--remote", help="default git@github.com:sammasak/REPO.git")
     ap.add_argument("--workdir", default=str(Path.home() / "scratch"))
     ap.add_argument("--lock", default="/run/work-locks/heavy-work.lock")
+    ap.add_argument("--timeout", type=int, default=1500, help="seconds for each test check once it holds the lock")
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("repo")
     ap.add_argument("prs", nargs="+", type=int)
@@ -321,7 +327,7 @@ def main() -> int:
             except RuntimeError as e:
                 print(f"prove-pr: {e}", file=sys.stderr)
                 return 9
-        return stack(clone, a.prs) or checks(clone, a.repo, cmds, a.lock)
+        return stack(clone, a.prs) or checks(clone, a.repo, cmds, a.lock, a.timeout)
     finally:
         shutil.rmtree(clone, ignore_errors=True)
 
