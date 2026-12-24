@@ -6,7 +6,8 @@
 }:
 let
   user = config.sam.profile.username;
-  stamp = "/var/lib/herdr-metrics/factory-pick.prom";
+  stampDir = "/var/lib/herdr-metrics";
+  stamp = "${stampDir}/factory-pick.prom";
   picker = pkgs.callPackage ../../pkgs/factory-pick/package.nix { };
   shells = {
     acer-swift = [
@@ -103,7 +104,10 @@ in
           sc = config.systemd.user.services.factory-pick.serviceConfig;
           writes = key: lib.any (lib.hasInfix stamp) (lib.toList (sc.${key} or [ ]));
         in
-        config.homelab.herdrMetrics.enable && writes "ExecStartPost" && !(writes "ExecStartPre");
+        config.homelab.herdrMetrics.enable
+        && lib.elem "d ${stampDir} 0755 ${user} - -" config.systemd.tmpfiles.rules
+        && writes "ExecStartPost"
+        && !(writes "ExecStartPre");
       message = "modules/homelab/factory-pick.nix stamps ${stamp} in ExecStartPost alone, after a tick that succeeded, into the textfile directory homelab.herdrMetrics serves: a stamp before or on a failed tick hides FactoryPickStale.";
     }
     {
