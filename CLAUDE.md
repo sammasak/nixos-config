@@ -224,7 +224,7 @@ line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condit
 must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
 The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff. Its rows are
 sorted by path and category (`LC_ALL=C sort`; unsorted: exit 2), one per pair, and git merges it as plain text: two
-PRs adding or changing the same file's row conflict at PR time (GitHub shows CONFLICTING) instead of merging into a
+PRs adding or changing the same file's row, or adding adjacent rows, conflict at PR time (GitHub shows CONFLICTING) instead of merging into a
 row listed twice (#1911).
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).
