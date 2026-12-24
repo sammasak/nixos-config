@@ -30,6 +30,7 @@ ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
 DEADLINE = 150
+EXIT_SEC = 30
 STOP_SEC, SSH_SEC = 90, 30
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
@@ -355,6 +356,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         steps += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
+        reaped = False
         if s and h and c.slot in busy and last is c:
             on = h.runs[s["slot"]]
             if len(on) != 1:
@@ -362,8 +364,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)]:
                 log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, not reaped")
             else:
-                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0]})
-        elif s and h and last is c and c.job != "triage" and h.machines.get(s["slot"]) == "running" \
+                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC})
+                reaped = True
+        if s and h and last is c and (reaped or c.slot not in busy) and c.job != "triage" and h.machines.get(s["slot"]) == "running" \
                 and (work or {}).get((s["host"], s["slot"]), 0) > 0 and not marked(it, c):
             name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
             if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
@@ -416,12 +419,25 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     return groups
 
 
+def session(machine: list[str], pane: str) -> bool:
+    got = parse([*machine, "pane", "process-info", "--pane", pane])
+    try:
+        return any(p["name"] == "machinectl" for p in got["result"]["process_info"]["foreground_processes"])
+    except (KeyError, TypeError) as e:
+        raise Failed(f"herdr process-info {pane}: output without its fields ({e!r})") from e
+
+
 def apply(step: dict[str, Any]) -> None:
     repo, _, number = step["item"].rpartition("#")
     issue = f"repos/{repo}/issues/{number}"
     machine = ["herdr", "--machine", step.get("host", "")]
     if step["do"] == "reap":
         run([*machine, "pane", "run", step["pane"], "/exit"])
+        end = time.monotonic() + step["wait"]
+        while session(machine, step["pane"]):
+            if time.monotonic() > end:
+                raise Failed(f"pane {step['pane']} still runs its session {step['wait']} s after /exit, freed later")
+            time.sleep(1)
     elif step["do"] in ("unit", "emptied"):
         ssh = ["ssh", f"deploy@{step['host']}"]
         try:

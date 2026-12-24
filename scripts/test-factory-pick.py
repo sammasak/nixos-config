@@ -858,7 +858,6 @@ def check_free(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
           and not r.mutations(), f"the dry run prints the four units and starts none ({r.plan}, {r.mutations()})")
     for what, override in [
-            ("the pane is alive", {"herdr": {"acer-swift": herdr(dev1="w1:p1")}}),
             ("the claim is open", {"comments": {"o/r#20": done[:1]}}),
             ("the work dir is empty", {"work": {"acer-swift/dev1": 0}}),
             ("the work series is missing", {"work": {}}),
@@ -919,7 +918,7 @@ def check_waits(tmp, path):
     want = json.loads(pathlib.Path(path).read_text())
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "comments": {"o/r#20": done},
-             "work": {"acer-swift/dev1": 3}}
+             "work": {"acer-swift/dev1": 3}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
     plan = run(tmp, world, slots=[slot("dev1")]).plan
     waits = {}
     for p in plan:
