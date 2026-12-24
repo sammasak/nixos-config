@@ -76,12 +76,14 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
 
 
 def held_by_ancestor(lock: str) -> int | None:
-    with open(lock, "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return None
-        except BlockingIOError:
-            st = os.fstat(f.fileno())
+    fd = os.open(lock, os.O_RDONLY | os.O_CREAT, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        st = os.fstat(fd)
+    finally:
+        os.close(fd)
     ident = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
     holders = {int(c[4]) for c in (ln.split() for ln in Path("/proc/locks").read_text().splitlines())
                if len(c) > 5 and c[1] == "FLOCK" and c[5] == ident}
