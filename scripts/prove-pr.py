@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The PR-plus-main proof for a merge comment (nixos-config#1863): a fresh clone of sammasak/REPO, each PR in order
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
-each under the heavy-work lock, and for nixos-config the glue ratchet. It prints main, then per PR its head, synthetic
-merge and tree, then each check with its rc. herman builds in a persistent per-host CARGO_TARGET_DIR, so the next
-proof is warm. It never pushes or merges and deletes only its own clone, by its literal path.
+each under the heavy-work lock, and for nixos-config nixos:push-eval first and the glue ratchet. It prints main,
+then per PR its head, synthetic merge and tree, then each check with its rc. herman builds in a persistent per-host
+CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its own clone, by its literal
+path.
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] REPO N...
 Exit 0 all green, 1 a check failed, 2 bad usage, 8 a PR conflicts (named), 9 the clone or a fetch failed.
@@ -19,6 +20,7 @@ from pathlib import Path
 
 HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv tasks run herman:web-dist",
           "devenv tasks run herman:bundle-freshness"]
+PUSH_EVAL = "devenv tasks run nixos:push-eval"
 SUMMARY = {"herman": re.compile(r"^test result|wasm\.gz|gz ")}
 IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
 
@@ -73,7 +75,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    ap.add_argument("--check", action="append", default=[], help="a check command; herman defaults to its three")
+    ap.add_argument("--check", action="append", default=[],
+                    help="a check command; herman defaults to its three; nixos-config runs push-eval first")
     ap.add_argument("--remote", help="default git@github.com:sammasak/REPO.git")
     ap.add_argument("--workdir", default=str(Path.home() / "scratch"))
     ap.add_argument("--lock", default="/run/work-locks/heavy-work.lock")
@@ -83,7 +86,7 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", a.repo):
         print(f"prove-pr: {a.repo!r} is not a repository name", file=sys.stderr)
         return 2
-    cmds = a.check or (HERMAN if a.repo == "herman" else [])
+    cmds = [PUSH_EVAL, *a.check] if a.repo == "nixos-config" else a.check or (HERMAN if a.repo == "herman" else [])
     if not cmds:
         print(f"prove-pr: no --check for {a.repo}", file=sys.stderr)
         return 2
