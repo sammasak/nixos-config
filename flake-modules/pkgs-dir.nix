@@ -18,7 +18,7 @@
           pi-harness = pkgs.piHarness;
           pi-offload = pkgs.piOffload;
           worker-start = pkgs.callPackage ../pkgs/worker-start/package.nix {
-            workPrompt = "${inputs.skills}/skills/factory-loop/prompts/work.md";
+            prompts = "${inputs.skills}/skills/factory-loop/prompts";
           };
         };
       called = lib.genAttrs (lib.filter (d: builtins.pathExists ../pkgs/${d}/package.nix) dirs) (
