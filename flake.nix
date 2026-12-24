@@ -39,7 +39,7 @@
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
     llm-gateway.flake = false;
 
-    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=d44ea06a8e36dc6a24ca3eb99e5bd334627814d0";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=ebf9ee3996e24d1e1d994fc39a34bad77ea57693";
     herman.flake = false;
 
     pi-harness.url = "git+ssh://git@github.com/sammasak/pi-harness?rev=176ea6c4de2ac31627d37cc5e990533f7a4ef588";
