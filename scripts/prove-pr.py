@@ -12,11 +12,12 @@ the sammasak input, each PR merged in the first-parent range with its newest gra
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--pin] REPO N...
-Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage or not a pin bump, 8 a PR conflicts (named),
-9 the clone or a fetch failed.
+Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
+8 a PR conflicts (named), 9 the clone or a fetch failed.
 """
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
@@ -190,6 +191,26 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     return failed
 
 
+def held_by_ancestor(lock: str) -> int | None:
+    fd = os.open(lock, os.O_RDONLY | os.O_CREAT, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        st = os.fstat(fd)
+    finally:
+        os.close(fd)
+    ident = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    holders = {int(c[4]) for c in (ln.split() for ln in Path("/proc/locks").read_text().splitlines())
+               if len(c) > 5 and c[1] == "FLOCK" and c[5] == ident}
+    pid = os.getpid()
+    while pid > 1:
+        if pid in holders:
+            return pid
+        pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--check", action="append", default=[],
@@ -210,6 +231,10 @@ def main() -> int:
     cmds = [PUSH_EVAL, *a.check] if a.repo == "nixos-config" else a.check or (HERMAN if a.repo == "herman" else [])
     if not cmds:
         print(f"prove-pr: no --check for {a.repo}", file=sys.stderr)
+        return 2
+    if (holder := held_by_ancestor(a.lock)) is not None:
+        print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
+              "per check", file=sys.stderr)
         return 2
     workdir = Path(a.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
