@@ -413,6 +413,34 @@ in
           assert daemonBound "msi-ms7758" "11G";
           pkgs.writeText "build-bounds-msi-ms7758" "";
 
+        login-shell =
+          let
+            x = expect "login-shell";
+            bashLogin =
+              c:
+              lib.getName c.users.users.${c.sam.profile.username}.shell == "bash-interactive"
+              && lib.hasInfix "/bin/fish $LOGIN_OPTION" c.environment.etc.bashrc.text;
+          in
+          assert lib.all (
+            h:
+            x "${h}: the profile user logs in to bash, whose interactive init execs fish" (
+              bashLogin hosts.${h}.config
+            )
+          ) (lib.attrNames hosts);
+          assert x "seeded: a fish login shell is caught" (
+            !bashLogin (
+              extend "acer-swift" [
+                (
+                  { lib, pkgs, ... }:
+                  {
+                    users.users.lukas.shell = lib.mkForce pkgs.fish;
+                  }
+                )
+              ]
+            )
+          );
+          pkgs.writeText "login-shell" "";
+
         system-checks-local =
           let
             exempt = [
