@@ -383,3 +383,100 @@ tests:
               description: "The oldest skills item in merged_not_live has waited 3h 1m 0s, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
               query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+
+  - interval: 10m
+    input_series:
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="300"}'
+        values: '0x6 0x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="900"}'
+        values: '0x6 1x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="1800"}'
+        values: '0x6 3x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="3600"}'
+        values: '0x6 4x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="7200"}'
+        values: '0x6 4x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="14400"}'
+        values: '0x6 4x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="28800"}'
+        values: '0x6 4x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="86400"}'
+        values: '0x6 4x6'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready",le="+Inf"}'
+        values: '0x6 4x6'
+    promql_expr_test:
+      - expr: factory:issue_to_claim_seconds:p50_24h
+        eval_time: 2h
+        exp_samples:
+          - labels: 'factory:issue_to_claim_seconds:p50_24h'
+            value: 1350
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1950",host="acer-swift"}'
+        values: '100000x30'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1950",host="black-pi"}'
+        values: '100000x30'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1951",host="acer-swift"}'
+        values: '10000x30'
+    promql_expr_test:
+      - expr: factory:verified_deliveries:count24h
+        eval_time: 30h
+        exp_samples:
+          - labels: 'factory:verified_deliveries:count24h'
+            value: 1
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="busy"}'
+        values: '1x400'
+    promql_expr_test:
+      - expr: factory:verified_deliveries:count24h
+        eval_time: 1h
+        exp_samples:
+          - labels: 'factory:verified_deliveries:count24h'
+            value: 0
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: FactoryNoDelivery
+        exp_alerts: []
+      - eval_time: 4h10m
+        alertname: FactoryNoDelivery
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "Picker slots are busy and nothing was verified live for 4 h"
+              description: "For 4 h at least one picker slot has been busy (1 now) while factory:verified_deliveries:count24h, the PRs found live on a host in 24 h, has not risen: the slots work but nothing reaches a host. Read the review, mergeable and merged_not_live items in factory_state_items and the FactoryPrReadyToMerge and FactoryNotLiveOnHost alerts for where the work waits."
+              query: 'sum(factory_slots{job="node-exporter",state="busy"}) and on () factory:verified_deliveries:count24h'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="busy"}'
+        values: '0x400'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '2x400'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: FactoryNoDelivery
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="busy"}'
+        values: '1x500'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1952",host="acer-swift"}'
+        values: '_x179 10800x320'
+    alert_rule_test:
+      - eval_time: 6h
+        alertname: FactoryNoDelivery
+        exp_alerts: []
+      - eval_time: 7h20m
+        alertname: FactoryNoDelivery
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "Picker slots are busy and nothing was verified live for 4 h"
+              description: "For 4 h at least one picker slot has been busy (1 now) while factory:verified_deliveries:count24h, the PRs found live on a host in 24 h, has not risen: the slots work but nothing reaches a host. Read the review, mergeable and merged_not_live items in factory_state_items and the FactoryPrReadyToMerge and FactoryNotLiveOnHost alerts for where the work waits."
+              query: 'sum(factory_slots{job="node-exporter",state="busy"}) and on () factory:verified_deliveries:count24h'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"

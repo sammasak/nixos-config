@@ -111,6 +111,13 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - Prometheus loads, by directory, `modules/homelab/monitoring/rules/upstream/*.yaml` (the kube-prometheus-stack mixins)
   and `modules/homelab/monitoring/rules/*.yaml` (`homelab.yaml` rendered by `modules/homelab/monitoring/rules/homelab.nix` from the fleet's power windows), the
   llm-bench scorecard and the shipping rules from `modules/homelab/monitoring/rules/shipping.nix` (`prometheus.nix`).
+  - `factory.measures` (`factory.yaml`, #1945): the factory's stage times over 24 h as `:p50_24h` and `:p90_24h`
+    (`factory:issue_to_claim_seconds` and `factory:claim_to_done_seconds` from the ready and running dwell buckets,
+    `factory:done_to_first_grade_seconds`, `factory:done_to_merge_seconds`, `factory:merge_to_live_seconds` from the PR
+    timestamps), `factory:verified_deliveries:count24h`, `factory:output_tokens_per_delivery:p50_24h` and
+    `factory:unattended_merge:ratio24h`. Readers: #1921 (issue to claim), #1920 (claim to Done), #1922 (first grade),
+    FactoryPrReadyToMerge (merge), FactoryNotLiveOnHost and the picker's rule 7 gate (live), FactoryNoDelivery
+    (deliveries), #1944 roadmap 7 (tokens), the #1815 dashboard row (all).
 - Loki's ruler (`homelab.loki.ruler`) evaluates the LogQL rules in `modules/homelab/loki-rules/fake/`: it
   remote-writes recordings to Prometheus and sends alerts to Alertmanager, both on black-pi over lo. Prometheus's
   rule view does not list them; Loki's `/prometheus/api/v1/rules` does. The `loki-ruler-black-pi` check runs them.

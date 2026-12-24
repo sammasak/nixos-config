@@ -102,6 +102,19 @@ groups:
           description: "For 30 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
           query: 'factory_slots{job="node-exporter",state="stuck"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
+      - alert: FactoryNoDelivery
+        expr: |
+          sum(factory_slots{job="node-exporter",state="busy"}) > 0
+            and on () factory:verified_deliveries:count24h <= min_over_time(factory:verified_deliveries:count24h[10m])
+        for: 4h
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "Picker slots are busy and nothing was verified live for 4 h"
+          description: "For 4 h at least one picker slot has been busy ({{ $value }} now) while factory:verified_deliveries:count24h, the PRs found live on a host in 24 h, has not risen: the slots work but nothing reaches a host. Read the review, mergeable and merged_not_live items in factory_state_items and the FactoryPrReadyToMerge and FactoryNotLiveOnHost alerts for where the work waits."
+          query: 'sum(factory_slots{job="node-exporter",state="busy"}) and on () factory:verified_deliveries:count24h'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
       - alert: LocalLaneRescueHigh
         expr: served_model:pi_ticket_local_reviewed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
         for: 30m
@@ -113,3 +126,31 @@ groups:
           description: "{{ $value | humanizePercentage }} of the pi-ticket local-lane tasks on {{ $labels.served_model }} in 7 days reached outcome review or review-flaky (a draft PR), under 30 percent with at least 10 tasks, for 30 min; the rest were blocked at G2 or G3 and need a hosted agent (#807). Blocks at stale, push, pr or internal and --on pool runs are not counted. Read the blocked gates in the LLM dashboard's local-lane table, then stop dispatching pi-ticket --local while this arm serves (sam.pi.pollRepos = [ ]). It resolves only when the 7-day counts move."
           query: 'served_model:pi_ticket_local_reviewed:count7d{served_model="{{ $labels.served_model }}"} / served_model:pi_ticket_local_tasks:count7d{served_model="{{ $labels.served_model }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#locallanerescuehigh"
+  - name: factory.measures
+    rules:
+      - record: factory:issue_to_claim_seconds:p50_24h
+        expr: histogram_quantile(0.5, sum by (le) (increase(factory_state_dwell_seconds_bucket{job="node-exporter",state="ready"}[24h])))
+      - record: factory:issue_to_claim_seconds:p90_24h
+        expr: histogram_quantile(0.9, sum by (le) (increase(factory_state_dwell_seconds_bucket{job="node-exporter",state="ready"}[24h])))
+      - record: factory:claim_to_done_seconds:p50_24h
+        expr: histogram_quantile(0.5, sum by (le) (increase(factory_state_dwell_seconds_bucket{job="node-exporter",state="running"}[24h])))
+      - record: factory:claim_to_done_seconds:p90_24h
+        expr: histogram_quantile(0.9, sum by (le) (increase(factory_state_dwell_seconds_bucket{job="node-exporter",state="running"}[24h])))
+      - record: factory:done_to_first_grade_seconds:p50_24h
+        expr: quantile(0.5, (factory_review_first_grade_timestamp_seconds{job="node-exporter"} > time() - 86400) - on (repo, pr) factory_pr_opened_timestamp_seconds{job="node-exporter"})
+      - record: factory:done_to_first_grade_seconds:p90_24h
+        expr: quantile(0.9, (factory_review_first_grade_timestamp_seconds{job="node-exporter"} > time() - 86400) - on (repo, pr) factory_pr_opened_timestamp_seconds{job="node-exporter"})
+      - record: factory:done_to_merge_seconds:p50_24h
+        expr: quantile(0.5, (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400) - on (repo, pr) factory_pr_opened_timestamp_seconds{job="node-exporter"})
+      - record: factory:done_to_merge_seconds:p90_24h
+        expr: quantile(0.9, (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400) - on (repo, pr) factory_pr_opened_timestamp_seconds{job="node-exporter"})
+      - record: factory:merge_to_live_seconds:p50_24h
+        expr: quantile(0.5, (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) - on (repo, pr) factory_pr_merged_timestamp_seconds{job="node-exporter"})
+      - record: factory:merge_to_live_seconds:p90_24h
+        expr: quantile(0.9, (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) - on (repo, pr) factory_pr_merged_timestamp_seconds{job="node-exporter"})
+      - record: factory:verified_deliveries:count24h
+        expr: count(max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) or vector(0)
+      - record: factory:output_tokens_per_delivery:p50_24h
+        expr: quantile(0.5, factory_pr_tokens{job="node-exporter",type="output"} and on (repo, pr) (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400))
+      - record: factory:unattended_merge:ratio24h
+        expr: sum(increase(factory_unattended_merges_total{job="node-exporter"}[24h])) / count(factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400)
