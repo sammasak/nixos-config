@@ -137,6 +137,17 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
   `/exit`. A closing comment outside the grammar applies nothing, reaps nothing, keeps the item from new jobs and
   makes the pass exit 1.
+- **Free.** Once that pane has exited, and the closed claim (not a triage) is still the slot's latest, the slot's
+  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
+  `worker-reset@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh deploy@<host> sudo -n
+  systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` (its condition is an empty
+  `~/work`, and a refused reset exits 3, which its unit counts as success), then comments `Freed: <host>-<slot>`
+  on the item (#1879). Host, slot, repository and N
+  come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
+  starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
+  line; either comment after the claim ends the freeing for that claim, so a refusal is logged once and the slot
+  stays held (`factory_slots{state="stuck"}`) until the coordinator resets it. Each unit may take 60 s, hence the
+  unit's 360 s start timeout.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host but asus for
@@ -230,7 +241,7 @@ build in an environment spikes to 4 to 5G.
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
 | Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
-| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
 sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, its gate refuses an unfrozen guest), which tars

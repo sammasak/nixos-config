@@ -89,7 +89,13 @@ def main(argv: list[str]) -> int:
         print(f"worker-start: {branch} is not a git branch name", file=sys.stderr)
         return 2
     home = pathlib.Path.home()
-    root = home / "work" / f"{repo}-{argv[2]}" / "repo"
+    task = f"{repo}-{argv[2]}"
+    others = sorted(p.name for p in (home / "work").iterdir() if p.name != task) if (home / "work").is_dir() else []
+    if others:
+        print(f"worker-start: {home / 'work'} already holds {', '.join(others)}; reset the slot before {task}",
+              file=sys.stderr)
+        return 1
+    root = home / "work" / task / "repo"
     try:
         checkout(f"https://github.com/{owner}/{repo}", root, branch)
         trust(home, root)

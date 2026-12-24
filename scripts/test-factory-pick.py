@@ -1,7 +1,8 @@
 """pkgs/factory-pick against a fake gh and a fake herdr first on PATH, each serving a seeded world and recording its argv.
 Every tick is derived from the open sammasak items, their sammasak comments and the hosts' panes: triage, implement,
 review and fix jobs, Pi slots first, oldest first; links, stop labels, in-flight claims and your own PR; parking after
-three rounds; the claim's comment, label swap and launch line; the reap's /exit; WIP by day and night; per-host and
+three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
+(snapshot, reset, idle-restart over deploy's sudo); WIP by day and night; per-host and
 per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO]"""
 
@@ -58,6 +59,9 @@ if TOOL == "gh":
         pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query)
     else:
         sys.exit(2)
+elif TOOL == "ssh" and args[0].startswith("deploy@"):
+    if "show" in args:
+        print(world.get("emptied", "yes"))
 elif TOOL == "ssh":
     host, slot = args[0], args[3]
     machines = world.get("machines")
@@ -178,10 +182,13 @@ class Run:
 
     def mutations(self):
         return [c for c in self.calls if (c[0] == "gh" and "-X" in c)
-                or (c[0] == "herdr" and ("run" in c or "create" in c))]
+                or (c[0] == "herdr" and ("run" in c or "create" in c)) or (c[0] == "ssh" and c[1].startswith("deploy@"))]
+
+    def units(self):
+        return [c[1:] for c in self.mutations() if c[0] == "ssh"]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] != "hold"]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free")]
 
     def ghwrites(self):
         out = []
@@ -789,6 +796,71 @@ def check_machines(tmp):
           f"a stopped dev1 leaves the job to a running dev2 ({r.claims()}, {r.err[-300:]})")
 
 
+def start(unit, host="acer-swift"):
+    return [f"deploy@{host}", "sudo", "-n", "systemctl", "start", unit]
+
+
+FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.service"),
+        start("container-idle-restart-dev1.service"),
+        ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult", "--value", "container-idle-restart-dev1.service"]]
+
+
+def check_free(tmp):
+    done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
+    world = {"issues": {"o/r": [issue(20, 1), issue(30, 2, "agent:pool-ready")]},
+             "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+             "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 3}}
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments",
+                                                                "body=Freed: acer-swift-dev1")] and not r.claims(),
+          f"a closed claim whose pane has exited, with a full work dir: snapshot, reset and idle-restart in order over "
+          f"deploy's sudo, the idle-restart's condition read as an emptied work dir, then Freed:, and no new job this tick ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    fix = {**world, "comments": {"o/r#21": [claim(5, "dev1", "fix"), comment(6, "Done: acer-swift-dev1\nNext: review")]}}
+    r = run(tmp, fix, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE, f"a closed fix claim on the PR frees the linked issue's task r-20 "
+                                           f"({r.units()}, {r.err[-300:]})")
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "emptied", "comment"] and not r.mutations(),
+          f"the dry run prints the three units and starts none ({r.plan}, {r.mutations()})")
+    for what, override in [
+            ("the pane is alive", {"herdr": {"acer-swift": herdr(dev1="w1:p1")}}),
+            ("the claim is open", {"comments": {"o/r#20": done[:1]}}),
+            ("the work dir is empty", {"work": {"acer-swift/dev1": 0}}),
+            ("the work series is missing", {"work": {}}),
+            ("the machine is not running", {"machines": {"acer-swift/dev1": "closing"}}),
+            ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
+            ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
+            ("the slot is stuck", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x")]}}),
+            ("the claim is a triage", {"comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}})]:
+        r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
+        check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
+              f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+    for unit, n, fail in [("worker-snapshot-dev1@", 1, {"fail": {"ssh": ["worker-snapshot-dev1@"]}}),
+                          ("worker-reset@", 2, {"fail": {"ssh": ["worker-reset@"]}}),
+                          ("container-idle-restart-", 3, {"fail": {"ssh": ["start container-idle-restart-"]}}),
+                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 4, {"emptied": "no"})]:
+        r = run(tmp, {**world, **fail}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 1 and r.units() == FREE[:n] and not r.claims() and FREE[n - 1][-1] in r.err
+              and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments",
+                                    f"body=Stuck: acer-swift-dev1\nUnit: {FREE[n - 1][-1]}")],
+              f"a refused {unit} stops the chain, posts Stuck: once, no Freed:, the slot stays held, exit 1 "
+              f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, slots, repo, extra in [
+            ("a hostile slot", [slot("dev1;x")], "o/r", {"comments": {"o/r#20": [
+                claim(5, "dev1;x", "implement"), comment(6, "Done: acer-swift-dev1;x\nNext: review")]},
+                "work": {"acer-swift/dev1;x": 3}}),
+            ("a hostile host", [slot("dev1", host="a;b")], "o/r", {"herdr": {"a;b": herdr()}, "comments": {"o/r#20": [
+                comment(5, "Slot: a;b-dev1\nJob: implement"), comment(6, "Done: a;b-dev1\nNext: review")]},
+                "work": {"a;b/dev1": 3}}),
+            ("a hostile task id", [slot("dev1")], "o/-r", {})]:
+        w = {**world, **extra}
+        if repo != "o/r":
+            w = {**w, "issues": {repo: w["issues"]["o/r"]}, "pulls": {}, "comments": {f"{repo}#20": done}}
+        r = run(tmp, w, slots=slots, args=("--repo", repo, "--apply"))
+        check(not r.units() and "Freed" not in str(r.ghwrites()) and "not freed" in r.err,
+              f"{what} starts no unit and is logged ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+
+
 def check_unit(tmp, path):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -837,7 +909,7 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
                      check_own_pr, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines):
+                     check_machines, check_free):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)

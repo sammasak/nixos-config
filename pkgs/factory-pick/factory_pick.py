@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One stateless pass of the picker (#1688): read the open sammasak items of each --repo and the slot panes of each
-host, reap the slots whose claimed job is finished, park PRs out of rounds, and claim the oldest job per free slot
-with a Slot: comment and a fresh session in the slot's Herdr workspace. Dry run unless --apply."""
+host, reap the slots whose claimed job is finished and free them once their pane has exited, park PRs out of rounds,
+and claim the oldest job per free slot with a Slot: comment and a fresh session in the slot's Herdr workspace. Dry
+run unless --apply."""
 
 from __future__ import annotations
 
@@ -29,6 +30,9 @@ ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
 DEADLINE = 150
+UNIT_TIMEOUT = 60
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
@@ -84,9 +88,9 @@ def log(msg: str) -> None:
     print(f"factory-pick: {msg}", file=sys.stderr)
 
 
-def run(argv: list[str]) -> str:
+def run(argv: list[str], timeout: int = 20) -> str:
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=20, check=False)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Failed(f"{argv}: {e}") from e
     if done.returncode != 0:
@@ -201,6 +205,17 @@ def is_night(now: datetime, night: str) -> bool:
 
 
 Step = dict[str, Any]
+
+
+def marked(it: Item, c: Claim) -> bool:
+    return any(i > c.id and b.split("\n", 1)[0] in (f"Freed: {c.slot}", f"Stuck: {c.slot}") for i, b in it.comments)
+
+
+def free(ctx: Step, slot: str, task: str) -> list[Step]:
+    idle = f"container-idle-restart-{slot}.service"
+    return [*({**ctx, "do": "unit", "unit": u} for u in (f"worker-snapshot-{slot}@{task}.service",
+                                                          f"worker-reset@{slot}.service", idle)),
+            {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
 
 def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str] | None:
@@ -337,6 +352,13 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, not reaped")
             else:
                 steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0]})
+        elif s and h and last is c and c.job != "triage" and h.machines.get(s["slot"]) == "running" \
+                and (work or {}).get((s["host"], s["slot"]), 0) > 0 and not marked(it, c):
+            name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
+            if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
+                steps += free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
+            else:
+                log(f"{c.slot}: {it.key} is closed, but host, slot or task {name}-{n} is no plain name, not freed")
         if steps:
             groups.append(steps)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
@@ -389,6 +411,17 @@ def apply(step: dict[str, Any]) -> None:
     machine = ["herdr", "--machine", step.get("host", "")]
     if step["do"] == "reap":
         run([*machine, "pane", "run", step["pane"], "/exit"])
+    elif step["do"] in ("unit", "emptied"):
+        ssh = ["ssh", f"deploy@{step['host']}"]
+        try:
+            if step["do"] == "unit":
+                run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], UNIT_TIMEOUT)
+            elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult", "--value", step["unit"]])) != "yes\n":
+                raise Failed(f"{step['unit']}: ConditionResult {got.strip()!r}, so worker-reset left the work dir full")
+        except Failed:
+            stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
+            run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
+            raise
     elif step["do"] == "launch":
         pane = step["pane"]
         if pane is None:

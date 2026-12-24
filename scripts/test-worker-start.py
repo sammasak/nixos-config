@@ -54,7 +54,21 @@ def remote(remotes: pathlib.Path, owner: str, repo: str, branches: tuple[str, ..
     return bare
 
 
-def start(home: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
+def alone(home: pathlib.Path, args: tuple[str, ...]) -> None:
+    if len(args) < 2:
+        return
+    task, work, shelf = f"{args[0].partition('/')[2]}-{args[1]}", home / "work", home.parent / "shelf"
+    shelf.mkdir(exist_ok=True)
+    for entry in sorted(work.iterdir()) if work.is_dir() else []:
+        if entry.name != task:
+            entry.rename(shelf / entry.name)
+    if "/" not in task and ((shelf / task).exists() or (shelf / task).is_symlink()):
+        (shelf / task).rename(work / task)
+
+
+def start(home: pathlib.Path, *args: str, reset: bool = True) -> subprocess.CompletedProcess[str]:
+    if reset:
+        alone(home, args)
     env = {"PATH": str(home.parent / "nogit"), "HOME": str(home), **GIT_ENV}
     return subprocess.run([EXE, *args], env=env, capture_output=True, text=True, check=False, timeout=120)
 
@@ -137,6 +151,7 @@ def main() -> int:
         check("a reused checkout starts a new branch at origin's default branch after origin changed it",
               r.returncode == 0 and git("rev-parse", "HEAD", cwd=t4) == newer_trunk, (r.returncode, r.stderr[-200:]))
 
+        alone(home, ("o/r", "3"))
         git("commit", "-q", "--allow-empty", "-m", "local work", cwd=root)
         local = git("rev-parse", "HEAD", cwd=root)
         newer_main = push(bare, "main", "newer main")
@@ -222,7 +237,7 @@ def main() -> int:
         refused("a repo that is a dangling symlink without trying to clone into it", r, home, state,
                 "clone" not in r.stderr and not pathlib.Path(d, "nowhere").exists())
         (home / "work/r-8").mkdir()
-        (home / "work/r-8/repo").symlink_to(root)
+        (home / "work/r-8/repo").symlink_to(home.parent / "shelf/r-3/repo")
         (home / "work/r-9/repo").mkdir(parents=True)
         (home / "work/r-10/repo/sub").mkdir(parents=True)
         git("init", "-q", str(home / "work/r-10"))
@@ -259,7 +274,9 @@ def main() -> int:
         for name in ("machinectl", "claude", "pi"):
             (bin_dir / name).chmod(0o755)
 
-        def run(*args: str) -> subprocess.CompletedProcess[str]:
+        def run(*args: str, reset: bool = True) -> subprocess.CompletedProcess[str]:
+            if reset:
+                alone(home, args)
             env = {"PATH": f"{bin_dir}:{pathlib.Path(d, 'nogit')}", "HOME": str(home), **GIT_ENV}
             log.unlink(missing_ok=True)
             return subprocess.run([EXE, *args], cwd=d, env=env, capture_output=True, text=True, check=False, timeout=120)
@@ -292,6 +309,7 @@ def main() -> int:
               sorted((h, s) for _, h, s in lines) == [("claude", "dev<n>"), ("pi", "pi<n>")], lines)
         check("no documented launch line takes a typed work prompt", all("<work prompt>" not in line for line, _, _ in lines),
               lines)
+        alone(home, ("o/r", "3"))
         for line, harness, slot in lines:
             flags = {"claude": ["--dangerously-skip-permissions"], "pi": ["--model", "homelab/local"]}[harness]
             script = f"exec worker-start $argv[1] $argv[2] -- {harness} {' '.join(flags)}"
@@ -327,6 +345,16 @@ def main() -> int:
             got = log.read_text().splitlines() if log.exists() else None
             check(f"the resume recipe for {'/'.join(args)} " + ("resumes in the repo root" if ok else "never launches"),
                   got == ([str(root), "--resume", "sid-1"] if ok else None), (got, r.stderr[-300:]))
+
+        state = (home / ".claude.json").read_text()
+        for why, go in (("", lambda: start(home, "o/r", "16", reset=False)),
+                        (" and runs no CMD", lambda: run("o/r", "16", "--", "claude", reset=False))):
+            r = go()
+            refused(f"a slot whose work dir holds another task, naming it{why}", r, home, state,
+                    "r-3" in r.stderr and not (home / "work/r-16").exists() and launched() is None)
+        r = start(home, "o/r", "3", reset=False)
+        check("starts the same task again in its own dir beside nothing else", r.returncode == 0 and r.stdout == f"{root}\n",
+              (r.returncode, r.stderr[-200:]))
 
         remote(remotes, "O.-_9", "R" * 100)
         long_root = home / f"work/{'R' * 100}-1234567890/repo"
