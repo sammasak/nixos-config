@@ -30,7 +30,7 @@ import sys
 from typing import Literal
 
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_started_timestamp_seconds",
-                 "worker_task_info"]
+                 "worker_work_entries", "worker_task_info"]
 METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
