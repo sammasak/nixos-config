@@ -112,39 +112,74 @@ def raise_error(e: OSError) -> None:
 
 
 @cache
+def listing(path: str) -> frozenset[str]:
+    return frozenset(os.listdir(path)) if stat.S_ISDIR(os.lstat(path).st_mode) else frozenset()
+
+
+def checkout(path: str) -> bool:
+    return any(n.lower() == ".git" for n in listing(path))
+
+
 def git_dir(path: str) -> bool:
-    if not stat.S_ISDIR(os.lstat(path).st_mode):
-        return False
-    names = set(os.listdir(path))
-    return (any(n.lower() == ".git" for n in names) or bool({"gitdir", "commondir", "packed-refs", "refs"} & names)
-            or "HEAD" in names and "objects" in names)
+    names = listing(path)
+    return (checkout(path) or bool({"gitdir", "commondir", "packed-refs", "refs"} & names)
+            or {"HEAD", "objects"} <= names)
+
+
+def git(repo: str, *args: str, feed: bytes = b"", ok: tuple[int, ...] = (0,)) -> bytes | str:
+    name = next(a for a in args if not a.startswith("-"))
+    try:
+        run = subprocess.run(["git", f"--git-dir={repo}/.git", f"--work-tree={repo}", "-C", repo, "-c",
+                              "core.fsmonitor=false", *args], input=feed, capture_output=True,
+                             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except OSError as e:
+        return f"git {name} could not run ({e.strerror})"
+    if run.returncode not in ok:
+        err = os.fsdecode(run.stderr).strip().splitlines() or [f"exit {run.returncode}"]
+        return f"no readable git repo (git {name}: {err[0]})"
+    return run.stdout
+
+
+def unsettled(repo: str, paths: list[str]) -> str | None:
+    for args, ok, why in (
+            (("config", "-z", "--get-regexp", r"^filter\."), (0, 1), "its git config names a filter command"),
+            (("status", "-z", "--porcelain=v1", "--no-branch", "--no-show-stash", "--untracked-files=normal",
+              "--ignore-submodules=all"), (0,), "the checkout has changes"),
+            (("rev-list", "-n1", "--all", "--not", "--remotes"), (0,), "a commit is on no remote branch")):
+        out = git(repo, *args, ok=ok)
+        if out:
+            return out if isinstance(out, str) else why
+    rel = {os.fsencode(os.path.relpath(p, repo)) for p in paths}
+    out = git(repo, "check-ignore", "-z", "--stdin", feed=b"".join(r + b"\0" for r in rel), ok=(0, 1))
+    if isinstance(out, str):
+        return out
+    return None if set(out.split(b"\0")[:-1]) == rel else "git does not ignore it"
 
 
 def lost(d: Path, missing: list[str]) -> str | None:
     if not missing:
         return None
     repo, gone = str(d / "repo"), set(missing)
+    hidden: list[tuple[str, str]] = []
     for p in missing:
         parts = PurePath(os.path.relpath(p, repo)).parts
         chain = [os.path.join(repo, *parts[:i]) for i in range(1, len(parts) + 1)]
         if parts[:1] == ("..",) or not any(os.path.basename(c) in BUILD_DIRS and stat.S_ISDIR(os.lstat(c).st_mode)
                                            for c in chain):
             return f"{os.path.relpath(p, d)} is not in the snapshot"
-        if any(git_dir(c) for c in chain):
+        if any(checkout(c) for c in chain):
             return f"{os.path.relpath(p, d)} is not in the snapshot and lies in a git dir"
-        if stored(p):
-            return f"{os.path.relpath(p, d)} is not in the snapshot and holds git objects"
+        if any(git_dir(c) for c in chain):
+            hidden.append((p, "lies in a git dir"))
+        elif stored(p):
+            hidden.append((p, "holds git objects"))
+    if hidden and (why := unsettled(repo, [p for p, _ in hidden])):
+        return f"{os.path.relpath(hidden[0][0], d)} is not in the snapshot and {hidden[0][1]}, and {why}"
     tops = [os.path.relpath(p, repo) for p in missing if os.path.dirname(p) not in gone]
-    try:
-        git = subprocess.run(["git", "--literal-pathspecs", f"--git-dir={repo}/.git", f"--work-tree={repo}", "-C",
-                              repo, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others",
-                              "--exclude-standard", "--", *tops], capture_output=True)
-    except OSError as e:
-        return f"git ls-files could not run ({e.strerror})"
-    if git.returncode:
-        err = os.fsdecode(git.stderr).strip().splitlines() or [f"exit {git.returncode}"]
-        return f"no readable git repo (git ls-files: {err[0]})"
-    listed = os.fsdecode(git.stdout).split("\0")[0]
+    out = git(repo, "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *tops)
+    if isinstance(out, str):
+        return out
+    listed = os.fsdecode(out).split("\0")[0]
     return f"repo/{listed} is tracked or not ignored, and not in the snapshot" if listed else None
 
 
