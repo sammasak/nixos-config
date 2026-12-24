@@ -185,13 +185,16 @@
             machine.succeed("systemd-tmpfiles --create --prefix=/var/lib/workers/snapshots")
             assert machine.succeed(f"cat {tomb}").split() == [machine.succeed(f"sha256sum {snap}").split()[0]], "root truncated the append-only .discarded, or tmpfiles changed it"
 
-            before = machine.succeed(f"sha256sum {snap}")
+            before = machine.succeed(f"sha256sum {snap} {prom}")
             machine.succeed(
                 f"mkdir -p {task}/repo/.git && echo 'ref: refs/heads/main' > {task}/repo/.git/HEAD && chown -R {guest} {home}/work"
             )
-            machine.fail(f"systemctl start {unit}")
+            machine.succeed(f"systemctl start {unit}")
             assert thawed(), "a refused snapshot of a re-dispatched task left container@dev1 frozen"
-            assert machine.succeed(f"sha256sum {snap}") == before, "a re-dispatched task id replaced the only copy of the discarded task"
+            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a re-dispatched task id replaced the only copy of the discarded task, or its metrics"
+            for u in (unit, tar):
+                assert int(machine.succeed(f"journalctl -q -o cat _PID=1 UNIT={u} EXIT_STATUS=3 | wc -l")) == 1, f"{u} did not exit with its refusal code"
+            machine.fail(f"systemctl is-failed --quiet {unit} {tar}")
             machine.succeed(f"journalctl -u {tar} | grep 'holds a task a reset discarded' > /dev/null")
             machine.succeed(f"rm -r {task}")
 

@@ -903,7 +903,8 @@ for what, events, setup, ran, needle in (
         p = gate(home, "sh", "-c", 'echo new > "$1"', "sh", str(home / "t2.part"))
         err = p.stderr.replace(str(home), "HOME")
         after = snap.read_bytes() if snap.is_file() else None
-        check(p.returncode == (0 if ran else 1) and needle in err and after == (b"new\n" if ran else before)
+        code = 0 if ran else BUSY if events in (THAWED, "garbage\n") else REFUSED
+        check(p.returncode == code and needle in err and after == (b"new\n" if ran else before)
               and not (home / "t2.part").exists(), f"{name} ({p.returncode}, {err!r})")
 
 
@@ -962,7 +963,7 @@ def _(name, home):
     p = subprocess.run([PROGRAM, "--frozen", str(home / "cgroup.events"), str(t1), str(part), str(home / "slot.tar.zst"),
                         "sh", "-c", 'echo new > "$1"', "sh", str(part)], capture_output=True, text=True, timeout=60)
     check(rc == 1 and "work/t1: discard failed partway" in out and (t1 / "repo" / "a.txt").is_file()
-          and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == 1 and "repo/.git/HEAD is gone" in p.stderr
+          and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == REFUSED and "repo/.git/HEAD is gone" in p.stderr
           and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 
@@ -987,7 +988,7 @@ def _(name, home):
     kept_good = (home / "slot.tar.zst").read_bytes() == good and not (home / "repo-7.part").exists()
     (home / "slot.discarded").write_bytes(b"")
     q = regate(home, "repo-7")
-    check(rc == 0 and after == [] and tomb == [hashlib.sha256(good).hexdigest()] and p.returncode == 1 and BURIED in p.stderr and kept_good
+    check(rc == 0 and after == [] and tomb == [hashlib.sha256(good).hexdigest()] and p.returncode == REFUSED and BURIED in p.stderr and kept_good
           and q.returncode == 0 and (home / "slot.tar.zst").read_text() == "new\n",
           f"{name} ({rc}, {out!r}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode})")
 
@@ -1006,7 +1007,7 @@ def _(name, home):
     git(home, "init", "-q", str(t1 / "repo"))
     p = regate(home, "t1")
     check(rc == 1 and "discard failed partway" in out and (t1 / "repo" / ".git" / "HEAD").is_file()
-          and buried(home) == [sha(home / "slot.tar.zst")] and p.returncode == 1 and BURIED in p.stderr
+          and buried(home) == [sha(home / "slot.tar.zst")] and p.returncode == REFUSED and BURIED in p.stderr
           and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 

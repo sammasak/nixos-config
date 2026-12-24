@@ -873,12 +873,15 @@ def check_free(tmp):
                           ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),
                           ("container-idle-restart-", 4, {"fail": {"ssh": ["start container-idle-restart-"]}}),
                           ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5, {"emptied": "no"})]:
-        r = run(tmp, {**world, **fail}, slots=[slot("dev1")], args=APPLY)
-        check(r.rc == 1 and r.units() == FREE[:n] and not r.claims() and FREE[n - 1][-1] in r.err
-              and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments",
-                                    f"body=Stuck: acer-swift-dev1\nUnit: {FREE[n - 1][-1]}")],
-              f"a refused {unit} stops the chain, posts Stuck: once, no Freed:, the slot stays held, exit 1 "
-              f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+        r = run(tmp, {**world, **fail}, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+        check(r.rc == 0 and r.units() == FREE[:n] and r.claims() == [("acer-swift-dev2", "o/r#30", "implement")]
+              and FREE[n - 1][-1] in r.err and [w for w in r.ghwrites() if "/20/" in w[1]] == [
+                  ("POST", "repos/o/r/issues/20/comments", f"body=Stuck: acer-swift-dev1\nUnit: {FREE[n - 1][-1]}")],
+              f"a refused {unit} stops the chain, posts Stuck: once, no Freed:, the slot stays held, the tick still "
+              f"serves dev2 and exits 0 (#1879) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "fail": {"ssh": ["worker-reset@"], "gh": ["issues/20/comments -f"]}}, slots=[slot("dev1")],
+            args=APPLY)
+    check(r.rc == 1 and r.units() == FREE[:2], f"a refused unit whose Stuck: comment fails exits 1 ({r.rc}, {r.err[-300:]})")
     for what, slots, repo, extra in [
             ("a hostile slot", [slot("dev1;x")], "o/r", {"comments": {"o/r#20": [
                 claim(5, "dev1;x", "implement"), comment(6, "Done: acer-swift-dev1;x\nNext: review")]},
