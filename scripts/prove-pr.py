@@ -7,10 +7,12 @@ CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and delet
 path.
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] REPO N...
-Exit 0 all green, 1 a check failed, 2 bad usage, 8 a PR conflicts (named), 9 the clone or a fetch failed.
+Exit 0 all green, 1 a check failed, 2 bad usage or its caller holds the lock, 8 a PR conflicts (named), 9 the clone
+or a fetch failed.
 """
 
 import argparse
+import fcntl
 import os
 import re
 import shutil
@@ -73,6 +75,24 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
     return failed
 
 
+def held_by_ancestor(lock: str) -> int | None:
+    with open(lock, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return None
+        except BlockingIOError:
+            st = os.fstat(f.fileno())
+    ident = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    holders = {int(c[4]) for c in (ln.split() for ln in Path("/proc/locks").read_text().splitlines())
+               if len(c) > 5 and c[1] == "FLOCK" and c[5] == ident}
+    pid = os.getpid()
+    while pid > 1:
+        if pid in holders:
+            return pid
+        pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--check", action="append", default=[],
@@ -89,6 +109,10 @@ def main() -> int:
     cmds = [PUSH_EVAL, *a.check] if a.repo == "nixos-config" else a.check or (HERMAN if a.repo == "herman" else [])
     if not cmds:
         print(f"prove-pr: no --check for {a.repo}", file=sys.stderr)
+        return 2
+    if (holder := held_by_ancestor(a.lock)) is not None:
+        print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
+              "per check", file=sys.stderr)
         return 2
     workdir = Path(a.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
