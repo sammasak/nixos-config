@@ -139,15 +139,18 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   makes the pass exit 1.
 - **Free.** Once that pane has exited, and the closed claim (not a triage) is still the slot's latest, the slot's
   machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
-  `worker-reset@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh deploy@<host> sudo -n
-  systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` (its condition is an empty
+  `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
+  deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success), then comments `Freed: <host>-<slot>`
   on the item (#1879). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
   line; either comment after the claim ends the freeing for that claim, so a refusal is logged once and the slot
-  stays held (`factory_slots{state="stuck"}`) until the coordinator resets it. Each unit may take 60 s, hence the
-  unit's 360 s start timeout.
+  stays held (`factory_slots{state="stuck"}`) until the coordinator resets it. The pass waits on each unit its own
+  start timeout plus systemd's 90 s stop timeout and 30 s for ssh (the `factory-pick` check reads the timeouts from
+  acer's units), so a slow snapshot that systemd lets finish is never posted `Stuck:`; a 150 s deadline plus one
+  whole Free step is 33 min, hence the picker unit's 1980 s start timeout. A pass that runs past five minutes skips
+  the timer's next ticks.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host but asus for
@@ -241,7 +244,7 @@ build in an environment spikes to 4 to 5G.
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
 | Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
-| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset, keep and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
 sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, its gate refuses an unfrozen guest), which tars
@@ -274,8 +277,14 @@ lock, sync the `.part`, rename it over `<slot>.tar.zst` and sync the snapshots d
 lock next reads the new archive whole and a failed or killed tar never replaces the last good one. The outer unit's
 thaw waits for the same lock. So a reset's thaw that won the lock first never yields an archive of a running guest, a
 reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
-reset discarded, even when its id comes back to the slot. After a reset, move the slot's snapshot (below) and then
-move it off the slot or remove it before the next `worker-snapshot-<slot>@<id>`. A reload of `container@<slot>` meanwhile fails at once rather than
+reset discarded, even when its id comes back to the slot. After a reset, `worker-reset-keep@<slot>` (the picker's step
+after it) renames the slot's archive to `snapshots/kept/<slot>-<sha256>.tar.zst` on the same filesystem, so the next
+`worker-snapshot-<slot>@<id>` runs. It takes the slot's lock without waiting and renames only when
+`snapshots/<slot>.discarded` lists that archive's sha256 and holds no other token, and no kept file of that name
+exists; any other state exits 1, fails the unit and moves nothing. It runs as root with only `CAP_DAC_READ_SEARCH`
+(to read the checker's 0600 record), in an empty root holding the store and the snapshots dir, the record and lock
+read-only. Nothing prunes `kept/`: kept archives grow until a later decision, and each is a discarded task's only
+copy. A reload of `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
@@ -330,7 +339,7 @@ snapshot renamed its `.part` over it would see the old one: it refuses, discardi
 link left, once after it takes the lock and again before its record; start it again. The record holds the archive,
 not the task: restoring a discarded task on the same slot and snapshotting it again is refused until the archive is
 moved off the slot, and so is every snapshot after a reset that was stopped just after writing its record. To clear
-it, move the archive (below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and
+it, `systemctl start worker-reset-keep@<slot>` (above), or move the archive (below) and then `sudo mv` or `rm` it off the slot: a listed hash then matches no archive and
 blocks nothing, and a copy of that archive put back is refused again. To lift every record at once, only once each
 listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
 it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
