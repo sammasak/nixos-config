@@ -51,7 +51,7 @@ def remote(tmp: Path, name: str, base: dict[str, str], prs: dict[int, dict[str, 
 def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]) -> subprocess.CompletedProcess[str]:
     argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(bare), "--workdir", str(tmp / "work"),
             "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), repo, *map(str, prs)]
-    env = {**GIT_ENV, "HOME": str(tmp / "home")}
+    env = {**GIT_ENV, "HOME": str(tmp / "home"), "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
     return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
 
 
@@ -61,6 +61,9 @@ def refs(bare: Path) -> str:
 
 with tempfile.TemporaryDirectory() as t:
     tmp = Path(t)
+    (tmp / "bin").mkdir()
+    (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\n")
+    (tmp / "bin" / "devenv").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
     runs = tmp / "runs"
@@ -89,6 +92,12 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [31], ["true"])
     check("nixos-config runs the glue ratchet", ("glue ['glue']" in p.stdout, "ratchet rc=0" in p.stdout, p.returncode),
           (True, True, 0))
+    check("nixos-config runs push-eval and prints its rc",
+          ("[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
+           (tmp / "devenv-runs").read_text() if (tmp / "devenv-runs").exists() else None),
+          (True, "tasks run nixos:push-eval\n"))
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
 
     bare, _ = remote(tmp, "herman", {"h": "x\n"}, {41: {"i": "1\n"}})
     p = prove(tmp, "herman", bare, [41], [f"echo $CARGO_TARGET_DIR $CARGO_PROFILE_DEV_DEBUG > {tmp / 'env'}"])
