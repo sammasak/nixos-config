@@ -571,23 +571,33 @@ in
               CPUWeight = 200;
             };
           })
-          (lib.nameValuePair "container-idle-restart-${w.name}" {
-            description = "Restart idle slot ${w.name} on every start and switch, even when it runs the current system: no checkout, session or transient unit";
-            wantedBy = [ "multi-user.target" ];
-            before = [ "container@${w.name}.service" ];
-            unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
-            serviceConfig = {
-              Type = "oneshot";
-              ExecCondition = lib.concatStringsSep " " [
-                "${pkgs.findutils}/bin/find"
-                "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
-                "( -name session-*.scope -o -name container-shell@*.service"
-                "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
-                "-exec ${pkgs.coreutils}/bin/false {} +"
-              ];
-              ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
-            };
-          })
+          (lib.nameValuePair "container-idle-restart-${w.name}" (
+            let
+              h = "${cfg.stateDir}/${w.name}/home";
+            in
+            {
+              description = "Empty idle slot ${w.name}'s home outside work/ and ~/.cache/nix, then restart it on every start and switch, even when it runs the current system: no checkout, session or transient unit";
+              wantedBy = [ "multi-user.target" ];
+              before = [ "container@${w.name}.service" ];
+              unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
+              serviceConfig = {
+                Type = "oneshot";
+                ExecCondition = lib.concatStringsSep " " [
+                  "${pkgs.findutils}/bin/find"
+                  "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
+                  "( -name session-*.scope -o -name container-shell@*.service"
+                  "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
+                  "-exec ${pkgs.coreutils}/bin/false {} +"
+                ];
+                ExecStartPre = lib.concatStringsSep " " [
+                  "${pkgs.findutils}/bin/find ${h} ${h}/.cache -mindepth 1 -maxdepth 1"
+                  "! -path ${h}/work ! ( -path ${h}/.cache -type d ) ! -path ${h}/.cache/nix"
+                  "-exec ${pkgs.coreutils}/bin/rm -rf --one-file-system {} +"
+                ];
+                ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
+              };
+            }
+          ))
         ]) instances
       );
 

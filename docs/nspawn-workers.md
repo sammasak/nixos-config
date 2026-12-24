@@ -52,7 +52,7 @@ login shell sources the guest's egress environment). Fallback from a Herdr pane 
 Herdr identifies the agent from the argv[0] of the pane's local foreground process, hence `exec -a claude`; no socket
 enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the lenovo ssh route the fallback. A guest
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
-from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
+from lenovo. Its home is `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own, and keeps nothing between jobs outside `~/work` and `~/.cache/nix`: `container-idle-restart-<slot>`, last in the picker's Free step and run only on an empty `~/work`, deletes the rest before the restart, after the snapshot took the task's sessions, so no file a job writes elsewhere (`~/.claude`, a fish `conf.d` snippet, a git config, a hook cache) reaches the next job, which may review the first one's PR (#1933); Home Manager and tmpfiles recreate the system's files at the guest's start; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
@@ -248,7 +248,7 @@ build in an environment spikes to 4 to 5G.
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
-| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all, and `container-idle-restart-<slot>` then empties the home outside `~/work` and `~/.cache/nix`; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
 | Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset, keep and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the

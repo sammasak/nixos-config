@@ -7,7 +7,7 @@ let
   tarSc = services."worker-snapshot-tar-dev1@".serviceConfig;
   resetSc = services."worker-reset@dev1".serviceConfig;
   idle = services."container-idle-restart-dev1";
-  wipe = lib.toList (idle.serviceConfig.ExecStartPre or [ ]);
+  wipe = lib.toList idle.serviceConfig.ExecStartPre;
   checker = services."worker-reset-checker@dev1".serviceConfig.ExecStart;
   checkerArgv = lib.splitString " " checker;
   gateArgv = lib.splitString " " (lib.elemAt (lib.toList tarSc.ExecStart) 1);
