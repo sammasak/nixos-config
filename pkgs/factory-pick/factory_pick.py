@@ -373,7 +373,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if steps:
             groups.append(steps)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
-                  key=lambda c: (c[1].created, c[1].repo, c[1].number))
+                  key=lambda c: (not c[1].pr, c[1].created, c[1].repo, c[1].number))
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
