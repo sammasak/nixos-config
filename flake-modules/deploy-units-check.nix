@@ -37,7 +37,7 @@ let
               homelab.deployUnits = {
                 enable = true;
                 hosts = {
-                  acer-swift.calendar = "*-*-* 08..20:50";
+                  acer-swift.calendar = "*-*-* 08..19:50";
                   msi-ms7758.calendar = "Mon-Fri 09:10";
                   asus-b460m.calendar = "Mon-Fri 09:50";
                   black-pi = {
@@ -288,17 +288,53 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and black-pi timers hourly by day, black-pi on msi's weekdays (its builder) with its last run 8 h before msi's power-off; msi and asus daily (#1864)"
+            "lenovo's acer and black-pi timers hourly by day, acer's last at 19:50 so a slow run ends before the 21:00 quiet (#1876), black-pi on msi's weekdays (its builder) with its last run 8 h before msi's power-off; msi and asus daily (#1864)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
-                OnCalendar = "*-*-* 08..20:50";
+                OnCalendar = "*-*-* 08..19:50";
                 Persistent = false;
               }
               && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..12:30"
               && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09:10"
               && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09:50"
             );
-          pkgs.writeText "deploy-units" "ok";
+          assert expect
+            "every deploy's failure pager pages once per failure streak: deploy-due --first-failure as its ExecCondition (#1876)"
+            (
+              lib.all (
+                h:
+                lib.hasSuffix "/bin/deploy-due --first-failure ${h}" (
+                  c.systemd.services."deploy-${h}-failed".serviceConfig.ExecCondition or ""
+                )
+              ) (hosts ++ [ "lenovo" ])
+            );
+          pkgs.runCommand "deploy-units" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            mkdir bin state
+            cat > bin/systemctl <<EOF
+            #!${pkgs.python3.interpreter}
+            import pathlib
+            p = pathlib.Path("$PWD/ended")
+            print(p.read_text().strip() if p.exists() else 0)
+            EOF
+            chmod +x bin/systemctl
+            export PATH=$PWD/bin:$PATH
+            pages=0
+            failed() {
+              if ${c.systemd.services.deploy-acer-swift-failed.serviceConfig.ExecCondition} --state state; then
+                pages=$((pages + 1))
+              fi
+              python3 -c 'import time; print(int(time.monotonic() * 1e6))' > ended
+            }
+            touch state/acer-swift.sha
+            failed
+            failed
+            [ "$pages" = 1 ] || { echo "deploy-units: two failed acer deploys in a row paged $pages times, not once"; exit 1; }
+            sleep 0.1
+            touch state/acer-swift.sha
+            failed
+            [ "$pages" = 2 ] || { echo "deploy-units: a failure after a good deploy did not page"; exit 1; }
+            echo ok > $out
+          '';
         deploy-units-seed-pi-before-builder =
           assert expect "seeded: black-pi at Mon-Fri 07:00, before its builder msi wakes, passes" (
             caught "black-pi at Mon-Fri 07:00 is not inside the window of msi-ms7758" (failing piEarly)
