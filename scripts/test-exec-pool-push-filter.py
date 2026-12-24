@@ -525,9 +525,10 @@ def signatures(port, prom):
     last = json.loads(Backend.api[-1][2])["body"].split("\n")[-1] if Backend.api else None
     check(status == 201 and last == f"-- {SLOT}" and Backend.api[-1] == ("POST", path, signed({"body": done})),
           f"a comment {done!r} reaches the API with the last line -- {SLOT} ({status} {got} {Backend.api[-1:]})")
-    for body in ["Grade: 9/10 (head 0123456)\nEvidence: python3 t.py passed", "Triage: ready", "Slot: x\nJob: triage",
-                 "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1", "ok\n\n\n", "", "- item\n---\na -- b",
-                 "cargo build --release", "--\n-- "]:
+    for body in ["Grade: 9/10 (head 0123456)\nEvidence: python3 t.py passed", "Triage: ready", "Reslot: x",
+                 "a Slot: x mid-line", "ok\n\n\n", "", "- item\n---\na -- b", "cargo build --release", "--\n-- ",
+                 "Run with:\n--dry-run", "- --no-verify", "-- TODO", "\u2013 2 tests fixed", "\u22123 lines",
+                 "x\n---acer", "x\n\t--\u3000dev2"]:
         status, got = api(port, path, {"body": body})
         check(status == 201 and Backend.api[-1] == ("POST", path, signed({"body": body})),
               f"a comment {body!r} reaches the API signed ({status} {got} {Backend.api[-1:]})")
@@ -541,7 +542,9 @@ def signatures(port, prom):
     forged = ["x\n-- msi-ms7758-dev2", "-- acer-swift-dev1", "x\n  --   acer-swift-dev2  \ny", "ok\r\nfine",
               "ok\rx", "ok\u2028x", "ok\u0085x", "ok\u2029x", "a\x0bb", "a\x0cb", "a\x1cb", "a\x1db", "a\x1eb",
               "x\n\u00a0--\u200bacer-swift-dev2", "x\n\u2014 acer-swift-dev2", "x\n\uff0d\uff0dacer-swift-dev2",
-              "x\n\t--\u3000dev2", "x\n---acer"]
+              "x\n-- acer-swift-dev2.", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
+              "Stuck: x\nUnit: u", "Held: 2 claims ended with no result", "Unparsed: x", "Timeout: x",
+              "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "Live:\tPASS (abc1234) acer"]
     for body in forged:
         status, got = api(port, path, {"body": body})
         check(status == 403 and len(Backend.api) == sent and "signature" in got.get("message", ""),

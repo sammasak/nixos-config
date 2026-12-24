@@ -8,11 +8,13 @@ from a `pool/` branch of the same repository. No issue or pull request write may
 (nixos-config#1224), nor an agent:* label: every agent writes as the owner's one account, so the label is all that
 tells the owner's or the host picker's decision apart. For the same reason the filter signs what a guest writes as
 text: a new issue's and a comment's body gets the last line `-- <slot id>`, the X-Pool-Slot header's full slot id
-`<host>-<instance>` (acer-swift-dev1), and a body holding a line break other than "\n" or a line shaped like that
-signature is refused; such refusals are also counted apart, as markers. A pull request edit sets only its title and
-body. A guest never edits an issue: only the host's picker swaps agent:* labels or closes one. Every JSON body passed is
-forwarded as the filter re-serializes it. GraphQL, which Caddy refuses first, and anything else or unreadable, is a 403
-before a byte reaches GitHub; a broken upstream is a 502, never retried.
+`<host>-<instance>` (acer-swift-dev1), and a body holding a line break other than "\n", a line shaped like that
+signature, or a line starting with a marker only the host writes (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:,
+Timeout:: the picker reads these from any author) is refused; such refusals are also counted apart, as markers.
+A pull request edit sets only its title and body. A guest never edits an issue: only the host's picker swaps agent:*
+labels or closes one. Every JSON body passed is forwarded as the filter re-serializes it. GraphQL, which Caddy
+refuses first, and anything else or unreadable, is a 403 before a byte reaches GitHub; a broken upstream is a 502,
+never retried.
 
 With TEXTFILE, passed and refused requests are counted per SLOTS key for node-exporter.
 
@@ -42,8 +44,9 @@ ISSUES = re.compile(rf"/repos/{OWNER_REPO}/issues"
                     r"(?P<number>/[1-9][0-9]{0,8}(?P<sub>/labels|/comments|/assignees)?)?/?", re.I)
 ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
 AUTHORIZING = frozenset({"approved", "needs-live"})
+HOST_MARKER = re.compile(r"\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout):[ \t]")
 SIGNATURE = re.compile(r"(?:[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]{2,}|[\u2012-\u2015\u2212\ufe58])"
-                       r"[\w.-]*[^\W_][\w.-]*")
+                       r"[\w.-]*-[^\W\d_]+[0-9]+[\W_]*")
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
 UPDATE = re.compile(rf"(?:shallow {OID}|{OID} (?P<new>{OID}) (?P<ref>refs/heads/pool/[A-Za-z0-9_./-]+))")
 MAX_COMMANDS, MAX_JSON, CHUNK = 64, 1 << 20, 65536
@@ -186,9 +189,10 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any, slot: str) ->
             raise Refused("not a JSON object with a string body" if sub in ("", "/comments") else "not a JSON object")
         elif sub in ("", "/comments") and (
                 "".join((text := req["body"] or "").splitlines()) != text.replace("\n", "") or any(
-                SIGNATURE.fullmatch("".join(c for c in line if c.isprintable() and not c.isspace()))
-                for line in text.split("\n"))):
-            raise Marker("a line break other than \\n, or a line shaped like the filter's signature `-- <slot>`")
+                HOST_MARKER.match(line) or SIGNATURE.fullmatch("".join(
+                    c for c in line if c.isprintable() and not c.isspace())) for line in text.split("\n"))):
+            raise Marker("a line break other than \\n, a line starting with a marker only the host writes, or a line "
+                         "shaped like the filter's signature `-- <slot>`")
         else:
             labels = req.get("labels", [])
     if held := sorted(n for n in label_names(labels) if n in AUTHORIZING or n.startswith("agent:")):
