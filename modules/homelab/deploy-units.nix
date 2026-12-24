@@ -27,19 +27,24 @@ let
   fleetName = h: table.${h}.hostDir or h;
   windowed = h: (fleet.hosts.${fleetName h}.power or null) != null;
   rebooting = lib.filterAttrs (h: _: !windowed h) cfg.hosts;
-  minutes =
+  times =
     spec:
     let
-      m = builtins.match "(.* )?([0-9]{2}):([0-9]{2})" spec;
+      m = builtins.match "(.* )?([0-9]{2})(\\.\\.([0-9]{2}))?:([0-9]{2})" spec;
+      at = hour: lib.toIntBase10 hour * 60 + lib.toIntBase10 (lib.elemAt m 4);
     in
     if m == null then
       null
     else
-      lib.toIntBase10 (lib.elemAt m 1) * 60 + lib.toIntBase10 (lib.elemAt m 2);
+      {
+        first = at (lib.elemAt m 1);
+        last = at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3);
+      };
+  minutes = spec: (times spec).first or null;
   days =
     spec:
     let
-      m = builtins.match "(.*) [0-9]{2}:[0-9]{2}" spec;
+      m = builtins.match "(.*) [0-9]{2}(\\.\\.[0-9]{2})?:[0-9]{2}" spec;
     in
     if m == null then null else lib.head m;
   builderWindow = config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or null;
@@ -65,14 +70,14 @@ let
       n:
       let
         power = fleet.hosts.${fleetName n}.power or null;
-        at = minutes hc.calendar;
+        at = times hc.calendar;
       in
       power != null
       && (
         at == null
         || days hc.calendar != days power.wake
-        || early h n power.wake at
-        || at + timeout * 60 + 120 > minutes power.off
+        || early h n power.wake at.first
+        || at.last + timeout * 60 + 120 > minutes power.off
       )
     ) ([ h ] ++ hc.needs);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
@@ -88,7 +93,7 @@ in
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar; a windowed host's inside its power window, ending its 6 h bound two hours before power-off.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 6 h bound two hours before power-off.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {

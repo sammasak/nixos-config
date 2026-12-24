@@ -71,8 +71,9 @@ No gate while that host is deployed or switched: a deploy takes no heavy lock, a
 ## The deploy units
 
 lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
-(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer daily 08:50, msi Mon-Fri
-09:10, asus Mon-Fri 09:50, black-pi Mon-Fri 10:30). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
+(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer hourly 08:50 to 20:50, outside
+the quiet night, msi Mon-Fri 09:10, asus Mon-Fri 09:50, black-pi hourly Mon-Fri 09:30 to 12:30, its last 6 h bound two hours before msi's
+power-off). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
 magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 6 h), behind
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
