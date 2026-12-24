@@ -881,7 +881,9 @@ def check_free(tmp):
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
             ("the slot is stuck", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x")]}}),
-            ("the claim is a triage", {"comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}})]:
+            ("the claim is a triage", {"comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}),
+            ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
+                **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
