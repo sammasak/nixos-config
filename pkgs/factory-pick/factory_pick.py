@@ -29,6 +29,7 @@ SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
+TIMEOUT = 90 * 60
 DEADLINE = 150
 EXIT_SEC = 30
 STOP_SEC, SSH_SEC = 90, 30
@@ -68,6 +69,7 @@ class Item:
     sha: str
     body: str
     comments: list[tuple[int, str]] = field(default_factory=list)
+    times: dict[int, float] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -135,9 +137,10 @@ def read(repo: str) -> list[Item]:
                                   "pr" in r, str(head.get("ref") or ""), str(head.get("sha") or ""),
                                   str(r.get("body") or "")))
         for it in items:
-            it.comments = [(int(c["id"]), str(c.get("body") or ""))
-                           for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100")
-                           if author(c) == AUTHOR]
+            mine = [c for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100") if author(c) == AUTHOR]
+            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
+            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
+                        for c in mine}
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: an item or comment without its fields ({e})") from e
     return items
@@ -247,7 +250,7 @@ def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str]
 
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
-         work: dict[tuple[str, str], float] | None, repos: list[str]) -> list[list[Step]]:
+         work: dict[tuple[str, str], float] | None, repos: list[str], now: float) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -264,6 +267,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     named = {f"{s['host']}-{s['slot']}": s for s in slots}
     busy = {f"{s['host']}-{s['slot']}" for s in slots
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])}
+
+    def expired(c: Claim) -> bool:
+        return c.job in LIMITED and c.slot in named and now - c.item.times.get(c.id, math.inf) > TIMEOUT
 
     def group(it: Item) -> list[Item]:
         return [it, linked[it.key]] if it.key in linked else [it, *prs.get(it.key, [])]
@@ -295,7 +301,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             except Failed:
                 got = None
             if got is None:
-                if not (last and (c.slot in busy or c.slot not in named)):
+                if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
                     out.append(c)
             elif c.job == "implement" and (got[2] == "none" or (got[2] == "review" and it.key not in prs)):
                 out.append(c)
@@ -311,8 +317,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not it.pr:
             if it.key in prs:
                 return None
-            if RUNNING in it.labels:
-                log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, left alone")
+            if RUNNING in it.labels and ((c := latest(it)) is None or c.slot in named):
+                return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
             return "implement" if READY in it.labels else None
@@ -347,13 +353,20 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             groups.append([{**ctx, "do": "label", "label": HOLD},
                            {**ctx, "do": "comment", "body": f"Held: {len(dead)} claims ended with no result\n"
                                                             f"Slots: {', '.join(d.slot for d in dead)}"}])
+        timeout = bool(c and got is None and expired(c))
+        if timeout:
+            got = ([READY], [RUNNING], "timeout") if RUNNING in it.labels else ([], [], "timeout")
         if c is None or got is None:
             continue
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
         it.labels = (it.labels | set(adds)) - set(removes)
-        ctx = {"slot": c.slot, "job": "close", "item": it.key}
-        steps: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
-        steps += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        ctx = {"slot": c.slot, "job": "timeout" if timeout else "close", "item": it.key}
+        swap: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
+        swap += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        steps = [] if timeout else swap
+        if timeout and not marked(it, c, ("Timeout",)):
+            log(f"{c.slot}: {it.key}'s {c.job} claim is older than {TIMEOUT // 60} min with no closing comment, timed out")
+            steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}"})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
         reaped = False
@@ -374,10 +387,15 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 steps += free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
             else:
                 log(f"{c.slot}: {it.key} is closed, but host, slot or task {name}-{n} is no plain name, not freed")
+        steps += swap if timeout else []
         if steps:
             groups.append(steps)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
                   key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
+    for _, it in (c for c in pool if c[0] == "ready"):
+        log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, back to {READY}")
+        groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY},
+                       {"do": "unlabel", "job": "ready", "item": it.key, "label": RUNNING}])
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
@@ -524,7 +542,7 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, rc = None, 1
-    groups = plan(slots, hosts, items, limited, work, a.repo)
+    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp())
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining claims skipped")

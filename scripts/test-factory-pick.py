@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from gate_probe import check, finish
@@ -108,12 +109,12 @@ def pull(n, day, *names, ref="pool/r-20", sha=HEAD, user="sammasak", body=""):
     return {**issue(n, day, *names, user=user, body=body), "head": {"ref": ref, "sha": sha}}
 
 
-def comment(i, body, user="sammasak"):
-    return {"id": i, "body": body, "user": {"login": user}}
+def comment(i, body, user="sammasak", at=NOW):
+    return {"id": i, "body": body, "user": {"login": user}, "created_at": at}
 
 
-def claim(i, sid, job):
-    return comment(i, f"Slot: acer-swift-{sid}\nJob: {job}")
+def claim(i, sid, job, at=NOW):
+    return comment(i, f"Slot: acer-swift-{sid}\nJob: {job}", at=at)
 
 
 def reviewed(c, sid="pi2"):
@@ -191,7 +192,7 @@ class Run:
         return [c[1:] for c in self.mutations() if c[0] == "ssh"]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed")]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout")]
 
     def ghwrites(self):
         out = []
@@ -952,6 +953,63 @@ def check_free(tmp):
           f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
 
 
+def ago(minutes):
+    return datetime.fromtimestamp(NOW_TS - minutes * 60, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def check_timeout(tmp):
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+             "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(91))]},
+             "work": {"acer-swift/dev1": 3}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    timeout = ("POST", "repos/o/r/issues/20/comments", "body=Timeout: acer-swift-dev1")
+    freed = ("POST", "repos/o/r/issues/20/comments", "body=Freed: acer-swift-dev1")
+    swap = [post(20, "agent:pool-ready"), delete(20, "agent:pool-running")]
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    order = [c[0] for c in r.mutations()]
+    check(r.rc == 0 and r.ghwrites() == [timeout, freed, *swap] and r.herdrwrites() == [EXIT] and r.units() == FREE
+          and order == ["gh", "herdr", *["ssh"] * 5, "gh", "gh", "gh"] and not r.claims(),
+          f"an implement claim 91 min old with a live pane and no Done: Timeout:, reap, snapshot first, free, then "
+          f"running back to ready, and no new claim this tick ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(89))]}}, slots=[slot("dev1")],
+            args=APPLY)
+    check(r.rc == 0 and r.plan == [] and not r.mutations(), f"the same claim at 89 min plans nothing ({r.plan}, {r.err[-200:]})")
+    pr = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+          "comments": {"o/r#21": [*reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})")),
+                                  claim(20, "dev1", "fix", at=ago(91))]},
+          "work": {"acer-swift/dev1": 3}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r = run(tmp, pr, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Timeout: acer-swift-dev1"),
+                                         ("POST", "repos/o/r/issues/21/comments", "body=Freed: acer-swift-dev1")]
+          and r.herdrwrites() == [EXIT] and r.units() == FREE,
+          f"a fix claim 91 min old: Timeout: and the reap and free of task r-20, no label ({r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**pr, "comments": {"o/r#21": [claim(20, "dev1", "review", at=ago(200))]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.mutations(), f"a review claim has no time limit ({r.mutations()}, {r.err[-200:]})")
+    dead = [claim(1, "dev1", "implement", at=ago(400)), comment(2, "Timeout: acer-swift-dev1", at=ago(309)),
+            claim(3, "dev1", "implement", at=ago(300)), comment(4, "Timeout: acer-swift-dev1", at=ago(209)),
+            claim(5, "dev1", "implement", at=ago(91))]
+    r = run(tmp, {**world, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites()[:2] == [post(20, HOLD), ("POST", "repos/o/r/issues/20/comments",
+                                                              "body=Held: 3 claims ended with no result\n"
+                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1")]
+          and timeout in r.ghwrites() and r.herdrwrites() == [EXIT] and not r.claims(),
+          f"a third timed-out claim plans the hold with its Timeout:, reap and free ({r.ghwrites()}, {r.err[-300:]})")
+    again = {**world, "issues": {"o/r": [issue(20, 1, "agent:pool-ready")]}, "herdr": {"acer-swift": herdr()},
+             "work": {"acer-swift/dev1": 0},
+             "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(95)), comment(6, "Timeout: acer-swift-dev1"),
+                                     comment(7, "Freed: acer-swift-dev1")]}}
+    r = run(tmp, again, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "implement")] and "Timeout" not in str(r.ghwrites()),
+          f"the tick after a timeout writes no second Timeout: and claims the ready issue again ({r.ghwrites()}, {r.err[-300:]})")
+    orphan = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+              "comments": {"o/r#20": [claim(5, "dev1", "implement")]}, "work": {"acer-swift/dev1": 0}}
+    r = run(tmp, orphan, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == swap and "left alone" not in r.err,
+          f"a running issue with no open linked PR and no busy slot goes back to ready ({r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**orphan, "comments": {"o/r#20": [claim(5, "pi9", "implement")]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.mutations(),
+          f"a running issue claimed by a slot outside the slots file is not swapped ({r.mutations()}, {r.err[-300:]})")
+
+
 def check_waits(tmp, path):
     want = json.loads(pathlib.Path(path).read_text())
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
@@ -1040,7 +1098,7 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
                      check_own_pr, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free):
+                     check_machines, check_free, check_timeout):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)
