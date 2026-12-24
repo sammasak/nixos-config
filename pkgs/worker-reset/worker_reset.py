@@ -5,9 +5,10 @@ worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md,
 worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
 with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/ and no task a reset discarded;
 PART, synced, then replaces SNAPSHOT only after COMMAND succeeds with the guest still frozen or stopped, and the rename
-is synced too. Before its first discard the reset appends SNAPSHOT's sha256, on its own line, to SNAPSHOT's sibling
-<slot>.discarded, which must exist, and syncs it; the gate refuses to replace an archive while that file is missing,
-unreadable, holds a token that is no sha256 or lists the archive's. The reset refuses a SNAPSHOT a rename replaced.
+is synced too; a refusal other than a running guest exits 3. Before its first discard the reset appends SNAPSHOT's
+sha256, on its own line, to SNAPSHOT's sibling <slot>.discarded, which must exist, and syncs it; the gate refuses
+to replace an archive while that file is missing, unreadable, holds a token that is no sha256 or lists the archive's.
+The reset refuses a SNAPSHOT a rename replaced.
 worker-reset --keep SNAPSHOT KEPT LOCK: under LOCK, renames SNAPSHOT to KEPT/<slot>-<sha256>.tar.zst only when
 <slot>.discarded lists its sha256 and holds no other token, and refuses, changing nothing, in any other state.
 """
@@ -271,10 +272,12 @@ def fsync(path: Path, flags: int = os.O_RDONLY) -> None:
 
 
 def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[str]) -> int:
-    if why := (guest_busy(events) or (None if present(task) else f"{task.joinpath(*MARKER)} is gone")
-               or replaces(task, snapshot)):
+    if why := guest_busy(events):
         print(f"worker-reset: {why}: {command[0]} does not run", file=sys.stderr)
         return 1
+    if why := (None if present(task) else f"{task.joinpath(*MARKER)} is gone") or replaces(task, snapshot):
+        print(f"worker-reset: {why}: {command[0]} does not run", file=sys.stderr)
+        return 3
     if code := subprocess.run(command, check=False).returncode:
         print(f"worker-reset: {command[0]} failed ({code}): {snapshot} is kept", file=sys.stderr)
         return 1

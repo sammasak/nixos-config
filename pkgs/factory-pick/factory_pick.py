@@ -52,6 +52,10 @@ class Failed(Exception):
     pass
 
 
+class Stuck(Failed):
+    pass
+
+
 @dataclass
 class Item:
     repo: str
@@ -425,10 +429,10 @@ def apply(step: dict[str, Any]) -> None:
                 run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
             elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult", "--value", step["unit"]])) != "yes\n":
                 raise Failed(f"{step['unit']}: ConditionResult {got.strip()!r}, so worker-reset left the work dir full")
-        except Failed:
+        except Failed as e:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
-            raise
+            raise Stuck(str(e)) from e
     elif step["do"] == "launch":
         pane = step["pane"]
         if pane is None:
@@ -507,7 +511,7 @@ def main() -> int:
                     apply(step)
                 except Failed as e:
                     log(f"{e}; {step['item']}'s {step.get('job', 'reap')} skipped")
-                    rc = 1
+                    rc = rc if isinstance(e, Stuck) else 1
                     break
     return rc
 

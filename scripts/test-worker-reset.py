@@ -1023,7 +1023,7 @@ def _(name, home):
     p = regate(home, "t2")
     shutil.copyfile(home / "moved.tar.zst", home / "slot.tar.zst")
     q = regate(home, "t2")
-    check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == 1 and BURIED in q.stderr
+    check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == REFUSED and BURIED in q.stderr
           and sha(home / "slot.tar.zst") == buried(home)[0],
           f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode}, {q.stderr.replace(str(home), 'HOME')!r})")
 
@@ -1037,7 +1037,7 @@ def _(name, home):
     rc, out, before, after = run(home)
     task(home / "work", "repo-7")
     p = regate(home, "repo-7")
-    check(rc == 0 and after == [] and hashlib.sha256(good).hexdigest() in buried(home) and p.returncode == 1
+    check(rc == 0 and after == [] and hashlib.sha256(good).hexdigest() in buried(home) and p.returncode == REFUSED
           and "slot.discarded" in p.stderr and (home / "slot.tar.zst").read_bytes() == good,
           f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r})")
 

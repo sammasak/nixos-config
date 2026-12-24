@@ -53,6 +53,7 @@ let
         "-${systemctl} stop worker-snapshot-tar-${name}@%i.service"
         "${flock name} ${systemctl} thaw ${container name}"
       ];
+      SuccessExitStatus = "3";
       TimeoutStartSec = "6min";
     };
   };
@@ -102,6 +103,7 @@ let
           ])
         ];
         ExecStopPost = "${pkgs.coreutils}/bin/rm -f ${part}";
+        SuccessExitStatus = "3";
         TimeoutStartSec = "5min";
         Environment = "PATH=${lib.getBin pkgs.zstd}/bin";
         TemporaryFileSystem = "/";

@@ -873,8 +873,9 @@ def check_free(tmp):
                           ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),
                           ("container-idle-restart-", 4, {"fail": {"ssh": ["start container-idle-restart-"]}}),
                           ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5, {"emptied": "no"})]:
-        r = run(tmp, {**world, **fail}, slots=[slot("dev1"), slot("dev2")], args=APPLY)
-        check(r.rc == 0 and r.units() == FREE[:n] and r.claims() == [("acer-swift-dev2", "o/r#30", "implement")]
+        r = run(tmp, {**world, "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}, **fail},
+                slots=[slot("dev1"), slot("dev2")], args=APPLY)
+        check(r.rc == 0 and r.units() == FREE[:n] and r.claims() == [("acer-swift-dev2", "o/r#21", "review")]
               and FREE[n - 1][-1] in r.err and [w for w in r.ghwrites() if "/20/" in w[1]] == [
                   ("POST", "repos/o/r/issues/20/comments", f"body=Stuck: acer-swift-dev1\nUnit: {FREE[n - 1][-1]}")],
               f"a refused {unit} stops the chain, posts Stuck: once, no Freed:, the slot stays held, the tick still "

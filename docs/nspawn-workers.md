@@ -145,7 +145,7 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   on the item (#1879). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
-  line; either comment after the claim ends the freeing for that claim, so a refusal is logged once and the slot
+  line, and the pass goes on to the other slots and still exits 0 (#1879); either comment after the claim ends the freeing for that claim, so a refusal is logged once and the slot
   stays held (`factory_slots{state="stuck"}`) until the coordinator resets it. The pass waits on each unit its own
   start timeout plus systemd's 90 s stop timeout and 30 s for ssh (the `factory-pick` check reads the timeouts from
   acer's units), so a slow snapshot that systemd lets finish is never posted `Stuck:`; a 150 s deadline plus one
@@ -333,7 +333,9 @@ never sees, bound into the checker without a leading `-`, opened to append and n
 unwritable one refuses the reset with nothing discarded. The snapshot's gate refuses to replace an archive whose
 sha256 is listed there, and refuses any replacement while the file is missing or unreadable (`sudo
 systemd-tmpfiles --create` restores an empty one) or holds a token that is no sha256 (a torn record: repair it by
-hand). So neither a task id dispatched to the slot again (`<repo>-<N>` can come back) nor a `git init` in a remnant
+hand). A gate refusal other than a running guest exits 3, which the tar unit and the outer unit (worker-snapshot.py
+exits 3 when the archive was not replaced) count as success, so a refused snapshot leaves no failed unit and no
+degraded host (#1879); the picker's chain then runs the reset, which discards nothing the archive lacks. So neither a task id dispatched to the slot again (`<repo>-<N>` can come back) nor a `git init` in a remnant
 replaces the only copy of a discarded task. The checker binds the archive as a file, so a reset started while a
 snapshot renamed its `.part` over it would see the old one: it refuses, discarding nothing, when that archive has no
 link left, once after it takes the lock and again before its record; start it again. The record holds the archive,
