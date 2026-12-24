@@ -43,7 +43,8 @@ then in that pane, for issue `N` of `OWNER/REPO`,
 it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code, then replaces itself with `CMD ARG... PROMPT` in that
 root, where PROMPT is the skills input's factory-loop work prompt, fixed at build time, with `<owner>`, `<repo>`
 and `<N>` replaced by the validated names (#1855), so the session starts with its cwd in the task's checkout, the busy signal of the slot task metric (#1761);
-without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
+`worker-start --review OWNER/REPO N -- CMD [ARG...]` does the same with the review prompt (`review.md`), which the picker
+sends for a review job (#1914); without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
 `worker-start`. The names reach the guest's fish as `$argv` and the harness as argv, never re-parsed by a shell
 (no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
@@ -159,7 +160,7 @@ A failed write skips that claim and the pass exits 1; past a 150 s deadline the 
 pass. A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
-`implement` only, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
+`implement` and `review`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
 build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The

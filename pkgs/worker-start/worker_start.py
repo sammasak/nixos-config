@@ -11,7 +11,7 @@ import tempfile
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
-WORK_PROMPT = pathlib.Path("@workPrompt@")
+PROMPTS = pathlib.Path("@prompts@")
 
 
 class Refused(Exception):
@@ -79,10 +79,14 @@ def trust(home: pathlib.Path, root: pathlib.Path) -> None:
 
 
 def main(argv: list[str]) -> int:
+    review = len(argv) > 1 and argv[1] == "--review"
+    if review:
+        argv = argv[:1] + argv[2:]
     cmd = argv[4:] if len(argv) > 4 and argv[3] == "--" else None
     owner, _, repo = argv[1].partition("/") if len(argv) == 3 or cmd else ("", "", "")
-    if not (NAME.fullmatch(owner) and NAME.fullmatch(repo) and ISSUE.fullmatch(argv[2])):
-        print("usage: worker-start OWNER/REPO N [-- CMD [ARG...]]", file=sys.stderr)
+    if not (NAME.fullmatch(owner) and NAME.fullmatch(repo) and ISSUE.fullmatch(argv[2])) or (review and cmd is None):
+        print("usage: worker-start OWNER/REPO N [-- CMD [ARG...]] | worker-start --review OWNER/REPO N -- CMD [ARG...]",
+              file=sys.stderr)
         return 2
     branch = f"pool/{repo}-{argv[2]}"
     if subprocess.run(["git", "check-ref-format", f"refs/heads/{branch}"], check=False).returncode != 0:
@@ -105,7 +109,7 @@ def main(argv: list[str]) -> int:
     if cmd is None:
         print(root)
         return 0
-    prompt = WORK_PROMPT.read_text(encoding="utf-8").rstrip("\n")
+    prompt = (PROMPTS / ("review.md" if review else "work.md")).read_text(encoding="utf-8").rstrip("\n")
     prompt = prompt.replace("<owner>", owner).replace("<repo>", repo).replace("<N>", argv[2])
     os.chdir(root)
     os.execvp(cmd[0], [*cmd, prompt])

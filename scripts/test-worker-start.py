@@ -11,7 +11,7 @@ import tempfile
 
 EXE, DOC = sys.argv[1], pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 GUEST_GITCONFIG = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
-WORK = pathlib.Path(sys.argv[4]).read_text(encoding="utf-8").rstrip("\n")
+WORK, REVIEW = (pathlib.Path(sys.argv[4], f).read_text(encoding="utf-8").rstrip("\n") for f in ("work.md", "review.md"))
 FISH = shutil.which("fish") or sys.exit("test-worker-start: no fish on PATH")
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -55,6 +55,7 @@ def remote(remotes: pathlib.Path, owner: str, repo: str, branches: tuple[str, ..
 
 
 def alone(home: pathlib.Path, args: tuple[str, ...]) -> None:
+    args = args[1:] if args[:1] == ("--review",) else args
     if len(args) < 2:
         return
     task, work, shelf = f"{args[0].partition('/')[2]}-{args[1]}", home / "work", home.parent / "shelf"
@@ -73,8 +74,8 @@ def start(home: pathlib.Path, *args: str, reset: bool = True) -> subprocess.Comp
     return subprocess.run([EXE, *args], env=env, capture_output=True, text=True, check=False, timeout=120)
 
 
-def prompt(owner: str, repo: str, n: str) -> str:
-    return WORK.replace("<owner>", owner).replace("<repo>", repo).replace("<N>", n)
+def prompt(owner: str, repo: str, n: str, text: str = WORK) -> str:
+    return text.replace("<owner>", owner).replace("<repo>", repo).replace("<N>", n)
 
 
 def trusted(home: pathlib.Path) -> dict[str, object]:
@@ -293,6 +294,11 @@ def main() -> int:
               r.returncode == 0 and r.stdout == "" and launched() == [str(fresh), "--dangerously-skip-permissions",
                                                                        prompt("o", "r", "15")],
               (r.returncode, r.stdout, launched(), r.stderr[-300:]))
+        r = run("--review", "o/r", "15", "--", "claude", "--dangerously-skip-permissions")
+        check("with --review and -- CMD, runs CMD in the same repo root with the skills' review.md filled, not work.md",
+              r.returncode == 0 and r.stdout == "" and REVIEW != WORK
+              and launched() == [str(fresh), "--dangerously-skip-permissions", prompt("o", "r", "15", REVIEW)],
+              (r.returncode, r.stdout, launched(), r.stderr[-300:]))
         check("with -- CMD on a fresh issue, checks out pool/r-15 and trusts that root before CMD starts",
               git("rev-parse", "--abbrev-ref", "HEAD", cwd=fresh) == "pool/r-15"
               and trusted(home)["projects"].get(str(fresh)) == {"hasTrustDialogAccepted": True}, trusted(home))
@@ -300,7 +306,8 @@ def main() -> int:
         for args, why in ((["o/r", "0", "--", "claude"], "issue 0 with -- CMD"),
                           (["o;x/r", "3", "--", "claude"], "a bad owner with -- CMD"),
                           (["o2/r", "3", "--", "claude"], "a refused checkout with -- CMD"),
-                          (["o/r", "3", "--"], "-- without CMD"), (["o/r", "3", "-x", "claude"], "a third argument not --")):
+                          (["o/r", "3", "--"], "-- without CMD"), (["--review", "o/r", "3"], "--review without CMD"),
+                          (["o/r", "3", "--review", "--", "claude"], "--review after the task"), (["o/r", "3", "-x", "claude"], "a third argument not --")):
             r = run(*args)
             refused(why + " and runs no CMD", r, home, state, launched() is None)
 
