@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import copy
+import fcntl
 import json
 import os
 import re
@@ -59,8 +60,10 @@ def argv_env(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]
     return argv, {**GIT_ENV, "HOME": str(tmp / "home"), "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
 
 
-def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]) -> subprocess.CompletedProcess[str]:
+def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str],
+          extra: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     argv, env = argv_env(tmp, repo, bare, prs, checks)
+    argv[3:3] = extra
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
                          start_new_session=True)
     out, err = wait_group(p, 60)
@@ -121,6 +124,83 @@ with tempfile.TemporaryDirectory() as t:
           (True, "tasks run nixos:push-eval\n"))
     p = prove(tmp, "nixos-config", bare, [31], [])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
+
+    nix_runs = tmp / "nix-test-runs"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$1\" in\n"
+                                     "eval) echo '[\"foo\",\"bar\",\"baz\"]';;\npath-info) exit 1;;\nesac\n")
+    (tmp / "bin" / "nix").chmod(0o755)
+    module = ("{ ... }:\n{\n  checks = {\n    foo = run \"foo\" ''\n      python3 ${../scripts/test-foo.py}\n    '';\n"
+              "    bar = run \"bar\" ''\n      true\n    '';\n  };\n}\n")
+    bare, _ = remote(tmp, "mapped", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
+                                           "scripts/test-foo.py": "1\n", "scripts/test-orphan.py": "1\n",
+                                           "flake-modules/baz-vm-check.nix": "{\n  baz = 1;\n}\n"},
+                     {35: {"scripts/test-foo.py": "2\n"}, 36: {"g": "1\n"}, 37: {"scripts/test-orphan.py": "2\n"},
+                      38: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"}})
+    foo = "timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo"
+    p = prove(tmp, "nixos-config", bare, [35], [])
+    check("an edited test file appends its one check, built with --rebuild once valid",
+          (p.returncode, "test scripts/test-foo.py -> checks.x86_64-linux.foo" in p.stdout,
+           re.search(rf"^\[{re.escape(foo)}[^\n]*--rebuild[^\n]*\] rc=0$", p.stdout, re.M) is not None,
+           nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
+          (0, True, True, "build --no-link .#checks.x86_64-linux.foo"))
+    check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-1:], ["verdict: PASS"])
+    nix_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [36], [])
+    check("a PR that edits no test gets no extra check and no eval",
+          (p.returncode, "checks.x86_64-linux" in p.stdout, nix_runs.exists()), (0, False, False))
+    p = prove(tmp, "nixos-config", bare, [37], [])
+    check("an unmapped test file is named, not skipped",
+          (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
+    check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-1:],
+          ["verdict: UNKNOWN, not run: scripts/test-orphan.py"])
+    p = prove(tmp, "nixos-config", bare, [38], [])
+    check("an edited VM check module appends the check it defines",
+          ("test flake-modules/baz-vm-check.nix -> checks.x86_64-linux.baz" in p.stdout,
+           "nix path-info .#checks.x86_64-linux.baz" in p.stdout), (True, True))
+    pkg = "{\n  x = ''\n    ${../scripts/test-gen.py}\n  '';\n}\n"
+    gen = "{\n  checks = lib.genAttrs hosts (h: 1) // {\n    baz = 2;\n  };\n}\n"
+    bare, _ = remote(tmp, "mapped-more", {"scripts/lint_ratchet.py": "print('glue')\n", "scripts/test-gen.py": "1\n",
+                                          "flake-modules/gen-check.nix": "{ checks = { }; }\n",
+                                          "flake-modules/pkg.nix": pkg},
+                     {51: {"flake-modules/gen-check.nix": gen}, 52: {"scripts/test-gen.py": "2\n"}})
+    p = prove(tmp, "nixos-config", bare, [51], [])
+    check("a check module that generates check names is unmapped, not its one literal check",
+          (p.returncode, "unmapped: flake-modules/gen-check.nix" in p.stdout, "nix path-info" in p.stdout),
+          (0, True, False))
+    p = prove(tmp, "nixos-config", bare, [52], [])
+    check("a test referenced outside any named check is unmapped",
+          (p.returncode, "unmapped: scripts/test-gen.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
+    nix_runs.unlink(missing_ok=True)
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\n"
+                                     "[ \"$1\" = eval ] && echo '[\"foo\"]'\nexit 0\n")
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
+    check("a check already in the store is rebuilt, never a cache hit",
+          (p.returncode, nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
+          (0, "build --no-link --rebuild .#checks.x86_64-linux.foo"))
+    pidfile = tmp / "nix-build-pid"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) echo '[\"foo\"]';;\npath-info) exit 1;;\n"
+                                     f"build) echo $$ > {pidfile}; exec sleep 30;;\nesac\n")
+    start = time.monotonic()
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--timeout", "2"))
+    took = time.monotonic() - start
+    pid = int(pidfile.read_text()) if pidfile.exists() else 0
+    deadline = time.monotonic() + 5
+    while pid and Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    with open(tmp / "heavy.lock") as fd:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            free = True
+        except BlockingIOError:
+            free = False
+    check("a hung test check is bounded: rc 124 printed as a timeout, the proof fails",
+          (p.returncode, re.search(r"--rebuild[^\n]*\] rc=124 \(timed out after 2 s\)$", p.stdout, re.M) is not None,
+           p.stdout.splitlines()[-1:], took < 25), (1, True, ["verdict: FAIL"], True))
+    check("on timeout the child nix build is terminated and the heavy lock released",
+          (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
+    (tmp / "bin" / "nix").write_text("#!/bin/sh\necho boom >&2\nexit 5\n")
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
+    check("a failed check-name eval fails the proof", (p.returncode, "builtins.attrNames] rc=5" in p.stdout), (1, True))
 
     bare, _ = remote(tmp, "herman", {"h": "x\n"}, {41: {"i": "1\n"}})
     p = prove(tmp, "herman", bare, [41], [f"echo $CARGO_TARGET_DIR $CARGO_PROFILE_DEV_DEBUG > {tmp / 'env'}"])
