@@ -45,7 +45,7 @@ AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
-LAUNCH = SHELL + "\"exec worker-start \\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
+LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -412,7 +412,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         agent = "pi" if s["slot"].startswith("pi") else "claude"
         command = (TRIAGE_LAUNCH if kind == "triage" else LAUNCH).format(
             agent=agent, user=USER, slot=s["slot"], cmd=CMD[agent], repo=it.repo,
-            n=linked[it.key].number if it.pr else it.number, m=it.number)
+            flag="--review " if kind == "review" else "", n=linked[it.key].number if it.pr else it.number, m=it.number)
         groups.append([{**ctx, "do": "comment", "body": body},
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
                        *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]

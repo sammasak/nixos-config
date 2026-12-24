@@ -6,7 +6,7 @@
   makeWrapper,
   ruff,
   mypy,
-  workPrompt,
+  prompts,
 }:
 stdenvNoCC.mkDerivation {
   pname = "worker-start";
@@ -34,7 +34,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 worker_start.py $out/bin/worker-start
-    substituteInPlace $out/bin/worker-start --replace-fail @workPrompt@ ${workPrompt}
+    substituteInPlace $out/bin/worker-start --replace-fail @prompts@ ${prompts}
     wrapProgram $out/bin/worker-start --prefix PATH : ${lib.makeBinPath [ git ]}
     runHook postInstall
   '';

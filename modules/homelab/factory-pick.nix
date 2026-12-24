@@ -31,7 +31,10 @@ let
       map (slot: {
         host = m.label;
         inherit slot;
-        kinds = [ "implement" ];
+        kinds = [
+          "implement"
+          "review"
+        ];
       }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
     )
   ) config.sam.herdr.machines;
