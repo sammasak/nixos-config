@@ -457,6 +457,8 @@ in
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
+              route improvements alertname=FactorySlotStuck severity=warning team=shipping notify=improvements
+              route improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
               ready="alertname=FactoryPrReadyToMerge severity=warning team=shipping repo=nixos-config pr=1713"
               route ntfy $ready
               amtool config routes test --config.file="$configPath" --tree $ready | grep -qF '{alertname="FactoryPrReadyToMerge"}' || {

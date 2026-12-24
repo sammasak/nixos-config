@@ -40,7 +40,15 @@ let
   ) config.sam.herdr.machines;
 in
 {
-  systemd.user = {
+  options.homelab.factoryPick.slotsFile = lib.mkOption {
+    type = lib.types.path;
+    readOnly = true;
+    default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
+    defaultText = lib.literalMD "the dev slots of the always-on `sam.herdr.machines`, asus left out";
+    description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
+  };
+
+  config.systemd.user = {
     services.factory-pick = {
       description = "One pass of the label-driven picker over the worker slots";
       unitConfig.ConditionUser = user;
@@ -64,7 +72,7 @@ in
           "--repo"
           "sammasak/skills"
           "--slots"
-          (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots))
+          config.homelab.factoryPick.slotsFile
           "--wip-file"
           "/var/lib/factory-outcomes/factory.prom"
           "--night"
@@ -84,7 +92,7 @@ in
     };
   };
 
-  assertions = [
+  config.assertions = [
     {
       assertion = config.sam.profile.devTools && config.users.users.${user}.linger == true;
       message = "modules/homelab/factory-pick.nix runs in ${user}'s lingering user manager beside Herdr and gh: import it on a devTools host.";

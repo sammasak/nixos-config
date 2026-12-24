@@ -1,6 +1,11 @@
 { config, lib, ... }:
 let
-  inherit (config.sam.fleet) hosts ntfy pageUrl;
+  inherit (config.sam.fleet)
+    hosts
+    ntfy
+    pageUrl
+    improvementsUrl
+    ;
   hostOff = [ "alertname = HostExpectedOff" ];
   bySeverity =
     resolved: critical: warning: info: other:
@@ -24,6 +29,34 @@ let
     "{{ with .CommonAnnotations.query }}\nQuery: "
     ''{{ printf "%.600s" . }}{{ end }}''
   ];
+  ntfyReceiver = name: url: {
+    inherit name;
+    webhook_configs = [
+      {
+        url = "${ntfy.url}/";
+        send_resolved = true;
+        http_config.authorization.credentials_file = "/run/credentials/alertmanager.service/ntfy-token";
+        payload = {
+          topic = lib.removePrefix "${ntfy.url}/" url;
+          title = lib.concatStrings [
+            "\t"
+            ''{{ if eq .Status "resolved" }}[RESOLVED]''
+            ''{{ else }}[{{ or .CommonLabels.severity "warning" | toUpper }}]{{ end }}''
+            " {{ .CommonLabels.alertname }}"
+            ''{{ if and (ne .Status "resolved") (gt (len .Alerts) 1) }} ×{{ len .Alerts }}{{ end }}''
+          ];
+          tags =
+            bySeverity "[white_check_mark, green_circle]" "[rotating_light, red_circle]"
+              "[warning, orange_circle]"
+              "[information_source]"
+              "[warning]";
+          priority = bySeverity "1" "4" "3" "1" "3";
+          click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
+          inherit message;
+        };
+      }
+    ];
+  };
   quiet = (lib.importJSON ./shipping-policy.json).notify;
   clock =
     h:
@@ -91,6 +124,10 @@ in
               matchers = [ ''severity = "info"'' ];
             }
             {
+              receiver = "improvements";
+              matchers = [ ''notify = "improvements"'' ];
+            }
+            {
               receiver = "ntfy";
               matchers = [ ''alertname = "FactoryPrReadyToMerge"'' ];
               group_by = [
@@ -115,34 +152,8 @@ in
         ];
         receivers = [
           { name = "null"; }
-          {
-            name = "ntfy";
-            webhook_configs = [
-              {
-                url = "${ntfy.url}/";
-                send_resolved = true;
-                http_config.authorization.credentials_file = "/run/credentials/alertmanager.service/ntfy-token";
-                payload = {
-                  topic = lib.removePrefix "${ntfy.url}/" pageUrl;
-                  title = lib.concatStrings [
-                    "\t"
-                    ''{{ if eq .Status "resolved" }}[RESOLVED]''
-                    ''{{ else }}[{{ or .CommonLabels.severity "warning" | toUpper }}]{{ end }}''
-                    " {{ .CommonLabels.alertname }}"
-                    ''{{ if and (ne .Status "resolved") (gt (len .Alerts) 1) }} ×{{ len .Alerts }}{{ end }}''
-                  ];
-                  tags =
-                    bySeverity "[white_check_mark, green_circle]" "[rotating_light, red_circle]"
-                      "[warning, orange_circle]"
-                      "[information_source]"
-                      "[warning]";
-                  priority = bySeverity "1" "4" "3" "1" "3";
-                  click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
-                  inherit message;
-                };
-              }
-            ];
-          }
+          (ntfyReceiver "ntfy" pageUrl)
+          (ntfyReceiver "improvements" improvementsUrl)
         ];
         inhibit_rules = [
           {

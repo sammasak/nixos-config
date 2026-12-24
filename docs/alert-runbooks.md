@@ -182,6 +182,19 @@ First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a trunca
 modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
 and reopen events; it is left out of the series.
 
+## FactoryReadyUnclaimed
+
+Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue is labelled ready
+(`factory_state_items{state="ready"}`): the label-driven picker factory-pick on lenovo has not claimed it. It goes to
+homelab-improvements, not the owner page.
+First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
+
+## FactorySlotStuck
+
+Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`): it gets no job until
+worker-reset empties it. It goes to homelab-improvements, not the owner page.
+First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
+
 ## LocalLaneRescueHigh
 
 Fires: for 30 min, one served model's share is under 30 % with at least 10 tasks in 7 days (#807). The served model is

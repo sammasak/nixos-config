@@ -55,6 +55,30 @@ groups:
           description: "The factory-outcomes exporter on {{ $labels.node }} has failed to read {{ $labels.source }}, stopped at its page cap before the window's end, or (a <repo>-issue-timeline source) left out an issue whose label timeline passed the 100 items it reads, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, raise --max-pages, or for a timeline cut find the issue with over 100 label events."
           query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
+      - alert: FactoryReadyUnclaimed
+        expr: sum(factory_slots{job="node-exporter",state="free"}) > 0 and on() sum(factory_state_items{job="node-exporter",state="ready"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $value }} picker slots are free while an issue is labelled ready"
+          description: "For 15 min a picker slot has been free while an issue is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
+          query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",state="ready"})'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
+      - alert: FactorySlotStuck
+        expr: factory_slots{job="node-exporter",state="stuck"} > 0
+        for: 30m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $value }} slots on {{ $labels.host }} are stuck"
+          description: "For 30 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
+          query: 'factory_slots{job="node-exporter",state="stuck"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
       - alert: LocalLaneRescueHigh
         expr: served_model:pi_ticket_local_reviewed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
         for: 30m
