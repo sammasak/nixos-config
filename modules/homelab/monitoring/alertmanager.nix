@@ -124,7 +124,7 @@ in
               matchers = [ ''severity = "info"'' ];
             }
             {
-              receiver = "improvements";
+              receiver = "ntfy-improvements";
               matchers = [ ''notify = "improvements"'' ];
             }
             {
@@ -136,6 +136,15 @@ in
                 "pr"
               ];
               mute_time_intervals = [ "night" ];
+            }
+            {
+              receiver = "ntfy-improvements";
+              matchers = [ ''alertname = "FactoryStateOverLimit"'' ];
+              group_by = [
+                "alertname"
+                "repo"
+                "state"
+              ];
             }
             {
               receiver = "ntfy";
@@ -153,7 +162,7 @@ in
         receivers = [
           { name = "null"; }
           (ntfyReceiver "ntfy" pageUrl)
-          (ntfyReceiver "improvements" improvementsUrl)
+          (ntfyReceiver "ntfy-improvements" improvementsUrl)
         ];
         inhibit_rules = [
           {

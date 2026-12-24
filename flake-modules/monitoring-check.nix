@@ -457,8 +457,8 @@ in
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
-              route improvements alertname=FactorySlotStuck severity=warning team=shipping notify=improvements
-              route improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
+              route ntfy-improvements alertname=FactorySlotStuck severity=warning team=shipping notify=improvements
+              route ntfy-improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
               ready="alertname=FactoryPrReadyToMerge severity=warning team=shipping repo=nixos-config pr=1713"
               route ntfy $ready
               amtool config routes test --config.file="$configPath" --tree $ready | grep -qF '{alertname="FactoryPrReadyToMerge"}' || {
@@ -469,6 +469,12 @@ in
                 | length == 1 and (.[0].group_by | index("repo") != null and index("pr") != null)
                 and .[0].mute_time_intervals == ["night"]' "$configPath" > /dev/null || {
                 echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night" >&2
+                exit 1
+              }
+              route ntfy-improvements alertname=FactoryStateOverLimit severity=warning team=shipping repo=herman state=review
+              jq -e '[.route.routes[] | select(.matchers == ["alertname = \"FactoryStateOverLimit\""])]
+                | length == 1 and .[0].group_by == ["alertname", "repo", "state"]' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the state route is not one group per repo and state" >&2
                 exit 1
               }
               # seeded: without the label the same alert would notify
