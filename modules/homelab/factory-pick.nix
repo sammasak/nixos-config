@@ -56,6 +56,10 @@ in
           "--apply"
           "--repo"
           "sammasak/herman"
+          "--repo"
+          "sammasak/nixos-config"
+          "--repo"
+          "sammasak/skills"
           "--slots"
           (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots))
           "--wip-file"

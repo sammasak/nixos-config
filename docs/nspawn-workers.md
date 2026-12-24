@@ -99,8 +99,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `duplicate` and `wontfix`: an item, or a PR's linked issue, carrying one is never a job.
 - **In flight.** An item is in flight while the latest `Slot: <host>-<slot>` claim on it, or on its linked issue or
   PR, names a busy slot. A failed launch or an exited worker frees it on the next pass.
-- **Jobs**, a PR's before an issue's, so a finished PR is reviewed before new work starts, then oldest first (then
-  repository, then number): `triage` an issue with no `agent:pool-*` label;
+- **Jobs**, a PR's before an issue's, so a finished PR is reviewed before new work starts, then in `--repo` order, so
+  the first repository's jobs of a kind come before any later one's, then oldest first, then number: `triage` an
+  issue with no `agent:pool-*` label;
   `implement` an `agent:pool-ready` issue; `review` a linked PR with no grade on its head, never by a slot holding
   an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9 on its head after fewer than
   three grades. A grade is a `Grade: N/10 (head <sha>)` line only inside a review job: after a `Job: review` claim
@@ -154,12 +155,13 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   the timer's next ticks.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
-pass. The unit runs `--apply` for `sammasak/herman` alone, on dev1 and dev2 of each always-on host but asus for
+pass. A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
+ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
+`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
 `implement` only, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
 build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
 step is a JSON line in the journal
-(`journalctl --user -u factory-pick`). nixos-config and skills stay out until a dev guest is shown to run their hooks
-and narrow check. The
+(`journalctl --user -u factory-pick`). The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
 
 ## Run a task
