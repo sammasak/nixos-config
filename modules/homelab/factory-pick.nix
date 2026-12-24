@@ -48,7 +48,7 @@ in
       ];
       serviceConfig = {
         Type = "oneshot";
-        TimeoutStartSec = 240;
+        TimeoutStartSec = 360;
         MemoryMax = "64M";
         Nice = 10;
         ExecStart = lib.escapeShellArgs [
