@@ -1,8 +1,8 @@
 """pkgs/factory-pick against a fake gh and a fake herdr first on PATH, each serving a seeded world and recording its argv.
 Every tick is derived from the open sammasak items, their sammasak comments and the hosts' panes: triage, implement,
-review and fix jobs, Pi slots first, oldest first; links, stop labels, in-flight claims and your own PR; parking after
-three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
-(snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-host and
+review and fix jobs, Pi slots first, --repo order, then oldest first; links, stop labels, in-flight claims and your
+own PR; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
+(snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
 per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO] [--waits JSON]"""
@@ -312,9 +312,16 @@ def check_selection(tmp):
     world = {"issues": {"o/s": [issue(3, 1)], "o/r": [issue(4, 1), issue(2, 1)]}}
     r = run(tmp, world, slots=[slot("pi1"), slot("dev1"), slot("dev2")], args=("--repo", "o/s", "--repo", "o/r"),
             wip=prom())
-    check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#2", "triage"), ("acer-swift-dev1", "o/r#4", "triage"),
-                                       ("acer-swift-dev2", "o/s#3", "triage")],
-          f"equal ages are ordered by repository, then number ({r.claims()}, {r.err[-300:]})")
+    check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/s#3", "triage"), ("acer-swift-dev1", "o/r#2", "triage"),
+                                       ("acer-swift-dev2", "o/r#4", "triage")],
+          f"equal ages are ordered by --repo order, then number ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {"o/s": [issue(3, 9, "agent:pool-ready")], "o/r": [issue(4, 1, "agent:pool-ready")],
+                        "o/x": [issue(5, 1, "agent:pool-ready")]}}
+    r = run(tmp, world, slots=[slot("dev1")], args=("--repo", "o/s", "--repo", "o/r"))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/s#3", "implement")]
+          and not [c for c in r.calls if "repos/o/x" in " ".join(c)],
+          f"the first --repo's ready issue is taken before an older one of the next; an unlisted repo is never read "
+          f"({r.claims()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(n, 10 + n) for n in range(1, 6)]},
              "comments": {"o/r#5": [comment(1, "x"), comment(2, "x"), claim(3, "dev1", "triage")]}}
     world["issues"]["o/r"].reverse()
@@ -826,6 +833,13 @@ def check_failures(tmp):
         check(r.rc == 0 and r.claims() == [("acer-swift-dev1", item, kind)],
               f"the next tick takes the {kind} job again{', still agent:pool-ready' if kind == 'implement' else ''} "
               f"({r.claims()}, {r.err[-300:]})")
+    two = {"issues": {"o/s": [issue(3, 1, "agent:pool-ready")],
+                      "o/r": [issue(4, 2, "agent:pool-ready"), issue(5, 1, "agent:pool-ready", user="x")]}}
+    for needle in ["repos/o/s/issues?", "o/s/pulls", "o/s/issues/3/comments"]:
+        r = run(tmp, {**two, "fail": {"gh": [needle]}}, slots=[slot("dev1"), slot("dev2")], args=("--repo", "o/s", "--repo", "o/r"))
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#4", "implement")] and "o/s" in r.err,
+              f"a failing read of one repo ({needle}) skips that repo only: the next repo's sammasak issue is claimed "
+              f"and the tick exits 0 ({r.rc}, {r.claims()}, {r.err[-300:]})")
     for needle in ["o/r/pulls", "issues/8/comments"]:
         r = run(tmp, {**world, "fail": {"gh": [needle]}}, slots=[slot("dev1")], args=APPLY)
         check(r.rc == 1 and not r.mutations() and "factory-pick" in r.err,
@@ -940,8 +954,9 @@ def check_waits(tmp, path):
 def check_unit(tmp, path):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
-    check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--repo"] == ["sammasak/herman"],
-          f"the unit applies to sammasak/herman only ({argv})")
+    check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--repo"]
+          == ["sammasak/herman", "sammasak/nixos-config", "sammasak/skills"],
+          f"the unit applies to herman first, then nixos-config and skills ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
     want = [slot(d, ["implement"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
@@ -954,15 +969,17 @@ def check_unit(tmp, path):
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
-    world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")]},
+    world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
+                        "sammasak/nixos-config": [issue(4, 1, "agent:pool-ready")]},
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
-    got = {item: sid for sid, item, _ in r.claims()}
+    got = {item: sid for sid, item, _ in r.claims()[:2]}
     check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"]
+          and [item for _, item, _ in r.claims()[2:]] == ["sammasak/nixos-config#4"]
           and {job for _, _, job in r.claims()} == {"implement"}
           and len({sid.rsplit("-", 1)[0] for sid in got.values()}) == 2,
-          f"the unit's own command implements the two ready issues on two different hosts and triages nothing "
-          f"({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
+          f"the unit's own command implements herman's two ready issues first, on two different hosts, then the older "
+          f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
 
 def main():
     global EXE, PROM
