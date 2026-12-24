@@ -6,9 +6,11 @@ A push into a repository not on that slot's `repos` is refused unread; otherwise
 a branch under `refs/heads/pool/` that git's ref-name rules accept, never delete one. A pull request is opened only
 from a `pool/` branch of the same repository. No issue or pull request write may name an AUTHORIZING label
 (nixos-config#1224), nor an agent:* label: every agent writes as the owner's one account, so the label is all that
-tells the owner's or the host picker's decision apart. A guest never edits an issue: only the host's picker swaps
-agent:* labels or closes one. GraphQL, which Caddy refuses first, and anything else or unreadable, is a 403 before a
-byte reaches GitHub; a broken upstream is a 502, never retried.
+tells the owner's or the host picker's decision apart. For the same reason no comment line may start with a marker
+only the host writes (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:, Timeout:); such refusals are also counted apart,
+as markers. A guest never edits an issue: only the host's picker swaps agent:* labels or closes one. GraphQL, which
+Caddy refuses first, and anything else or unreadable, is a 403 before a byte reaches GitHub; a broken upstream is a
+502, never retried.
 
 With TEXTFILE, passed and refused requests are counted per slot for node-exporter.
 
@@ -37,16 +39,21 @@ ISSUES = re.compile(rf"/repos/{OWNER_REPO}/issues"
                     r"(?P<number>/[1-9][0-9]{0,8}(?P<sub>/labels|/comments|/assignees)?)?/?", re.I)
 ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
 AUTHORIZING = frozenset({"approved", "needs-live"})
+HOST_MARKER = re.compile(r"\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout):[ \t]")
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
 UPDATE = re.compile(rf"(?:shallow {OID}|{OID} (?P<new>{OID}) (?P<ref>refs/heads/pool/[A-Za-z0-9_./-]+))")
 MAX_COMMANDS, MAX_JSON, CHUNK = 64, 1 << 20, 65536
 PASSED = ("Content-Type", "Accept", "Accept-Encoding", "Git-Protocol", "User-Agent", "Host", "X-GitHub-Api-Version")
 RETURNED = ("Content-Type", "Content-Encoding", "Cache-Control", "Location")
 METRICS = {"push": "exec_pool_push_filter_pushes_total", "pull": "exec_pool_push_filter_pulls_total",
-           "issue": "exec_pool_push_filter_issues_total"}
+           "issue": "exec_pool_push_filter_issues_total", "marker": "exec_pool_push_filter_markers_total"}
 
 
 class Refused(Exception):
+    pass
+
+
+class Marker(Refused):
     pass
 
 
@@ -169,6 +176,9 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any) -> None:
             labels = req["labels"] if isinstance(req, dict) and set(req) == {"labels"} else req
         elif not isinstance(req, dict) or sub == "/comments" and not isinstance(req.get("body"), str):
             raise Refused("not a JSON object with a string body" if sub == "/comments" else "not a JSON object")
+        elif sub == "/comments" and (
+                line := next(filter(None, map(HOST_MARKER.match, req["body"].splitlines())), None)):
+            raise Marker(f"a line starting {line[0].strip()!r}: only the host writes this marker")
         else:
             labels = req.get("labels", [])
     if held := sorted(n for n in label_names(labels) if n in AUTHORIZING or n.startswith("agent:")):
@@ -207,6 +217,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Refused as e:
             print(f"refused ({e}) slot={slot!r} path={path!r}", file=sys.stderr, flush=True)
             self.counts.bump(kind, slot, "refused")
+            if isinstance(e, Marker):
+                self.counts.bump("marker", slot, "refused")
             if kind == "push":
                 return self.answer(403, "text/plain", f"push refused by the pool's ref filter: {e}\n".encode())
             what = "issue" if kind == "issue" else "pull request"

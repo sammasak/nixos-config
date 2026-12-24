@@ -469,6 +469,12 @@ in
                 echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night" >&2
                 exit 1
               }
+              route ntfy-improvements alertname=FactoryStateOverLimit severity=warning team=shipping repo=herman state=review
+              jq -e '[.route.routes[] | select(.matchers == ["alertname = \"FactoryStateOverLimit\""])]
+                | length == 1 and .[0].group_by == ["alertname", "repo", "state"]' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the state route is not one group per repo and state" >&2
+                exit 1
+              }
               # seeded: without the label the same alert would notify
               if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
                 echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2
