@@ -178,10 +178,10 @@ with tempfile.TemporaryDirectory() as t:
     def flake(rev: str, ref: str = "") -> str:
         return f'{{\n  inputs = {{\n    herman.url = "git+{url}?{ref}rev={rev}";\n    herman.flake = false;\n  }};\n}}\n'
 
-    def lock(rev: str, nixpkgs: str = "n1", inner: str = "t1") -> str:
+    def lock(rev: str, nixpkgs: str = "n1", inner: str = "t1", at: str = url) -> str:
         return json.dumps({"root": "root", "version": 7, "nodes": {
             "root": {"inputs": {"herman": "herman", "nixpkgs": "nixpkgs"}},
-            "herman": {"locked": {"rev": rev, "type": "git", "url": url}},
+            "herman": {"locked": {"ref": "refs/heads/main", "rev": rev, "type": "git", "url": at}},
             "nixpkgs": {"inputs": {"inner": "nixpkgs_2"}, "locked": {"rev": nixpkgs}},
             "nixpkgs_2": {"locked": {"rev": inner}}}}, indent=2) + "\n"
 
@@ -214,6 +214,12 @@ with tempfile.TemporaryDirectory() as t:
     before = refs(cfg)
     dev, _ = remote(tmp, "pins-dev", {"flake.nix": flake(revs[1], "ref=dev&"), "flake.lock": lock(revs[1])},
                     {67: {"flake.nix": flake(revs[3], "ref=dev&"), "flake.lock": lock(revs[3])}})
+    unpinned = f'{{\n  inputs = {{\n    herman.url = "git+{url}";\n    herman.flake = false;\n  }};\n}}\n'
+    lockonly, _ = remote(tmp, "pins-lock", {"flake.nix": unpinned, "flake.lock": lock(revs[1])}, {
+        71: {"flake.lock": lock(revs[3])},
+        72: {"flake.lock": lock(revs[3], "n2")},
+        73: {"flake.lock": lock(revs[3], inner="t2")},
+        74: {"flake.lock": lock(revs[3], at="ssh://git@github.com/someone/herman")}})
 
     def pin(n: int, checks: tuple[str, ...] = (), at: Path = cfg) -> subprocess.CompletedProcess[str]:
         argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(at), "--workdir", str(tmp / "work"),
@@ -259,6 +265,26 @@ with tempfile.TemporaryDirectory() as t:
     check("pin: an input pinned off main exits 1", (p.returncode, "is not a sammasak repository's main" in p.stdout),
           (1, True))
 
+    p = pin(71, at=lockonly)
+    out = p.stdout
+    check("pin: a lock-only bump of an input without a rev exits 0", (p.returncode, p.stderr), (0, ""))
+    check("pin: lock-only old and new rev come from the lock node", f"herman {revs[1]} -> {revs[3]}" in out, True)
+    check("pin: lock-only names only the input's lock node",
+          "only flake.lock's herman node changes; flake.nix pins no rev for it" in out, True)
+    check("pin: lock-only keeps the ancestry and range facts",
+          (f"git merge-base --is-ancestor {revs[1]} {revs[3]}` rc=0" in out,
+           f"#7 Grade: 10/10 (head {heads[7][:12]})" in out, "#6 prose-only" in out), (True, True, True))
+    check("pin: lock-only runs the consumer eval", "toplevel.drvPath` rc=0" in out, True)
+    p = pin(72, at=lockonly)
+    check("pin: a lock-only bump moving two root inputs is not a pin bump",
+          (p.returncode, "moves 2 root inputs' lock nodes" in p.stdout), (2, True))
+    p = pin(73, at=lockonly)
+    check("pin: a lock-only bump with a changed transitive node exits 1",
+          (p.returncode, "changes a flake.lock node other than herman's own node herman" in p.stdout), (1, True))
+    p = pin(74, at=lockonly)
+    check("pin: a lock-only bump of a non-sammasak input exits 1",
+          (p.returncode, "is not a sammasak repository's main" in p.stdout), (1, True))
+
     def pin_with(change: dict[str, object]) -> subprocess.CompletedProcess[str]:
         (tmp / "gh.json").write_text(json.dumps(copy.deepcopy(gh) | change))
         try:
@@ -299,6 +325,8 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "gh.json").write_text(json.dumps(gh))
     p = pin(65)
     check("pin: a fork input exits 1", (p.returncode, "is a fork" in p.stdout), (1, True))
+    p = pin(71, at=lockonly)
+    check("pin: a lock-only bump of a fork exits 1", (p.returncode, "is a fork" in p.stdout), (1, True))
     check("pin: nothing pushed, the clones deleted", (refs(cfg), list((tmp / "work").iterdir())), (before, []))
 
 sys.exit(1 if FAILED else 0)

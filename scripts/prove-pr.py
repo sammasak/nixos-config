@@ -7,7 +7,8 @@ CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and delet
 path.
 
 With --pin (nixos-config, one PR, #1899) it prints the rule 2 pin-bump merge comment instead: the input moved by the
-PR's one `?rev=` and its lock node (the weekly lane's refusal rule), the ancestry and first-parent facts in a clone of
+PR's one `?rev=` and its lock node, or by a flake.lock-only change of one root input's node when
+flake.nix pins no rev for it (#1916) (the weekly lane's refusal rule), the ancestry and first-parent facts in a clone of
 the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
@@ -131,12 +132,26 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     before, after = (git(clone, "show", f"{c}:flake.nix").stdout for c in (parent, head))
     names = re.findall(r'^\s*([A-Za-z0-9_-]+)\.url\s*=\s*"git\+', after, re.M)
     moves = [(k, lane.pin(before, k), lane.pin(after, k)) for k in names if lane.pin(before, k) != lane.pin(after, k)]
-    if sorted(files) != ["flake.lock", "flake.nix"] or len(moves) != 1 or None in moves[0]:
+    if files == ["flake.lock"]:
+        old_roots, new_roots = (lane.roots(git(clone, "show", f"{c}:flake.lock").stdout) for c in (parent, head))
+        moved = sorted(k for k in old_roots.keys() | new_roots.keys() if old_roots.get(k) != new_roots.get(k))
+        locked = [r.get(moved[0], {}).get("locked", {}) for r in (old_roots, new_roots)] if moved else [{}, {}]
+        if len(moved) != 1 or lane.pin(after, moved[0]) or not all(
+                re.fullmatch(r"[0-9a-f]{40}", lk.get("rev", "")) for lk in locked):
+            print(f"#{n} is not a pin bump: it changes flake.lock and moves {len(moved)} root inputs' lock nodes")
+            return 2
+        name, url, ref, old, new = moved[0], locked[1].get("url", ""), locked[1].get("ref", "HEAD"), \
+            locked[0]["rev"], locked[1]["rev"]
+        lock_line = f"only flake.lock's {name} node changes; flake.nix pins no rev for it"
+    elif sorted(files) != ["flake.lock", "flake.nix"] or len(moves) != 1 or None in moves[0]:
         print(f"#{n} is not a pin bump: it changes {', '.join(files)} and moves {len(moves)} ?rev= pins")
         return 2
-    name, (url, ref, old, _), (_, _, new, _) = moves[0]
+    else:
+        name, (url, ref, old, _), (_, _, new, _) = moves[0]
+        lock_line = f"only flake.lock's {name} node and its rev= in flake.nix change"
     print(f"Pin bump #{n} head {head}: {name} {old} -> {new}")
-    why = lane.refusal(str(clone), git(clone, "rev-parse", "origin/main").stdout.strip(), head, name, new)
+    why = lane.refusal(str(clone), git(clone, "rev-parse", "origin/main").stdout.strip(), head, name,
+                       new if files != ["flake.lock"] else "")
     if not why:
         locks = [json.loads(git(clone, "show", f"{c}:flake.lock").stdout) for c in (parent, head)]
         own = locks[1]["nodes"][locks[1]["root"]]["inputs"][name]
@@ -145,7 +160,7 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     if why:
         print(f"- REFUSED: the head {why}")
         return 1
-    print(f"- Lock: only flake.lock's {name} node and its rev= in flake.nix change; one commit on main {parent[:12]}.")
+    print(f"- Lock: {lock_line}; one commit on main {parent[:12]}.")
     m = re.fullmatch(r"ssh://git@github\.com/(sammasak/[A-Za-z0-9_.-]+?)(?:\.git)?", url)
     if not m or ref not in ("HEAD", "refs/heads/main"):
         print(f"- REFUSED: {url} at {ref} is not a sammasak repository's main")
