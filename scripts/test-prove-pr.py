@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import re
 import subprocess
@@ -107,5 +108,89 @@ with tempfile.TemporaryDirectory() as t:
 
     p = prove(tmp, "../x", bare, [41], ["true"])
     check("a repo name with a path is refused", p.returncode, 2)
+
+    herman_src, herman = tmp / "pinned-src", tmp / "pinned.git"
+    git(tmp, "init", "-q", "-b", "main", str(herman_src))
+    revs = [commit(herman_src, {"h": f"{i}\n"}, f"c{i}") for i in range(5)]
+    git(tmp, "init", "-q", "--bare", "-b", "main", str(herman))
+    git(herman_src, "push", "-q", str(herman), "main")
+    url = "ssh://git@github.com/sammasak/herman"
+    gitconfig = tmp / "gitconfig"
+    gitconfig.write_text(f'[url "{herman}"]\n\tinsteadOf = {url}\n')
+
+    def flake(rev: str) -> str:
+        return f'{{\n  inputs = {{\n    herman.url = "git+{url}?rev={rev}";\n    herman.flake = false;\n  }};\n}}\n'
+
+    def lock(rev: str, nixpkgs: str = "n1") -> str:
+        return json.dumps({"root": "root", "version": 7, "nodes": {
+            "root": {"inputs": {"herman": "herman", "nixpkgs": "nixpkgs"}},
+            "herman": {"locked": {"rev": rev, "type": "git", "url": url}},
+            "nixpkgs": {"locked": {"rev": nixpkgs}}}}, indent=2) + "\n"
+
+    heads = {n: f"{n}" * 40 for n in (5, 6, 7, 8)}
+    graded = {5: [], 6: [], 7: [f"LGTM\nGrade: 6/10 (head {heads[7][:12]})", f"Grade: 10/10 (head {heads[7][:12]})"],
+              8: [f"Grade: 10/10 (head {'f' * 12})"]}
+    files = {5: ["src/a.rs"], 6: ["README.md", "docs/x.md"], 7: ["src/b.rs"], 8: ["src/c.rs"]}
+    gh = {"api repos/sammasak/herman": {"fork": False}}
+    for n, rev in zip((5, 6, 7, 8), revs[1:]):
+        gh[f"api repos/sammasak/herman/commits/{rev}/pulls"] = [
+            {"number": n, "merged_at": "2026-12-24T00:00:00Z", "merge_commit_sha": rev, "head": {"sha": heads[n]}}]
+        gh[f"pr view {n} -R sammasak/herman --json comments,files"] = {
+            "comments": [{"body": b} for b in graded[n]], "files": [{"path": f} for f in files[n]]}
+    (tmp / "gh.json").write_text(json.dumps(gh))
+    (tmp / "bin" / "gh").write_text(f"#!{sys.executable}\nimport json, sys\nk = ' '.join(sys.argv[1:])\n"
+                                    f"t = json.load(open({str(tmp / 'gh.json')!r}))\n"
+                                    "sys.exit(f'gh: no fixture for {k}') if k not in t else print(json.dumps(t[k]))\n")
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'nix-runs'}\n"
+                                     "echo /nix/store/x-nixos-system-acer-swift.drv\n")
+    for b in ("gh", "nix"):
+        (tmp / "bin" / b).chmod(0o755)
+    cfg, cfg_heads = remote(tmp, "pins", {"flake.nix": flake(revs[1]), "flake.lock": lock(revs[1])}, {
+        61: {"flake.nix": flake(revs[4]), "flake.lock": lock(revs[4])},
+        62: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3], "n2")},
+        63: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3]), "other": "x\n"},
+        64: {"flake.nix": flake(revs[0]), "flake.lock": lock(revs[0])},
+        65: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3])}})
+    before = refs(cfg)
+
+    def pin(n: int, checks: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
+        argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(cfg), "--workdir", str(tmp / "work"),
+                "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), "nixos-config",
+                "--pin", str(n)]
+        env = {**GIT_ENV, "GIT_CONFIG_GLOBAL": str(gitconfig), "HOME": str(tmp / "home"),
+               "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
+        return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
+
+    p = pin(65)
+    out = p.stdout
+    check("pin: a clean range exits 0", (p.returncode, p.stderr), (0, ""))
+    check("pin: the input with old and new rev", f"herman {revs[1]} -> {revs[3]}" in out, True)
+    check("pin: only the input's lock node and rev moved", "only flake.lock's herman node and its rev=" in out, True)
+    check("pin: the ancestry fact", (f"git merge-base --is-ancestor {revs[1]} {revs[3]}` rc=0" in out,
+                                     "on origin/main's first-parent history" in out), (True, True))
+    check("pin: each range PR with its newest grade on its head, or prose-only",
+          (f"#7 Grade: 10/10 (head {heads[7][:12]})" in out, "#6 prose-only" in out, "#5 " not in out),
+          (True, True, True))
+    check("pin: the consumer eval on the head and its rc",
+          ("nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath` rc=0" in out,
+           (tmp / "nix-runs").read_text() if (tmp / "nix-runs").exists() else None),
+          (True, "eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath\n"))
+    p = pin(61)
+    check("pin: an ungraded PR exits 1 and is named", (p.returncode, "#8 no grade found on head" in p.stdout),
+          (1, True))
+    p = pin(64)
+    check("pin: a backward move exits 1", (p.returncode, "is not an ancestor" in p.stdout), (1, True))
+    p = pin(62)
+    check("pin: a second lock node exits 1",
+          (p.returncode, "moves a root input's lock other than herman's" in p.stdout), (1, True))
+    p = pin(63)
+    check("pin: another file exits 2", (p.returncode, "not a pin bump" in p.stdout + p.stderr), (2, True))
+    p = pin(65, ("exit 4",))
+    check("pin: a failed eval exits 1", (p.returncode, "`exit 4` rc=4" in p.stdout), (1, True))
+    gh["api repos/sammasak/herman"] = {"fork": True}
+    (tmp / "gh.json").write_text(json.dumps(gh))
+    p = pin(65)
+    check("pin: a fork input exits 1", (p.returncode, "is a fork" in p.stdout), (1, True))
+    check("pin: nothing pushed, the clones deleted", (refs(cfg), list((tmp / "work").iterdir())), (before, []))
 
 sys.exit(1 if FAILED else 0)
