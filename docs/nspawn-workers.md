@@ -229,7 +229,7 @@ build in an environment spikes to 4 to 5G.
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
-| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
 | Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
@@ -324,7 +324,8 @@ blocks nothing, and a copy of that archive put back is refused again. To lift ev
 listed archive is held elsewhere: `sudo chattr -a /var/lib/workers/snapshots/<slot>.discarded`, `sudo truncate -s 0`
 it, then `sudo systemd-tmpfiles --create` to make it append-only again. A refused reset, or one stopped by
 a thaw before its first discard, records nothing. One blocked dir keeps them all and the checker names it and why, then
-exits 3, which its unit counts as success, so a refusal leaves no failed unit and no degraded host (#1875); a
+exits 3, which its unit counts as success, so a refusal leaves no failed unit and no degraded host (#1875), and a
+clean unit does not mean `~/work` is empty. An unfrozen guest, before or after a discard, exits 1 and fails both units; a
 dir that still will not go after making its parent writable is named, the snapshot then holds that task's only full
 copy, and the rest still go. A tmpfs or FUSE mount the guest makes over a task dir is not on disk, so neither the
 snapshot nor the reset sees it: it is in-container state that a restart drops too. As with the snapshot, the freeze
