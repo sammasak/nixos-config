@@ -2,6 +2,7 @@
 import atexit
 import importlib.util
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -379,7 +380,15 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a state dir with no snapshots/kept gives no kept series (unknown, never 0) and one stderr line",
           (missing.returncode, [line.split()[0] for line in out.read_text().splitlines() if line.startswith("worker_kept")],
            sum("kept archives unreadable" in line for line in missing.stderr.splitlines())), (0, [], 1))
-    bare.rmdir()
+    full = bare / "snapshots" / "kept"
+    full.mkdir(parents=True)
+    for i in range(1025):
+        (full / f"dev1-{i}.tar.zst").write_bytes(b"z")
+    over = collect([sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", bare, "--systemctl", fake])
+    check("a kept directory over 1024 entries gives no kept series (unknown, never an undercount) and one stderr line",
+          (over.returncode, [line.split()[0] for line in out.read_text().splitlines() if line.startswith("worker_kept")],
+           sum("kept archives over 1024 entries" in line for line in over.stderr.splitlines())), (0, [], 1))
+    shutil.rmtree(bare)
     out.unlink(missing_ok=True)
     listed = collect([sys.executable, HERE / "worker-metrics.py", "--list"])
     check("--list exits 0 and names every metric the textfile declares", (listed.returncode, listed.stdout.split()),

@@ -13,8 +13,8 @@ MAX_DEPTH directories until the slot's home; at most MAX_CGROUPS cgroups and MAX
 that fails logs why, exits 1 and leaves no worker.prom; `--drop-stale` as the unit's ExecStopPost removes it too
 after a kill (SERVICE_RESULT other than success). Per host, no slot label, the size and count of the regular files
 directly in <state-dir>/snapshots/kept (worker-reset-keep's archives, nixos-config#1890), read without following a
-symlink among at most MAX_SCAN entries; a kept directory that is missing or unreadable gives neither series, with one
-stderr line.
+symlink; a kept directory that is missing, unreadable or holds more than MAX_SCAN entries gives neither series, with
+one stderr line.
 
 Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] SLOT...
        | --drop-stale FILE | --list
@@ -227,7 +227,10 @@ def kept(state_dir: pathlib.Path) -> list[Row]:
     sizes = []
     try:
         with os.scandir(state_dir / "snapshots" / "kept") as entries:
-            for e in itertools.islice(entries, MAX_SCAN):
+            for n, e in enumerate(entries):
+                if n == MAX_SCAN:
+                    print(f"worker-metrics: kept archives over {MAX_SCAN} entries: unknown", file=sys.stderr)
+                    return []
                 st = e.stat(follow_symlinks=False)
                 if stat.S_ISREG(st.st_mode):
                     sizes.append(st.st_size)
