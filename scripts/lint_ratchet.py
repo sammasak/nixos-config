@@ -132,10 +132,10 @@ def present(path: str) -> bool:
 
 
 def allowed() -> dict[tuple[str, str], int]:
-    return allow_rows(head_text(ALLOW)) if present(ALLOW) else {}
+    return allow_rows(head_text(ALLOW), ordered=True) if present(ALLOW) else {}
 
 
-def allow_rows(text: str) -> dict[tuple[str, str], int]:
+def allow_rows(text: str, ordered: bool = False) -> dict[tuple[str, str], int]:
     out: dict[tuple[str, str], int] = {}
     adr = (ROOT / "docs" / "adr").resolve()
     for n, line in enumerate(text.splitlines(), 1):
@@ -144,8 +144,8 @@ def allow_rows(text: str) -> dict[tuple[str, str], int]:
                 re.fullmatch(r"#[0-9]+", fields[3])
                 or (ROOT / fields[3]).resolve().parent == adr and (ROOT / fields[3]).is_file()):
             raise Unreadable(f"{ALLOW}:{n}: want path, category, count, #issue or docs/adr/ file, retire condition")
-        if (fields[0], fields[1]) in out:
-            raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice")
+        if (fields[0], fields[1]) in out or ordered and out and (fields[0], fields[1]) < max(out):
+            raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice or out of LC_ALL=C sort order")
         out[(fields[0], fields[1])] = int(fields[2])
     return out
 
