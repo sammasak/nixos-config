@@ -188,7 +188,7 @@ class Run:
         return [c[1:] for c in self.mutations() if c[0] == "ssh"]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free")]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed")]
 
     def ghwrites(self):
         out = []
@@ -652,16 +652,41 @@ def check_close(tmp):
             r = closing(tmp, job, f"Done: acer-swift-dev1\nNext: {nxt}")
             check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
                   f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap ({r.mutations()}, {r.err[-300:]})")
+    for job, target in [("implement", 20), ("fix", 21)]:
+        r = closing(tmp, job, f"Done: PR #21 (head {HEAD})\n-- acer-swift dev1", labels=["agent:pool-running"])
+        writes = [delete(20, "agent:pool-running")] if job == "implement" else []
+        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
+              f"{job}, Done: PR #21 (head <sha>) is Next: review: {writes or 'no label'}, then the reap "
+              f"({r.mutations()}, {r.err[-300:]})")
     for job, body, labels in [("triage", "Triage: Ready", ()), ("triage", "Triage: ready now", ()),
                               ("triage", "Triage: needs-decision", ()),
                               ("implement", "Done: acer-swift-dev2\nNext: review", ["agent:pool-running"]),
                               ("implement", "Done: acer-swift-dev1\nNext: merged", ["agent:pool-running"]),
                               ("implement", "Done: acer-swift-dev1", ["agent:pool-running"]),
+                              ("implement", f"Done: PR #21 (head {HEAD[:12]})", ["agent:pool-running"]),
+                              ("implement", f"Done: PR #2a (head {HEAD})", ["agent:pool-running"]),
+                              ("implement", f"Done: PR #21 (head {HEAD}); x", ["agent:pool-running"]),
+                              ("implement", f"Done: PR #21 (head {HEAD.upper()})", ["agent:pool-running"]),
                               ("review", "Done: acer-swift-dev1\nNext: ready", ())]:
+        n = 21 if job == "review" else 20
         r = closing(tmp, job, body, labels=labels)
-        check(r.rc == 1 and not r.mutations() and "o/r#2" in r.err,
-              f"a malformed closing comment {body!r} on a {job} job writes nothing, does not reap, exits 1 "
+        check(r.rc == 0 and r.ghwrites() == [("POST", f"repos/o/r/issues/{n}/comments", "body=Unparsed: acer-swift-dev1")]
+              and not r.herdrwrites() and r.err.count("not reaped") == 1,
+              f"a malformed closing comment {body!r} on a {job} job is logged once with Unparsed:, applies nothing, "
+              f"does not reap, exits 0 ({r.rc}, {r.mutations()}, {r.err[-200:]})")
+        r = closing(tmp, job, body, labels=labels, extra=[comment(7, "Unparsed: acer-swift-dev1")])
+        check(r.rc == 0 and not r.mutations() and "not reaped" not in r.err,
+              f"the same malformed {body!r} seen again after Unparsed: is silent and writes nothing "
               f"({r.rc}, {r.mutations()}, {r.err[-200:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(22, 2, "agent:pool-running")]},
+             "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: merged")],
+                          "o/r#22": [claim(7, "dev2", "implement"), comment(8, "Done: acer-swift-dev2\nNext: none")]},
+             "herdr": {"acer-swift": herdr(dev1="w1:p1", dev2="w2:p1")}}
+    r = run(tmp, world, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 0 and ("POST", "repos/o/r/issues/20/comments", "body=Unparsed: acer-swift-dev1") in r.ghwrites()
+          and delete(22, "agent:pool-running") in r.ghwrites() and delete(20, "agent:pool-running") not in r.ghwrites(),
+          f"a malformed claim is skipped and the tick goes on to close the next one, exit 0 ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     r = closing(tmp, "triage", "Triage: ready", busy=False)
     check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
           f"with the slot free, the labels are written and nothing is reaped ({r.mutations()}, {r.err[-200:]})")
@@ -716,6 +741,13 @@ def check_contract(tmp, skills):
         r = closing(tmp, job, blocks.get(first, first + " missing from the skill"), labels=labels)
         check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
               f"the skill's {first!r} example, verbatim, writes {writes} and reaps ({r.mutations()}, {r.err[-200:]})")
+    work = pathlib.Path(skills, "skills/factory-loop/prompts/work.md").read_text()
+    done = re.findall(r'"(Done: [^"]*)"', work)
+    check(done == ["Done: PR #<n> (head <sha>)"], f"prompts/work.md names one Done line, Done: PR #<n> (head <sha>) ({done})")
+    body = (done or ["Done: missing from prompts/work.md"])[0].replace("<n>", "21").replace("<sha>", HEAD)
+    r = closing(tmp, "implement", body, labels=["agent:pool-running"])
+    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running")] and r.herdrwrites() == [EXIT],
+          f"prompts/work.md's Done line {body!r} closes the implement claim as Next: review ({r.mutations()}, {r.err[-200:]})")
 
 
 def check_wip(tmp):
@@ -915,6 +947,8 @@ def main():
             check_unit(tmp, a.unit)
         if a.skills:
             check_contract(tmp, a.skills)
+        else:
+            print("SKIP check_contract: no --skills SKILLS_REPO given")
     finish()
 
 
