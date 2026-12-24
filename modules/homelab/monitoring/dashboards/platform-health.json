@@ -260,40 +260,13 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 4,
+        "w": 8,
         "x": 16,
         "y": 18
       },
       "targets": [
         {
-          "expr": "sum(sum_over_time({job=\"platform\",kind=\"deploy\"} | logfmt | unwrap rolled_back [$__range])) or vector(0)",
-          "queryType": "instant",
-          "instant": true,
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          }
-        }
-      ]
-    },
-    {
-      "id": 10,
-      "type": "stat",
-      "title": "Units restarted",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 4,
-        "x": 20,
-        "y": 18
-      },
-      "targets": [
-        {
-          "expr": "sum(sum_over_time({job=\"platform\",kind=\"deploy\"} | logfmt | unwrap units_restarted [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({job=\"platform\",kind=\"deploy\"} | logfmt | result=\"fail\" [$__range])) or vector(0)",
           "queryType": "instant",
           "instant": true,
           "refId": "A",
@@ -471,46 +444,6 @@
             "type": "prometheus",
             "uid": "prometheus"
           }
-        }
-      ]
-    },
-    {
-      "id": 16,
-      "type": "table",
-      "title": "Failed units after the last deploy",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 36
-      },
-      "targets": [
-        {
-          "expr": "max by (node) (max_over_time({job=\"platform\",kind=\"deploy\"} | logfmt | failed_units!=\"unknown\" | unwrap failed_units [$__range]))",
-          "queryType": "instant",
-          "instant": true,
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          }
-        }
-      ],
-      "options": {
-        "showHeader": true
-      },
-      "transformations": [
-        {
-          "id": "labelsToFields",
-          "options": {}
-        },
-        {
-          "id": "merge",
-          "options": {}
         }
       ]
     },
