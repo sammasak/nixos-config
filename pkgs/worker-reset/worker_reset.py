@@ -116,8 +116,9 @@ def git_dir(path: str) -> bool:
     if not stat.S_ISDIR(os.lstat(path).st_mode):
         return False
     names = set(os.listdir(path))
-    return (any(n.lower() == ".git" for n in names) or bool({"gitdir", "commondir", "packed-refs", "refs"} & names)
-            or "HEAD" in names and "objects" in names)
+    return (any(n.lower() == ".git" for n in names) or bool({"gitdir", "commondir", "packed-refs"} & names)
+            or "HEAD" in names and bool({"objects", "refs"} & names)
+            or "refs" in names and os.path.lexists(os.path.join(path, "refs", "heads")))
 
 
 def lost(d: Path, missing: list[str]) -> str | None:

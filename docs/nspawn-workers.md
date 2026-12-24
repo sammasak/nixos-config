@@ -298,8 +298,8 @@ target and every dir must be a member, each with the same permission bits and `u
 times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
 real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
 exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
-`repo` down to it is a git dir (a `.git` entry in any case, a `refs` entry, a `packed-refs`, `gitdir` or `commondir`
-file, or `HEAD` with `objects`) and the path is no git pack, index or reverse index (by name and magic) and no
+`repo` down to it is a git dir (a `.git` entry in any case, a `packed-refs`, `gitdir` or `commondir` file, `HEAD`
+with `objects` or `refs`, or a `refs` holding `heads`, so rustdoc's module dir `refs/` is no git dir, #1872) and the path is no git pack, index or reverse index (by name and magic) and no
 loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
 that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
