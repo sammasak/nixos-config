@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import pathlib
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 EXE, DOC = sys.argv[1], pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 GUEST_GITCONFIG = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
@@ -67,10 +69,10 @@ def alone(home: pathlib.Path, args: tuple[str, ...]) -> None:
         (shelf / task).rename(work / task)
 
 
-def start(home: pathlib.Path, *args: str, reset: bool = True) -> subprocess.CompletedProcess[str]:
+def start(home: pathlib.Path, *args: str, reset: bool = True, **extra: str) -> subprocess.CompletedProcess[str]:
     if reset:
         alone(home, args)
-    env = {"PATH": str(home.parent / "nogit"), "HOME": str(home), **GIT_ENV}
+    env = {"PATH": str(home.parent / "nogit"), "HOME": str(home), **GIT_ENV, **extra}
     return subprocess.run([EXE, *args], env=env, capture_output=True, text=True, check=False, timeout=120)
 
 
@@ -245,6 +247,8 @@ def main() -> int:
         for n, why in (("8", "a repo that is a symlink"), ("9", "a repo that is no git checkout"),
                        ("10", "a repo inside another checkout"), ("11", "a remote that does not exist")):
             refused(why, start(home, "o/r" if n != "11" else "o/missing", n), home, state)
+        check("a failed clone removes the task dir it made, so the slot's work dir has 0 entries (#1960)",
+              sorted(p.name for p in (home / "work").iterdir()) == [], sorted(p.name for p in (home / "work").iterdir()))
         bad_entry = json.loads(state)
         bad_entry["projects"][str(root)] = "yes"
         for text, why in (("[]", "a ~/.claude.json that is not Claude Code's state object"),
@@ -370,6 +374,38 @@ def main() -> int:
               r.returncode == 0 and r.stdout == f"{long_root}\n"
               and git("rev-parse", "--abbrev-ref", "HEAD", cwd=long_root) == f"pool/{'R' * 100}-1234567890",
               (r.returncode, r.stdout, r.stderr[-200:]))
+
+        git("update-server-info", cwd=remote(remotes, "o", "flaky"))
+        refs: dict[str, int] = {}
+
+        class Proxy(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a: object, **k: object) -> None:
+                super().__init__(*a, directory=str(remotes), **k)  # type: ignore[arg-type]
+
+            def do_GET(self) -> None:
+                name = self.path.split("/")[2]
+                if "/info/refs" in self.path:
+                    refs[name] = refs.get(name, 0) + 1
+                    if name == "down" or refs[name] == 1:
+                        return self.send_error(502)
+                return super().do_GET()
+
+            def log_message(self, *a: object) -> None:
+                pass
+
+        proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        via = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.http://127.0.0.1:{proxy.server_address[1]}/o/.insteadOf",
+               "GIT_CONFIG_VALUE_0": "https://github.com/o/"}
+        r = start(home, "o/flaky", "5", **via)
+        check("retries a clone the proxy answered with a 502 once, then clones, exit 0 (#1960)",
+              r.returncode == 0 and r.stdout == f"{home}/work/flaky-5/repo\n" and refs.get("flaky", 0) >= 2
+              and pathlib.Path(home, "work/flaky-5/repo/.git").is_dir(), (r.returncode, refs, r.stderr[-300:]))
+        state = (home / ".claude.json").read_text()
+        r = start(home, "o/down", "6", **via)
+        refused("a clone the proxy answers with a 502 twice, after two tries, leaving 0 entries in the work dir (#1960)",
+                r, home, state, refs.get("down") == 2 and sorted((home / "work").iterdir()) == [])
+        proxy.shutdown()
 
     print(f"{len(failed)} failed" if failed else "worker-start: all checks passed")
     return 1 if failed else 0
