@@ -4,7 +4,8 @@ test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos, a 
 of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock and its
 slot.discarded) and runs PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 3, leave every file in place, byte for
 byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first. An unfrozen
-guest exits 1, before or after a discard, so that unit fails.
+guest exits 1, before or after a discard, so that unit fails. PROGRAM --keep SNAPSHOT KEPT LOCK renames an archive
+slot.discarded lists into KEPT and in any other state exits 1 with every file in place.
 """
 
 from __future__ import annotations
@@ -1138,6 +1139,76 @@ def _(name, home):
     with open(home / "slot.lock") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         kept(name, home, "slot.lock is held by a snapshot or reset of this slot")
+
+
+def keep(home: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([PROGRAM, "--keep", str(home / "slot.tar.zst"), str(home / "kept"), str(home / "slot.lock")],
+                          capture_output=True, text=True, timeout=60)
+
+
+def state(home: Path) -> tuple[bytes | None, list[str], bytes]:
+    snap = home / "slot.tar.zst"
+    kept_dir = home / "kept"
+    return (snap.read_bytes() if snap.is_file() else None, sorted(os.listdir(kept_dir)) if kept_dir.is_dir() else [],
+            (home / "slot.discarded").read_bytes() if os.access(home / "slot.discarded", os.R_OK) else b"-")
+
+
+@case("after a reset the keep renames the discarded task's archive into kept/ as slot-<sha256>.tar.zst, the same inode, "
+      "so the slot's next snapshot runs, and a second keep finds no archive and refuses")
+def _(name, home):
+    (home / "kept").mkdir()
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    good, ino = (home / "slot.tar.zst").read_bytes(), (home / "slot.tar.zst").stat().st_ino
+    rc, out, before, after = run(home)
+    p = keep(home)
+    dest = home / "kept" / f"slot-{hashlib.sha256(good).hexdigest()}.tar.zst"
+    moved = dest.is_file() and dest.read_bytes() == good and dest.stat().st_ino == ino and not (home / "slot.tar.zst").exists()
+    task(home / "work", "t2")
+    q = regate(home, "t2")
+    again = keep(home)
+    check(rc == 0 and after == [] and p.returncode == 0 and moved and q.returncode == 0
+          and (home / "slot.tar.zst").read_text() == "new\n" and again.returncode == 1 and dest.read_bytes() == good
+          and os.listdir(home / "kept") == [dest.name],
+          f"{name} ({rc}, {p.returncode}, {p.stderr!r}, {q.returncode}, {q.stderr!r}, {again.returncode}, {again.stderr!r})")
+
+
+def listed(home: Path) -> Path:
+    kept_t1(home)
+    (home / "slot.discarded").write_text(sha(home / "slot.tar.zst") + "\n")
+    return home / "kept" / f"slot-{sha(home / 'slot.tar.zst')}.tar.zst"
+
+
+for what, setup, needle in (
+        ("an archive slot.discarded does not list (a refused reset kept the task)", kept_t1, "slot.discarded does not list"),
+        ("no archive", lambda home: None, "slot.tar.zst"),
+        ("a listed archive beside a slot.discarded holding a token that is no sha256",
+         lambda home: listed(home) and (home / "slot.discarded").write_text(
+             sha(home / "slot.tar.zst") + "\n" + "A" * 64 + "\n"), "holds a record that is no sha256"),
+        ("an unreadable slot.discarded", lambda home: listed(home) and (home / "slot.discarded").chmod(0), "slot.discarded"),
+        ("no kept dir", lambda home: listed(home) and (home / "kept").rmdir(), "kept"),
+        ("a kept archive of that sha256 already there", lambda home: listed(home).write_bytes(b"older\n"), "already")):
+    @case(f"the keep refuses {what} and changes nothing")
+    def _(name, home, setup=setup, needle=needle):
+        (home / "kept").mkdir()
+        setup(home)
+        before = state(home)
+        p = keep(home)
+        after = state(home)
+        err = p.stderr.replace(str(home), "HOME")
+        check(p.returncode == 1 and needle in err and "nothing moved" in err and before == after,
+              f"{name} ({p.returncode}, {err!r})")
+
+
+@case("a held slot lock makes the keep refuse and change nothing")
+def _(name, home):
+    (home / "kept").mkdir()
+    listed(home)
+    before = state(home)
+    with open(home / "slot.lock") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        p = keep(home)
+    check(p.returncode == 1 and "slot.lock is held" in p.stderr and state(home) == before, f"{name} ({p.returncode}, {p.stderr!r})")
 
 
 @case("a wrong argument count prints a usage line")

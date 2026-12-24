@@ -217,6 +217,18 @@
             frozen_while_locked(reset, None, "a reset refused for a held lock")
             assert state(checker, "ExecMainStatus") == "3", "a reset ran while the slot's lock was held"
             machine.succeed(f"test -f {home}/work/t2/repo/.git/HEAD")
+
+            keep = "worker-reset-keep@dev1.service"
+            sha = machine.succeed(f"sha256sum {snap}").split()[0]
+            machine.succeed(f"systemctl start {keep}")
+            kept = f"/var/lib/workers/snapshots/kept/dev1-{sha}.tar.zst"
+            assert machine.succeed(f"test ! -e {snap} && sha256sum < {kept}").split()[0] == sha, "the keep did not rename the discarded archive into kept/"
+            machine.succeed("systemctl start worker-snapshot-dev1@t2.service")
+            assert thawed(), "the snapshot after the keep left container@dev1 frozen"
+            fresh = machine.succeed(f"sha256sum {snap}")
+            machine.fail(f"systemctl start {keep}")
+            assert state(keep, "Result") == "exit-code", "a keep of an archive no reset discarded did not fail its unit"
+            assert machine.succeed(f"sha256sum {snap}") == fresh and machine.succeed("ls /var/lib/workers/snapshots/kept").split() == [f"dev1-{sha}.tar.zst"], "a refused keep moved something"
           '';
         };
       };

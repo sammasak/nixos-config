@@ -6,6 +6,37 @@
 }:
 let
   lenovo = config.flake.nixosConfigurations.lenovo.config;
+  acer = config.flake.nixosConfigurations.acer-swift.config;
+  secs =
+    v:
+    if builtins.isInt v then
+      v
+    else
+      let
+        m = builtins.match "([0-9]+)(min|s)?" v;
+      in
+      lib.toInt (lib.elemAt m 0) * (if lib.elemAt m 1 == "min" then 60 else 1);
+  timeouts =
+    u:
+    let
+      sc = acer.systemd.services.${u}.serviceConfig or null;
+    in
+    if sc == null then
+      null
+    else
+      [
+        (secs (sc.TimeoutStartSec or 90))
+        (secs (sc.TimeoutStopSec or 90))
+      ];
+  waits = builtins.toJSON {
+    tick = secs lenovo.systemd.user.services.factory-pick.serviceConfig.TimeoutStartSec;
+    units = lib.genAttrs [
+      "worker-snapshot-dev1@"
+      "worker-reset@dev1"
+      "worker-reset-keep@dev1"
+      "container-idle-restart-dev1"
+    ] timeouts;
+  };
 in
 {
   perSystem =
@@ -18,7 +49,7 @@ in
           cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
           python3 scripts/test-factory-pick.py ${
             lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
-          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --skills ${inputs.skills} | tee log
+          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits} | tee log
           grep -c '^PASS' log > $out
         '';
       };
