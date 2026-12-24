@@ -247,7 +247,7 @@ def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str]
 
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
-         work: dict[tuple[str, str], float] | None) -> list[list[Step]]:
+         work: dict[tuple[str, str], float] | None, repos: list[str]) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -377,7 +377,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if steps:
             groups.append(steps)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
-                  key=lambda c: (not c[1].pr, c[1].created, c[1].repo, c[1].number))
+                  key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
@@ -496,7 +496,15 @@ def main() -> int:
         with open(a.slots, encoding="utf-8") as f:
             slots: list[dict[str, Any]] = json.load(f)
         names = sorted({str(s["host"]) for s in slots})
-        items = [it for repo in a.repo for it in read(repo)]
+        got: list[list[Item]] = []
+        for repo in a.repo:
+            try:
+                got.append(read(repo))
+            except Failed as e:
+                log(f"{e}; {repo} skipped this tick")
+        if not got:
+            raise Failed("no --repo could be read")
+        items = [it for its in got for it in its]
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
         log(f"{e}; pass stopped")
         return 1
@@ -516,7 +524,7 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, rc = None, 1
-    groups = plan(slots, hosts, items, limited, work)
+    groups = plan(slots, hosts, items, limited, work, a.repo)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining claims skipped")
