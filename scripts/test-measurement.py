@@ -227,7 +227,8 @@ seeded("an in-flight or new metric with a made-up query", "unknown", with_metric
 seeded("an unknown state", "unknown", with_metric(other["id"], state="planned"))
 seeded("a target with no reason", "changed", with_metric(live["id"], target_changed={"date": "2026-11-19"}))
 seeded("a seventh metric in an area", "limit",
-       lambda t: t["metrics"].extend(dict(live, id=f"extra{i}") for i in range(7)))
+       lambda t: t["metrics"].extend(dict(live, id=f"extra{i}")
+                                     for i in range(7 - sum(m["area"] == live["area"] for m in t["metrics"]))))
 seeded("a live metric without a threshold", "threshold", with_metric(live["id"], threshold=None))
 seeded("a threshold with an unknown operator", "threshold", with_metric(live["id"], threshold={"op": "~", "value": 1}))
 seeded("a threshold without a number", "threshold", with_metric(live["id"], threshold={"op": "<=", "value": "0"}))

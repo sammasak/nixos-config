@@ -56,7 +56,7 @@ new one reads as unknown until its source lands, and no metric name is written d
 
 | Id | Question | Source | Target | State |
 |---|---|---|---|---|
-| `deploy-rollbacks` | Do deploys hold without a rollback? | `deploy` records, `result=fail` | 0 rollbacks in 30 days | live |
+| `deploy-rollbacks` | Do deploys hold without a failure or rollback? | `deploy` records, `result=fail` | 0 rollbacks in 30 days | live |
 | `deploy-failures-caught-at-build` | Is a crash caught at build rather than at deploy? | `deploy` records, `coverage` records | every failed deploy of the last 30 days has a build-time check added | live |
 | `morning-wake` | Do the hosts wake as planned? | node-exporter `up`, `homelab:node:planned_off` | 0 unplanned-down samples in 14 days | live |
 | `boot-to-session` | How long from power-on to a usable session? | new: `systemd-analyze` textfile metric | stable within 10 % | new |

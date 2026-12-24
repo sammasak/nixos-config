@@ -63,11 +63,11 @@ deploy-due --repo URL --record HOST
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
     mode=switch.
+    The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
     one deploy record result=fail (reason: that result, seconds, the sha of STATE/HOST.rev, "unknown" without one), so
-    a failed or rolled-back deploy shows on the dashboards; always exit 0.
-    The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
+    a failed or rolled-back deploy shows on the dashboards; always exit 0."""
 
 from __future__ import annotations
 
@@ -384,7 +384,8 @@ def record(a: argparse.Namespace) -> int:
     heavyf = a.state / f"{a.record}.heavy"
     heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
-                          f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}", f"heavy_builds={heavy}",
+                          f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
+                          f"heavy_builds={heavy}",
                           f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
