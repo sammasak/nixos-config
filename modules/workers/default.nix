@@ -327,7 +327,7 @@ let
         pkgs.time
         pkgs.bc
         (pkgs.callPackage ../../pkgs/worker-start/package.nix {
-          workPrompt = "${skillsSrc}/skills/factory-loop/prompts/work.md";
+          prompts = "${skillsSrc}/skills/factory-loop/prompts";
         })
       ];
       networking.firewall.enable = false;

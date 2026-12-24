@@ -18,8 +18,8 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      workPrompt = "${inputs.skills}/skills/factory-loop/prompts/work.md";
-      starter = pkgs.callPackage ../pkgs/worker-start/package.nix { inherit workPrompt; };
+      prompts = "${inputs.skills}/skills/factory-loop/prompts";
+      starter = pkgs.callPackage ../pkgs/worker-start/package.nix { inherit prompts; };
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
@@ -44,7 +44,7 @@ in
               ];
             }
             ''
-              python3 ${../scripts/test-worker-start.py} ${lib.getExe starter} ${../docs/nspawn-workers.md} ${pkgs.writeText "dev1-gitconfig" acer.containers.dev1.config.environment.etc.gitconfig.text} ${workPrompt}
+              python3 ${../scripts/test-worker-start.py} ${lib.getExe starter} ${../docs/nspawn-workers.md} ${pkgs.writeText "dev1-gitconfig" acer.containers.dev1.config.environment.etc.gitconfig.text} ${prompts}
               echo "worker-start: scripts/test-worker-start.py passed on ${lib.getExe starter}" > $out
             '';
       };
