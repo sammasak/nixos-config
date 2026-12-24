@@ -27,29 +27,14 @@ let
   inherit (config.sam.fleet) night;
   slots = lib.concatMap (
     m:
-    lib.optionals (alwaysOn config.sam.fleet.hosts.${m.label}) (
+    lib.optionals (alwaysOn config.sam.fleet.hosts.${m.label} && m.label != "asus-b460m") (
       map (slot: {
         host = m.label;
         inherit slot;
-        kinds =
-          if lib.hasPrefix "pi" slot then
-            [
-              "triage"
-              "review"
-            ]
-          else
-            [
-              "triage"
-              "implement"
-              "review"
-              "fix"
-            ];
-      }) (shells.${m.label} or [ ])
+        kinds = [ "implement" ];
+      }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
     )
   ) config.sam.herdr.machines;
-  applied = map (s: s // { kinds = [ "implement" ]; }) (
-    lib.filter (s: s.host == "msi-ms7758" && s.slot == "dev2") slots
-  );
 in
 {
   systemd.user = {
@@ -72,7 +57,7 @@ in
           "--repo"
           "sammasak/herman"
           "--slots"
-          (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON applied))
+          (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots))
           "--wip-file"
           "/var/lib/factory-outcomes/factory.prom"
           "--night"

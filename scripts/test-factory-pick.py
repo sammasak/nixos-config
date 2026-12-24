@@ -139,8 +139,8 @@ class Prometheus(BaseHTTPRequestHandler):
 SHELL = [{"argv": ["fish"], "name": "fish", "pid": 2}]
 
 
-def proc(slot, name="machinectl", argv0="claude", verb="shell"):
-    return [{"argv": [argv0, verb, f"lukas@{slot}", "/run/current-system/sw/bin/fish", "-l", "-c", "x"],
+def proc(slot, name="machinectl", argv0="claude", verb="shell", tail=("o/r", "20")):
+    return [{"argv": [argv0, verb, f"lukas@{slot}", "/run/current-system/sw/bin/fish", "-l", "-c", "x", *tail],
              "name": name, "pid": 1}]
 
 
@@ -475,12 +475,13 @@ def check_bound(tmp):
                 ("POST", f"repos/o/r/issues/{n}/comments", f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}")]
     dead = [claim(1, "dev1", "triage"), claim(2, "dev2", "triage"), claim(3, "pi1", "triage")]
     names = ["acer-swift-dev1", "acer-swift-dev2", "acer-swift-pi1"]
-    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
+    three = [slot("dev1"), slot("dev2"), slot("pi1")]
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead}}, slots=three, args=APPLY)
     check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, names) and not r.herdrwrites(),
           f"three dead triage claims hold the issue: agent:pool-hold, then one Held: comment, no claim ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": [claim(1, "dev1", "review"), claim(2, "dev2", "review"), claim(3, "pi1", "review")]}},
-            slots=[slot("dev1")], args=APPLY)
+            slots=three, args=APPLY)
     check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names),
           f"three dead review claims hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     loop = []
@@ -526,6 +527,10 @@ def check_bound(tmp):
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": [*dead[:2], claim(3, "dev1", "triage")]},
                   "herdr": {"acer-swift": herdr(dev1="w1:p1")}}, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.plan == [] and not r.mutations(), f"a third claim still in flight is not fruitless: no hold ({r.plan})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": [*dead[:2], claim(3, "pi2", "triage")]},
+                  "herdr": {"acer-swift": herdr(pi2="w2:p1")}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not [w for w in r.ghwrites() if "agent:pool-hold" in w[-1] or "Held:" in w[-1]],
+          f"a third claim in flight on a slot outside the slots file is not fruitless: no hold ({r.ghwrites()}, {r.err[-200:]})")
     good = [claim(1, "dev1", "triage"), comment(2, "Triage: ready"), claim(3, "dev1", "implement"),
             comment(4, "Done: acer-swift-dev1\nNext: review"), claim(5, "dev2", "triage")]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": good}}, slots=[slot("dev1")], args=APPLY)
@@ -669,6 +674,16 @@ def check_close(tmp):
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
           f"a closed claim that is not the slot's latest applies its labels but reaps nothing ({r.mutations()}, {r.err[-200:]})")
+    for what, tail in [("another repository's", ("o/s", "20")), ("another issue's", ("o/r", "7")), ("a hand-started", ())]:
+        world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+                 "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]},
+                 "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+        world["herdr"]["acer-swift"]["procs"]["w1:p1"] = proc("dev1", tail=tail)
+        r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running")] and not r.herdrwrites()
+              and "not reaped" in r.err,
+              f"a closed claim whose slot pane runs {what} session {tail} applies its labels but reaps nothing "
+              f"({r.mutations()}, {r.err[-200:]})")
 
 
 def fenced(skills):
@@ -781,20 +796,25 @@ def check_unit(tmp, path):
           f"the unit applies to sammasak/herman only ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    check(slots == [slot("dev2", ["implement"], host="msi-ms7758")],
-          f"the unit's only slot is msi-ms7758 dev2, implement only: no Pi slot ({slots})")
+    want = [slot(d, ["implement"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
+    key = lambda s: (s["host"], s["slot"])
+    check(sorted(slots, key=key) == want,
+          f"the unit's slots are dev1 and dev2 on acer and msi, implement only, no Pi slot and no asus slot; empty when a host "
+          f"leaves the always-on set, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
     argv += ["--now", NOW]
-    world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready")]},
-             "herdr": {"msi-ms7758": herdr()}, "work": {"msi-ms7758/dev2": 0}}
+    hosts = sorted({s["host"] for s in slots})
+    world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")]},
+             "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
-    check(r.rc == 0 and r.claims() == [("msi-ms7758-dev2", "sammasak/herman#6", "implement")]
-          and r.herdrwrites() == [["--machine", "msi-ms7758", "pane", "run", "w3:p1", launch("dev2", "sammasak/herman", 6, 6)]],
-          f"the unit's own command implements the ready issue on msi dev2 and triages nothing "
+    got = {item: sid for sid, item, _ in r.claims()}
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"]
+          and {job for _, _, job in r.claims()} == {"implement"}
+          and len({sid.rsplit("-", 1)[0] for sid in got.values()}) == 2,
+          f"the unit's own command implements the two ready issues on two different hosts and triages nothing "
           f"({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
-
 
 def main():
     global EXE, PROM
