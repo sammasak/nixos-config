@@ -123,6 +123,9 @@ in
                 && (sc s).BindPaths == [ snapshots ]
               )
             );
+          assert expect
+            "a refusal by the tar unit's gate (exit 3, the archive kept) and the outer unit's report of it (exit 3) count as success, so a refused snapshot leaves no failed unit and no degraded host, as a refused reset does (#1879); a failed tar or an unfrozen guest still exits 1 and fails both"
+            (every (s: (sc s).SuccessExitStatus or null == "3" && (oc s).SuccessExitStatus or null == "3"));
           pkgs.runCommand "worker-snapshot"
             {
               nativeBuildInputs = [

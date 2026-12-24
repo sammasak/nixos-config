@@ -185,13 +185,16 @@
             machine.succeed("systemd-tmpfiles --create --prefix=/var/lib/workers/snapshots")
             assert machine.succeed(f"cat {tomb}").split() == [machine.succeed(f"sha256sum {snap}").split()[0]], "root truncated the append-only .discarded, or tmpfiles changed it"
 
-            before = machine.succeed(f"sha256sum {snap}")
+            before = machine.succeed(f"sha256sum {snap} {prom}")
             machine.succeed(
                 f"mkdir -p {task}/repo/.git && echo 'ref: refs/heads/main' > {task}/repo/.git/HEAD && chown -R {guest} {home}/work"
             )
-            machine.fail(f"systemctl start {unit}")
+            machine.succeed(f"systemctl start {unit}")
             assert thawed(), "a refused snapshot of a re-dispatched task left container@dev1 frozen"
-            assert machine.succeed(f"sha256sum {snap}") == before, "a re-dispatched task id replaced the only copy of the discarded task"
+            assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a re-dispatched task id replaced the only copy of the discarded task, or its metrics"
+            for u in (unit, tar):
+                assert int(machine.succeed(f"journalctl -q -o cat _PID=1 UNIT={u} EXIT_STATUS=3 | wc -l")) == 1, f"{u} did not exit with its refusal code"
+            machine.fail(f"systemctl is-failed --quiet {unit} {tar}")
             machine.succeed(f"journalctl -u {tar} | grep 'holds a task a reset discarded' > /dev/null")
             machine.succeed(f"rm -r {task}")
 
@@ -221,6 +224,18 @@
             frozen_while_locked(reset, None, "a reset refused for a held lock")
             assert refusals() == 2, "a reset ran while the slot's lock was held"
             machine.succeed(f"test -f {home}/work/t2/repo/.git/HEAD")
+
+            keep = "worker-reset-keep@dev1.service"
+            sha = machine.succeed(f"sha256sum {snap}").split()[0]
+            machine.succeed(f"systemctl start {keep}")
+            kept = f"/var/lib/workers/snapshots/kept/dev1-{sha}.tar.zst"
+            assert machine.succeed(f"test ! -e {snap} && sha256sum < {kept}").split()[0] == sha, "the keep did not rename the discarded archive into kept/"
+            machine.succeed("systemctl start worker-snapshot-dev1@t2.service")
+            assert thawed(), "the snapshot after the keep left container@dev1 frozen"
+            fresh = machine.succeed(f"sha256sum {snap}")
+            machine.fail(f"systemctl start {keep}")
+            assert state(keep, "Result") == "exit-code", "a keep of an archive no reset discarded did not fail its unit"
+            assert machine.succeed(f"sha256sum {snap}") == fresh and machine.succeed("ls /var/lib/workers/snapshots/kept").split() == [f"dev1-{sha}.tar.zst"], "a refused keep moved something"
           '';
         };
       };

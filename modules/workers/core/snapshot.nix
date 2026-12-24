@@ -9,6 +9,7 @@ let
   group = (config.users.users.${cfg.user} or { }).group or "users";
   gid = config.users.groups.${group}.gid;
   snapshots = "${cfg.stateDir}/snapshots";
+  kept = "${snapshots}/kept";
   guestHome = "/home/${cfg.user}";
   cwdSlug = "${lib.replaceStrings [ "/" ] [ "-" ] guestHome}-work-%i-repo";
   systemctl = "${config.systemd.package}/bin/systemctl";
@@ -52,6 +53,7 @@ let
         "-${systemctl} stop worker-snapshot-tar-${name}@%i.service"
         "${flock name} ${systemctl} thaw ${container name}"
       ];
+      SuccessExitStatus = "3";
       TimeoutStartSec = "6min";
     };
   };
@@ -101,6 +103,7 @@ let
           ])
         ];
         ExecStopPost = "${pkgs.coreutils}/bin/rm -f ${part}";
+        SuccessExitStatus = "3";
         TimeoutStartSec = "5min";
         Environment = "PATH=${lib.getBin pkgs.zstd}/bin";
         TemporaryFileSystem = "/";
@@ -183,11 +186,46 @@ let
         ProtectProc = "invisible";
       };
     };
+  keep = name: {
+    description = "Rename worker slot ${name}'s snapshot of a task worker-reset@${name} discarded into ${kept}, so the slot's next snapshot can run; nothing prunes ${kept}";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${resetter} --keep ${snapshots}/${name}.tar.zst ${kept} ${lock name}";
+      TimeoutStartSec = "1min";
+      TemporaryFileSystem = "/";
+      BindPaths = [ snapshots ];
+      BindReadOnlyPaths = [
+        "/nix/store"
+        (tombstone name)
+        (lock name)
+      ];
+      CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
+      PrivateDevices = true;
+      PrivateNetwork = true;
+      NoNewPrivileges = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectKernelLogs = true;
+      ProtectControlGroups = true;
+      ProtectClock = true;
+      ProtectHostname = true;
+      RestrictNamespaces = true;
+      RestrictRealtime = true;
+      RestrictSUIDSGID = true;
+      LockPersonality = true;
+      SystemCallFilter = [ "@system-service" ];
+      RestrictAddressFamilies = "none";
+      PrivateIPC = true;
+      ProcSubset = "pid";
+      ProtectProc = "invisible";
+    };
+  };
 in
 {
   config = lib.mkIf (cfg.instances != { }) {
     systemd.tmpfiles.rules = [
       "d ${snapshots} 0700 root root -"
+      "d ${kept} 0700 root root -"
     ]
     ++ lib.concatLists (
       lib.mapAttrsToList (name: _: [
@@ -201,6 +239,7 @@ in
       "worker-snapshot-tar-${name}@" = tar name;
       "worker-reset@${name}" = reset name;
       "worker-reset-checker@${name}" = checker name;
+      "worker-reset-keep@${name}" = keep name;
     }) cfg.instances;
     assertions = [
       {

@@ -4,7 +4,8 @@ test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos, a 
 of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock and its
 slot.discarded) and runs PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 3, leave every file in place, byte for
 byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first. An unfrozen
-guest exits 1, before or after a discard, so that unit fails.
+guest exits 1, before or after a discard, so that unit fails. PROGRAM --keep SNAPSHOT KEPT LOCK renames an archive
+slot.discarded lists into KEPT and in any other state exits 1 with every file in place.
 """
 
 from __future__ import annotations
@@ -902,7 +903,8 @@ for what, events, setup, ran, needle in (
         p = gate(home, "sh", "-c", 'echo new > "$1"', "sh", str(home / "t2.part"))
         err = p.stderr.replace(str(home), "HOME")
         after = snap.read_bytes() if snap.is_file() else None
-        check(p.returncode == (0 if ran else 1) and needle in err and after == (b"new\n" if ran else before)
+        code = 0 if ran else BUSY if events in (THAWED, "garbage\n") else REFUSED
+        check(p.returncode == code and needle in err and after == (b"new\n" if ran else before)
               and not (home / "t2.part").exists(), f"{name} ({p.returncode}, {err!r})")
 
 
@@ -961,7 +963,7 @@ def _(name, home):
     p = subprocess.run([PROGRAM, "--frozen", str(home / "cgroup.events"), str(t1), str(part), str(home / "slot.tar.zst"),
                         "sh", "-c", 'echo new > "$1"', "sh", str(part)], capture_output=True, text=True, timeout=60)
     check(rc == 1 and "work/t1: discard failed partway" in out and (t1 / "repo" / "a.txt").is_file()
-          and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == 1 and "repo/.git/HEAD is gone" in p.stderr
+          and not (t1 / "repo" / ".git" / "HEAD").exists() and p.returncode == REFUSED and "repo/.git/HEAD is gone" in p.stderr
           and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 
@@ -986,7 +988,7 @@ def _(name, home):
     kept_good = (home / "slot.tar.zst").read_bytes() == good and not (home / "repo-7.part").exists()
     (home / "slot.discarded").write_bytes(b"")
     q = regate(home, "repo-7")
-    check(rc == 0 and after == [] and tomb == [hashlib.sha256(good).hexdigest()] and p.returncode == 1 and BURIED in p.stderr and kept_good
+    check(rc == 0 and after == [] and tomb == [hashlib.sha256(good).hexdigest()] and p.returncode == REFUSED and BURIED in p.stderr and kept_good
           and q.returncode == 0 and (home / "slot.tar.zst").read_text() == "new\n",
           f"{name} ({rc}, {out!r}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode})")
 
@@ -1005,7 +1007,7 @@ def _(name, home):
     git(home, "init", "-q", str(t1 / "repo"))
     p = regate(home, "t1")
     check(rc == 1 and "discard failed partway" in out and (t1 / "repo" / ".git" / "HEAD").is_file()
-          and buried(home) == [sha(home / "slot.tar.zst")] and p.returncode == 1 and BURIED in p.stderr
+          and buried(home) == [sha(home / "slot.tar.zst")] and p.returncode == REFUSED and BURIED in p.stderr
           and (home / "slot.tar.zst").read_bytes() == good, f"{name} ({rc}, {out!r}, {p.stderr.replace(str(home), 'HOME')!r})")
 
 
@@ -1021,7 +1023,7 @@ def _(name, home):
     p = regate(home, "t2")
     shutil.copyfile(home / "moved.tar.zst", home / "slot.tar.zst")
     q = regate(home, "t2")
-    check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == 1 and BURIED in q.stderr
+    check(rc == 0 and len(buried(home)) == 1 and p.returncode == 0 and q.returncode == REFUSED and BURIED in q.stderr
           and sha(home / "slot.tar.zst") == buried(home)[0],
           f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r}, {q.returncode}, {q.stderr.replace(str(home), 'HOME')!r})")
 
@@ -1035,7 +1037,7 @@ def _(name, home):
     rc, out, before, after = run(home)
     task(home / "work", "repo-7")
     p = regate(home, "repo-7")
-    check(rc == 0 and after == [] and hashlib.sha256(good).hexdigest() in buried(home) and p.returncode == 1
+    check(rc == 0 and after == [] and hashlib.sha256(good).hexdigest() in buried(home) and p.returncode == REFUSED
           and "slot.discarded" in p.stderr and (home / "slot.tar.zst").read_bytes() == good,
           f"{name} ({rc}, {p.returncode}, {p.stderr.replace(str(home), 'HOME')!r})")
 
@@ -1138,6 +1140,76 @@ def _(name, home):
     with open(home / "slot.lock") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         kept(name, home, "slot.lock is held by a snapshot or reset of this slot")
+
+
+def keep(home: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([PROGRAM, "--keep", str(home / "slot.tar.zst"), str(home / "kept"), str(home / "slot.lock")],
+                          capture_output=True, text=True, timeout=60)
+
+
+def state(home: Path) -> tuple[bytes | None, list[str], bytes]:
+    snap = home / "slot.tar.zst"
+    kept_dir = home / "kept"
+    return (snap.read_bytes() if snap.is_file() else None, sorted(os.listdir(kept_dir)) if kept_dir.is_dir() else [],
+            (home / "slot.discarded").read_bytes() if os.access(home / "slot.discarded", os.R_OK) else b"-")
+
+
+@case("after a reset the keep renames the discarded task's archive into kept/ as slot-<sha256>.tar.zst, the same inode, "
+      "so the slot's next snapshot runs, and a second keep finds no archive and refuses")
+def _(name, home):
+    (home / "kept").mkdir()
+    task(home / "work", "t1")
+    snapshot(home, "t1")
+    good, ino = (home / "slot.tar.zst").read_bytes(), (home / "slot.tar.zst").stat().st_ino
+    rc, out, before, after = run(home)
+    p = keep(home)
+    dest = home / "kept" / f"slot-{hashlib.sha256(good).hexdigest()}.tar.zst"
+    moved = dest.is_file() and dest.read_bytes() == good and dest.stat().st_ino == ino and not (home / "slot.tar.zst").exists()
+    task(home / "work", "t2")
+    q = regate(home, "t2")
+    again = keep(home)
+    check(rc == 0 and after == [] and p.returncode == 0 and moved and q.returncode == 0
+          and (home / "slot.tar.zst").read_text() == "new\n" and again.returncode == 1 and dest.read_bytes() == good
+          and os.listdir(home / "kept") == [dest.name],
+          f"{name} ({rc}, {p.returncode}, {p.stderr!r}, {q.returncode}, {q.stderr!r}, {again.returncode}, {again.stderr!r})")
+
+
+def listed(home: Path) -> Path:
+    kept_t1(home)
+    (home / "slot.discarded").write_text(sha(home / "slot.tar.zst") + "\n")
+    return home / "kept" / f"slot-{sha(home / 'slot.tar.zst')}.tar.zst"
+
+
+for what, setup, needle in (
+        ("an archive slot.discarded does not list (a refused reset kept the task)", kept_t1, "slot.discarded does not list"),
+        ("no archive", lambda home: None, "slot.tar.zst"),
+        ("a listed archive beside a slot.discarded holding a token that is no sha256",
+         lambda home: listed(home) and (home / "slot.discarded").write_text(
+             sha(home / "slot.tar.zst") + "\n" + "A" * 64 + "\n"), "holds a record that is no sha256"),
+        ("an unreadable slot.discarded", lambda home: listed(home) and (home / "slot.discarded").chmod(0), "slot.discarded"),
+        ("no kept dir", lambda home: listed(home) and (home / "kept").rmdir(), "kept"),
+        ("a kept archive of that sha256 already there", lambda home: listed(home).write_bytes(b"older\n"), "already")):
+    @case(f"the keep refuses {what} and changes nothing")
+    def _(name, home, setup=setup, needle=needle):
+        (home / "kept").mkdir()
+        setup(home)
+        before = state(home)
+        p = keep(home)
+        after = state(home)
+        err = p.stderr.replace(str(home), "HOME")
+        check(p.returncode == 1 and needle in err and "nothing moved" in err and before == after,
+              f"{name} ({p.returncode}, {err!r})")
+
+
+@case("a held slot lock makes the keep refuse and change nothing")
+def _(name, home):
+    (home / "kept").mkdir()
+    listed(home)
+    before = state(home)
+    with open(home / "slot.lock") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        p = keep(home)
+    check(p.returncode == 1 and "slot.lock is held" in p.stderr and state(home) == before, f"{name} ({p.returncode}, {p.stderr!r})")
 
 
 @case("a wrong argument count prints a usage line")

@@ -18,6 +18,9 @@ let
   locked =
     s: prefix: line:
     builtins.match "${lib.escapeRegex prefix}/nix/store/[^ ]+/bin/flock ${lib.escapeRegex (lock s)} (.*)" line;
+  keeper = s: acer.systemd.services."worker-reset-keep@${s}" or null;
+  kc = s: (keeper s).serviceConfig;
+  snapshots = "${workers.stateDir}/snapshots";
   snapshotSc = s: acer.systemd.services."worker-snapshot-${s}@".serviceConfig;
   tarSc = s: acer.systemd.services."worker-snapshot-tar-${s}@".serviceConfig;
   buildDirs = lib.filter (x: builtins.match "[^ ,()]+" x != null) (
@@ -181,6 +184,43 @@ in
                 && (sc s).RestrictAddressFamilies == [ "AF_UNIX" ]
                 && (sc s).ProcSubset == "pid"
                 && (sc s).ProtectProc == "invisible"
+              )
+            );
+          assert expect
+            "worker-reset-keep@<slot>, the picker's step after the reset, runs worker-reset --keep on the slot's snapshot, ${snapshots}/kept and the slot's lock with no script, so the rename and its checks (the archive's sha256 listed in <slot>.discarded, under the lock) are the ones scripts/test-worker-reset.py pins; a refusal exits 1 and fails the unit (no SuccessExitStatus), so the picker's chain stops there"
+            (
+              every (
+                s:
+                keeper s != null
+                && (kc s).Type == "oneshot"
+                && (keeper s).script or "" == ""
+                && (kc s).ExecStart == "${lib.getExe resetter} --keep ${snapshot s} ${snapshots}/kept ${lock s}"
+                && !((kc s) ? SuccessExitStatus)
+              )
+            );
+          assert expect
+            "the keep runs as root, the snapshots dir's owner, with no capability but CAP_DAC_READ_SEARCH (to read the checker's 0600 <slot>.discarded), in an empty root holding the store and the snapshots dir as one bind, so the rename into kept/ stays on one mount, with <slot>.discarded and the lock read-only; tmpfiles makes kept/ root-only, and nothing deletes in it"
+            (
+              every (
+                s:
+                !((kc s) ? User)
+                && (kc s).TemporaryFileSystem == "/"
+                && (kc s).BindPaths == [ snapshots ]
+                &&
+                  (kc s).BindReadOnlyPaths == [
+                    "/nix/store"
+                    (tombstone s)
+                    (lock s)
+                  ]
+                && (kc s).CapabilityBoundingSet == "CAP_DAC_READ_SEARCH"
+                && (kc s).PrivateNetwork
+                && (kc s).NoNewPrivileges
+                && lib.all (o: (kc s).${o} or false == true) hardened
+                && (kc s).SystemCallFilter == [ "@system-service" ]
+                && (kc s).RestrictAddressFamilies == "none"
+                && (kc s).ProcSubset == "pid"
+                && (kc s).ProtectProc == "invisible"
+                && lib.elem "d ${snapshots}/kept 0700 root root -" acer.systemd.tmpfiles.rules
               )
             );
           assert expect

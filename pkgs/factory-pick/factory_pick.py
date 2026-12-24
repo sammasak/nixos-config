@@ -30,7 +30,7 @@ ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
 DEADLINE = 150
-UNIT_TIMEOUT = 60
+STOP_SEC, SSH_SEC = 90, 30
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
@@ -49,6 +49,10 @@ CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model home
 
 
 class Failed(Exception):
+    pass
+
+
+class Stuck(Failed):
     pass
 
 
@@ -214,8 +218,9 @@ def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> b
 
 def free(ctx: Step, slot: str, task: str) -> list[Step]:
     idle = f"container-idle-restart-{slot}.service"
-    return [*({**ctx, "do": "unit", "unit": u} for u in (f"worker-snapshot-{slot}@{task}.service",
-                                                          f"worker-reset@{slot}.service", idle)),
+    units = ((f"worker-snapshot-{slot}@{task}.service", 360), (f"worker-reset@{slot}.service", 660),
+             (f"worker-reset-keep@{slot}.service", 60), (idle, 90))
+    return [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
             {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
 
@@ -421,13 +426,13 @@ def apply(step: dict[str, Any]) -> None:
         ssh = ["ssh", f"deploy@{step['host']}"]
         try:
             if step["do"] == "unit":
-                run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], UNIT_TIMEOUT)
+                run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
             elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult", "--value", step["unit"]])) != "yes\n":
                 raise Failed(f"{step['unit']}: ConditionResult {got.strip()!r}, so worker-reset left the work dir full")
-        except Failed:
+        except Failed as e:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
-            raise
+            raise Stuck(str(e)) from e
     elif step["do"] == "launch":
         pane = step["pane"]
         if pane is None:
@@ -506,7 +511,7 @@ def main() -> int:
                     apply(step)
                 except Failed as e:
                     log(f"{e}; {step['item']}'s {step.get('job', 'reap')} skipped")
-                    rc = 1
+                    rc = rc if isinstance(e, Stuck) else 1
                     break
     return rc
 

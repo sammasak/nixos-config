@@ -2,9 +2,10 @@
 Every tick is derived from the open sammasak items, their sammasak comments and the hosts' panes: triage, implement,
 review and fix jobs, Pi slots first, oldest first; links, stop labels, in-flight claims and your own PR; parking after
 three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
-(snapshot, reset, idle-restart over deploy's sudo); WIP by day and night; per-host and
-per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through.
-Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO]"""
+(snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-host and
+per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through,
+--waits checks the per-unit waits and the tick against the units' timeouts.
+Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
 import json
@@ -833,7 +834,7 @@ def start(unit, host="acer-swift"):
 
 
 FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.service"),
-        start("container-idle-restart-dev1.service"),
+        start("worker-reset-keep@dev1.service"), start("container-idle-restart-dev1.service"),
         ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult", "--value", "container-idle-restart-dev1.service"]]
 
 
@@ -845,15 +846,15 @@ def check_free(tmp):
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments",
                                                                 "body=Freed: acer-swift-dev1")] and not r.claims(),
-          f"a closed claim whose pane has exited, with a full work dir: snapshot, reset and idle-restart in order over "
+          f"a closed claim whose pane has exited, with a full work dir: snapshot, reset, keep and idle-restart in order over "
           f"deploy's sudo, the idle-restart's condition read as an emptied work dir, then Freed:, and no new job this tick ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     fix = {**world, "comments": {"o/r#21": [claim(5, "dev1", "fix"), comment(6, "Done: acer-swift-dev1\nNext: review")]}}
     r = run(tmp, fix, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE, f"a closed fix claim on the PR frees the linked issue's task r-20 "
                                            f"({r.units()}, {r.err[-300:]})")
     r = run(tmp, world, slots=[slot("dev1")])
-    check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "emptied", "comment"] and not r.mutations(),
-          f"the dry run prints the three units and starts none ({r.plan}, {r.mutations()})")
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
+          and not r.mutations(), f"the dry run prints the four units and starts none ({r.plan}, {r.mutations()})")
     for what, override in [
             ("the pane is alive", {"herdr": {"acer-swift": herdr(dev1="w1:p1")}}),
             ("the claim is open", {"comments": {"o/r#20": done[:1]}}),
@@ -869,14 +870,19 @@ def check_free(tmp):
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
     for unit, n, fail in [("worker-snapshot-dev1@", 1, {"fail": {"ssh": ["worker-snapshot-dev1@"]}}),
                           ("worker-reset@", 2, {"fail": {"ssh": ["worker-reset@"]}}),
-                          ("container-idle-restart-", 3, {"fail": {"ssh": ["start container-idle-restart-"]}}),
-                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 4, {"emptied": "no"})]:
-        r = run(tmp, {**world, **fail}, slots=[slot("dev1")], args=APPLY)
-        check(r.rc == 1 and r.units() == FREE[:n] and not r.claims() and FREE[n - 1][-1] in r.err
-              and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments",
-                                    f"body=Stuck: acer-swift-dev1\nUnit: {FREE[n - 1][-1]}")],
-              f"a refused {unit} stops the chain, posts Stuck: once, no Freed:, the slot stays held, exit 1 "
-              f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+                          ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),
+                          ("container-idle-restart-", 4, {"fail": {"ssh": ["start container-idle-restart-"]}}),
+                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5, {"emptied": "no"})]:
+        r = run(tmp, {**world, "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}, **fail},
+                slots=[slot("dev1"), slot("dev2")], args=APPLY)
+        check(r.rc == 0 and r.units() == FREE[:n] and r.claims() == [("acer-swift-dev2", "o/r#21", "review")]
+              and FREE[n - 1][-1] in r.err and [w for w in r.ghwrites() if "/20/" in w[1]] == [
+                  ("POST", "repos/o/r/issues/20/comments", f"body=Stuck: acer-swift-dev1\nUnit: {FREE[n - 1][-1]}")],
+              f"a refused {unit} stops the chain, posts Stuck: once, no Freed:, the slot stays held, the tick still "
+              f"serves dev2 and exits 0 (#1879) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "fail": {"ssh": ["worker-reset@"], "gh": ["issues/20/comments -f"]}}, slots=[slot("dev1")],
+            args=APPLY)
+    check(r.rc == 1 and r.units() == FREE[:2], f"a refused unit whose Stuck: comment fails exits 1 ({r.rc}, {r.err[-300:]})")
     for what, slots, repo, extra in [
             ("a hostile slot", [slot("dev1;x")], "o/r", {"comments": {"o/r#20": [
                 claim(5, "dev1;x", "implement"), comment(6, "Done: acer-swift-dev1;x\nNext: review")]},
@@ -891,6 +897,28 @@ def check_free(tmp):
         r = run(tmp, w, slots=slots, args=("--repo", repo, "--apply"))
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "not freed" in r.err,
               f"{what} starts no unit and is logged ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+
+
+def check_waits(tmp, path):
+    want = json.loads(pathlib.Path(path).read_text())
+    done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "comments": {"o/r#20": done},
+             "work": {"acer-swift/dev1": 3}}
+    plan = run(tmp, world, slots=[slot("dev1")]).plan
+    waits = {}
+    for p in plan:
+        if p.get("do") == "unit":
+            name = p["unit"].removesuffix(".service")
+            key = next((k for k in want["units"] if name == k or k.endswith("@") and name.startswith(k)), None)
+            waits[key] = p.get("wait", 0)
+    short = {k: (waits.get(k), t) for k, t in want["units"].items() if t is None or waits.get(k, 0) < sum(t)}
+    check(len(waits) == 4 and None not in waits and not short,
+          f"the picker waits on each unit of the Free step at least its start and stop timeouts on acer, so a slow unit "
+          f"that systemd still lets finish is never posted Stuck: ({waits}, short: {short})")
+    deadline = int(re.search(r"^DEADLINE = ([0-9]+)$", pathlib.Path(EXE).read_text(), re.M).group(1))
+    tick = deadline + sum(p.get("wait", 20) for p in plan) + 20
+    check(want["tick"] >= tick, f"the unit's {want['tick']} s start timeout holds the {deadline} s deadline, a Free "
+                                f"step started just before it with each step's wait, and a Stuck: comment ({tick} s)")
 
 
 def check_unit(tmp, path):
@@ -926,6 +954,7 @@ def main():
     p.add_argument("exe")
     p.add_argument("--unit", help="a file holding lenovo's factory-pick ExecStart")
     p.add_argument("--skills", help="the skills repository")
+    p.add_argument("--waits", help="JSON: the unit's TimeoutStartSec and the Free units' start and stop timeouts")
     a = p.parse_args()
     EXE = a.exe
     with tempfile.TemporaryDirectory() as t:
@@ -945,6 +974,8 @@ def main():
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)
+        if a.waits:
+            check_waits(tmp, a.waits)
         if a.skills:
             check_contract(tmp, a.skills)
         else:

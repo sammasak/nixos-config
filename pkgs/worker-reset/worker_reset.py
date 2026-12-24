@@ -5,9 +5,12 @@ worker-reset WORK SNAPSHOT EVENTS LOCK: the rules are in docs/nspawn-workers.md,
 worker-reset --frozen EVENTS TASK PART SNAPSHOT COMMAND...: the snapshot's tar runs only on a frozen or stopped guest,
 with TASK's repo/.git/HEAD in place and SNAPSHOT holding TASK or a task still in work/ and no task a reset discarded;
 PART, synced, then replaces SNAPSHOT only after COMMAND succeeds with the guest still frozen or stopped, and the rename
-is synced too. Before its first discard the reset appends SNAPSHOT's sha256, on its own line, to SNAPSHOT's sibling
-<slot>.discarded, which must exist, and syncs it; the gate refuses to replace an archive while that file is missing,
-unreadable, holds a token that is no sha256 or lists the archive's. The reset refuses a SNAPSHOT a rename replaced.
+is synced too; a refusal other than a running guest exits 3. Before its first discard the reset appends SNAPSHOT's
+sha256, on its own line, to SNAPSHOT's sibling <slot>.discarded, which must exist, and syncs it; the gate refuses
+to replace an archive while that file is missing, unreadable, holds a token that is no sha256 or lists the archive's.
+The reset refuses a SNAPSHOT a rename replaced.
+worker-reset --keep SNAPSHOT KEPT LOCK: under LOCK, renames SNAPSHOT to KEPT/<slot>-<sha256>.tar.zst only when
+<slot>.discarded lists its sha256 and holds no other token, and refuses, changing nothing, in any other state.
 """
 
 from __future__ import annotations
@@ -269,10 +272,12 @@ def fsync(path: Path, flags: int = os.O_RDONLY) -> None:
 
 
 def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[str]) -> int:
-    if why := (guest_busy(events) or (None if present(task) else f"{task.joinpath(*MARKER)} is gone")
-               or replaces(task, snapshot)):
+    if why := guest_busy(events):
         print(f"worker-reset: {why}: {command[0]} does not run", file=sys.stderr)
         return 1
+    if why := (None if present(task) else f"{task.joinpath(*MARKER)} is gone") or replaces(task, snapshot):
+        print(f"worker-reset: {why}: {command[0]} does not run", file=sys.stderr)
+        return 3
     if code := subprocess.run(command, check=False).returncode:
         print(f"worker-reset: {command[0]} failed ({code}): {snapshot} is kept", file=sys.stderr)
         return 1
@@ -290,13 +295,47 @@ def frozen(events: Path, task: Path, part: Path, snapshot: Path, command: list[s
     return 0
 
 
+def keep(snapshot: Path, kept: Path, lock: Path) -> int:
+    def no(why: str) -> int:
+        print(f"worker-reset: {why}: refused, nothing moved", file=sys.stderr)
+        return 1
+    try:
+        fcntl.flock(os.open(lock, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        return no(f"{lock} is held by a snapshot or reset of this slot, or unreadable ({e.strerror})")
+    tomb = tombstone(snapshot)
+    try:
+        records = tomb.read_bytes().split()
+        with open(snapshot, "rb") as f:
+            sha = digest(f)
+    except OSError as e:
+        return no(f"{e.filename or tomb} is unreadable ({e.strerror})")
+    if any(len(r) != 64 or not HEX >= set(r.decode("latin-1")) for r in records):
+        return no(f"{tomb} holds a record that is no sha256: repair it by hand")
+    if sha.encode() not in records:
+        return no(f"{tomb} does not list {snapshot} ({sha}), so no reset discarded its task")
+    dest = kept / f"{snapshot.name.removesuffix('.tar.zst')}-{sha}.tar.zst"
+    if os.path.lexists(dest):
+        return no(f"{dest} is already there")
+    try:
+        os.rename(snapshot, dest)
+        fsync(kept, os.O_RDONLY | os.O_DIRECTORY)
+        fsync(snapshot.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        return no(f"{snapshot} did not become {dest} ({e.strerror})")
+    print(f"worker-reset: kept {snapshot} as {dest}")
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--keep"] and len(sys.argv) == 5:
+        return keep(*(Path(a) for a in sys.argv[2:]))
     if sys.argv[1:2] == ["--frozen"] and len(sys.argv) > 6:
         events, task, part, snapshot = (Path(a) for a in sys.argv[2:6])
         return frozen(events, task, part, snapshot, sys.argv[6:])
     if len(sys.argv) != 5:
-        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK PART SNAPSHOT COMMAND...",
-              file=sys.stderr)
+        print("usage: worker-reset WORK SNAPSHOT EVENTS LOCK | --frozen EVENTS TASK PART SNAPSHOT COMMAND... | "
+              "--keep SNAPSHOT KEPT LOCK", file=sys.stderr)
         return 2
     work, snapshot, events, lock = (Path(a) for a in sys.argv[1:])
     try:
