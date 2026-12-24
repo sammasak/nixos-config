@@ -420,6 +420,22 @@ def check_own_pr(tmp):
           f"nor does the slot that fixed it ({r.claims()})")
 
 
+def check_review_while_author_busy(tmp):
+    h = herdr()
+    h["procs"]["w1:p1"] = proc("dev1", tail=("o/r", "30"))
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(30, 2, "agent:pool-running")]},
+             "pulls": {"o/r": [pull(21, 3, body="Closes #20")]},
+             "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})"),
+                                     comment(3, "Freed: acer-swift-dev1")],
+                          "o/r#30": [claim(10, "dev1", "implement")]},
+             "herdr": {"acer-swift": h}}
+    r = run(tmp, world, slots=[slot("dev1"), slot("dev2")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")],
+          f"a closed claim whose slot is busy on another item does not hold its PR's review ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "herdr": {"acer-swift": herdr()}}, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [], f"the author slot, once idle, still does not review its own PR ({r.claims()})")
+
+
 def check_review_first(tmp):
     world = {"issues": {"o/r": [issue(19, 1, "agent:pool-ready"), issue(20, 1, "agent:pool-running")]},
              "pulls": {"o/r": [pull(21, 3, body="Closes #20")]},
@@ -1039,7 +1055,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
                      check_machines, check_free):
             test(tmp)
         if a.unit:

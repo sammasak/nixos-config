@@ -154,6 +154,15 @@ A skipped deploy writes no record, so the merge stays outstanding.
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
 `probe_success{job="inside-names"}` series in Prometheus.
 
+## FactoryStateOverLimit
+
+Fires: for 15 min, `factory_state_oldest_seconds` (pkgs/factory-outcomes on lenovo) says the oldest item of herman,
+nixos-config or skills in `review` is over 90 min (twice its 45 min limit in `LIMITS`) or in `merged_not_live` over
+180 min (twice 90 min). One alert per repo and state, not per item, to homelab-improvements and not to the owner.
+Other repositories are left out: paddock holds a review item days old that would fire for ever.
+First: for review, `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head and a reviewer on a free
+slot; for merged_not_live, the FactoryNotLiveOnHost runbook above.
+
 ## FactoryPinBehind
 
 Fires: `factory_pin_behind_seconds` says a repository that ships by a nixos-config pin (a root input of flake.lock on
