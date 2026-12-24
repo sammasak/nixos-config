@@ -85,8 +85,10 @@ else:
             {"workspace_id": w, "label": label} for w, label in h["spaces"].items()]}}))
     elif rest[:2] == ["pane", "process-info"]:
         pane = rest[rest.index("--pane") + 1]
+        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in open(os.environ["FP_LOG"]).read()
+        procs = [{"argv": ["fish"], "name": "fish", "pid": 2}] if exited and not world.get("stays") else h["procs"][pane]
         print(json.dumps({"id": "cli:pane:process_info", "result": {"type": "pane_process_info", "process_info": {
-            "pane_id": pane, "foreground_processes": h["procs"][pane]}}}))
+            "pane_id": pane, "foreground_processes": procs}}}))
     elif rest[:2] == ["workspace", "create"]:
         print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "tab": {"tab_id": "w9:t1"},
                                      "root_pane": {"pane_id": "w9:p1"}}}))
@@ -886,7 +888,6 @@ def check_free(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
           and not r.mutations(), f"the dry run prints the four units and starts none ({r.plan}, {r.mutations()})")
     for what, override in [
-            ("the pane is alive", {"herdr": {"acer-swift": herdr(dev1="w1:p1")}}),
             ("the claim is open", {"comments": {"o/r#20": done[:1]}}),
             ("the work dir is empty", {"work": {"acer-swift/dev1": 0}}),
             ("the work series is missing", {"work": {}}),
@@ -894,7 +895,9 @@ def check_free(tmp):
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
             ("the slot is stuck", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x")]}}),
-            ("the claim is a triage", {"comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}})]:
+            ("the claim is a triage", {"comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}),
+            ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
+                **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
@@ -927,13 +930,27 @@ def check_free(tmp):
         r = run(tmp, w, slots=slots, args=("--repo", repo, "--apply"))
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "not freed" in r.err,
               f"{what} starts no unit and is logged ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+    busy = {**world, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    merged = {**world, "issues": {"o/r": [issue(20, 1, state="closed"), issue(30, 2, "agent:pool-ready")]},
+              "pulls": {"o/r": [{**pull(21, 2, body="Closes #20"), "state": "closed"}]}}
+    ticks = [run(tmp, busy, slots=[slot("dev1")], args=APPLY), run(tmp, merged, slots=[slot("dev1")], args=APPLY)]
+    freed = [w for r in ticks for w in r.ghwrites() if "Freed" in w[-1]]
+    check(ticks[0].rc == 0 and ticks[0].herdrwrites() == [EXIT] and [u for r in ticks for u in r.units()] == FREE
+          and freed == [("POST", "repos/o/r/issues/20/comments", "body=Freed: acer-swift-dev1")],
+          f"a closed claim is reaped and, once its pane has exited, freed in the same tick, so its issue closing by the "
+          f"PR's merge before the next tick orphans no slot (#1890) ({[(r.rc, r.mutations()) for r in ticks]}, "
+          f"{ticks[0].err[-300:]})")
+    r = run(tmp, {**busy, "stays": True}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and r.herdrwrites() == [EXIT] and not r.units() and "after /exit" in r.err,
+          f"a pane still in its session after /exit starts no unit, is logged and freed on a later pass "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
 
 
 def check_waits(tmp, path):
     want = json.loads(pathlib.Path(path).read_text())
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "comments": {"o/r#20": done},
-             "work": {"acer-swift/dev1": 3}}
+             "work": {"acer-swift/dev1": 3}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
     plan = run(tmp, world, slots=[slot("dev1")]).plan
     waits = {}
     for p in plan:
