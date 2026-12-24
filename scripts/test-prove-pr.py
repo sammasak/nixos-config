@@ -211,7 +211,8 @@ with tempfile.TemporaryDirectory() as t:
         64: {"flake.nix": flake(revs[0]), "flake.lock": lock(revs[0])},
         65: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3])},
         66: {"flake.nix": flake(side), "flake.lock": lock(side)},
-        68: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3], inner="t2")}})
+        68: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3], inner="t2")},
+        69: {"flake.lock": lock(revs[3])}})
     before = refs(cfg)
     dev, _ = remote(tmp, "pins-dev", {"flake.nix": flake(revs[1], "ref=dev&"), "flake.lock": lock(revs[1])},
                     {67: {"flake.nix": flake(revs[3], "ref=dev&"), "flake.lock": lock(revs[3])}})
@@ -220,7 +221,17 @@ with tempfile.TemporaryDirectory() as t:
         71: {"flake.lock": lock(revs[3])},
         72: {"flake.lock": lock(revs[3], "n2")},
         73: {"flake.lock": lock(revs[3], inner="t2")},
-        74: {"flake.lock": lock(revs[3], at="ssh://git@github.com/sammasak/other")}})
+        74: {"flake.lock": lock(revs[3], at="ssh://git@github.com/sammasak/other")},
+        76: {"flake.lock": lock("main")}})
+
+    def relock(rev: str, original: object) -> str:
+        nodes = json.loads(lock(rev))
+        nodes["nodes"]["herman"]["original"] = original
+        return json.dumps(nodes, indent=2) + "\n"
+
+    shapes = {77: {"type": "git", "url": url, "rev": revs[1]}, 78: "git+" + url}
+    odd = {k: remote(tmp, f"pins-orig-{k}", {"flake.nix": unpinned, "flake.lock": relock(revs[1], o)},
+                     {k: {"flake.lock": relock(revs[3], o)}})[0] for k, o in shapes.items()}
     foreign_url = "ssh://git@github.com/someone/herman"
     foreign_nix = unpinned.replace(url, foreign_url)
     foreign, _ = remote(tmp, "pins-foreign", {"flake.nix": foreign_nix, "flake.lock": lock(revs[1], at=foreign_url)},
@@ -292,6 +303,12 @@ with tempfile.TemporaryDirectory() as t:
     p = pin(75, at=foreign)
     check("pin: a lock-only bump of a non-sammasak input exits 1",
           (p.returncode, "is not a sammasak repository's main" in p.stdout), (1, True))
+    for k, at, what in ((69, cfg, "of an input flake.nix pins by rev"), (76, lockonly, "to a rev that is not 40 hex"),
+                        (77, odd[77], "of a node whose original has a rev"),
+                        (78, odd[78], "of a node whose original is not a dict")):
+        p = pin(k, at=at)
+        check(f"pin: a lock-only bump {what} is not a pin bump", (p.returncode, "not a pin bump" in p.stdout,
+              p.stderr), (2, True, ""))
 
     def pin_with(change: dict[str, object]) -> subprocess.CompletedProcess[str]:
         (tmp / "gh.json").write_text(json.dumps(copy.deepcopy(gh) | change))

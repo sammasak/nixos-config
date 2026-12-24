@@ -136,11 +136,11 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     if files == ["flake.lock"]:
         old_roots, new_roots = (lane.roots(git(clone, "show", f"{c}:flake.lock").stdout) for c in (parent, head))
         moved = sorted(k for k in old_roots.keys() | new_roots.keys() if old_roots.get(k) != new_roots.get(k))
-        pair = [r.get(moved[0]) for r in (old_roots, new_roots)] if moved else [None, None]
-        locked = [nd["locked"] if isinstance(nd, dict) and isinstance(nd.get("locked"), dict) else {} for nd in pair]
-        same = [{**nd, "locked": {k: v for k, v in lk.items() if k not in VOLATILE}} for nd, lk in zip(pair, locked,
-                strict=True)] if all(isinstance(nd, dict) for nd in pair) else [None, 0]
-        if len(moved) != 1 or lane.pin(after, moved[0]) or same[0] != same[1] \
+        nodes = [nd for nd in (r.get(moved[0]) for r in (old_roots, new_roots))
+                 if isinstance(nd, dict) and isinstance(nd.get("locked"), dict)] if len(moved) == 1 else []
+        locked = [nd["locked"] for nd in nodes]
+        same = [{**nd, "locked": {k: v for k, v in nd["locked"].items() if k not in VOLATILE}} for nd in nodes]
+        if len(nodes) != 2 or lane.pin(after, moved[0]) or same[0] != same[1] \
                 or not isinstance(same[1].get("original"), dict) or "rev" in same[1]["original"] \
                 or not all(re.fullmatch(r"[0-9a-f]{40}", str(lk.get("rev", ""))) for lk in locked):
             print(f"#{n} is not a pin bump: it changes flake.lock and moves {len(moved)} root inputs' lock nodes")
