@@ -112,8 +112,8 @@ for topic in (alert_topics or [alert]):
                   receipt(topic, 'ntfy_alert_' + topic)))
 cases += [
     ('ntfy-sh.service', ntfy_publish(alert, 'ntfy_cut', cut=True), 'ntfy_cut', receipt(alert, 'ntfy_cut', cut=True)),
-    ('ntfy-sh.service', ntfy_publish('homelab-improvements', 'ntfy_other'), 'ntfy_other',
-     receipt('homelab-improvements', 'ntfy_other')),
+    ('ntfy-sh.service', ntfy_publish('homelab-owner', 'ntfy_other'), 'ntfy_other',
+     receipt('homelab-owner', 'ntfy_other')),
     ('ntfy-sh.service', warn, 'ntfy_warn', unparsed),
     ('ntfy-sh.service', f'Listening on :{port}[http], ntfy 2.30.0 test_case=ntfy_start', 'ntfy_start', 'same'),
     ('sshd.service', ntfy_publish(alert, 'unit_publish'), 'unit_publish', 'same'),
