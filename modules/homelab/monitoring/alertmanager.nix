@@ -1,6 +1,11 @@
 { config, lib, ... }:
 let
-  inherit (config.sam.fleet) hosts ntfy pageUrl;
+  inherit (config.sam.fleet)
+    hosts
+    ntfy
+    pageUrl
+    improvementsUrl
+    ;
   hostOff = [ "alertname = HostExpectedOff" ];
   bySeverity =
     resolved: critical: warning: info: other:
@@ -24,7 +29,7 @@ let
     "{{ with .CommonAnnotations.query }}\nQuery: "
     ''{{ printf "%.600s" . }}{{ end }}''
   ];
-  ntfyReceiver = name: topic: {
+  ntfyReceiver = name: url: {
     inherit name;
     webhook_configs = [
       {
@@ -32,7 +37,7 @@ let
         send_resolved = true;
         http_config.authorization.credentials_file = "/run/credentials/alertmanager.service/ntfy-token";
         payload = {
-          inherit topic message;
+          topic = lib.removePrefix "${ntfy.url}/" url;
           title = lib.concatStrings [
             "\t"
             ''{{ if eq .Status "resolved" }}[RESOLVED]''
@@ -47,6 +52,7 @@ let
               "[warning]";
           priority = bySeverity "1" "4" "3" "1" "3";
           click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
+          inherit message;
         };
       }
     ];
@@ -118,6 +124,10 @@ in
               matchers = [ ''severity = "info"'' ];
             }
             {
+              receiver = "ntfy-improvements";
+              matchers = [ ''notify = "improvements"'' ];
+            }
+            {
               receiver = "ntfy";
               matchers = [ ''alertname = "FactoryPrReadyToMerge"'' ];
               group_by = [
@@ -151,8 +161,8 @@ in
         ];
         receivers = [
           { name = "null"; }
-          (ntfyReceiver "ntfy" (lib.removePrefix "${ntfy.url}/" pageUrl))
-          (ntfyReceiver "ntfy-improvements" "homelab-improvements")
+          (ntfyReceiver "ntfy" pageUrl)
+          (ntfyReceiver "ntfy-improvements" improvementsUrl)
         ];
         inhibit_rules = [
           {
