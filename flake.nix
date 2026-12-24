@@ -30,7 +30,7 @@
     skills.url = "git+ssh://git@github.com/sammasak/skills";
     skills.flake = false;
 
-    factum.url = "git+ssh://git@github.com/sammasak/factum?rev=7cdef8819efe6c84ccaf13f8434d6036bdba17a8";
+    factum.url = "git+ssh://git@github.com/sammasak/factum?rev=ffb32673478341e746e32adfebfb7082dc495b81";
     factum.flake = false;
 
     nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=873626bcb22115fc5ac2e80f518cc4c01216a132";

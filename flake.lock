@@ -129,16 +129,16 @@
     "factum": {
       "flake": false,
       "locked": {
-        "lastModified": 1796927520,
-        "narHash": "sha256-V0MfRCqYAu7Q9xv/+C4iGpwKzgSQrqSgv9tcyPjDKm0=",
+        "lastModified": 1797265802,
+        "narHash": "sha256-6Wo8OMXJR72j0xHZkcl2UekS5tEa72ryiY+x2hisC+w=",
         "ref": "refs/heads/main",
-        "rev": "7cdef8819efe6c84ccaf13f8434d6036bdba17a8",
-        "revCount": 165,
+        "rev": "ffb32673478341e746e32adfebfb7082dc495b81",
+        "revCount": 168,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/factum"
       },
       "original": {
-        "rev": "7cdef8819efe6c84ccaf13f8434d6036bdba17a8",
+        "rev": "ffb32673478341e746e32adfebfb7082dc495b81",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/factum"
       }
