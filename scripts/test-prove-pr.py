@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "prove-pr.py"
@@ -48,11 +50,27 @@ def remote(tmp: Path, name: str, base: dict[str, str], prs: dict[int, dict[str, 
     return bare, heads
 
 
-def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]) -> subprocess.CompletedProcess[str]:
+def argv_env(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]) -> tuple[list[str], dict[str, str]]:
     argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(bare), "--workdir", str(tmp / "work"),
             "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), repo, *map(str, prs)]
-    env = {**GIT_ENV, "HOME": str(tmp / "home"), "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
-    return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
+    return argv, {**GIT_ENV, "HOME": str(tmp / "home"), "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
+
+
+def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]) -> subprocess.CompletedProcess[str]:
+    argv, env = argv_env(tmp, repo, bare, prs, checks)
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                         start_new_session=True)
+    out, err = wait_group(p, 60)
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def wait_group(p: subprocess.Popen[str], timeout: float) -> tuple[str, str]:
+    """Wait for p, and on timeout kill its whole session so no child is left holding a lock."""
+    try:
+        return p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        return p.communicate()
 
 
 def refs(bare: Path) -> str:
@@ -61,6 +79,8 @@ def refs(bare: Path) -> str:
 
 with tempfile.TemporaryDirectory() as t:
     tmp = Path(t)
+    (tmp / "heavy.lock").touch()
+    (tmp / "heavy.lock").chmod(0o444)
     (tmp / "bin").mkdir()
     (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\n")
     (tmp / "bin" / "devenv").chmod(0o755)
@@ -107,5 +127,35 @@ with tempfile.TemporaryDirectory() as t:
 
     p = prove(tmp, "../x", bare, [41], ["true"])
     check("a repo name with a path is refused", p.returncode, 2)
+
+    lock, ran = tmp / "heavy.lock", tmp / "ran-under-own-lock"
+    argv, env = argv_env(tmp, "herman", bare, [41], [f"touch {ran}"])
+    start = time.monotonic()
+    outer = subprocess.Popen(["flock", "-o", str(lock), *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, env=env, start_new_session=True)
+    _, err = wait_group(outer, 10)
+    check("under its caller's flock it exits 2 at once", (outer.returncode, time.monotonic() - start < 5), (2, True))
+    check("the refusal names the lock and the ancestor pid", (str(lock) in err, f"pid {outer.pid}" in err),
+          (True, True))
+    check("nothing runs or is cloned under its caller's lock", (ran.exists(), list((tmp / "work").iterdir())),
+          (False, []))
+
+    held, release = tmp / "held", tmp / "release"
+    holder = subprocess.Popen(["flock", str(lock), "sh", "-c",
+                               f"touch {held}; while [ ! -e {release} ]; do sleep 0.1; done"], text=True,
+                              start_new_session=True)
+    deadline = time.monotonic() + 10
+    while not held.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    ran = tmp / "ran-after-release"
+    argv, env = argv_env(tmp, "herman", bare, [41], [f"touch {ran}"])
+    waiting = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                               start_new_session=True)
+    time.sleep(2)
+    check("a lock held by an unrelated process is a normal wait", (waiting.poll(), ran.exists()), (None, False))
+    release.touch()
+    wait_group(holder, 10)
+    wait_group(waiting, 60)
+    check("the run proceeds once the unrelated holder releases", (waiting.returncode, ran.exists()), (0, True))
 
 sys.exit(1 if FAILED else 0)
