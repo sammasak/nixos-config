@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The PR-plus-main proof for a merge comment (nixos-config#1863): a fresh clone of sammasak/REPO, each PR in order
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
-each under the heavy-work lock, and for nixos-config nixos:push-eval first and the glue ratchet. It prints main,
+each under the heavy-work lock, and for nixos-config nixos:push-eval first, then a `--rebuild` build of each check
+that a changed test file (a flake-modules check or test module, a tests/*.nix, a scripts/test-*) maps to exactly one
+of (#1888; a cache hit is not a run, an unmapped test file is printed), and the glue ratchet. It prints main,
 then per PR its head, synthetic merge and tree, then each check with its rc. herman builds in a persistent per-host
 CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its own clone, by its literal
 path.
@@ -32,6 +34,9 @@ HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv
 PUSH_EVAL = "devenv tasks run nixos:push-eval"
 SUMMARY = {"herman": re.compile(r"^test result|wasm\.gz|gz ")}
 IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
+CHECK_NAMES = "nix eval --json .#checks.x86_64-linux --apply builtins.attrNames"
+TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
+GENERATED = re.compile(r"mapAttrs'|nameValuePair|genAttrs|listToAttrs|^\s*\"[^\"\n]*\$\{[^\"\n]*\"\s*=", re.M)
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
@@ -67,12 +72,76 @@ def stack(clone: Path, prs: list[int]) -> int:
     return git(clone, "checkout", "-q", running).returncode and 9
 
 
+def rebuild(name: str) -> str:
+    c = f".#checks.x86_64-linux.{name}"
+    return (f"if nix path-info {c} >/dev/null 2>&1; then nix build --no-link --rebuild {c}; "
+            f"else nix build --no-link {c}; fi")
+
+
+def defined(text: str, names: list[str]) -> list[tuple[int, str]]:
+    return [(i, m.group(1)) for i, ln in enumerate(text.splitlines())
+            if (m := re.match(r'\s*"?([A-Za-z0-9_-]+)"?\s*=', ln)) and m.group(1) in names]
+
+
+def mapped(clone: Path, path: str, names: list[str]) -> set[str]:
+    if path.startswith("flake-modules/"):
+        text = (clone / path).read_text()
+        generated = {f"{path} (generated checks)"} if GENERATED.search(text) else set()
+        return {n for _, n in defined(text, names)} | generated
+    stem = re.fullmatch(r"scripts/test-(.+)\.py", path)
+    refs = re.compile(re.escape(path) + (rf'|\btest "{re.escape(stem.group(1))}"' if stem else ""))
+    found: set[str] = set()
+    for module in sorted((clone / "flake-modules").glob("*.nix")):
+        lines = module.read_text().splitlines()
+        defs = defined("\n".join(lines), names)
+        for i, ln in enumerate(lines):
+            if refs.search(ln) and not ln.lstrip().startswith("#"):
+                found.add(next((n for j, n in reversed(defs) if j <= i and inside(lines, j, i)),
+                               f"{module.relative_to(clone)}:{i + 1} (no named check)"))
+    return found
+
+
+def inside(lines: list[str], start: int, at: int) -> bool:
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    return all(len(ln) - len(ln.lstrip()) > indent or len(ln) - len(ln.lstrip()) == indent and ln.lstrip()[0] in "]})'"
+               for ln in lines[start + 1:at + 1] if ln.strip())
+
+
+def test_checks(clone: Path, lock: str) -> tuple[list[str], int]:
+    changed = [f for f in git(clone, "diff", "--name-only", "origin/main", "HEAD").stdout.split()
+               if TEST_FILE.fullmatch(f) or re.fullmatch(r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file()
+               and "checks" in (clone / f).read_text()]
+    for f in [f for f in changed if not (clone / f).is_file()]:
+        print(f"unmapped: {f} (deleted)")
+        changed.remove(f)
+    if not changed:
+        return [], 0
+    p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_NAMES], cwd=clone, capture_output=True, text=True)
+    if p.returncode:
+        print(f"[{CHECK_NAMES}] rc={p.returncode}")
+        print("\n".join(p.stderr.splitlines()[-8:]))
+        return [], 1
+    names = json.loads(p.stdout)
+    found: list[str] = []
+    for f in changed:
+        hit = sorted(mapped(clone, f, names))
+        if len(hit) == 1 and hit[0] in names:
+            print(f"test {f} -> checks.x86_64-linux.{hit[0]}")
+            found += [] if hit[0] in found else hit
+        else:
+            print(f"unmapped: {f}" + (f" (maps to {len(hit)} checks: {', '.join(hit)})" if hit else ""))
+    return [rebuild(n) for n in found], 0
+
+
 def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
     failed = 0
+    if repo == "nixos-config":
+        extra, failed = test_checks(clone, lock)
+        cmds = [*cmds, *extra]
     for cmd in cmds:
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
                            text=True)
