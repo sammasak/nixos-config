@@ -824,6 +824,7 @@ in
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
                 node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
+                node-exporter=${pkgs.writeText "factory-pick-1923.prom" "factory_pick_last_success_timestamp_seconds\n"}
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \
