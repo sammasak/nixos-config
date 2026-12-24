@@ -6,15 +6,18 @@ A push into a repository not on that slot's `repos` is refused unread; otherwise
 a branch under `refs/heads/pool/` that git's ref-name rules accept, never delete one. A pull request is opened only
 from a `pool/` branch of the same repository. No issue or pull request write may name an AUTHORIZING label
 (nixos-config#1224), nor an agent:* label: every agent writes as the owner's one account, so the label is all that
-tells the owner's or the host picker's decision apart. For the same reason no comment line may start with a marker
-only the host writes (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:, Timeout:); such refusals are also counted apart,
-as markers. A guest never edits an issue: only the host's picker swaps agent:* labels or closes one. GraphQL, which
-Caddy refuses first, and anything else or unreadable, is a 403 before a byte reaches GitHub; a broken upstream is a
-502, never retried.
+tells the owner's or the host picker's decision apart. For the same reason the filter signs what a guest writes as
+text: a new issue's and a comment's body gets the last line `-- <slot id>`, the X-Pool-Slot header's full slot id
+`<host>-<instance>` (acer-swift-dev1), and a body holding a line break other than "\n" or a line shaped like that
+signature is refused; such refusals are also counted apart, as markers. A pull request edit sets only its title and
+body. A guest never edits an issue: only the host's picker swaps agent:* labels or closes one. Every JSON body passed is
+forwarded as the filter re-serializes it. GraphQL, which Caddy refuses first, and anything else or unreadable, is a 403
+before a byte reaches GitHub; a broken upstream is a 502, never retried.
 
-With TEXTFILE, passed and refused requests are counted per slot for node-exporter.
+With TEXTFILE, passed and refused requests are counted per SLOTS key for node-exporter.
 
-SLOTS is a JSON object: each slot's {"repos": ["owner/repo", ...]}.
+SLOTS is a JSON object of {"repos": ["owner/repo", ...], "fleet": bool}. A key without fleet is one slot's full id,
+matched exactly; a key with "fleet": true is a host name, matching each `<key>-dev<N>` slot id of that host.
 
 Usage: exec-pool-push-filter LISTEN UPSTREAM SLOTS [TEXTFILE]
        exec-pool-push-filter --list   (the metric names it writes)"""
@@ -39,7 +42,8 @@ ISSUES = re.compile(rf"/repos/{OWNER_REPO}/issues"
                     r"(?P<number>/[1-9][0-9]{0,8}(?P<sub>/labels|/comments|/assignees)?)?/?", re.I)
 ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
 AUTHORIZING = frozenset({"approved", "needs-live"})
-HOST_MARKER = re.compile(r"\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout):[ \t]")
+SIGNATURE = re.compile(r"(?:[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]{2,}|[\u2012-\u2015\u2212\ufe58])"
+                       r"[\w.-]*[^\W_][\w.-]*")
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
 UPDATE = re.compile(rf"(?:shallow {OID}|{OID} (?P<new>{OID}) (?P<ref>refs/heads/pool/[A-Za-z0-9_./-]+))")
 MAX_COMMANDS, MAX_JSON, CHUNK = 64, 1 << 20, 65536
@@ -156,10 +160,13 @@ def label_names(labels: Any) -> set[str]:
     return {n.strip().casefold() for n in names}
 
 
-def check_json(kind: str, method: str, m: re.Match[str], req: Any) -> None:
+def check_json(kind: str, method: str, m: re.Match[str], req: Any, slot: str) -> Any:
     if kind == "pull":
-        if (method, m["number"] is None) not in (("POST", True), ("PATCH", False)) or not isinstance(req, dict):
-            raise Refused(f"{method} of {m.group()}: a guest opens or edits a pull request, by a JSON object")
+        if (method, m["number"] is None) not in (("POST", True), ("PATCH", False)) or not isinstance(req, dict) or (
+                m["number"] and not (req and set(req) <= {"title", "body"}
+                                     and all(isinstance(v, str) for v in req.values()))):
+            raise Refused(f"{method} of {m.group()}: a guest opens a pull request, or edits only its title and body, "
+                          "by a JSON object")
         head = req.get("head") if m["number"] is None else "pool/"
         # `<owner>:<branch>` names a fork's branch: only the repository's own owner is the same repository
         who, colon, ref = head.rpartition(":") if isinstance(head, str) else ("", "", "")
@@ -174,20 +181,25 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any) -> None:
             raise Refused(f"{method} of {m.group()}: a guest opens, labels, comments on or assigns an issue")
         if sub == "/labels":
             labels = req["labels"] if isinstance(req, dict) and set(req) == {"labels"} else req
-        elif not isinstance(req, dict) or sub == "/comments" and not isinstance(req.get("body"), str):
-            raise Refused("not a JSON object with a string body" if sub == "/comments" else "not a JSON object")
-        elif sub == "/comments" and (
-                line := next(filter(None, map(HOST_MARKER.match, req["body"].splitlines())), None)):
-            raise Marker(f"a line starting {line[0].strip()!r}: only the host writes this marker")
+        elif not isinstance(req, dict) or sub in ("", "/comments") and not isinstance(
+                req.setdefault("body", None) if sub == "" else req.get("body"), str | None if sub == "" else str):
+            raise Refused("not a JSON object with a string body" if sub in ("", "/comments") else "not a JSON object")
+        elif sub in ("", "/comments") and (
+                "".join((text := req["body"] or "").splitlines()) != text.replace("\n", "") or any(
+                SIGNATURE.fullmatch("".join(c for c in line if c.isprintable() and not c.isspace()))
+                for line in text.split("\n"))):
+            raise Marker("a line break other than \\n, or a line shaped like the filter's signature `-- <slot>`")
         else:
             labels = req.get("labels", [])
     if held := sorted(n for n in label_names(labels) if n in AUTHORIZING or n.startswith("agent:")):
         raise Refused(f"label {', '.join(held)}: only the owner or the host's picker applies these")
+    return (req | {"body": f"{text.rstrip(chr(10))}\n\n-- {slot}".lstrip("\n")}
+            if kind == "issue" and sub in ("", "/comments") else req)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version, upstream, counts = "HTTP/1.1", "", Counts(None, [])
-    slots: dict[str, frozenset[str]] = {}
+    slots: dict[str, tuple[frozenset[str], bool]] = {}
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -196,11 +208,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         slot, path = self.headers.get("X-Pool-Slot", ""), self.path
         kind = "issue" if re.match(r"/repos/[^/]+/[^/]+/issues", path, re.I) else "pull" if re.match(
             r"/repos/[^/]+/[^/]+/pulls|/graphql", path, re.I) else "push"
+        key = slot if not self.slots.get(slot, ((), True))[1] else host[1] if (host := re.fullmatch(
+            r"(.+)-dev[1-9][0-9]{0,2}", slot)) and self.slots.get(host[1], ((), False))[1] else ""
         try:
             m = PUSH.fullmatch(path) or ISSUES.fullmatch(path) or PULLS.fullmatch(path)
-            if slot not in self.slots or m is None:
-                raise Refused("no such slot" if slot not in self.slots else f"{self.command} of {path}: not filtered")
-            if f"{m['owner']}/{m['repo']}".lower() not in self.slots[slot]:
+            if key not in self.slots or m is None:
+                raise Refused("no such slot" if key not in self.slots else f"{self.command} of {path}: not filtered")
+            if f"{m['owner']}/{m['repo']}".lower() not in self.slots[key][0]:
                 raise Refused(f"{m['owner']}/{m['repo']}: a repository not on this slot's list")
             body, what = self.body(), kind
             if kind == "push":
@@ -213,19 +227,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise Refused("not an application/json body")
                 if len(head := body.read(MAX_JSON + 1)) > MAX_JSON:
                     raise Refused(f"a body over {MAX_JSON} bytes")
-                check_json(kind, self.command, m, parse(head))
+                head = json.dumps(check_json(kind, self.command, m, parse(head), slot)).encode()
         except Refused as e:
             print(f"refused ({e}) slot={slot!r} path={path!r}", file=sys.stderr, flush=True)
-            self.counts.bump(kind, slot, "refused")
+            self.counts.bump(kind, key, "refused")
             if isinstance(e, Marker):
-                self.counts.bump("marker", slot, "refused")
+                self.counts.bump("marker", key, "refused")
             if kind == "push":
                 return self.answer(403, "text/plain", f"push refused by the pool's ref filter: {e}\n".encode())
             what = "issue" if kind == "issue" else "pull request"
             msg = {"message": f"{what} refused by the pool's filter: {e}"}
             return self.answer(403, "application/json", json.dumps(msg).encode())
         print(f"passed {what} slot={slot!r} path={path!r}", file=sys.stderr, flush=True)
-        self.counts.bump(kind, slot, "passed")
+        self.counts.bump(kind, key, "passed")
         self.forward(head, body)
 
     do_PATCH = do_PUT = do_DELETE = do_GET = do_POST
@@ -290,7 +304,8 @@ def main(argv: list[str]) -> int:
         return 2
     listen, Handler.upstream = argv[1], argv[2]
     with open(argv[3], encoding="utf-8") as f:
-        Handler.slots = {n: frozenset(r.lower() for r in v["repos"]) for n, v in json.load(f).items()}
+        Handler.slots = {n: (frozenset(r.lower() for r in v["repos"]), v.get("fleet") is True)
+                         for n, v in json.load(f).items()}
     Handler.counts = Counts(argv[4] if len(argv) == 5 else None, list(Handler.slots))
     if os.path.exists(listen):
         os.unlink(listen)
