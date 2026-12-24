@@ -1769,7 +1769,20 @@
           "min": 0,
           "decimals": 2
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "colorMode": "none",
@@ -1794,7 +1807,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "quantile by (host) (0.5, (factory_pr_verified_live_timestamp_seconds{job=\"node-exporter\"} - on (repo, pr) group_left () factory_pr_merged_timestamp_seconds{job=\"node-exporter\"}) / 3600)",
+          "expr": "quantile by (host) (0.5, (factory_pr_verified_live_timestamp_seconds{job=\"node-exporter\"} - on (repo, pr) group_left () max by (repo, pr) (factory_pr_merged_timestamp_seconds{job=\"node-exporter\"})) / 3600)",
           "legendFormat": "{{host}}",
           "datasource": {
             "type": "prometheus",
@@ -1818,7 +1831,7 @@
       "id": 46,
       "type": "stat",
       "title": "Merges awaiting live now, by host and repo",
-      "description": "Counts merged deploy-repository PRs whose host has not yet been found live with them, the rule 7 work-in-progress reading; empty means none is awaiting live.",
+      "description": "Counts merged deploy-repository PRs per host and repo that the host has not yet been found live with (rule 7 counts a backlog deployed together as one row); empty means none is awaiting live.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
