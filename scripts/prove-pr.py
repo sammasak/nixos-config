@@ -33,6 +33,7 @@ HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv
 PUSH_EVAL = "devenv tasks run nixos:push-eval"
 SUMMARY = {"herman": re.compile(r"^test result|wasm\.gz|gz ")}
 IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
+VOLATILE = ("rev", "narHash", "lastModified", "revCount")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
@@ -135,9 +136,12 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     if files == ["flake.lock"]:
         old_roots, new_roots = (lane.roots(git(clone, "show", f"{c}:flake.lock").stdout) for c in (parent, head))
         moved = sorted(k for k in old_roots.keys() | new_roots.keys() if old_roots.get(k) != new_roots.get(k))
-        locked = [r.get(moved[0], {}).get("locked", {}) for r in (old_roots, new_roots)] if moved else [{}, {}]
-        if len(moved) != 1 or lane.pin(after, moved[0]) or not all(
-                re.fullmatch(r"[0-9a-f]{40}", lk.get("rev", "")) for lk in locked):
+        pair = [r.get(moved[0]) for r in (old_roots, new_roots)] if moved else [None, None]
+        locked = [nd.get("locked", {}) if isinstance(nd, dict) else {} for nd in pair]
+        same = [{**nd, "locked": {k: v for k, v in lk.items() if k not in VOLATILE}} for nd, lk in zip(pair, locked,
+                strict=True)] if all(isinstance(nd, dict) for nd in pair) else [None, 0]
+        if len(moved) != 1 or lane.pin(after, moved[0]) or same[0] != same[1] or "rev" in same[1].get("original", {}) \
+                or not all(re.fullmatch(r"[0-9a-f]{40}", str(lk.get("rev", ""))) for lk in locked):
             print(f"#{n} is not a pin bump: it changes flake.lock and moves {len(moved)} root inputs' lock nodes")
             return 2
         name, url, ref, old, new = moved[0], locked[1].get("url", ""), locked[1].get("ref", "HEAD"), \

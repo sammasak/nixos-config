@@ -219,7 +219,11 @@ with tempfile.TemporaryDirectory() as t:
         71: {"flake.lock": lock(revs[3])},
         72: {"flake.lock": lock(revs[3], "n2")},
         73: {"flake.lock": lock(revs[3], inner="t2")},
-        74: {"flake.lock": lock(revs[3], at="ssh://git@github.com/someone/herman")}})
+        74: {"flake.lock": lock(revs[3], at="ssh://git@github.com/sammasak/other")}})
+    foreign_url = "ssh://git@github.com/someone/herman"
+    foreign_nix = unpinned.replace(url, foreign_url)
+    foreign, _ = remote(tmp, "pins-foreign", {"flake.nix": foreign_nix, "flake.lock": lock(revs[1], at=foreign_url)},
+                        {75: {"flake.lock": lock(revs[3], at=foreign_url)}})
 
     def pin(n: int, checks: tuple[str, ...] = (), at: Path = cfg) -> subprocess.CompletedProcess[str]:
         argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(at), "--workdir", str(tmp / "work"),
@@ -282,6 +286,9 @@ with tempfile.TemporaryDirectory() as t:
     check("pin: a lock-only bump with a changed transitive node exits 1",
           (p.returncode, "changes a flake.lock node other than herman's own node herman" in p.stdout), (1, True))
     p = pin(74, at=lockonly)
+    check("pin: a lock-only move of the node to another repository is not a pin bump",
+          (p.returncode, "not a pin bump" in p.stdout), (2, True))
+    p = pin(75, at=foreign)
     check("pin: a lock-only bump of a non-sammasak input exits 1",
           (p.returncode, "is not a sammasak repository's main" in p.stdout), (1, True))
 
