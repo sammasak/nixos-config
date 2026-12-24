@@ -305,8 +305,17 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 out.append(c)
         return out
 
+    def running(it: Item) -> bool:
+        c = latest(it)
+        if c is None or c.slot not in busy:
+            return False
+        try:
+            return close(c) is None
+        except Failed:
+            return True
+
     def job(it: Item) -> str | None:
-        if any(x.labels & STOP for x in group(it)) or any((c := latest(x)) and c.slot in busy for x in group(it)):
+        if any(x.labels & STOP for x in group(it)) or any(running(x) for x in group(it)):
             return None
         if not it.pr:
             if it.key in prs:
