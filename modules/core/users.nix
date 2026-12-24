@@ -31,6 +31,15 @@ in
   config = {
     programs.dconf.enable = true;
 
+    programs.bash.interactiveShellInit = lib.mkIf (user.shell != pkgs.fish) (
+      lib.mkBefore ''
+        if [[ $USER == ${username} && -z ''${BASH_EXECUTION_STRING-} && $(${pkgs.procps}/bin/ps -o comm= -p $PPID) != fish ]]; then
+          shopt -q login_shell && LOGIN_OPTION=--login || LOGIN_OPTION=
+          exec ${lib.getExe pkgs.fish} $LOGIN_OPTION
+        fi
+      ''
+    );
+
     # a hand-made user unit in a home shadows the NixOS one, and a deploy then changes nothing for that user: a warning
     # in the activation's output (scripts/shadowed-user-units.sh), after /etc is linked, and a report in
     # /run/shadowed-user-units that nothing reads since the post-deploy check's deletion (#1514 step 5)
@@ -46,8 +55,11 @@ in
     };
 
     home-manager = {
-      users.${username} = {
+      users.${username} = hm: {
         programs.home-manager.enable = true;
+        programs.bash.bashrcExtra = lib.mkIf (user.shell != pkgs.fish) ''
+          . "${hm.config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh"
+        '';
         xdg.enable = true;
 
         home = {
@@ -73,8 +85,6 @@ in
           "audio"
           "kvm"
         ];
-        shell = pkgs.fish;
-        ignoreShellProgramCheck = true;
         openssh.authorizedKeys.keys = sshAuthorizedKeys;
       }
       // lib.optionalAttrs profile.devTools { linger = true; };
