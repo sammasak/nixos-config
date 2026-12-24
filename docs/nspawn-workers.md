@@ -160,7 +160,7 @@ A failed write skips that claim and the pass exits 1; past a 150 s deadline the 
 pass. A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
-`implement` and `review`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
+`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
 build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The
