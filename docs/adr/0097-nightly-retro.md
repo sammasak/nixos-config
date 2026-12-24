@@ -29,5 +29,5 @@ retro, and sends a 10-line summary to the coordinator pane between `<<<BEGIN RET
 
 ## Consequences
 
-One run of the owner's Claude allowance a day, no polling. Two shell writers (the launcher and the agent wrapper) held in `scripts/glue-ratchet.allow`; they
+One run of the owner's Claude allowance a day, no polling. Two shell writers (the launcher and the agent wrapper) held by rows under `scripts/glue-ratchet/`; they
 retire when the retro moves into a typed tool or is dropped.

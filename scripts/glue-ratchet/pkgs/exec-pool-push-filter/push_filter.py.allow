@@ -1,0 +1,1 @@
+python	229	#1925	the pool filter refusing a guest comment line that starts with a host-only picker marker (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:, Timeout:), counted as markers; retire when guests write as their own GitHub identity and the picker trusts only the host's

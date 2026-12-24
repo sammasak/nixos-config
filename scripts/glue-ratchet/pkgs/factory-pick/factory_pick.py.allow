@@ -1,0 +1,1 @@
+python	435	#1950	the label-driven picker's pass (#1688), holding an item only while its latest claim is open or its slot is still on it (#1950); retire when the factory's job selection moves to a scheduler with claim state of its own

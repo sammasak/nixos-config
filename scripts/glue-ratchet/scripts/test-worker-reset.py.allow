@@ -1,0 +1,1 @@
+python-test	774	#1879	new cases for worker-reset --keep (#1879): the rename into kept/ after a reset and the snapshot that then runs, and each refusal (an unlisted archive, none, a torn or unreadable record, no kept dir, a name already kept, a held lock) that changes nothing; retire with worker-reset

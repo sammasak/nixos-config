@@ -66,6 +66,12 @@ with tempfile.TemporaryDirectory() as tmp:
         git(repo, "reset", "-q", "--hard", "origin/main")
         git(repo, "clean", "-qfd")
 
+    def rows(path: str, text: str) -> pathlib.Path:
+        f = repo / "scripts" / "glue-ratchet" / f"{path}.allow"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
     r = glue()
     expect(r.returncode == 0 and "totals scripts-shell: 2" in r.stdout
            and "totals writeShellScript: 1" in r.stdout and "totals exec-inline-shell: 1" in r.stdout
@@ -147,8 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue("scripts/test-b.py", staged=True)
     expect(r.returncode == 1 and "a move into a test" in r.stderr,
            f"glue, the hook holds a named test against a shrunk file it was not passed: {r.stderr}")
-    (repo / "scripts" / "glue-ratchet.allow").write_text(
-        "scripts/test-b.py\tpython-test\t1\t#1153\twhen test-b.py goes\n")
+    rows("scripts/test-b.py", "python-test\t1\t#1153\twhen test-b.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, an exception for a moved test: {r.returncode} {r.stderr}")
     reset()
@@ -201,34 +206,39 @@ with tempfile.TemporaryDirectory() as tmp:
            and "e.nix: exec-inline-shell 2, 1 at" in r.stderr, f"glue, Nix writers and Exec: {r.stderr}")
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
-    allow = repo / "scripts" / "glue-ratchet.allow"
-    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\n")
+    allow = rows("scripts/a.py", "python\t3\t#1116\twhen a.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, an exception up to its count: {r.stderr}")
-    allow.write_text("scripts/a.py\tpython\t2\t#1116\twhen a.py goes\n")
+    allow.write_text("python\t2\t#1116\twhen a.py goes\n")
     r = glue()
     expect(r.returncode == 1 and "python 3, 2 at" in r.stderr and "at or below 2" in r.stderr
+           and "not in" in r.stderr
            and "reduce the file, or add a" in r.stderr, f"glue, over the exception: {r.stderr}")
-    allow.write_text("scripts/a.py\tpython\t4\t#1116\twhen a.py goes\n")
+    allow.write_text("python\t4\t#1116\twhen a.py goes\n")
     r = glue()
-    expect(r.returncode == 1 and "ceiling 4 above its count 3" in r.stderr,
-           f"glue, a ceiling above the count: {r.stderr}")
-    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\nscripts/none.py\tpython\t3\t#1116\tx\n")
+    expect(r.returncode == 0, f"glue, a ceiling above the count stands: {r.returncode} {r.stderr}")
+    allow.write_text("python\t3\t#1116\twhen a.py goes\n")
+    gone = rows("scripts/none.py", "python\t3\t#1116\tx\n")
     r = glue()
     expect(r.returncode == 1 and "scripts/none.py is gone" in r.stderr,
-           f"glue, an allow line whose path is gone: {r.stderr}")
-    for bad in ("", "scripts/a.py\tpython\tthree\t#1116\tx\n", "scripts/a.py\tpython\t3\tx\ty\n",
-                "scripts/a.py\tpython\t3\t#1116\t \n", "scripts/a.py\tpython\t3\tdocs/adr/none.md\tx\n",
-                "scripts/a.py\tpython\t\u00b2\t#1116\tx\n", "scripts/a.py\tpython\t3\tdocs/adr/../w.nix\tx\n",
-                "scripts/a.py\tpython\t3\t#1\tx\n" * 2,
-                "scripts/b.py\tpython\t1\t#1911\tx\nscripts/a.py\tpython\t3\t#1911\tx\n",
-                "scripts/a.py\tpython\t3\t#1911\tx\nscripts/a.py\tnix\t1\t#1911\tx\n"):
+           f"glue, a row file whose path is gone: {r.stderr}")
+    gone.unlink()
+    stray = repo / "scripts" / "glue-ratchet" / "scripts" / "a.py"
+    stray.write_text("python\t3\t#1116\tx\n")
+    r = glue()
+    expect(r.returncode == 2 and "want scripts/glue-ratchet/<path>.allow" in r.stderr,
+           f"glue, a row file without .allow: {r.returncode} {r.stderr}")
+    stray.unlink()
+    for bad in ("", "python\tthree\t#1116\tx\n", "python\t3\tx\ty\n", "python\t3\t#1116\t \n",
+                "python\t3\tdocs/adr/none.md\tx\n", "python\t\u00b2\t#1116\tx\n",
+                "python\t3\tdocs/adr/../w.nix\tx\n", "scripts/a.py\tpython\t3\t#1116\tx\n",
+                "python\t3\t#1\tx\n" * 2, "python\t3\t#1911\tx\nnix\t1\t#1911\tx\n"):
         allow.write_text(bad)
         r = glue()
-        expect(r.returncode == (1 if not bad else 2), f"glue, exception {bad!r}: {r.returncode} {r.stderr}")
+        expect(r.returncode == 2, f"glue, exception {bad!r}: {r.returncode} {r.stderr}")
     (repo / "docs" / "adr").mkdir(parents=True)
     (repo / "docs" / "adr" / "0001-glue.md").write_text("# glue\n")
-    allow.write_text("scripts/a.py\tpython\t3\tdocs/adr/0001-glue.md\twhen a.py goes\n")
+    allow.write_text("python\t3\tdocs/adr/0001-glue.md\twhen a.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, an exception citing an ADR: {r.returncode} {r.stderr}")
     git(repo, "add", "scripts/a.py", "docs")
@@ -246,35 +256,35 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "commit", "-qam", "another file")
     r = glue()
     expect(r.returncode == 0, f"glue, an unchanged file at its ceiling passes: {r.returncode} {r.stderr}")
-    allow.write_text("scripts/a.py\tpython\t2\t#1116\twhen a.py goes\n")
+    allow.write_text("python\t2\t#1116\twhen a.py goes\n")
     git(repo, "commit", "-qam", "a ceiling below the count")
     r = glue()
-    expect(r.returncode == 1 and "ceiling 2 at or below 3" in r.stderr and "drop its line" in r.stderr,
+    expect(r.returncode == 1 and "ceiling 2 at or below 3" in r.stderr and "edited" in r.stderr,
            f"glue, a file below its ceiling still asks to drop: {r.returncode} {r.stderr}")
-    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\n")
+    allow.write_text("python\t3\t#1116\twhen a.py goes\n")
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nw = 3\n")
     git(repo, "commit", "-qam", "a.py rewritten at its count")
     r = glue()
-    expect(r.returncode == 1 and "ceiling 3 at or below 3" in r.stderr and "drop its line" in r.stderr,
-           f"glue, a changed file at its ceiling asks to drop: {r.returncode} {r.stderr}")
+    expect(r.returncode == 0, f"glue, a changed file at its unchanged ceiling passes: {r.returncode} {r.stderr}")
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\nq = 4\n")
     git(repo, "commit", "-qam", "a.py grows")
     r = glue()
     expect(r.returncode == 1 and "scripts/a.py: python 4, 3 at" in r.stderr,
            f"glue, a grown file past its ceiling fails: {r.returncode} {r.stderr}")
     reset()
-    allow.write_text("")
-    git(repo, "commit", "-qam", "main drops the a.py line")
+    git(repo, "rm", "-q", str(allow))
+    git(repo, "commit", "-qm", "main drops the a.py row")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\n")
+    rows("scripts/a.py", "python\t3\t#1116\twhen a.py goes\n")
     r = glue()
-    expect(r.returncode == 1 and "scripts/a.py python is not in" in r.stderr and "grants nothing" in r.stderr,
+    expect(r.returncode == 1 and "python ceiling 3 at or below 3" in r.stderr and "not in" in r.stderr
+           and "grants nothing" in r.stderr,
            f"glue, a line main dropped comes back for an unchanged file at its count: {r.returncode} {r.stderr}")
     git(repo, "add", str(allow))
     r = glue(staged=True)
-    expect(r.returncode == 1 and "scripts/a.py python is not in" in r.stderr,
+    expect(r.returncode == 1 and "not in" in r.stderr,
            f"glue, the hook on a line main dropped coming back: {r.returncode} {r.stderr}")
-    allow.write_text("scripts/a.py\tpython\t4\t#1116\twhen a.py goes\n")
+    allow.write_text("python\t4\t#1116\twhen a.py goes\n")
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\nq = 4\n")
     r = glue()
     expect(r.returncode == 0, f"glue, a line main lacks that raises a ceiling: {r.returncode} {r.stderr}")
@@ -282,16 +292,17 @@ with tempfile.TemporaryDirectory() as tmp:
     reset()
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
     reset()
-
-    def rows(path: str, text: str) -> pathlib.Path:
-        f = repo / "scripts" / "glue-ratchet" / f"{path}.allow"
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text)
-        return f
-
+    (repo / "scripts" / "glue-ratchet.allow").write_text("scripts/a.py\tpython\t2\t#1839\twhen a.py goes\n"
+                                                          "scripts/a.sh\tshell\t2\t#1839\twhen a.sh goes\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "the legacy allow file")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "rm", "-q", "scripts/glue-ratchet.allow")
     rows("scripts/a.py", "python\t2\t#1839\twhen a.py goes\n")
     rows("scripts/a.sh", "shell\t2\t#1839\twhen a.sh goes\n")
     git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, the legacy file's rows moved to row files: {r.returncode} {r.stderr}")
     git(repo, "commit", "-qm", "rows for a.py and a.sh")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(repo, "switch", "-qc", "py")
@@ -314,7 +325,7 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "commit", "-qam", "a.py falls, its row untouched")
     r = glue()
     expect(r.returncode == 0, f"glue, a falling count needs no row edit: {r.returncode} {r.stderr}")
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~2")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~3")
     reset()
     (repo / "scripts" / "a.py").write_text("x = (\n")
     r = glue()
