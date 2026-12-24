@@ -365,7 +365,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         swap += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
         steps = [] if timeout else swap
         if timeout and not marked(it, c, ("Timeout",)):
-            log(f"{c.slot}: {it.key}'s {c.job} claim is older than {TIMEOUT // 60} min with no closing comment, timed out")
+            log(f"{c.slot}: {it.key}'s {c.job} claim is over {TIMEOUT // 60} min old with no Done:, timed out")
             steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}"})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
