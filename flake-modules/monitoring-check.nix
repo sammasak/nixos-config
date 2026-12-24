@@ -469,6 +469,7 @@ in
                 echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night" >&2
                 exit 1
               }
+              route ntfy-improvements alertname=FactoryStateOverLimit severity=warning team=shipping repo=herman state=review
               # seeded: without the label the same alert would notify
               if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
                 echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2

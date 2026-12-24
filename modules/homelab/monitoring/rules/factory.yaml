@@ -24,6 +24,19 @@ groups:
           description: "{{ $labels.repo }}#{{ $labels.pr }} has not been found live on {{ $labels.host }} for {{ $value | humanizeDuration }}: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
           query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+      - alert: FactoryStateOverLimit
+        expr: |
+          factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 2 * 45 * 60
+          or factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="merged_not_live"} > 2 * 90 * 60
+        for: 15m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }} has an item in {{ $labels.state }} for {{ $value | humanizeDuration }}"
+          description: "The oldest {{ $labels.repo }} item in {{ $labels.state }} has waited {{ $value | humanizeDuration }}, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
+          query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
       - alert: FactoryPinBehind
         expr: factory_pin_behind_seconds{job="node-exporter"} > 3 * 86400
         labels:
