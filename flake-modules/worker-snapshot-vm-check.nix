@@ -156,11 +156,15 @@
             assert machine.succeed(f"sha256sum {snap} {prom}") == before, "a task with no checkout changed the last good snapshot"
 
 
+            machine.succeed("systemd-analyze log-level debug")
+            def refusals():
+                return int(machine.succeed(f"journalctl -q -o cat _PID=1 UNIT={checker} EXIT_STATUS=3 | wc -l"))
+
             task = f"{home}/work/{tid}"
             machine.succeed(f"echo late > {task}/repo/late && chown {guest} {task}/repo/late")
             machine.succeed(f"systemctl start {reset}")
             assert thawed(), "a refused reset left container@dev1 frozen"
-            assert state(checker, "ExecMainStatus") == "3", "the reset checker did not exit with its refusal code"
+            assert refusals() == 1, "the reset checker did not exit with its refusal code"
             machine.fail(f"systemctl is-failed --quiet {reset} {checker}")
             machine.succeed(f"test -f {task}/repo/late && test -f {task}/repo/blob && test -f {task}/repo/.git/HEAD")
             machine.succeed(f"journalctl -u {checker} | grep 'work/{tid}: repo/late is not in the snapshot: refused' > /dev/null")
@@ -215,7 +219,7 @@
             assert state("worker-snapshot-tar-dev1@t2.service", "ActiveState") in ("inactive", "failed")
             assert machine.succeed(f"sha256sum {snap}") == before, "a snapshot stopped while waiting for the lock changed the slot's snapshot"
             frozen_while_locked(reset, None, "a reset refused for a held lock")
-            assert state(checker, "ExecMainStatus") == "3", "a reset ran while the slot's lock was held"
+            assert refusals() == 2, "a reset ran while the slot's lock was held"
             machine.succeed(f"test -f {home}/work/t2/repo/.git/HEAD")
           '';
         };
