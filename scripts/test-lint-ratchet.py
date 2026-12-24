@@ -280,6 +280,42 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(r.returncode == 0, f"glue, a line main lacks that raises a ceiling: {r.returncode} {r.stderr}")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
     reset()
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    reset()
+
+    def rows(path: str, text: str) -> pathlib.Path:
+        f = repo / "scripts" / "glue-ratchet" / f"{path}.allow"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    rows("scripts/a.py", "python\t2\t#1839\twhen a.py goes\n")
+    rows("scripts/a.sh", "shell\t2\t#1839\twhen a.sh goes\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "rows for a.py and a.sh")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "switch", "-qc", "py")
+    (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
+    rows("scripts/a.py", "python\t3\t#1839\twhen a.py goes\n")
+    git(repo, "commit", "-qam", "a.py grows")
+    git(repo, "switch", "-qc", "sh", "origin/main")
+    (repo / "scripts" / "a.sh").write_text("#!/bin/sh\n# note\necho a\necho b\necho c\n")
+    rows("scripts/a.sh", "shell\t3\t#1839\twhen a.sh goes\n")
+    git(repo, "commit", "-qam", "a.sh grows")
+    merged = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), "merge", "-q",
+                             "--no-edit", "py"], capture_output=True, text=True, env=CLEAN)
+    r = glue()
+    expect(merged.returncode == 0 and r.returncode == 0,
+           f"glue, two branches raising different scripts merge without conflict and pass: {merged.stdout} "
+           f"{merged.stderr} {r.returncode} {r.stderr}")
+    git(repo, "merge", "--abort") if merged.returncode else None
+    git(repo, "switch", "-q", "--detach", "origin/main")
+    (repo / "scripts" / "a.py").write_text("x = 1\n")
+    git(repo, "commit", "-qam", "a.py falls, its row untouched")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a falling count needs no row edit: {r.returncode} {r.stderr}")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~2")
+    reset()
     (repo / "scripts" / "a.py").write_text("x = (\n")
     r = glue()
     expect(r.returncode == 2 and "scripts/a.py" in r.stderr, f"glue, a syntax error: {r.returncode} {r.stderr}")
