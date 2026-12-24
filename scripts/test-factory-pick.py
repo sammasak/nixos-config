@@ -1045,7 +1045,7 @@ def check_unit(tmp, path):
     r = run(tmp, world, argv=argv)
     launches = [p for p in r.plan if p.get("do") == "launch"]
     check(r.rc == 0 and [c[1:] for c in r.claims()] == [("sammasak/nixos-config#9", "fix")] and len(launches) == 1
-          and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
+          and "--review" not in launches[0]["command"] and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
           f"the unit's own command hands a PR graded 8/10 inside a review claim to a slot as a fix, launched on the "
           f"linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
 
