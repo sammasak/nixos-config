@@ -232,7 +232,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for bad in ("", "python\tthree\t#1116\tx\n", "python\t3\tx\ty\n", "python\t3\t#1116\t \n",
                 "python\t3\tdocs/adr/none.md\tx\n", "python\t\u00b2\t#1116\tx\n",
                 "python\t3\tdocs/adr/../w.nix\tx\n", "scripts/a.py\tpython\t3\t#1116\tx\n",
-                "python\t3\t#1\tx\n" * 2, "python\t3\t#1911\tx\nnix\t1\t#1911\tx\n"):
+                "python\t3\t#1\tx\n" * 2, "python\t3\t#1911\tx\nnix\t1\t#1911\tx\n", "python\t3\t#1\n",
+                "pyhton\t3\t#1\tx\n"):
         allow.write_text(bad)
         r = glue()
         expect(r.returncode == 2, f"glue, exception {bad!r}: {r.returncode} {r.stderr}")
@@ -248,6 +249,11 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "add", str(allow))
     r = glue("scripts/a.py", staged=True)
     expect(r.returncode == 0, f"glue, the hook with the exception staged: {r.returncode} {r.stderr}")
+    allow.write_text("python\t2\t#1116\twhen a.py goes\n")
+    r = glue("scripts/a.py", staged=True)
+    expect(r.returncode == 0,
+           f"glue, the hook reads a staged row file, not its unstaged edit: {r.returncode} {r.stderr}")
+    allow.write_text("python\t3\tdocs/adr/0001-glue.md\twhen a.py goes\n")
     git(repo, "commit", "-qm", "an exception lands")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     r = glue()
@@ -284,6 +290,11 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue(staged=True)
     expect(r.returncode == 1 and "not in" in r.stderr,
            f"glue, the hook on a line main dropped coming back: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "the dropped row back")
+    r = glue()
+    expect(r.returncode == 1 and "not in" in r.stderr,
+           f"glue, a committed row main dropped, read against the base's rows: {r.returncode} {r.stderr}")
+    git(repo, "reset", "-q", "--soft", "HEAD~1")
     allow.write_text("python\t4\t#1116\twhen a.py goes\n")
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\nq = 4\n")
     r = glue()
@@ -303,6 +314,20 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "add", ".")
     r = glue()
     expect(r.returncode == 0, f"glue, the legacy file's rows moved to row files: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "rows and a stale legacy file")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "scripts" / "glue-ratchet.allow").write_text("scripts/a.py\tpython\t2\t#1839\tx\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "the legacy file back")
+    git(repo, "rm", "-q", str(repo / "scripts" / "glue-ratchet" / "scripts" / "a.py.allow"))
+    git(repo, "commit", "-qm", "main drops the a.py row")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    rows("scripts/a.py", "python\t2\t#1839\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 1 and "not in" in r.stderr,
+           f"glue, a base with row files ignores a legacy file that came back: {r.returncode} {r.stderr}")
+    git(repo, "add", ".")
+    git(repo, "rm", "-q", "scripts/glue-ratchet.allow")
     git(repo, "commit", "-qm", "rows for a.py and a.sh")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(repo, "switch", "-qc", "py")
@@ -325,7 +350,7 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "commit", "-qam", "a.py falls, its row untouched")
     r = glue()
     expect(r.returncode == 0, f"glue, a falling count needs no row edit: {r.returncode} {r.stderr}")
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~3")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~6")
     reset()
     (repo / "scripts" / "a.py").write_text("x = (\n")
     r = glue()

@@ -133,7 +133,7 @@ def present(path: str) -> bool:
 
 
 def allowed(ref: str | None = None) -> dict[tuple[str, str], int]:
-    if ref and verified(f"{ref}:{LEGACY}"):
+    if ref and verified(f"{ref}:{LEGACY}") and not verified(f"{ref}:{ALLOW}"):
         return {(f[0], f[1]): int(f[2]) for f in (line.split("\t") for line in blob(ref, LEGACY).splitlines())}
     files = (sorted(str(f.relative_to(ROOT)) for f in (ROOT / ALLOW).rglob("*") if f.is_file())
              if ref is None and not staged() else
@@ -150,6 +150,8 @@ def allow_rows(name: str, text: str) -> dict[tuple[str, str], int]:
     for n, line in enumerate(text.splitlines(), 1):
         fields = line.split("\t")
         if len(fields) != 4 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[1]) or not (
+                re.fullmatch(r"(python|shell)(-test)?|writeShell(Script|Application)|exec-inline-shell", fields[0])
+        ) or not (
                 re.fullmatch(r"#[0-9]+", fields[2]) or (ROOT / fields[2]).resolve().parent == (ROOT / "docs" / "adr")
                 .resolve() and (ROOT / fields[2]).is_file()):
             raise Unreadable(f"{name}:{n}: want category, count, #issue or docs/adr/ file, retire condition")
