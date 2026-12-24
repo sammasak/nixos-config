@@ -437,7 +437,7 @@ tests:
           - labels: 'factory:verified_deliveries:count24h'
             value: 0
     alert_rule_test:
-      - eval_time: 4h
+      - eval_time: 3h55m
         alertname: FactoryNoDelivery
         exp_alerts: []
       - eval_time: 4h10m
@@ -480,3 +480,31 @@ tests:
               description: "For 4 h at least one picker slot has been busy (1 now) while factory:verified_deliveries:count24h, the PRs found live on a host in 24 h, has not risen: the slots work but nothing reaches a host. Read the review, mergeable and merged_not_live items in factory_state_items and the FactoryPrReadyToMerge and FactoryNotLiveOnHost alerts for where the work waits."
               query: 'sum(factory_slots{job="node-exporter",state="busy"}) and on () factory:verified_deliveries:count24h'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1953"}'
+        values: '30000x30'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1953",host="acer-swift"}'
+        values: '33600x30'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1953",host="black-pi"}'
+        values: '37200x30'
+      - series: 'factory_pr_tokens{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",pr="1953",type="output"}'
+        values: '500x30'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1954"}'
+        values: '100x30'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="1945",harness="claude",model="claude-opus-5-5",pr="1954",host="acer-swift"}'
+        values: '3700x30'
+      - series: 'factory_pr_tokens{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",pr="1954",type="output"}'
+        values: '900x30'
+    promql_expr_test:
+      - expr: factory:merge_to_live_seconds:p50_24h
+        eval_time: 30h
+        exp_samples:
+          - labels: 'factory:merge_to_live_seconds:p50_24h'
+            value: 7200
+      - expr: factory:output_tokens_per_delivery:p50_24h
+        eval_time: 30h
+        exp_samples:
+          - labels: 'factory:output_tokens_per_delivery:p50_24h'
+            value: 500
