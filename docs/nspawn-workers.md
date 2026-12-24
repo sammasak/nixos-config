@@ -99,7 +99,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `duplicate` and `wontfix`: an item, or a PR's linked issue, carrying one is never a job.
 - **In flight.** An item is in flight while the latest `Slot: <host>-<slot>` claim on it, or on its linked issue or
   PR, names a busy slot. A failed launch or an exited worker frees it on the next pass.
-- **Jobs**, oldest first (then repository, then number): `triage` an issue with no `agent:pool-*` label;
+- **Jobs**, a PR's before an issue's, so a finished PR is reviewed before new work starts, then oldest first (then
+  repository, then number): `triage` an issue with no `agent:pool-*` label;
   `implement` an `agent:pool-ready` issue; `review` a linked PR with no grade on its head, never by a slot holding
   an `implement` or `fix` claim on it or its issue; `fix` a linked PR graded under 9 on its head after fewer than
   three grades. A grade is a `Grade: N/10 (head <sha>)` line only inside a review job: after a `Job: review` claim
