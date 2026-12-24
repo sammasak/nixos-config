@@ -220,7 +220,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for bad in ("", "scripts/a.py\tpython\tthree\t#1116\tx\n", "scripts/a.py\tpython\t3\tx\ty\n",
                 "scripts/a.py\tpython\t3\t#1116\t \n", "scripts/a.py\tpython\t3\tdocs/adr/none.md\tx\n",
                 "scripts/a.py\tpython\t\u00b2\t#1116\tx\n", "scripts/a.py\tpython\t3\tdocs/adr/../w.nix\tx\n",
-                "scripts/a.py\tpython\t3\t#1\tx\n" * 2):
+                "scripts/a.py\tpython\t3\t#1\tx\n" * 2,
+                "scripts/b.py\tpython\t1\t#1911\tx\nscripts/a.py\tpython\t3\t#1911\tx\n",
+                "scripts/a.py\tpython\t3\t#1911\tx\nscripts/a.py\tnix\t1\t#1911\tx\n"):
         allow.write_text(bad)
         r = glue()
         expect(r.returncode == (1 if not bad else 2), f"glue, exception {bad!r}: {r.returncode} {r.stderr}")
