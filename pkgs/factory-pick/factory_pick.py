@@ -374,7 +374,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}"})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
-        reaped = False
+        reaped = freeing = False
         if s and h and c.slot in busy and last is c:
             on = h.runs[s["slot"]]
             if len(on) != 1:
@@ -390,9 +390,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
             if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
                 steps += free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
+                freeing = True
             else:
                 log(f"{c.slot}: {it.key} is closed, but host, slot or task {name}-{n} is no plain name, not freed")
-        steps += swap if timeout else []
+        steps += swap if timeout and (freeing or emptied(c)) else []
         if steps:
             groups.append(steps)
             if timeout:

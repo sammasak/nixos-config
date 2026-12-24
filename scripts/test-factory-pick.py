@@ -1020,6 +1020,11 @@ def check_timeout(tmp):
     check(r.rc == 0 and timeout in r.ghwrites() and r.units() == FREE and not r.claims(),
           f"an expired claim with no pane and an idle second slot: freed, and claimed no sooner than the next tick "
           f"({r.ghwrites()}, {r.err[-300:]})")
+    closing = {**two, "machines": {"acer-swift/dev1": "closing", "acer-swift/dev2": "running"}}
+    r = run(tmp, closing, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [timeout] and not r.units(),
+          f"an expired claim whose slot cannot be freed (machine closing, work left) stays running until it is "
+          f"({r.ghwrites()}, {r.err[-300:]})")
     held = {**world, "issues": {"o/r": [issue(20, 1, "agent:pool-running", HOLD)]}}
     r = run(tmp, held, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and timeout in r.ghwrites() and post(20, "agent:pool-ready") not in r.ghwrites()
