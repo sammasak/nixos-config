@@ -99,14 +99,8 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "stack", bare, [11, 12, 13], [f"cat a b c base >> {runs}", "exit 3"])
     out = p.stdout
     check("three PRs stack: a failing check exits 1", p.returncode, 1)
-    posts = gh_runs.read_text().splitlines() if gh_runs.exists() else []
     main12 = re.search(r"^main=([0-9a-f]{12})", out, re.M)
-    tree12 = re.findall(r"tree=([0-9a-f]{12})", out)
-    check("a failure status is posted on each PR head, naming main, the final tree and seconds",
-          [re.sub(r" \d+s$", " Ns", r) for r in posts],
-          [f"api --silent repos/sammasak/stack/statuses/{h} -f state=failure -f context=prove/pr-plus-main -f "
-           f"description=main={main12 and main12.group(1)} tree={tree12[-1] if tree12 else None} Ns"
-           for h in heads.values()])
+    check("a stack posts no status", (gh_runs.exists(), "status: none posted" in out), (False, True))
     check("the last line names rc, main and seconds", re.fullmatch(
         rf"prove-pr: rc=1 main={main12 and main12.group(1)} seconds=\d+", out.splitlines()[-1]) is not None, True)
     check("main printed", re.search(r"^main=([0-9a-f]{40})$", out, re.M) is not None, True)
@@ -135,10 +129,14 @@ with tempfile.TemporaryDirectory() as t:
           ("[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
            (tmp / "devenv-runs").read_text() if (tmp / "devenv-runs").exists() else None),
           (True, "tasks run nixos:push-eval\n"))
-    gh_runs.unlink()
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
+    tree12 = re.findall(r"tree=([0-9a-f]{12})", p.stdout)
+    check("one PR's status names main, its tree and seconds", [re.sub(r" \d+s$", " Ns", r) for r in
+          gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
+          f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
-    check("a green proof posts success", "-f state=success -f context=prove/pr-plus-main" in gh_runs.read_text(), True)
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
     gh_fail.unlink()

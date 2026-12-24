@@ -16,8 +16,9 @@ the sammasak input, each PR merged in the first-parent range with its newest gra
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] REPO N...
-When the checks ran (exit 0 or 1) it posts a prove/pr-plus-main commit status on each PR head (#1929), success or
-failure, described `main=<sha12> tree=<sha12> <seconds>s`, and its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
+On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
+failure, described `main=<sha12> tree=<sha12> <seconds>s`; a stack posts none, its tree is no single head's. Its last
+line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
 8 a PR conflicts (named), 9 the clone, a fetch or a status post failed.
@@ -311,7 +312,9 @@ def held_by_ancestor(lock: str) -> int | None:
 
 def report(clone: Path, a: argparse.Namespace, rc: int, seconds: int) -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
-    if rc in (0, 1):
+    if rc in (0, 1) and len(a.prs) > 1:
+        print("status: none posted, a stack's tree is no single PR's")
+    elif rc in (0, 1):
         state = "failure" if rc else "success"
         top = f"refs/prove/{a.prs[0]}" if a.pin else "HEAD"
         tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
