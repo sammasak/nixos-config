@@ -37,6 +37,7 @@ GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTIL
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
+DONE_PR = re.compile(r"Done: PR #[1-9][0-9]{0,9} \(head [0-9a-f]{40}\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+",.*\bpr="([^"]*)",repo="([^"]*)"',
                       re.MULTILINE)
@@ -207,8 +208,8 @@ def is_night(now: datetime, night: str) -> bool:
 Step = dict[str, Any]
 
 
-def marked(it: Item, c: Claim) -> bool:
-    return any(i > c.id and b.split("\n", 1)[0] in (f"Freed: {c.slot}", f"Stuck: {c.slot}") for i, b in it.comments)
+def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> bool:
+    return any(i > c.id and b.split("\n", 1)[0] in {f"{k}: {c.slot}" for k in kinds} for i, b in it.comments)
 
 
 def free(ctx: Step, slot: str, task: str) -> list[Step]:
@@ -231,6 +232,8 @@ def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str]
             raise Failed(f"{c.item.key}: closing comment {lines[0]!r} names no triage class")
         cls = m.group(1)
         return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], [], cls
+    if DONE_PR.fullmatch(lines[0]):
+        return [], [RUNNING] if c.job == "implement" else [], "review"
     m = NEXT.fullmatch(lines[1])
     if lines[0] != f"Done: {c.slot}" or m is None:
         raise Failed(f"{c.item.key}: closing comment {lines[:2]} is not Done: {c.slot} with a known Next:")
@@ -239,7 +242,7 @@ def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str]
 
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
-         work: dict[tuple[str, str], float] | None) -> tuple[list[list[Step]], int]:
+         work: dict[tuple[str, str], float] | None) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -325,8 +328,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         try:
             got = close(c) if c else None
         except Failed as e:
-            log(f"{e}; nothing applied, not reaped")
             bad.add(it.key)
+            if c and not marked(it, c, ("Unparsed",)):
+                log(f"{e}; nothing applied, not reaped")
+                groups.append([{"slot": c.slot, "job": "unparsed", "item": it.key, "do": "comment",
+                                "body": f"Unparsed: {c.slot}"}])
             continue
         dead = fruitless(it)
         if len(dead) >= BOUND and not it.labels & STOP:
@@ -403,7 +409,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
                        *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
                          if kind == "implement" else [])])
-    return groups, len(bad)
+    return groups
 
 
 def apply(step: dict[str, Any]) -> None:
@@ -489,8 +495,7 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, rc = None, 1
-    groups, bad = plan(slots, hosts, items, limited, work)
-    rc = rc or int(bad > 0)
+    groups = plan(slots, hosts, items, limited, work)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining claims skipped")

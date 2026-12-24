@@ -1,6 +1,6 @@
 # Each pkgs/<dir> as the derivation the fleet builds from it, keyed by the dir's name. legacyPackages: neither `nix flake check` nor `nix flake show`
 # walks it: checks.x86_64-linux.pkgs-dir-<system> evaluates each entry's drvPath (flake-modules/flake-shape-checks.nix).
-{ lib, ... }:
+{ lib, inputs, ... }:
 {
   perSystem =
     { pkgs, self', ... }:
@@ -17,6 +17,9 @@
           herman-web = pkgs.hermanWeb;
           pi-harness = pkgs.piHarness;
           pi-offload = pkgs.piOffload;
+          worker-start = pkgs.callPackage ../pkgs/worker-start/package.nix {
+            workPrompt = "${inputs.skills}/skills/factory-loop/prompts/work.md";
+          };
         };
       called = lib.genAttrs (lib.filter (d: builtins.pathExists ../pkgs/${d}/package.nix) dirs) (
         d: pkgs.callPackage ../pkgs/${d}/package.nix { }
