@@ -300,10 +300,7 @@ real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.di
 exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
 `repo` down to it is a git dir (a `.git` entry in any case, a `refs` entry, a `packed-refs`, `gitdir` or `commondir`
 file, or `HEAD` with `objects`) and the path is no git pack, index or reverse index (by name and magic) and no
-loose-object dir (two hex characters holding 38- or 62-hex names). The git-dir and object rules yield, except
-for a dir holding a `.git` entry, when `git check-ignore` in `repo` ignores the path, `git status` there is empty
-and every commit is on a remote branch (`git rev-list --all --not --remotes` prints nothing), and no `filter.*`
-config is set, so build output such as rustdoc's `refs/` dirs never holds a pushed slot (#1872). Any
+loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,
 that resolves outside the home other than under `/nix/store`, or that resolves, through any number of links, to an
 existing path in the task the snapshot lacks (an object store moved into `target/` behind a link), and a dir the guest user neither owns nor may write, so no

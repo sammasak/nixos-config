@@ -406,35 +406,46 @@ def pushed(home: Path) -> Path:
     git(home, "init", "-q", "--bare", str(home / "origin.git"))
     git(repo, "remote", "add", "origin", str(home / "origin.git"))
     git(repo, "push", "-q", "-u", "origin", "main")
-    doc = repo / "target" / "doc" / "crate" / "refs"
-    doc.mkdir(parents=True)
-    (doc / "index.html").write_text("rustdoc\n")
+    doc = repo / "target" / "doc"
+    for p in ("herman_e2e/index.html", "herman_e2e/sidebar-items.js", "herman_e2e/refs/index.html",
+              "herman_e2e/refs/fn.resolve.html", "herman_e2e/refs/sidebar-items.js", "src/herman_e2e/refs.rs.html",
+              "crates.js", "search-index.js"):
+        (doc / p).parent.mkdir(parents=True, exist_ok=True)
+        (doc / p).write_text("rustdoc\n")
     return repo
 
 
-@case("a pushed, clean checkout whose ignored target/ reads as a git dir (rustdoc's refs/) lets the task go")
+@case("a pushed checkout whose ignored target/ holds rustdoc output with a refs/ module dir lets the task go")
 def _(name, home):
     pushed(home)
     snapshot(home, "t1")
     gone(name, home)
 
 
+def separate(repo: Path, target: Path) -> None:
+    elsewhere = repo.parent.parent.parent / "elsewhere"
+    git(repo, "init", "-q", "-b", "main", f"--separate-git-dir={target / 'gd'}", str(elsewhere))
+    (elsewhere / "e.txt").write_text("only here\n")
+    commit(elsewhere, "e.txt")
+
+
+def parked(repo: Path, target: Path) -> None:
+    loose_objects(repo, target)
+    (target / "bk.git" / "objects").rename(target / "objects")
+    shutil.rmtree(target / "bk.git")
+
+
 for what, plant, needle in (
-        ("an untracked file git does not ignore", lambda repo: (repo / "notes.md").write_text("draft\n"),
-         "the checkout has changes"),
-        ("an edited tracked file", lambda repo: (repo / "a.txt").write_text("edited\n"), "the checkout has changes"),
-        ("an unpushed commit", lambda repo: (repo / "a.txt").write_text("two\n") and commit(repo, "a.txt"),
-         "a commit is on no remote branch"),
-        ("a stash", lambda repo: (repo / "a.txt").write_text("two\n") and git(repo, "stash", "-q"),
-         "a commit is on no remote branch"),
-        ("a filter driver in the repo's git config", lambda repo: git(repo, "config", "filter.x.clean", "false"),
-         "its git config names a filter command"),
-        ("a nested repo beside the build output", lambda repo: nested(repo, "target/dep"), "lies in a git dir")):
-    @case(f"{what} beside ignored build output that reads as a git dir keeps the task")
+        ("a bare repo", lambda repo, target: bare(repo, target / "keep.git", "HEAD", "objects", "refs", "config"),
+         "lies in a git dir"),
+        ("a --separate-git-dir", separate, "lies in a git dir"),
+        ("loose objects in target/objects", parked, "holds git objects")):
+    @case(f"{what} beside rustdoc output in a pushed checkout's ignored target/ keeps the task")
     def _(name, home, plant=plant, needle=needle):
-        plant(pushed(home))
+        repo = pushed(home)
+        plant(repo, repo / "target")
         snapshot(home, "t1")
-        kept(name, home, "lies in a git dir", needle)
+        kept(name, home, needle)
 
 
 @case("build output inside a nested repo outside the build dirs keeps the task")
