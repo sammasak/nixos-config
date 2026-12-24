@@ -171,6 +171,13 @@ fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
+## FactoryPickStale
+
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
+after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
+First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
+`herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
+
 ## FactoryOutcomesIncomplete
 
 Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or

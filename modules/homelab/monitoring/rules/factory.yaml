@@ -44,6 +44,16 @@ groups:
           description: "The factory-outcomes exporter on {{ $labels.node }} last wrote its textfile {{ $value | humanizeDuration }} ago (every 5 min when well): FactoryPrReadyToMerge and FactoryNotLiveOnHost read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
           query: 'time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesstale"
+      - alert: FactoryPickStale
+        expr: time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"} > 15 * 60
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "factory-pick has not succeeded for {{ $value | humanizeDuration }}"
+          description: "The picker on {{ $labels.node }} last finished a tick {{ $value | humanizeDuration }} ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
+          query: 'time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
       - alert: FactoryOutcomesIncomplete
         expr: max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0
         for: 30m
