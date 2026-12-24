@@ -364,7 +364,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if c is None or got is None:
             continue
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
-        it.labels = (it.labels | set(adds)) - set(removes)
+        labels = (it.labels | set(adds)) - set(removes)
+        it.labels = it.labels if timeout else labels
         ctx = {"slot": c.slot, "job": "timeout" if timeout else "close", "item": it.key}
         swap: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
         swap += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
@@ -393,7 +394,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 freeing = True
             else:
                 log(f"{c.slot}: {it.key} is closed, but host, slot or task {name}-{n} is no plain name, not freed")
-        steps += swap if timeout and (freeing or emptied(c)) else []
+        if timeout and (freeing or emptied(c)):
+            steps += swap
+            it.labels = labels
         if steps:
             groups.append(steps)
             if timeout:
