@@ -52,7 +52,7 @@ login shell sources the guest's egress environment). Fallback from a Herdr pane 
 Herdr identifies the agent from the argv[0] of the pane's local foreground process, hence `exec -a claude`; no socket
 enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the lenovo ssh route the fallback. A guest
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
-from lenovo. Its home is `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own, and keeps nothing between jobs outside `~/work` and `~/.cache/nix`: `container-idle-restart-<slot>`, last in the picker's Free step and run only on an empty `~/work`, deletes the rest before the restart, after the snapshot took the task's sessions, so no file a job writes elsewhere (`~/.claude`, a fish `conf.d` snippet, a git config, a hook cache) reaches the next job, which may review the first one's PR (#1933); Home Manager and tmpfiles recreate the system's files at the guest's start; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
+from lenovo. Its home is `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own, and keeps nothing between jobs outside `~/work`, `~/.cache/nix`, the session transcripts `~/.claude/projects/*/*.jsonl` and the hook log dir `~/.local/state/claude-hooks`: `container-idle-restart-<slot>`, last in the picker's Free step and run only on an empty `~/work` with no session or transient unit left, deletes the rest before the restart, after the snapshot took the task's sessions, so no file a job writes elsewhere (`~/.claude/CLAUDE.md`, a project's `memory`, settings, a fish `conf.d` snippet, a git config, a hook cache) reaches the next job, which may review the first one's PR (#1933). The transcripts and the hook log stay because `nav-metrics-guest@<slot>`, the token metrics and shunt-metrics read them; they are records, and no later job reads a transcript back (worker-start opens a fresh session; a moved task resumes from its snapshot). This covers the claude dev slots on acer, msi and asus; acer's `pi1` and `pi2` keep their home. Free runs only after an implementation, fix or review job, so a triage job's writes outside `~/work` are wiped at the next freed job in that slot. Home Manager and tmpfiles recreate the system's files at the guest's start; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
@@ -144,8 +144,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (not a triage) is still the slot's latest, the slot's
   machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
-  deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` (its condition is an empty
-  `~/work`, and a refused reset exits 3, which its unit counts as success), then comments `Freed: <host>-<slot>`
+  deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
+  `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
+  skips the wipe with `Result=exec-condition`, so Stuck:, not Freed:), then comments `Freed: <host>-<slot>`
   on the item (#1879). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
@@ -248,7 +249,7 @@ build in an environment spikes to 4 to 5G.
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
-| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all, and `container-idle-restart-<slot>` then empties the home outside `~/work` and `~/.cache/nix`; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all, and `container-idle-restart-<slot>` then empties a claude slot's home outside `~/work`, `~/.cache/nix`, the transcripts and the hook log; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
 | Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset, keep and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the

@@ -62,7 +62,7 @@ if TOOL == "gh":
         sys.exit(2)
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
     if "show" in args:
-        print(world.get("emptied", "yes"))
+        print(world.get("emptied", "ConditionResult=yes\nResult=success"))
 elif TOOL == "ssh":
     host, slot = args[0], args[3]
     machines = world.get("machines")
@@ -889,7 +889,7 @@ def start(unit, host="acer-swift"):
 
 FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.service"),
         start("worker-reset-keep@dev1.service"), start("container-idle-restart-dev1.service"),
-        ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult", "--value", "container-idle-restart-dev1.service"]]
+        ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult,Result", "container-idle-restart-dev1.service"]]
 
 
 def check_free(tmp):
@@ -927,7 +927,10 @@ def check_free(tmp):
                           ("worker-reset@", 2, {"fail": {"ssh": ["worker-reset@"]}}),
                           ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),
                           ("container-idle-restart-", 4, {"fail": {"ssh": ["start container-idle-restart-"]}}),
-                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5, {"emptied": "no"})]:
+                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5,
+                           {"emptied": "ConditionResult=no\nResult=success"}),
+                          ("idle-restart skipped by a leftover process (#1933): Result", 5,
+                           {"emptied": "ConditionResult=yes\nResult=exec-condition"})]:
         r = run(tmp, {**world, "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}, **fail},
                 slots=[slot("dev1"), slot("dev2")], args=APPLY)
         check(r.rc == 0 and r.units() == FREE[:n] and r.claims() == [("acer-swift-dev2", "o/r#21", "review")]

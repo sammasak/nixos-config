@@ -75,6 +75,8 @@ in
               && idle.unitConfig.ConditionDirectoryNotEmpty == "!${workers.stateDir}/dev1/home/work"
             )
             "worker-reassign: worker-reset@dev1 freezes the slot and its checker reads the guest's work dir against the snapshot worker-snapshot-dev1@ freezes the slot for and worker-snapshot-tar-dev1@ writes, on the lock and cgroup.events the tar's gate reads";
+          assert lib.assertMsg (!(services."container-idle-restart-pi1".serviceConfig ? ExecStartPre))
+            "worker-reassign: acer's pi1 keeps its home, only a claude slot's idle restart empties it";
           assert lib.assertMsg (lib.all plain lines)
             "worker-reassign: the replayed lines (${toString lines}) hold only plain words, %i and an optional leading -, which is all the replay models";
           pkgs.runCommand "worker-reassign"
@@ -232,19 +234,22 @@ in
               cmp -s $TMPDIR/moved $TMPDIR/t1.tar.zst || fail "the moved snapshot is not t1's"
               echo "PASS: reassign order: t1's reset records its snapshot in dev1.discarded, the snapshot of t2's checkout refuses and keeps t1's snapshot until it is moved off the slot, then snapshots t2"
               fresh
-              mkdir -p $src/.config/fish/conf.d $src/.cache/prek
-              for f in .claude/CLAUDE.md .config/fish/conf.d/x.fish .gitconfig.local .cache/prek/hook; do echo steer > $src/$f; done
+              mkdir -p $src/.config/fish/conf.d $src/.cache/prek $src/.claude/projects/-home-lukas-work-t1-repo/memory $src/.local/state/claude-hooks
+              for f in .claude/CLAUDE.md .config/fish/conf.d/x.fish .gitconfig.local .cache/prek/hook .claude/projects/-home-lukas-work-t1-repo/memory/MEMORY.md; do echo steer > $src/$f; done
+              echo log > $src/.local/state/claude-hooks/shunt.log
               snapshot || fail "the snapshot of t1 failed"
               reset || fail "a task its snapshot fully holds was refused"
               free
-              for f in .claude/CLAUDE.md .config/fish/conf.d/x.fish .gitconfig.local .cache/prek/hook; do
+              for f in .claude/CLAUDE.md .config/fish/conf.d/x.fish .gitconfig.local .cache/prek/hook .claude/projects/-home-lukas-work-t1-repo/memory; do
                 [ ! -e $src/$f ] || fail "job 1's ~/$f outside work survived the free chain into the next job"
               done
-              [ -z "$(ls -A $src/work)" ] || fail "the free chain left $(ls -A $src/work) in work/"
+              [ -d $src/work ] && [ -z "$(ls -A $src/work)" ] || fail "the free chain left $(ls -A $src/work) in work/, or removed work/"
+              [ -f $src/.claude/projects/-home-lukas-work-t1-repo/s.jsonl ] || fail "the free chain removed job 1's transcript, which nav-metrics-guest reads"
+              [ -f $src/.local/state/claude-hooks/shunt.log ] || fail "the free chain removed the hook log, which shunt-metrics reads"
               [ -d $src/.cache/nix ] || fail "the free chain removed the nix cache's mount point"
               tar --zstd -tf $snap | grep -q '\.claude/projects/-home-lukas-work-t1-repo/s\.jsonl$' \
                 || fail "the snapshot of job 1 lost its session directory"
-              echo "PASS: the free chain leaves nothing of job 1 outside work/ (~/.claude/CLAUDE.md, a fish conf.d snippet, ~/.gitconfig.local, ~/.cache/prek), keeps ~/.cache/nix, and job 1's snapshot still holds its session"
+              echo "PASS: the free chain leaves nothing of job 1 outside work/ (~/.claude/CLAUDE.md, a project memory, a fish conf.d snippet, ~/.gitconfig.local, ~/.cache/prek), keeps ~/.cache/nix, the transcripts and the hook log, and job 1's snapshot still holds its session"
               echo "worker-reassign: worker-snapshot-tar-dev1@'s ExecStart and ExecStopPost, worker-snapshot-dev1@'s AssertPathExists, freeze and thaw, and worker-reset-checker@dev1's ExecStart between worker-reset@dev1's freeze and thaw, and container-idle-restart-dev1's ExecStartPre on an empty work dir, as evaluated, joined on one fixture" > $out
             '';
       };
