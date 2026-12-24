@@ -411,6 +411,22 @@ def check_own_pr(tmp):
           f"nor does the slot that fixed it ({r.claims()})")
 
 
+def check_review_first(tmp):
+    world = {"issues": {"o/r": [issue(19, 1, "agent:pool-ready"), issue(20, 1, "agent:pool-running")]},
+             "pulls": {"o/r": [pull(21, 3, body="Closes #20")]},
+             "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]}}
+    r = run(tmp, world, slots=[slot("dev2")], wip=prom())
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")],
+          f"a finished PR's review is taken before an older ready issue's implement ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, world, slots=[slot("dev1")], wip=prom())
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#19", "implement")],
+          f"never by the slot that implemented it, which takes the ready issue instead ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, world, slots=[slot("dev1"), slot("dev2")], wip=prom())
+    check(r.rc == 0 and sorted(r.claims()) == [("acer-swift-dev1", "o/r#19", "implement"),
+                                               ("acer-swift-dev2", "o/r#21", "review")],
+          f"in one tick the other slot reviews and the implementer takes new work ({r.claims()}, {r.err[-300:]})")
+
+
 def check_grades(tmp):
     def one(comments, slots=None):
         return run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
@@ -969,7 +985,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_own_pr, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
                      check_machines, check_free):
             test(tmp)
         if a.unit:
