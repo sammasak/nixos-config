@@ -33,9 +33,8 @@ in
 
     programs.bash.interactiveShellInit = lib.mkIf (user.shell != pkgs.fish) (
       lib.mkBefore ''
-        if [[ $USER == ${username} && -z ''${BASH_EXECUTION_STRING-} && $(${pkgs.procps}/bin/ps -o comm= -p $PPID) != fish ]]; then
-          shopt -q login_shell && LOGIN_OPTION=--login || LOGIN_OPTION=
-          exec ${lib.getExe pkgs.fish} $LOGIN_OPTION
+        if [[ $USER == ${username} && -z ''${BASH_EXECUTION_STRING-} ]] && shopt -q login_shell && [[ $(${pkgs.procps}/bin/ps -o comm= -p $PPID) != fish ]]; then
+          exec ${lib.getExe pkgs.fish} --login
         fi
       ''
     );
@@ -57,9 +56,12 @@ in
     home-manager = {
       users.${username} = hm: {
         programs.home-manager.enable = true;
-        programs.bash.bashrcExtra = lib.mkIf (user.shell != pkgs.fish) ''
-          . "${hm.config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh"
-        '';
+        programs.bash = lib.mkIf (user.shell != pkgs.fish) {
+          enable = true;
+          bashrcExtra = ''
+            . "${hm.config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh"
+          '';
+        };
         xdg.enable = true;
 
         home = {

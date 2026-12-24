@@ -419,7 +419,8 @@ in
             bashLogin =
               c:
               lib.getName c.users.users.${c.sam.profile.username}.shell == "bash-interactive"
-              && lib.hasInfix "/bin/fish $LOGIN_OPTION" c.environment.etc.bashrc.text;
+              && lib.hasInfix "shopt -q login_shell" c.environment.etc.bashrc.text
+              && lib.hasInfix "/bin/fish --login" c.environment.etc.bashrc.text;
           in
           assert lib.all (
             h:
