@@ -62,6 +62,7 @@ groups:
         labels:
           severity: warning
           team: shipping
+          notify: improvements
         annotations:
           summary: "factory-pick has not succeeded for {{ $value | humanizeDuration }}"
           description: "The picker on {{ $labels.node }} last finished a tick {{ $value | humanizeDuration }} ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."

@@ -186,6 +186,7 @@ Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min ol
 after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
+It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
 
 ## FactoryOutcomesIncomplete
 

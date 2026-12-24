@@ -343,7 +343,7 @@ tests:
       - eval_time: 16m
         alertname: FactoryPickStale
         exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
             exp_annotations:
               summary: "factory-pick has not succeeded for 16m 0s"
               description: "The picker on lenovo-21CB001PMX last finished a tick 16m 0s ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
