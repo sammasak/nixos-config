@@ -39,7 +39,7 @@ ISSUES = re.compile(rf"/repos/{OWNER_REPO}/issues"
                     r"(?P<number>/[1-9][0-9]{0,8}(?P<sub>/labels|/comments|/assignees)?)?/?", re.I)
 ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
 AUTHORIZING = frozenset({"approved", "needs-live"})
-HOST_MARKER = re.compile(r"^\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout): ", re.M)
+HOST_MARKER = re.compile(r"\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout):[ \t]")
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
 UPDATE = re.compile(rf"(?:shallow {OID}|{OID} (?P<new>{OID}) (?P<ref>refs/heads/pool/[A-Za-z0-9_./-]+))")
 MAX_COMMANDS, MAX_JSON, CHUNK = 64, 1 << 20, 65536
@@ -176,7 +176,8 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any) -> None:
             labels = req["labels"] if isinstance(req, dict) and set(req) == {"labels"} else req
         elif not isinstance(req, dict) or sub == "/comments" and not isinstance(req.get("body"), str):
             raise Refused("not a JSON object with a string body" if sub == "/comments" else "not a JSON object")
-        elif sub == "/comments" and (line := HOST_MARKER.search(req["body"])):
+        elif sub == "/comments" and (
+                line := next(filter(None, map(HOST_MARKER.match, req["body"].splitlines())), None)):
             raise Marker(f"a line starting {line[0].strip()!r}: only the host writes this marker")
         else:
             labels = req.get("labels", [])

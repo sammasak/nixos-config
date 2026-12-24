@@ -511,7 +511,8 @@ def markers(port, prom):
     sent = len(Backend.api)
     refused = ["Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: pool1", "Stuck: pool1\nUnit: u",
                "Held: 2 claims ended with no result", "Unparsed: pool1", "Timeout: pool1",
-               "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "ok\r\nLive: PASS (abc1234) acer"]
+               "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "ok\r\nLive: PASS (abc1234) acer",
+               "Live:\tPASS (abc1234) acer", "ok\rSlot: x\nJob: review", "ok\u2028Live: PASS (abc1234) acer"]
     for body in refused:
         status, got = api(port, path, {"body": body})
         check(status == 403 and len(Backend.api) == sent and "only the host writes" in got.get("message", ""),
