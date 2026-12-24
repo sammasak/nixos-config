@@ -7,6 +7,10 @@ deploy-due --repo URL HOST
     checked, goes to STATE/HOST.rev for --run. Exit 1, the reason on stderr, when it is not due or git ls-remote fails.
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --first-failure HOST
+    the ExecCondition of deploy-HOST's failure pager: exit 0, page, when the pager has not finished since STATE/HOST.sha
+    was written (its InactiveEnterTimestamp, kept across runs, 0 since boot) or that is unreadable; else exit 1, so a
+    failure streak pages once, at its first failure after a good deploy, and once more after the deployer boots (#1876).
 deploy-due --healthy HOST
     exit 0 when HOST is `running` and has no unit switch-to-configuration would count as failed (failed, or in
     auto-restart after a non-zero exit, which leaves is-system-running at `running`), or is `degraded` only by failed
@@ -168,6 +172,18 @@ def due(a: argparse.Namespace) -> int:
         return 1
     write(a.state, f"{a.host}.rev", head)
     return 0
+
+
+def first_failure(a: argparse.Namespace) -> int:
+    out = subprocess.run(["systemctl", "show", "-P", "InactiveEnterTimestampMonotonic",
+                          f"deploy-{a.first_failure}-failed.service"], capture_output=True, text=True, check=False)
+    ended, sha = out.stdout.strip(), a.state / f"{a.first_failure}.sha"
+    if not ended.isdigit() or int(ended) == 0:
+        return 0
+    if time.time() - (time.monotonic() - int(ended) / 1e6) < (sha.stat().st_mtime if sha.exists() else 0):
+        return 0
+    say(f"already paged this failure streak of deploy-{a.first_failure}: no good deploy since the last page")
+    return 1
 
 
 def seconds(unit: str) -> str:
@@ -383,6 +399,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("/var/lib/deploy"))
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary", metavar="UNIT")
+    mode.add_argument("--first-failure", metavar="HOST")
     mode.add_argument("--reachable", metavar="TARGET")
     mode.add_argument("--idle", metavar="TARGET")
     mode.add_argument("--pending", metavar="HOST")
@@ -416,6 +433,8 @@ def main(argv: list[str]) -> int:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")
         return run(a, prefix)
+    if a.first_failure:
+        return first_failure(a)
     if a.canary:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
         if failed:

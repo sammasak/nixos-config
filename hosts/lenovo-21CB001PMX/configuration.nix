@@ -154,7 +154,7 @@
     deployUnits = {
       enable = true;
       hosts = {
-        acer-swift.calendar = "*-*-* 08..20:50";
+        acer-swift.calendar = "*-*-* 08..19:50";
         msi-ms7758.calendar = "Mon-Fri 09:10";
         asus-b460m.calendar = "Mon-Fri 09:50";
         black-pi = {

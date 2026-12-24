@@ -197,6 +197,7 @@ in
           };
           onSuccess = [ "deploy-${h}-reboot-pending.service" ];
         };
+        "deploy-${h}-failed".serviceConfig.ExecCondition = "${due} --first-failure ${h}";
         "deploy-${h}-reboot-pending" = {
           description = "Page that a deploy of ${h} is staged as its next boot (deploy-due --run, a systemd or kernel change)";
           unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
