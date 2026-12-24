@@ -1,6 +1,7 @@
 """pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
-does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
+does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed;
+--first-failure pages only when the pager has not run since the last good deploy (one page per failure streak); --head
 prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev, live while the target
 runs the candidate's systemd and kernel (fake store paths), else with --boot, staged in STATE/HOST.boot and never
 rebooting; --record says mode=boot while it is staged; --record writes that rev,
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from gate_probe import check, finish
 
@@ -363,6 +365,21 @@ def main():
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
         rc, err = run("--canary", "deploy-acer-swift.service")
         check(rc == 0, f"a canary that is not failed: due ({rc}, {err!r})")
+        streak = t / "streak"
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC="0")
+        check(rc == 0, f"--first-failure: no good deploy and no page since boot: page ({rc}, {err!r})")
+        streak.mkdir()
+        (streak / "acer-swift.sha").write_text(HEAD + "\n")
+        paged = str(int(time.monotonic() * 1e6))
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC=paged)
+        check(rc == 1 and "already paged" in err,
+              f"--first-failure: the pager ran after the last good deploy: the second failure in a row is quiet "
+              f"({rc}, {err!r})")
+        (streak / "acer-swift.sha").write_text(HEAD + "\n")
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC=str(int(paged) - 10**6))
+        check(rc == 0, f"--first-failure: a good deploy after the last page: the next failure pages ({rc}, {err!r})")
+        rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC="")
+        check(rc == 0, f"--first-failure: an unreadable pager state pages ({rc}, {err!r})")
         rc, err = run("--reachable", "acer-swift")
         check(rc == 0 and err == "", f"a host that answers ssh is reachable ({rc}, {err!r})")
         rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
