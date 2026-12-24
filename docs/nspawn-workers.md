@@ -43,7 +43,8 @@ then in that pane, for issue `N` of `OWNER/REPO`,
 it diverged, else origin's tracked, else a new one from origin's default branch), trusts exactly that root for Claude Code, then replaces itself with `CMD ARG... PROMPT` in that
 root, where PROMPT is the skills input's factory-loop work prompt, fixed at build time, with `<owner>`, `<repo>`
 and `<N>` replaced by the validated names (#1855), so the session starts with its cwd in the task's checkout, the busy signal of the slot task metric (#1761);
-without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
+`worker-start --review OWNER/REPO N -- CMD [ARG...]` does the same with the review prompt (`review.md`), which the picker
+sends for a review job (#1914); without `--` it prints the root instead. A refused name, issue or checkout prints nothing and launches nothing. Triage makes no checkout and calls no
 `worker-start`. The names reach the guest's fish as `$argv` and the harness as argv, never re-parsed by a shell
 (no ssh, no sudo: the module's polkit rule lets `lukas` open a shell as `lukas` in the instances with `shell = true` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
