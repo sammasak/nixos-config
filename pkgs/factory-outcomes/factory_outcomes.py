@@ -32,10 +32,11 @@ state's time limit. Per repository read whole: items and the oldest age per stat
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell), and merged PRs
 whose closing issue's comments from its implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines
 or a merge comment (unattended). Slots of running workers (worker_work_entries
-on Prometheus) are busy with a worker_task_info naming a running or fix item, free when empty, else stuck.
+on Prometheus) that the picker's --slots list holds are busy with a worker_task_info naming a running or fix item,
+free when empty, else stuck.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
-       --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE
+       --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
        [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
        factory-outcomes --list   (the metric names it can write, one per line)"""
 
@@ -537,12 +538,14 @@ def claims(kept: dict[str, tuple[str, str, float]]) -> set[tuple[str, str]]:
             if "#" in key and s in ("running", "fix")}
 
 
-def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]]
-          ) -> dict[tuple[str, str], int]:
+def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]],
+          listed: set[tuple[str, str]]) -> dict[tuple[str, str], int]:
     busy = {(t.get("node"), t.get("slot")) for t in tasks if (t.get("repo", ""), t.get("issue", "")) in live}
     found: dict[tuple[str, str], int] = {}
     for m, entries in work:
         host = m.get("node", "")
+        if (host, m.get("slot")) not in listed:
+            continue
         found |= {(host, s): found.get((host, s), 0) for s in SLOT_STATES}
         st = "busy" if (host, m.get("slot")) in busy else "free" if entries == 0 else "stuck"
         found[host, st] += 1
@@ -737,6 +740,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(opt, required=True)
     p.add_argument("--prometheus", required=True)
     p.add_argument("--probes", required=True)
+    p.add_argument("--slots", required=True)
     p.add_argument("--remote")
     p.add_argument("--loki")
     p.add_argument("--days", type=int, default=14)
@@ -818,7 +822,8 @@ def main(argv: list[str] | None = None) -> int:
                                   ("factory_state_dwell_seconds_count", "dwell_count")):
                 out.add(name, state.counters.get(f"{counter}\t{repo}\t{s}", 0.0), repo=repo, state=s)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
-    for (host, s), n in sorted(slots(work, tasks, claims(state.items)).items()):
+    listed = {(e["host"], e["slot"]) for e in json.loads(pathlib.Path(a.slots).read_text())}
+    for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed).items()):
         out.add("factory_slots", n, host=host, state=s)
     if unpinned:
         locked = pins(clone, a.owner)

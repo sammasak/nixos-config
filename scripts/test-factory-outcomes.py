@@ -134,6 +134,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timest
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
+SLOTS = [{"host": h, "slot": s, "kinds": ["implement", "review"]}
+         for h in ("acer-swift", "msi-ms7758") for s in ("dev1", "dev2")]
 
 
 class Prometheus(BaseHTTPRequestHandler):
@@ -327,13 +329,15 @@ def check_states(fo, exe):
           f"an unread repository's items and counters are kept as they were ({sorted(kept.items)})")
 
     work = [({"node": "acer-swift", "slot": "dev1"}, 2.0), ({"node": "acer-swift", "slot": "dev2"}, 0.0),
-            ({"node": "msi-ms7758", "slot": "dev1"}, 1.0)]
+            ({"node": "msi-ms7758", "slot": "dev1"}, 1.0), ({"node": "acer-swift", "slot": "pi1"}, 0.0),
+            ({"node": "acer-swift", "slot": "pi2"}, 0.0), ({"node": "asus-b460m", "slot": "dev1"}, 1.0)]
     tasks = [{"node": "acer-swift", "slot": "dev1", "repo": "r", "issue": "2"},
              {"node": "msi-ms7758", "slot": "dev1", "repo": "r", "issue": "4"}]
-    got = fo.slots(work, tasks, fo.claims(kept.items))
+    got = fo.slots(work, tasks, fo.claims(kept.items), {(e["host"], e["slot"]) for e in SLOTS})
     check(got == {("acer-swift", "busy"): 1, ("acer-swift", "free"): 1, ("acer-swift", "stuck"): 0,
                   ("msi-ms7758", "busy"): 0, ("msi-ms7758", "free"): 0, ("msi-ms7758", "stuck"): 1},
-          f"a slot is busy on a running claim, free when empty, stuck with work and no live claim (a held issue) ({got})")
+          f"a picker slot is busy on a running claim, free when empty, stuck with work and no live claim (a held "
+          f"issue); pi slots and asus, which the picker does not serve, are not counted ({got})")
 
     machine = [(60, "Triage: s, implement."), (50, "Slot: acer-swift-dev1\nJob: implement"),
                (20, "Grade: 9/10 (head " + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10")]
@@ -380,7 +384,9 @@ def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheu
     probes = tmp / "probes.json"
     if not probes.exists():
         probes.write_text(json.dumps(TARGETS))
-    extra = ("--prometheus", prometheus, "--probes", str(probes), *extra)
+    picked = tmp / "slots.json"
+    picked.write_text(json.dumps(SLOTS))
+    extra = ("--prometheus", prometheus, "--probes", str(probes), "--slots", str(picked), *extra)
     env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / bindir}:{os.environ['PATH']}", **(more or {})}
     env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
     try:
@@ -836,7 +842,7 @@ def check_default_deadline(exe, fo, tmp):
             rc = m.main(["--out", str(out), "--state", str(state), "--deploy-dir", str(deploy), "--clone", str(clone),
                          "--owner", "sammasak", "--repos", "nixos-config,skills,herman,pi-harness", "--deploy-repo",
                          "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--prometheus", "http://127.0.0.1:1",
-                         "--probes", str(tmp / "probes.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
+                         "--probes", str(tmp / "probes.json"), "--slots", str(tmp / "slots.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
         except BaseException as e:
             rc = e
         finally:

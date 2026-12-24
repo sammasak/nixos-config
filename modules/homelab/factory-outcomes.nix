@@ -31,7 +31,10 @@ let
   ];
 in
 {
-  imports = [ ./monitoring/node-exporter.nix ];
+  imports = [
+    ./monitoring/node-exporter.nix
+    ./factory-pick.nix
+  ];
 
   services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
 
@@ -73,6 +76,8 @@ in
         listeners.prometheus.url
         "--probes"
         probes
+        "--slots"
+        config.homelab.factoryPick.slotsFile
         "--loki"
         listeners.loki.url
       ];
