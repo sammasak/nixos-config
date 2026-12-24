@@ -138,6 +138,7 @@ let
     };
     users.users.${user} = {
       isNormalUser = true;
+      shell = pkgs.fish;
       inherit (cfg) uid;
       extraGroups = [ "wheel" ];
       autoSubUidGidRange = false;

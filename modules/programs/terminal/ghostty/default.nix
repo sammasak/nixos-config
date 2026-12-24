@@ -1,7 +1,10 @@
-_: {
+{ config, lib, ... }:
+{
   programs.ghostty = {
     enable = true;
     settings = {
+      command = lib.getExe config.programs.fish.package;
+
       # Idle io_uring event waits inflate host I/O pressure: https://github.com/ghostty-org/ghostty/discussions/9474
       async-backend = "epoll";
 
