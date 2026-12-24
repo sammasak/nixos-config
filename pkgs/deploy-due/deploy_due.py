@@ -63,6 +63,10 @@ deploy-due --repo URL --record HOST
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
     mode=switch.
+deploy-due --record-failure HOST
+    the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
+    one deploy record result=fail (reason: that result, seconds, the sha of STATE/HOST.rev, "unknown" without one), so
+    a failed or rolled-back deploy shows on the dashboards; always exit 0.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
@@ -343,7 +347,7 @@ def healthy(a: argparse.Namespace) -> int:
     revf = a.state / f"{host}.rev"
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
-                    "rolled_back=0", "units_restarted=0", "failed_units=0", f"sha={sha}"], check=False)
+                    f"sha={sha}"], check=False)
     return 1
 
 
@@ -380,8 +384,7 @@ def record(a: argparse.Namespace) -> int:
     heavyf = a.state / f"{a.record}.heavy"
     heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
-                          f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
-                          "failed_units=0", f"sha={head[:7]}", f"heavy_builds={heavy}",
+                          f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}", f"heavy_builds={heavy}",
                           f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
@@ -390,6 +393,18 @@ def record(a: argparse.Namespace) -> int:
     write(a.state, f"{a.record}.sha", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
+    return 0
+
+
+def record_failure(a: argparse.Namespace) -> int:
+    host, result = a.record_failure, os.environ.get("SERVICE_RESULT", "unknown")
+    if result in ("success", "exec-condition"):
+        return 0
+    revf = a.state / f"{host}.rev"
+    sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
+    say(f"deploy-{host}.service ended with {result}: recording result=fail for {sha}")
+    subprocess.run(["platform-record", "deploy", f"node={host}", "result=fail", f"reason={result}",
+                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}"], check=False)
     return 0
 
 
@@ -407,6 +422,7 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--pending", metavar="HOST")
     mode.add_argument("--healthy", metavar="HOST")
     mode.add_argument("--record", metavar="HOST")
+    mode.add_argument("--record-failure", metavar="HOST")
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
@@ -437,6 +453,8 @@ def main(argv: list[str]) -> int:
         return run(a, prefix)
     if a.first_failure:
         return first_failure(a)
+    if a.record_failure:
+        return record_failure(a)
     if a.canary:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
         if failed:

@@ -617,7 +617,7 @@
       },
       "targets": [
         {
-          "expr": "{job=\"platform\",kind=\"deploy\"} | logfmt | line_format \"{{.node}} {{.result}} sha={{.sha}} {{.seconds}}s rolled_back={{.rolled_back}} units_restarted={{.units_restarted}} failed_units={{.failed_units}}\"",
+          "expr": "{job=\"platform\",kind=\"deploy\"} | logfmt | line_format \"{{.node}} {{.result}} sha={{.sha}} {{.seconds}}s\"",
           "refId": "A"
         }
       ],

@@ -56,16 +56,14 @@ new one reads as unknown until its source lands, and no metric name is written d
 
 | Id | Question | Source | Target | State |
 |---|---|---|---|---|
-| `deploy-rollbacks` | Do deploys hold without a rollback? | `deploy` records | 0 rollbacks in 30 days | live |
-| `failed-units-after-deploy` | Does a deploy leave a unit failed? | `deploy` records, `failed_units` | 0 on every node, last 7 days | live |
+| `deploy-rollbacks` | Do deploys hold without a rollback? | `deploy` records, `result=fail` | 0 rollbacks in 30 days | live |
 | `deploy-failures-caught-at-build` | Is a crash caught at build rather than at deploy? | `deploy` records, `coverage` records | every failed deploy of the last 30 days has a build-time check added | live |
 | `morning-wake` | Do the hosts wake as planned? | node-exporter `up`, `homelab:node:planned_off` | 0 unplanned-down samples in 14 days | live |
 | `boot-to-session` | How long from power-on to a usable session? | new: `systemd-analyze` textfile metric | stable within 10 % | new |
 | `eval-time-closure` | Is the config getting slower or bigger? | new: per-host `eval_seconds` of the flake check's `deploy-activate-<host>` `gate-step` records; closure size has no writer yet | no step above 10 % without a stated reason | new |
 
 ```
-deploy-rollbacks: sum(sum_over_time({job="platform",kind="deploy"} | logfmt | unwrap rolled_back [30d]))
-failed-units-after-deploy: max by (node) (max_over_time({job="platform",kind="deploy"} | logfmt | failed_units!="unknown" | unwrap failed_units [7d]))
+deploy-rollbacks: sum(count_over_time({job="platform",kind="deploy"} | logfmt | result="fail" [30d])) or vector(0)
 deploy-failures-caught-at-build: sum by (node, result) (count_over_time({job="platform",kind="deploy"} | logfmt | result!="ok" [30d]))
 morning-wake: count_over_time((max by (node) (up{job="node-exporter"}) == 0 unless on (node) homelab:node:planned_off)[14d:5m]) or on (node) (0 * max by (node) (up{job="node-exporter"}))
 ```
