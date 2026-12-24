@@ -149,6 +149,7 @@ let
         User = toString (base + cfg.uid);
         Group = toString (base + gid);
         ExecStart = "${resetter} ${cfg.paths.home}/work ${snapshot} ${events name} ${lock name}";
+        SuccessExitStatus = "3";
         TimeoutStartSec = "10min";
         TemporaryFileSystem = "/";
         BindReadOnlyPaths = [

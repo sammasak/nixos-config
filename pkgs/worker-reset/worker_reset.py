@@ -211,9 +211,9 @@ def unmark(task: Path) -> None:
             writable(os.unlink, str(head), e)
 
 
-def refuse(why: str) -> int:
+def refuse(why: str, code: int = 3) -> int:
     print(f"worker-reset: {why}: refused, nothing discarded", file=sys.stderr)
-    return 1
+    return code
 
 
 def tombstone(snapshot: Path) -> Path:
@@ -309,7 +309,7 @@ def main() -> int:
     except OSError:
         pass
     if busy := guest_busy(events):
-        return refuse(busy)
+        return refuse(busy, 1)
     if work.is_symlink():
         return refuse(f"{work} is a symlink")
     try:
@@ -322,7 +322,7 @@ def main() -> int:
         print(f"worker-reset: work/{d.name}: {why}: refused", file=sys.stderr)
     if refused:
         print("worker-reset: nothing discarded", file=sys.stderr)
-        return 1
+        return 3
     failed = buried = False
     for d in tasks:
         if busy := guest_busy(events):

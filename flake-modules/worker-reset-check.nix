@@ -75,6 +75,9 @@ in
             "every slot on acer (${toString slots}) has a worker-reset@<slot> unit and its worker-reset-checker@<slot>"
             (every (s: outer s != null && unit s != null));
           assert expect
+            "a refusal (worker-reset's exit 3, which scripts/test-worker-reset.py pins) ends the checker clean, so worker-reset@ succeeds too and the host does not go degraded (#1875); a crash or any other exit still fails both"
+            (every (s: (sc s).SuccessExitStatus or null == "3"));
+          assert expect
             "both oneshots with no script, the checker running worker-reset on the slot's work, snapshot, cgroup.events and lock"
             (
               every (

@@ -2,8 +2,9 @@
 
 test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos, a snapshot made by TAR, the tar line
 of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock and its
-slot.discarded) and runs PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 1, leave every file in place, byte for
-byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first.
+slot.discarded) and runs PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 3, leave every file in place, byte for
+byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first. An unfrozen
+guest exits 1, before or after a discard, so that unit fails.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import time
 from pathlib import Path
 
 PROGRAM, TAR = sys.argv[1], shlex.split(sys.argv[2])
+REFUSED, BUSY = 3, 1
 FROZEN, THAWED = "populated 1\nfrozen 1\n", "populated 1\nfrozen 0\n"
 BUILD = {"target", "node_modules", ".direnv", ".devenv"}
 failures = 0
@@ -137,9 +139,9 @@ def run(home: Path, events: str | None = FROZEN, wrap: tuple[str, ...] = (), env
 
 
 def kept(name: str, home: Path, *needles: str, events: str | None = FROZEN, wrap: tuple[str, ...] = (),
-         env: dict[str, str] | None = None) -> None:
+         env: dict[str, str] | None = None, code: int = REFUSED) -> None:
     rc, out, before, after = run(home, events, wrap, env)
-    check(rc == 1 and before == after and all(n in out for n in needles) and buried(home) == [],
+    check(rc == code and before == after and all(n in out for n in needles) and buried(home) == [],
           f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
@@ -265,7 +267,7 @@ def _(name, home):
     task(home / "work", "t2")
     snapshot(home, "t2")
     rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "work/t1" in out and "work/t2" not in out, f"{name} ({rc}, {out!r})")
+    check(rc == REFUSED and before == after and "work/t1" in out and "work/t2" not in out, f"{name} ({rc}, {out!r})")
 
 
 def replace_file_with_link(repo: Path) -> None:
@@ -337,7 +339,7 @@ def _(name, home):
         m[:6] = b"SECOND"
         moved = os.stat(db).st_ctime_ns != st.st_ctime_ns
         rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "repo/data.db differs" in out and db.read_bytes()[:6] == b"SECOND",
+    check(rc == REFUSED and before == after and "repo/data.db differs" in out and db.read_bytes()[:6] == b"SECOND",
           f"{name} (ctime moved: {moved}; {rc}, {out!r})")
 
 
@@ -556,14 +558,14 @@ def _(name, home):
 def _(name, home):
     task(home / "work")
     snapshot(home, "t1")
-    kept(name, home, "the guest runs unfrozen: refused, nothing discarded", events=THAWED)
+    kept(name, home, "the guest runs unfrozen: refused, nothing discarded", events=THAWED, code=BUSY)
 
 
 @case("an unreadable cgroup.events is refused")
 def _(name, home):
     task(home / "work")
     snapshot(home, "t1")
-    kept(name, home, "cgroup.events is unreadable", events="garbage\n")
+    kept(name, home, "cgroup.events is unreadable", events="garbage\n", code=BUSY)
 
 
 def events_fifo(home: Path, *texts: str, hook=None) -> None:
@@ -594,7 +596,7 @@ for what, texts, left, records in (("thawed while the checker scans", (FROZEN, T
         snapshot(home, "t1", "t2")
         events_fifo(home, *texts)
         rc, out, before, after = run(home, None)
-        check(rc == 1 and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out
+        check(rc == BUSY and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out
               and buried(home) == [sha(home / "slot.tar.zst")] * records, f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
@@ -1068,7 +1070,7 @@ def _(name, home):
         rc, out, before, after = run(home, None)
     finally:
         os.close(fd)
-    check(rc == 1 and before == after and "was replaced while this reset checked it" in out and buried(home) == [],
+    check(rc == REFUSED and before == after and "was replaced while this reset checked it" in out and buried(home) == [],
           f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
@@ -1078,7 +1080,7 @@ def _(name, home):
     snapshot(home, "t1")
     (home / "slot.discarded").unlink()
     rc, out, before, after = run(home)
-    check(rc == 1 and before == after and "slot.discarded" in out and "nothing discarded" in out
+    check(rc == REFUSED and before == after and "slot.discarded" in out and "nothing discarded" in out
           and not (home / "slot.discarded").exists(), f"{name} ({rc}, {out!r})")
 
 

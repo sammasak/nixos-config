@@ -472,9 +472,9 @@ def main():
         rc, err = run("--pending", "acer-swift")
         check(rc == 2 and "--target" in err, f"--pending without --target is a usage error ({rc}, {err!r})")
         check(not (t / "rebooted").exists(), "--pending and --idle never reboot")
-        def health(**env):
+        def health(host="asus-b460m", **env):
             journal.unlink(missing_ok=True)
-            rc, err = run("--state", str(state), "--healthy", "asus-b460m", **env)
+            rc, err = run("--state", str(state), "--healthy", host, **env)
             recs = journal.read_text().splitlines() if journal.exists() else []
             return rc, err, recs
 
@@ -513,6 +513,16 @@ def main():
             rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{near} loaded failed failed X")
             check(rc == 1 and near in err and len(recs) == 1 and "reason=degraded" in recs[0],
                   f"--healthy: {near}, a lookalike of a weekly-lane unit, still skips ({rc}, {err!r})")
+        rc, err, recs = health("lenovo", FAKE_SYSTEM="degraded",
+                               FAKE_UNITS="deploy-asus-b460m.service loaded failed failed Deploy asus")
+        check(rc == 0 and recs == [],
+              f"--healthy lenovo: degraded only by another host's failed deploy, which says nothing of lenovo: due "
+              f"(#1875) ({rc}, {recs}, {err!r})")
+        for near in ("deploy-lenovo.service", "deploy-asus-b460m-reboot.service",
+                     "deploy-asus-b460m-reboot-pending.service", "deploy-asus-b460m.timer", "xdeploy-asus-b460m.service"):
+            rc, err, recs = health("lenovo", FAKE_SYSTEM="degraded", FAKE_UNITS=f"{near} loaded failed failed X")
+            check(rc == 1 and near in err and len(recs) == 1 and "reason=degraded" in recs[0],
+                  f"--healthy lenovo: a failed {near}, no other host's deploy, still skips ({rc}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS="")
         check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0],
               f"--healthy: degraded with no failed unit listed: skipped, the cause is unknown ({rc}, {recs})")
