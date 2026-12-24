@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory() as t:
               8: [f"Grade: 10/10 (head {'f' * 12})"]}
     files = {5: ["src/a.rs"], 6: ["README.md", "docs/x.md"], 7: ["src/b.rs"], 8: ["src/c.rs"]}
     gh = {"api repos/sammasak/herman": {"fork": False}}
-    for n, rev in zip((5, 6, 7, 8), revs[1:]):
+    for n, rev in zip((5, 6, 7, 8), revs[1:], strict=True):
         gh[f"api repos/sammasak/herman/commits/{rev}/pulls"] = [
             {"number": n, "merged_at": "2026-12-24T00:00:00Z", "merge_commit_sha": rev, "head": {"sha": heads[n]}}]
         gh[f"pr view {n} -R sammasak/herman --json comments,files"] = {
