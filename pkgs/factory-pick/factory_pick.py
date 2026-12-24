@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One stateless pass of the picker (#1688): read the open sammasak items of each --repo and the slot panes of each
-host, reap the slots whose claimed job is finished and free them once their pane has exited, park PRs out of rounds,
-and claim the oldest job per free slot with a Slot: comment and a fresh session in the slot's Herdr workspace. Dry
-run unless --apply."""
+host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
+closing comment is outside the grammar and free its exited slot, park PRs out of rounds, and claim the oldest job per
+free slot with a Slot: comment and a fresh session in the slot's Herdr workspace. Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -326,6 +326,19 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             return None
         return "park" if len(graded) >= ROUNDS else "fix"
 
+    def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
+        s = named.get(c.slot)
+        h = hosts.get(s["host"]) if s else None
+        if not (s and h and max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c
+                and (reaped or c.slot not in busy) and c.job != "triage" and h.machines.get(s["slot"]) == "running"
+                and (work or {}).get((s["host"], s["slot"]), 0) > 0 and not marked(it, c)):
+            return []
+        name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
+        if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
+            return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
+        log(f"{c.slot}: {it.key}'s host, slot or task {name}-{n} is no plain name, not freed")
+        return []
+
     groups: list[list[Step]] = []
     bad: set[str] = set()
     for it in items:
@@ -334,10 +347,19 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             got = close(c) if c else None
         except Failed as e:
             bad.add(it.key)
-            if c and not marked(it, c, ("Unparsed",)):
-                log(f"{e}; nothing applied, not reaped")
-                groups.append([{"slot": c.slot, "job": "unparsed", "item": it.key, "do": "comment",
-                                "body": f"Unparsed: {c.slot}"}])
+            if c is None:
+                continue
+            ctx = {"slot": c.slot, "job": "unparsed", "item": it.key}
+            unparsed = {**ctx, "do": "comment", "body": f"Unparsed: {c.slot}"}
+            steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
+            if steps:
+                log(f"{e}; held, not reaped")
+            steps += [{**ctx, "do": "label", "label": HOLD}] if HOLD not in it.labels else []
+            steps += [{**ctx, "do": "unlabel", "label": RUNNING}] if RUNNING in it.labels else []
+            it.labels = (it.labels | {HOLD}) - {RUNNING}
+            steps += release(it, c, ctx)
+            if steps:
+                groups.append(steps)
             continue
         dead = fruitless(it)
         if len(dead) >= BOUND and not it.labels & STOP:
@@ -352,7 +374,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
         it.labels = (it.labels | set(adds)) - set(removes)
         ctx = {"slot": c.slot, "job": "close", "item": it.key}
-        steps: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
+        steps = [{**ctx, "do": "label", "label": lb} for lb in adds]
         steps += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
@@ -366,14 +388,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             else:
                 steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC})
                 reaped = True
-        if s and h and last is c and (reaped or c.slot not in busy) and c.job != "triage" \
-                and h.machines.get(s["slot"]) == "running" and (work or {}).get((s["host"], s["slot"]), 0) > 0 \
-                and not marked(it, c):
-            name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
-            if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
-                steps += free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
-            else:
-                log(f"{c.slot}: {it.key} is closed, but host, slot or task {name}-{n} is no plain name, not freed")
+        steps += release(it, c, ctx, reaped)
         if steps:
             groups.append(steps)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
@@ -527,8 +542,8 @@ def main() -> int:
     groups = plan(slots, hosts, items, limited, work, a.repo)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
-            log(f"past the {DEADLINE} s deadline, the remaining claims skipped")
-            return 1
+            log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
+            break
         for step in steps:
             print(json.dumps(step, sort_keys=True), flush=True)
             if a.apply:

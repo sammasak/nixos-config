@@ -251,6 +251,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (state / "empty" / "home" / "work").mkdir(parents=True)
     (state / "nowork" / "home").mkdir(parents=True)
     head(state / "gone" / "home" / "work", "t", b"ref: refs/heads/pool/gone-1\n")
+    kept = state / "snapshots" / "kept"
+    kept.mkdir(parents=True)
+    (kept / "dev1-a.tar.zst").write_bytes(b"x" * 1000)
+    (kept / "dev2-b.tar.zst").write_bytes(b"y" * 234)
+    (host / "outside.tar.zst").write_bytes(b"z" * 5000)
+    (kept / "link.tar.zst").symlink_to(host / "outside.tar.zst")
+    (kept / "sub").mkdir()
+    (kept / "sub" / "inner.tar.zst").write_bytes(b"w" * 7000)
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake,
            "--cgroup-root", cg, "--proc", "/proc"]
@@ -268,6 +276,10 @@ with tempfile.TemporaryDirectory() as tmp:
           {s: rows.get(f'worker_work_entries{{slot="{s}"}}') for s in ("dev1", "dev4", "empty", "nowork", "pi1", "alias", "broken")},
           {"dev1": str(len(os.listdir(work1))), "dev4": "1", "empty": "0", "nowork": "0", "pi1": None, "alias": None,
            "broken": None})
+    check("worker_kept_bytes and worker_kept_archives sum and count the regular files directly in snapshots/kept, one"
+          " host series each with no slot label; a symlink to a file and a subdirectory's files are not counted",
+          [rows.get(m) for m in ("worker_kept_bytes", "worker_kept_archives")], ["1234", "2"])
+    check("a run with a kept directory names no kept line on stderr", "kept" in done.stderr, False)
     check("a running slot: up, not frozen, its memory and start time",
           [rows.get(f'{m}{{slot="dev1"}}') for m in ("worker_up", "worker_frozen", "worker_memory_bytes",
                                                      "worker_started_timestamp_seconds")],
@@ -361,6 +373,13 @@ with tempfile.TemporaryDirectory() as tmp:
     stalled = collect([*run, "stall"], timeout=10)
     check("a FIFO HEAD with no writer is skipped without blocking the run, inside the unit's 10 s start timeout",
           (stalled.returncode, stalled.stderr, "written" if out.exists() else "missing"), (0, "", "written"))
+    bare = root / "bare"
+    bare.mkdir()
+    missing = collect([sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", bare, "--systemctl", fake])
+    check("a state dir with no snapshots/kept gives no kept series (unknown, never 0) and one stderr line",
+          (missing.returncode, [line.split()[0] for line in out.read_text().splitlines() if line.startswith("worker_kept")],
+           sum("kept archives unreadable" in line for line in missing.stderr.splitlines())), (0, [], 1))
+    bare.rmdir()
     out.unlink(missing_ok=True)
     listed = collect([sys.executable, HERE / "worker-metrics.py", "--list"])
     check("--list exits 0 and names every metric the textfile declares", (listed.returncode, listed.stdout.split()),

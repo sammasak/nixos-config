@@ -128,7 +128,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   - triage: a first line `Triage: <class>`. `duplicate` and `wontfix` add that label, `ready` adds
     `agent:pool-ready`, and `tracking`, `needs-owner`, `epic`, `blocked` or `question` add `agent:pool-hold` and the
     class.
-  - implement, review and fix: a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
+  - implement, review and fix: a first line `Done: PR #<n> (head <40-hex sha>)`, the work prompt's form, read as
+    `Next: review`; or a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
     `hold`, `parked` or `none`. On an implement issue `hold` and `parked` add `agent:pool-hold` or
     `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
     add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
@@ -137,8 +138,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
 
   Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
   comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
-  `/exit` and the pass waits up to 30 s for the pane's session to end, else logs it and exits 1. A closing comment outside the grammar applies nothing, reaps nothing, keeps the item from new jobs and
-  makes the pass exit 1.
+  `/exit` and the pass waits up to 30 s for the pane's session to end, else logs it and exits 1. A closing comment outside the grammar applies nothing it says and reaps nothing: the pass comments
+  `Unparsed: <host>-<slot>` once, adds `agent:pool-hold`, removes `agent:pool-running` and, once the pane has exited,
+  frees the slot as below, so the item is bounded and the slot cycles (#1890). To release it, post a closing comment
+  in the grammar, then remove the hold.
 - **Free.** In the same pass once that pane has exited (so the issue closing by the PR's merge right after
   cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (not a triage) is still the slot's latest, the slot's
   machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
@@ -156,7 +159,7 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   the timer's next ticks.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
-pass. A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
+pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
 `implement` only, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman

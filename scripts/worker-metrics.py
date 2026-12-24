@@ -11,7 +11,10 @@ among at most 1024 entries of home/work with a plain name, and a slot reports at
 cwd is matched by device and inode, walking up with '..' from /proc/<pid>/cwd, never by a path string, for at most
 MAX_DEPTH directories until the slot's home; at most MAX_CGROUPS cgroups and MAX_PIDS pids are read per slot. A run
 that fails logs why, exits 1 and leaves no worker.prom; `--drop-stale` as the unit's ExecStopPost removes it too
-after a kill (SERVICE_RESULT other than success).
+after a kill (SERVICE_RESULT other than success). Per host, no slot label, the size and count of the regular files
+directly in <state-dir>/snapshots/kept (worker-reset-keep's archives, nixos-config#1890), read without following a
+symlink among at most MAX_SCAN entries; a kept directory that is missing or unreadable gives neither series, with one
+stderr line.
 
 Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] SLOT...
        | --drop-stale FILE | --list
@@ -30,7 +33,7 @@ import sys
 from typing import Literal
 
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_started_timestamp_seconds",
-                 "worker_work_entries", "worker_task_info"]
+                 "worker_work_entries", "worker_task_info", "worker_kept_bytes", "worker_kept_archives"]
 METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
@@ -38,6 +41,8 @@ METRICS: dict[Metric, str] = {
     "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
     "worker_work_entries": "The number of entries directly in the slot's home/work (0 when it has none), running or not.",
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
+    "worker_kept_bytes": "The bytes of the regular files directly in the host's snapshots/kept, the reset slots' kept archives.",
+    "worker_kept_archives": "The number of regular files directly in the host's snapshots/kept.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp", "ControlGroup")
 FREEZER = {"running": 0, "thawing": 0, "freezing": 1, "frozen": 1, "freezing-by-parent": 1, "frozen-by-parent": 1}
@@ -63,7 +68,7 @@ def escape(value: str) -> str:
 
 def series(metric: Metric, value: int, **kv: str) -> str:
     labels = ",".join(f'{k}="{escape(v)}"' for k, v in kv.items())
-    return f"{metric}{{{labels}}} {value}"
+    return f"{metric}{{{labels}}} {value}" if labels else f"{metric} {value}"
 
 
 def units(systemctl: str, slots: list[str]) -> dict[str, dict[str, str]]:
@@ -218,6 +223,20 @@ def tasks(home: pathlib.Path, cgroup: str, proc: str) -> list[dict[str, str]]:
     return [{"repo": repo, "issue": issue} for repo, issue in found]
 
 
+def kept(state_dir: pathlib.Path) -> list[Row]:
+    sizes = []
+    try:
+        with os.scandir(state_dir / "snapshots" / "kept") as entries:
+            for e in itertools.islice(entries, MAX_SCAN):
+                st = e.stat(follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode):
+                    sizes.append(st.st_size)
+    except OSError as e:
+        print(f"worker-metrics: kept archives unreadable ({e.strerror}): unknown", file=sys.stderr)
+        return []
+    return [("worker_kept_bytes", sum(sizes), {}), ("worker_kept_archives", len(sizes), {})]
+
+
 def odd(slot: str, key: str, value: str, why: str) -> None:
     print(f"worker-metrics: container@{slot} {key}={value!r} {why}: no series", file=sys.stderr)
 
@@ -262,6 +281,8 @@ def render(slots: list[str], state_dir: pathlib.Path, read: dict[str, dict[str, 
                 rows[metric].append(series(metric, value, slot=slot, **kv))
         else:
             print(f"worker-metrics: container@{slot} not loaded or unreadable: unknown", file=sys.stderr)
+    for metric, value, kv in kept(state_dir):
+        rows[metric].append(series(metric, value, **kv))
     out = []
     for metric, help_text in METRICS.items():
         out += [f"# HELP {metric} {help_text}", f"# TYPE {metric} gauge", *rows[metric]]
