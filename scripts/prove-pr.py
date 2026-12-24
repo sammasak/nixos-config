@@ -34,7 +34,7 @@ IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
-                   r"(?:.*\.(?:md|txt)|dashboards/.*\.json)")
+                   r"(?:.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
     "lane", Path(__file__).resolve().parent.parent / "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py")
 assert _spec is not None and _spec.loader is not None
@@ -164,7 +164,11 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
             return 1
         print(f"- Ancestry in {slug}: `git merge-base --is-ancestor {old} {new}` rc=0; {new[:12]} is on origin/main's "
               "first-parent history.")
-        span = git(src, "rev-list", "--first-parent", "--reverse", f"{old}..{new}").stdout.split()
+        listed = git(src, "rev-list", "--first-parent", "--reverse", f"{old}..{new}")
+        if listed.returncode:
+            print(f"- REFUSED: `git rev-list --first-parent {old}..{new}` rc={listed.returncode}")
+            return 1
+        span = listed.stdout.split()
         rows = [r for sha in span for r in graded(slug, sha)]
     finally:
         shutil.rmtree(src, ignore_errors=True)

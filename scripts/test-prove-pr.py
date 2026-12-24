@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
+import copy
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -112,14 +114,19 @@ with tempfile.TemporaryDirectory() as t:
     herman_src, herman = tmp / "pinned-src", tmp / "pinned.git"
     git(tmp, "init", "-q", "-b", "main", str(herman_src))
     revs = [commit(herman_src, {"h": f"{i}\n"}, f"c{i}") for i in range(5)]
+    git(herman_src, "checkout", "-q", "-b", "side")
+    side = commit(herman_src, {"s": "1\n"}, "side")
+    git(herman_src, "checkout", "-q", "main")
+    commit(herman_src, {"h": "5\n"}, "c5")
+    git(herman_src, "merge", "-q", "--no-ff", "-m", "merge side", "side")
     git(tmp, "init", "-q", "--bare", "-b", "main", str(herman))
     git(herman_src, "push", "-q", str(herman), "main")
     url = "ssh://git@github.com/sammasak/herman"
     gitconfig = tmp / "gitconfig"
     gitconfig.write_text(f'[url "{herman}"]\n\tinsteadOf = {url}\n')
 
-    def flake(rev: str) -> str:
-        return f'{{\n  inputs = {{\n    herman.url = "git+{url}?rev={rev}";\n    herman.flake = false;\n  }};\n}}\n'
+    def flake(rev: str, ref: str = "") -> str:
+        return f'{{\n  inputs = {{\n    herman.url = "git+{url}?{ref}rev={rev}";\n    herman.flake = false;\n  }};\n}}\n'
 
     def lock(rev: str, nixpkgs: str = "n1") -> str:
         return json.dumps({"root": "root", "version": 7, "nodes": {
@@ -150,11 +157,14 @@ with tempfile.TemporaryDirectory() as t:
         62: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3], "n2")},
         63: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3]), "other": "x\n"},
         64: {"flake.nix": flake(revs[0]), "flake.lock": lock(revs[0])},
-        65: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3])}})
+        65: {"flake.nix": flake(revs[3]), "flake.lock": lock(revs[3])},
+        66: {"flake.nix": flake(side), "flake.lock": lock(side)}})
     before = refs(cfg)
+    dev, _ = remote(tmp, "pins-dev", {"flake.nix": flake(revs[1], "ref=dev&"), "flake.lock": lock(revs[1])},
+                    {67: {"flake.nix": flake(revs[3], "ref=dev&"), "flake.lock": lock(revs[3])}})
 
-    def pin(n: int, checks: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
-        argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(cfg), "--workdir", str(tmp / "work"),
+    def pin(n: int, checks: tuple[str, ...] = (), at: Path = cfg) -> subprocess.CompletedProcess[str]:
+        argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(at), "--workdir", str(tmp / "work"),
                 "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), "nixos-config",
                 "--pin", str(n)]
         env = {**GIT_ENV, "GIT_CONFIG_GLOBAL": str(gitconfig), "HOME": str(tmp / "home"),
@@ -187,6 +197,40 @@ with tempfile.TemporaryDirectory() as t:
     check("pin: another file exits 2", (p.returncode, "not a pin bump" in p.stdout + p.stderr), (2, True))
     p = pin(65, ("exit 4",))
     check("pin: a failed eval exits 1", (p.returncode, "`exit 4` rc=4" in p.stdout), (1, True))
+    p = pin(66)
+    check("pin: a new rev off the input's first-parent main exits 1",
+          (p.returncode, "is not on sammasak/herman origin/main's first-parent history" in p.stdout), (1, True))
+    p = pin(67, at=dev)
+    check("pin: an input pinned off main exits 1", (p.returncode, "is not a sammasak repository's main" in p.stdout),
+          (1, True))
+
+    def pin_with(change: dict[str, object]) -> subprocess.CompletedProcess[str]:
+        (tmp / "gh.json").write_text(json.dumps(copy.deepcopy(gh) | change))
+        try:
+            return pin(65)
+        finally:
+            (tmp / "gh.json").write_text(json.dumps(gh))
+
+    view7 = gh["pr view 7 -R sammasak/herman --json comments,files"]
+    p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
+        {"body": f"Grade: 10/10 (head {heads[7][:12]})"}, {"body": f"Grade: 6/10 (head {heads[7][:12]})"}]}})
+    check("pin: a newest grade below 9 exits 1", (p.returncode, f"#7 Grade: 6/10 (head {heads[7][:12]}): below 9, "
+                                                  "REFUSED" in p.stdout), (1, True))
+    p = pin_with({f"api repos/sammasak/herman/commits/{revs[2]}/pulls": []})
+    check("pin: a range commit without a PR exits 1",
+          (p.returncode, f"{revs[2][:12]} reached main without a PR: REFUSED" in p.stdout), (1, True))
+    p = pin_with({"pr view 6 -R sammasak/herman --json comments,files": {
+        "comments": [], "files": [{"path": "fixtures/captures/msi/level1.txt"}]}})
+    check("pin: an ungraded .txt fixture PR is not prose-only",
+          (p.returncode, f"#6 no grade found on head {heads[6][:12]}: REFUSED" in p.stdout), (1, True))
+    real_git = shutil.which("git")
+    (tmp / "bin" / "git").write_text(f'#!/bin/sh\ncase "$*" in *--reverse*) exit 128;; esac\nexec {real_git} "$@"\n')
+    (tmp / "bin" / "git").chmod(0o755)
+    p = pin(65)
+    (tmp / "bin" / "git").unlink()
+    check("pin: a failed range listing exits 1, never 0 commits",
+          (p.returncode, "rev-list --first-parent" in p.stdout and "REFUSED" in p.stdout, "0 commits" in p.stdout),
+          (1, True, False))
     gh["api repos/sammasak/herman"] = {"fork": True}
     (tmp / "gh.json").write_text(json.dumps(gh))
     p = pin(65)
