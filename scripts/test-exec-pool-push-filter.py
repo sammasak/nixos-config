@@ -30,8 +30,8 @@ from gate_probe import check, finish
 FILTER = os.path.abspath(sys.argv[1])
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-PUSHES, PULLS, ISSUES = ("exec_pool_push_filter_pushes_total", "exec_pool_push_filter_pulls_total",
-                         "exec_pool_push_filter_issues_total")
+PUSHES, PULLS, ISSUES, MARKERS = ("exec_pool_push_filter_pushes_total", "exec_pool_push_filter_pulls_total",
+                                  "exec_pool_push_filter_issues_total", "exec_pool_push_filter_markers_total")
 JS = {"Content-Type": "application/json"}
 
 
@@ -229,6 +229,7 @@ http:// {{
             run(d, f"http://127.0.0.1:{port}/o/r.git", bare, fsock, prom)
             pulls(port, fsock, prom)
             issues(port, fsock, prom)
+            markers(port, prom)
             graphql(port, prom)
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
@@ -249,7 +250,7 @@ http:// {{
               f"the filter logs what it refused and passed ({log[-300:]!r})")
         check("passed []" in log, "the large push came as git's empty probe, then chunked")
     listed = subprocess.run([FILTER, "--list"], capture_output=True, text=True).stdout.split()
-    check(listed == [PUSHES, PULLS, ISSUES], f"--list names the textfile's metrics ({listed})")
+    check(listed == [PUSHES, PULLS, ISSUES, MARKERS], f"--list names the textfile's metrics ({listed})")
     finish()
 
 
@@ -494,6 +495,31 @@ def issues(port, fsock, prom):
           and c[("pool1", "refused")] - before[("pool1", "refused")] == refused + 1
           and c[("unknown", "refused")] - before[("unknown", "refused")] == 1,
           f"issue writes count apart from pull requests and pushes ({c})")
+
+
+def markers(port, prom):
+    """A comment line only the host writes never reaches the API; the picker's other lines do."""
+    Backend.api.clear()
+    before, marked = counts(prom, ISSUES), counts(prom, MARKERS)
+    path = "/repos/o/r/issues/5/comments"
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    for body in [f"Done: PR #7 (head {sha})", "Grade: 9/10 (head 0123456)\nEvidence: python3 t.py passed",
+                 "Triage: ready", "Progress (head 0123456): tests", "Reslot: x", "a Slot: x mid-line"]:
+        status, got = api(port, path, {"body": body})
+        check(status == 201 and Backend.api[-1] == ("POST", path, json.dumps({"body": body}).encode()),
+              f"a comment {body!r} reaches the API as sent ({status} {got})")
+    sent = len(Backend.api)
+    refused = ["Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: pool1", "Stuck: pool1\nUnit: u",
+               "Held: 2 claims ended with no result", "Unparsed: pool1", "Timeout: pool1",
+               "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "ok\r\nLive: PASS (abc1234) acer"]
+    for body in refused:
+        status, got = api(port, path, {"body": body})
+        check(status == 403 and len(Backend.api) == sent and "only the host writes" in got.get("message", ""),
+              f"a comment {body!r} is refused with a message and never reaches the API ({status} {got})")
+    c, m = counts(prom, ISSUES), counts(prom, MARKERS)
+    check(c[("pool1", "refused")] - before[("pool1", "refused")] == len(refused)
+          and m[("pool1", "refused")] - marked.get(("pool1", "refused"), 0) == len(refused)
+          and m[("pool1", "passed")] == 0, f"refused marker comments are counted as markers too ({m})")
 
 
 def graphql(port, prom):
