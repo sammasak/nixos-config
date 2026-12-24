@@ -1008,6 +1008,23 @@ def check_timeout(tmp):
     r = run(tmp, {**orphan, "comments": {"o/r#20": [claim(5, "pi9", "implement")]}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and not r.mutations(),
           f"a running issue claimed by a slot outside the slots file is not swapped ({r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**orphan, "work": {"acer-swift/dev1": 3}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.mutations(),
+          f"a running issue whose claim slot still holds work and is under the limit stays running, so its slot is "
+          f"freed by the timeout ({r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "fail": {"herdr": ["pane list"]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and not r.mutations(), f"an expired claim on a host whose panes cannot be read is left for a later "
+                                           f"tick ({r.mutations()}, {r.err[-300:]})")
+    two = {**world, "herdr": {"acer-swift": herdr()}, "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}}
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 0 and timeout in r.ghwrites() and r.units() == FREE and not r.claims(),
+          f"an expired claim with no pane and an idle second slot: freed, and claimed no sooner than the next tick "
+          f"({r.ghwrites()}, {r.err[-300:]})")
+    held = {**world, "issues": {"o/r": [issue(20, 1, "agent:pool-running", HOLD)]}}
+    r = run(tmp, held, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and timeout in r.ghwrites() and post(20, "agent:pool-ready") not in r.ghwrites()
+          and delete(20, "agent:pool-running") in r.ghwrites(),
+          f"an expired claim on a held issue is reaped and freed but not labelled ready ({r.ghwrites()}, {r.err[-300:]})")
 
 
 def check_waits(tmp, path):

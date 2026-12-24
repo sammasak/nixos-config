@@ -269,7 +269,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])}
 
     def expired(c: Claim) -> bool:
-        return c.job in LIMITED and c.slot in named and now - c.item.times.get(c.id, math.inf) > TIMEOUT
+        return c.job in LIMITED and c.slot in named and named[c.slot]["host"] in hosts \
+            and now - c.item.times.get(c.id, math.inf) > TIMEOUT
+
+    def emptied(c: Claim) -> bool:
+        s, last = named[c.slot], max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
+        return last is not c or marked(c.item, c, ("Freed",)) or (work or {}).get((s["host"], s["slot"])) == 0
 
     def group(it: Item) -> list[Item]:
         return [it, linked[it.key]] if it.key in linked else [it, *prs.get(it.key, [])]
@@ -317,7 +322,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not it.pr:
             if it.key in prs:
                 return None
-            if RUNNING in it.labels and ((c := latest(it)) is None or c.slot in named):
+            if RUNNING in it.labels and ((c := latest(it)) is None or c.slot in named and emptied(c)):
                 return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
@@ -355,7 +360,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                                             f"Slots: {', '.join(d.slot for d in dead)}"}])
         timeout = bool(c and got is None and expired(c))
         if timeout:
-            got = ([READY], [RUNNING], "timeout") if RUNNING in it.labels else ([], [], "timeout")
+            got = [] if it.labels & STOP or RUNNING not in it.labels else [READY], [RUNNING], "timeout"
         if c is None or got is None:
             continue
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
@@ -390,6 +395,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         steps += swap if timeout else []
         if steps:
             groups.append(steps)
+            if timeout:
+                bad.add(it.key)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
                   key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
     for _, it in (c for c in pool if c[0] == "ready"):
