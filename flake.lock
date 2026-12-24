@@ -252,16 +252,16 @@
     "herman": {
       "flake": false,
       "locked": {
-        "lastModified": 1798100059,
-        "narHash": "sha256-bz6wMaUy/sTHXnjLQZ0H4s98YsT93RBLaZJdYQmSF3M=",
+        "lastModified": 1798104546,
+        "narHash": "sha256-ktbuawCa7LZzAvHCEI0GRZ/zseSIEXT0zTqf91d3JJs=",
         "ref": "refs/heads/main",
-        "rev": "d44ea06a8e36dc6a24ca3eb99e5bd334627814d0",
-        "revCount": 1519,
+        "rev": "ebf9ee3996e24d1e1d994fc39a34bad77ea57693",
+        "revCount": 1525,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       },
       "original": {
-        "rev": "d44ea06a8e36dc6a24ca3eb99e5bd334627814d0",
+        "rev": "ebf9ee3996e24d1e1d994fc39a34bad77ea57693",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       }
