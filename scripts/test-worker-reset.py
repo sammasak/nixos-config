@@ -3,7 +3,8 @@
 test-worker-reset.py PROGRAM TAR: each case plants a slot's work/ (git repos, a snapshot made by TAR, the tar line
 of the slot's worker-snapshot unit with its exclusions, the container's cgroup.events, the slot's lock and its
 slot.discarded) and runs PROGRAM WORK SNAPSHOT EVENTS LOCK; a refusal must exit 3, leave every file in place, byte for
-byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first.
+byte, and record nothing in slot.discarded, and a discard must record the snapshot's sha256 there first. An unfrozen
+guest exits 1, before or after a discard, so that unit fails.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import time
 from pathlib import Path
 
 PROGRAM, TAR = sys.argv[1], shlex.split(sys.argv[2])
-REFUSED = 3
+REFUSED, BUSY = 3, 1
 FROZEN, THAWED = "populated 1\nfrozen 1\n", "populated 1\nfrozen 0\n"
 BUILD = {"target", "node_modules", ".direnv", ".devenv"}
 failures = 0
@@ -138,9 +139,9 @@ def run(home: Path, events: str | None = FROZEN, wrap: tuple[str, ...] = (), env
 
 
 def kept(name: str, home: Path, *needles: str, events: str | None = FROZEN, wrap: tuple[str, ...] = (),
-         env: dict[str, str] | None = None) -> None:
+         env: dict[str, str] | None = None, code: int = REFUSED) -> None:
     rc, out, before, after = run(home, events, wrap, env)
-    check(rc == REFUSED and before == after and all(n in out for n in needles) and buried(home) == [],
+    check(rc == code and before == after and all(n in out for n in needles) and buried(home) == [],
           f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
@@ -557,14 +558,14 @@ def _(name, home):
 def _(name, home):
     task(home / "work")
     snapshot(home, "t1")
-    kept(name, home, "the guest runs unfrozen: refused, nothing discarded", events=THAWED)
+    kept(name, home, "the guest runs unfrozen: refused, nothing discarded", events=THAWED, code=BUSY)
 
 
 @case("an unreadable cgroup.events is refused")
 def _(name, home):
     task(home / "work")
     snapshot(home, "t1")
-    kept(name, home, "cgroup.events is unreadable", events="garbage\n")
+    kept(name, home, "cgroup.events is unreadable", events="garbage\n", code=BUSY)
 
 
 def events_fifo(home: Path, *texts: str, hook=None) -> None:
@@ -595,7 +596,7 @@ for what, texts, left, records in (("thawed while the checker scans", (FROZEN, T
         snapshot(home, "t1", "t2")
         events_fifo(home, *texts)
         rc, out, before, after = run(home, None)
-        check(rc == REFUSED and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out
+        check(rc == BUSY and {f.split("/")[0] for f, _ in after} == left and "unfrozen" in out
               and buried(home) == [sha(home / "slot.tar.zst")] * records, f"{name} ({rc}, {out!r}, {len(buried(home))} recorded)")
 
 
