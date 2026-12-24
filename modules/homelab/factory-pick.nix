@@ -6,6 +6,8 @@
 }:
 let
   user = config.sam.profile.username;
+  stampDir = "/var/lib/herdr-metrics";
+  stamp = "${stampDir}/factory-pick.prom";
   picker = pkgs.callPackage ../../pkgs/factory-pick/package.nix { };
   shells = {
     acer-swift = [
@@ -40,7 +42,15 @@ let
   ) config.sam.herdr.machines;
 in
 {
-  systemd.user = {
+  options.homelab.factoryPick.slotsFile = lib.mkOption {
+    type = lib.types.path;
+    readOnly = true;
+    default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
+    defaultText = lib.literalMD "the dev slots of the always-on `sam.herdr.machines`, asus left out";
+    description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
+  };
+
+  config.systemd.user = {
     services.factory-pick = {
       description = "One pass of the label-driven picker over the worker slots";
       unitConfig.ConditionUser = user;
@@ -64,13 +74,24 @@ in
           "--repo"
           "sammasak/skills"
           "--slots"
-          (pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots))
+          config.homelab.factoryPick.slotsFile
           "--wip-file"
           "/var/lib/factory-outcomes/factory.prom"
           "--night"
           "${night.start}-${night.end}"
           "--prometheus"
           config.sam.fleet.listeners.prometheus.url
+        ];
+        ExecStartPost = [
+          (lib.escapeShellArgs [
+            (lib.getExe pkgs.gawk)
+            ''BEGIN { print "factory_pick_last_success_timestamp_seconds", systime() > "${stamp}.tmp" }''
+          ])
+          (lib.escapeShellArgs [
+            "${pkgs.coreutils}/bin/mv"
+            "${stamp}.tmp"
+            stamp
+          ])
         ];
       };
     };
@@ -84,7 +105,19 @@ in
     };
   };
 
-  assertions = [
+  config.assertions = [
+    {
+      assertion =
+        let
+          sc = config.systemd.user.services.factory-pick.serviceConfig;
+          writes = key: lib.any (lib.hasInfix stamp) (lib.toList (sc.${key} or [ ]));
+        in
+        config.homelab.herdrMetrics.enable
+        && lib.elem "d ${stampDir} 0755 ${user} - -" config.systemd.tmpfiles.rules
+        && writes "ExecStartPost"
+        && !(writes "ExecStartPre");
+      message = "modules/homelab/factory-pick.nix stamps ${stamp} in ExecStartPost alone, after a tick that succeeded, into the textfile directory homelab.herdrMetrics serves: a stamp before or on a failed tick hides FactoryPickStale.";
+    }
     {
       assertion = config.sam.profile.devTools && config.users.users.${user}.linger == true;
       message = "modules/homelab/factory-pick.nix runs in ${user}'s lingering user manager beside Herdr and gh: import it on a devTools host.";

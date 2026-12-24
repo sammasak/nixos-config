@@ -272,6 +272,86 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '1x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "1 picker slots are free while an issue is labelled ready"
+              description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
+              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '0x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '1x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="ready"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="stuck"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: FactorySlotStuck
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: FactorySlotStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, state: stuck}
+            exp_annotations:
+              summary: "1 slots on acer-swift are stuck"
+              description: "For 30 min 1 slots on acer-swift have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
+              query: 'factory_slots{job="node-exporter",state="stuck"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pick_last_success_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryPickStale
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryPickStale
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "factory-pick has not succeeded for 16m 0s"
+              description: "The picker on lenovo-21CB001PMX last finished a tick 16m 0s ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
+              query: 'time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
+
+  - interval: 1m
+    input_series:
       - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
         values: '5460x30'
       - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'

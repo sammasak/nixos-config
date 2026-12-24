@@ -7,8 +7,9 @@ runs the candidate's systemd and kernel (fake store paths), else with --boot, st
 rebooting; --record says mode=boot while it is staged; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
 a record the journal refuses writes no sha and exits 1 (#1633); --healthy skips a target that is not running or has a
-unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip
-with failed_units=0, since a skip deploys nothing.
+unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip;
+no record carries the constant rolled_back, units_restarted or failed_units (#1927); --record-failure writes one
+result=fail record with the rev's sha for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
 narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
 target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
@@ -25,6 +26,7 @@ Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 import http.server
 import json
 import os
+import re
 import pathlib
 import shutil
 import subprocess
@@ -36,6 +38,7 @@ import time
 from gate_probe import check, finish
 
 HEAD, OTHER = "a" * 40, "b" * 40
+CONST = re.compile(r"\b(rolled_back|units_restarted|failed_units)=")
 SYSTEMD, KERNEL = "/nix/store/" + "1" * 32 + "-systemd-262.2", "/nix/store/" + "2" * 32 + "-linux-7.3.9/bzImage"
 OLD_SYSTEMD, OLD_KERNEL = "/nix/store/" + "3" * 32 + "-systemd-261.4", "/nix/store/" + "4" * 32 + "-linux-7.2.10/bzImage"
 FAKE = r'''import json, os, sys
@@ -340,7 +343,8 @@ def main():
         recs = journal.read_text().splitlines() if journal.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
-              and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot") and not (state / "acer-swift.rev").exists()
+              and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot") and not CONST.search(recs[0])
+              and not (state / "acer-swift.rev").exists()
               and not (state / "acer-swift.heavy").exists(),
               f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
               f"as platform-deploy (#1633) ({rc}, {recs}, {err!r})")
@@ -360,6 +364,24 @@ def main():
         check(rc == 0 and refused == 1 and not (state / "msi-ms7758.sha").exists(),
               f"another host's record does not make this one current, nor does its own --record whose deploy record "
               f"the journal refuses: that exits 1 and writes no sha ({refused}, {rc}, {err!r})")
+
+        (state / "asus-b460m.rev").write_text(HEAD + "\n")
+        for result, want in (("exit-code", 1), ("timeout", 1), ("exec-condition", 0), ("success", 0)):
+            journal.unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--record-failure", "asus-b460m", FAKE_START_USEC="1",
+                          SERVICE_RESULT=result)
+            recs = journal.read_text().splitlines() if journal.exists() else []
+            check(rc == 0 and len(recs) == want
+                  and all("node=asus-b460m result=fail " in r and f"reason={result} " in r and f" sha={HEAD[:7]}" in r
+                          and not CONST.search(r) for r in recs),
+                  f"--record-failure with SERVICE_RESULT={result}: {want} result=fail record(s) with the rev's sha "
+                  f"(#1927) ({rc}, {recs}, {err!r})")
+        (state / "asus-b460m.rev").unlink()
+        journal.unlink(missing_ok=True)
+        rc, err = run("--state", str(state), "--record-failure", "asus-b460m", SERVICE_RESULT="exit-code")
+        recs = journal.read_text().splitlines() if journal.exists() else []
+        check(rc == 0 and len(recs) == 1 and recs[0].endswith("sha=unknown"),
+              f"--record-failure with no rev: one result=fail record, sha=unknown ({rc}, {recs}, {err!r})")
 
         rc, err = run("--canary", "deploy-acer-swift.service", FAKE_FAILED="deploy-acer-swift.service")
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
@@ -483,18 +505,18 @@ def main():
         rc, err, recs = health(FAKE_UNITS="acme-order-renew-sammasak.dev.service loaded activating auto-restart Order",
                                FAKE_STATUS="acme-order-renew-sammasak.dev.service:10")
         check(rc == 1 and "acme-order-renew-sammasak.dev.service" in err and len(recs) == 1
-              and "result=skipped reason=auto-restart" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
+              and "result=skipped reason=auto-restart" in recs[0] and not CONST.search(recs[0]),
               f"--healthy: running, but a unit in auto-restart after exit 10 (17 Dec 13:09): skipped and recorded, "
-              f"failed_units=0 since a skip deploys nothing (#1664) ({rc}, {recs}, {err!r})")
+              f"no constant fields (#1927) ({rc}, {recs}, {err!r})")
         rc, err, recs = health(FAKE_UNITS="relay.service loaded activating auto-restart Relay",
                                FAKE_STATUS="relay.service:0")
         check(rc == 0 and recs == [],
               f"--healthy: a unit in auto-restart after a clean exit, which s-t-c does not count: due ({rc}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded",
                                FAKE_UNITS=r"dev-disk-by\x2duuid-x.swap loaded failed failed Swap")
-        check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
+        check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and not CONST.search(recs[0]),
               f"--healthy: degraded by a failed swap, which no unit alert covers: skipped and recorded, "
-              f"failed_units=0 (#1664) ({rc}, {recs})")
+              f"no constant fields (#1927) ({rc}, {recs})")
         sha = "4e246c38" * 5
         weekly = (f"nixpkgs-weekly@{sha}.service loaded failed failed Weekly;"
                   f"nixpkgs-weekly-pull@{sha}.service loaded failed failed Pull;"
@@ -527,10 +549,10 @@ def main():
         check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0],
               f"--healthy: degraded with no failed unit listed: skipped, the cause is unknown ({rc}, {recs})")
         rc, err, recs = health(FAKE_SYSTEM="starting", FAKE_UNITS=r"dev-disk-by\x2duuid-x.swap loaded failed failed Swap")
-        check(rc == 1 and len(recs) == 1 and "reason=starting" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
-              f"--healthy: still starting, a unit failed: skipped, failed_units=0 (#1664) ({rc}, {recs})")
+        check(rc == 1 and len(recs) == 1 and "reason=starting" in recs[0] and not CONST.search(recs[0]),
+              f"--healthy: still starting, a unit failed: skipped, no constant fields (#1927) ({rc}, {recs})")
         rc, err, recs = health(FAKE_SSH_RC="255")
-        check(rc == 1 and len(recs) == 1 and "reason=unreadable" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
+        check(rc == 1 and len(recs) == 1 and "reason=unreadable" in recs[0] and not CONST.search(recs[0]),
               f"--healthy: state unreadable: skipped, not deployed blind ({rc}, {recs}, {err!r})")
 
         rc, err = run("acer-swift")

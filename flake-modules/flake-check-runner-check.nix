@@ -18,6 +18,9 @@ in
           assert lib.assertMsg
             (!lib.hasInfix "flock" start && lib.hasInfix " --lock /run/work-locks/heavy-work.lock" start)
             "flake-check-runner: acer's ExecStart must not hold the heavy-work lock for the whole run; the runner takes it per check unit (--lock) (${start})";
+          assert lib.assertMsg
+            (acer.systemd.timers.flake-check.timerConfig.OnCalendar == "*-*-* 03,07,11,15,19,23:20:00")
+            "flake-check-runner: acer's scheduled gate fires every 4 h, so a red main is seen within 4 h plus the run (#1928)";
           pkgs.runCommand "flake-check-runner" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-flake-check.py} ${

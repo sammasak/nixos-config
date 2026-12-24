@@ -119,7 +119,7 @@ and `journalctl -u flake-check -n 50`.
 
 ## FlakeCheckTimerSilent
 
-Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
+Fires: `flake-check.timer` has not fired for 18 hours, four of its 4-hourly triggers (it fires whether or not main
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
@@ -180,6 +180,13 @@ fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
+## FactoryPickStale
+
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
+after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
+First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
+`herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
+
 ## FactoryOutcomesIncomplete
 
 Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
@@ -190,6 +197,20 @@ That repository's `factory_*` series are missing or cut short, so its alerts can
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
 modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
 and reopen events; it is left out of the series.
+
+## FactoryReadyUnclaimed
+
+Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
+reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
+factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
+(rule 7). It goes to homelab-improvements, not the owner page.
+First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
+
+## FactorySlotStuck
+
+Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`): it gets no job until
+worker-reset empties it. It goes to homelab-improvements, not the owner page.
+First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## LocalLaneRescueHigh
 

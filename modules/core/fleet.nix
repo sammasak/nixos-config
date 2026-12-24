@@ -408,6 +408,12 @@ in
           description = "The ntfy topic URL a failed service pages; derived from ntfy, not set.";
           default = "${fleet.config.ntfy.url}/homelab-alerts";
         };
+        improvementsUrl = mkOption {
+          type = types.str;
+          readOnly = true;
+          description = "The ntfy topic URL an improvement alert notifies, not the owner page; derived from ntfy, not set.";
+          default = "${fleet.config.ntfy.url}/homelab-improvements";
+        };
       };
       config = {
         listeners =

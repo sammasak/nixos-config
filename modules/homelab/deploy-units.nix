@@ -194,6 +194,7 @@ in
               "${ssh} deploy@${target h} systemctl is-system-running --wait"
               "${due} --repo ${remote} --record ${h}"
             ];
+            ExecStopPost = "${due} --record-failure ${h}";
           };
           onSuccess = [ "deploy-${h}-reboot-pending.service" ];
         };
