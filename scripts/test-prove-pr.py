@@ -181,7 +181,8 @@ with tempfile.TemporaryDirectory() as t:
     def lock(rev: str, nixpkgs: str = "n1", inner: str = "t1", at: str = url) -> str:
         return json.dumps({"root": "root", "version": 7, "nodes": {
             "root": {"inputs": {"herman": "herman", "nixpkgs": "nixpkgs"}},
-            "herman": {"locked": {"ref": "refs/heads/main", "rev": rev, "type": "git", "url": at}},
+            "herman": {"locked": {"ref": "refs/heads/main", "rev": rev, "type": "git", "url": at},
+                       "original": {"type": "git", "url": at}},
             "nixpkgs": {"inputs": {"inner": "nixpkgs_2"}, "locked": {"rev": nixpkgs}},
             "nixpkgs_2": {"locked": {"rev": inner}}}}, indent=2) + "\n"
 
