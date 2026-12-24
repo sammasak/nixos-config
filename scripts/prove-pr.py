@@ -6,11 +6,20 @@ then per PR its head, synthetic merge and tree, then each check with its rc. her
 CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its own clone, by its literal
 path.
 
-Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] REPO N...
-Exit 0 all green, 1 a check failed, 2 bad usage, 8 a PR conflicts (named), 9 the clone or a fetch failed.
+With --pin (nixos-config, one PR, #1899) it prints the rule 2 pin-bump merge comment instead: the input moved by the
+PR's one `?rev=` and its lock node (the weekly lane's refusal rule), the ancestry and first-parent facts in a clone of
+the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
+the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
+
+Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--pin] REPO N...
+Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
+8 a PR conflicts (named), 9 the clone or a fetch failed.
 """
 
 import argparse
+import fcntl
+import importlib.util
+import json
 import os
 import re
 import shutil
@@ -23,6 +32,15 @@ HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv
 PUSH_EVAL = "devenv tasks run nixos:push-eval"
 SUMMARY = {"herman": re.compile(r"^test result|wasm\.gz|gz ")}
 IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
+CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
+GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
+PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
+                   r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
+_spec = importlib.util.spec_from_file_location(
+    "lane", Path(__file__).resolve().parent.parent / "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py")
+assert _spec is not None and _spec.loader is not None
+lane = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(lane)
 
 
 def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -73,6 +91,126 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str) -> int:
     return failed
 
 
+def gh(*args: str) -> object:
+    p = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"gh {' '.join(args)} exited {p.returncode}: {p.stderr.strip()[-300:]}")
+    return json.loads(p.stdout)
+
+
+def graded(slug: str, sha: str) -> list[str]:
+    pulls = gh("api", f"repos/{slug}/commits/{sha}/pulls")
+    merged = [pr for pr in pulls if pr.get("merged_at")] if isinstance(pulls, list) else []
+    if not merged:
+        return [f"  - {sha[:12]} reached main without a PR: REFUSED"]
+    rows = []
+    for pr in merged:
+        n, head = pr["number"], pr["head"]["sha"]
+        view = gh("pr", "view", str(n), "-R", slug, "--json", "comments,files")
+        assert isinstance(view, dict)
+        files = [f["path"] for f in view["files"]]
+        grades = [m for c in view["comments"] for m in GRADE.finditer(c["body"]) if head.startswith(m.group(2))]
+        if grades and int(grades[-1].group(1)) >= 9:
+            rows.append(f"  - #{n} {grades[-1].group(0)}")
+        elif files and all(PROSE.fullmatch(f) for f in files):
+            rows.append(f"  - #{n} prose-only")
+        else:
+            rows.append(f"  - #{n} " + (f"{grades[-1].group(0)}: below 9, REFUSED" if grades else
+                                        f"no grade found on head {head[:12]}: REFUSED"))
+    return rows
+
+
+def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
+    fetch = git(clone, "fetch", "-q", "origin", f"refs/pull/{n}/head:refs/prove/{n}")
+    if fetch.returncode:
+        print(f"fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
+        return 9
+    head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+    parent = git(clone, "rev-parse", f"{head}^1").stdout.strip()
+    files = git(clone, "diff", "--no-renames", "--name-only", parent, head).stdout.split()
+    before, after = (git(clone, "show", f"{c}:flake.nix").stdout for c in (parent, head))
+    names = re.findall(r'^\s*([A-Za-z0-9_-]+)\.url\s*=\s*"git\+', after, re.M)
+    moves = [(k, lane.pin(before, k), lane.pin(after, k)) for k in names if lane.pin(before, k) != lane.pin(after, k)]
+    if sorted(files) != ["flake.lock", "flake.nix"] or len(moves) != 1 or None in moves[0]:
+        print(f"#{n} is not a pin bump: it changes {', '.join(files)} and moves {len(moves)} ?rev= pins")
+        return 2
+    name, (url, ref, old, _), (_, _, new, _) = moves[0]
+    print(f"Pin bump #{n} head {head}: {name} {old} -> {new}")
+    why = lane.refusal(str(clone), git(clone, "rev-parse", "origin/main").stdout.strip(), head, name, new)
+    if not why:
+        locks = [json.loads(git(clone, "show", f"{c}:flake.lock").stdout) for c in (parent, head)]
+        own = locks[1]["nodes"][locks[1]["root"]]["inputs"][name]
+        nodes = [{k: v for k, v in lk["nodes"].items() if k != own} for lk in locks]
+        why = None if nodes[0] == nodes[1] else f"changes a flake.lock node other than {name}'s own node {own}"
+    if why:
+        print(f"- REFUSED: the head {why}")
+        return 1
+    print(f"- Lock: only flake.lock's {name} node and its rev= in flake.nix change; one commit on main {parent[:12]}.")
+    m = re.fullmatch(r"ssh://git@github\.com/(sammasak/[A-Za-z0-9_.-]+?)(?:\.git)?", url)
+    if not m or ref not in ("HEAD", "refs/heads/main"):
+        print(f"- REFUSED: {url} at {ref} is not a sammasak repository's main")
+        return 1
+    slug = m.group(1)
+    info = gh("api", f"repos/{slug}")
+    if not isinstance(info, dict) or info.get("fork") is not False:
+        print(f"- REFUSED: {slug} is a fork")
+        return 1
+    src = clone.parent / f"{clone.name}-{name}"
+    shutil.rmtree(src, ignore_errors=True)
+    try:
+        if subprocess.run(["git", "clone", "-q", "--bare", url, str(src)], capture_output=True).returncode:
+            print(f"clone of {url} failed", file=sys.stderr)
+            return 9
+        if git(src, "merge-base", "--is-ancestor", old, new).returncode:
+            print(f"- REFUSED: {old[:12]} is not an ancestor of {new[:12]} in {slug}: a backward or sideways move")
+            return 1
+        trunk = git(src, "rev-list", "--first-parent", "HEAD").stdout.split()
+        if new not in trunk:
+            print(f"- REFUSED: {new[:12]} is not on {slug} origin/main's first-parent history")
+            return 1
+        print(f"- Ancestry in {slug}: `git merge-base --is-ancestor {old} {new}` rc=0; {new[:12]} is on origin/main's "
+              "first-parent history.")
+        listed = git(src, "rev-list", "--first-parent", "--reverse", f"{old}..{new}")
+        if listed.returncode:
+            print(f"- REFUSED: `git rev-list --first-parent {old}..{new}` rc={listed.returncode}")
+            return 1
+        span = listed.stdout.split()
+        rows = [r for sha in span for r in graded(slug, sha)]
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    print(f"- Range {old[:12]}..{new[:12]} (first-parent, {len(span)} commits):", *rows, sep="\n")
+    if any(r.endswith("REFUSED") for r in rows):
+        return 1
+    git(clone, "checkout", "-q", head)
+    failed = 0
+    for cmd in cmds or [CONSUMER]:
+        p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, capture_output=True, text=True)
+        print(f"- Consumer eval on head {head[:12]}: `{cmd}` rc={p.returncode}")
+        print("\n".join((p.stdout.strip().splitlines() or [""])[-1:] + p.stderr.splitlines()[-8:] * bool(p.returncode)))
+        failed |= p.returncode != 0
+    return failed
+
+
+def held_by_ancestor(lock: str) -> int | None:
+    fd = os.open(lock, os.O_RDONLY | os.O_CREAT, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        st = os.fstat(fd)
+    finally:
+        os.close(fd)
+    ident = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    holders = {int(c[4]) for c in (ln.split() for ln in Path("/proc/locks").read_text().splitlines())
+               if len(c) > 5 and c[1] == "FLOCK" and c[5] == ident}
+    pid = os.getpid()
+    while pid > 1:
+        if pid in holders:
+            return pid
+        pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--check", action="append", default=[],
@@ -80,15 +218,23 @@ def main() -> int:
     ap.add_argument("--remote", help="default git@github.com:sammasak/REPO.git")
     ap.add_argument("--workdir", default=str(Path.home() / "scratch"))
     ap.add_argument("--lock", default="/run/work-locks/heavy-work.lock")
+    ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("repo")
     ap.add_argument("prs", nargs="+", type=int)
     a = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", a.repo):
         print(f"prove-pr: {a.repo!r} is not a repository name", file=sys.stderr)
         return 2
+    if a.pin and (a.repo != "nixos-config" or len(a.prs) != 1):
+        print("prove-pr: --pin takes nixos-config and one PR", file=sys.stderr)
+        return 2
     cmds = [PUSH_EVAL, *a.check] if a.repo == "nixos-config" else a.check or (HERMAN if a.repo == "herman" else [])
     if not cmds:
         print(f"prove-pr: no --check for {a.repo}", file=sys.stderr)
+        return 2
+    if (holder := held_by_ancestor(a.lock)) is not None:
+        print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
+              "per check", file=sys.stderr)
         return 2
     workdir = Path(a.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -100,6 +246,12 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
+        if a.pin:
+            try:
+                return pin(clone, a.prs[0], a.check, a.lock)
+            except RuntimeError as e:
+                print(f"prove-pr: {e}", file=sys.stderr)
+                return 9
         return stack(clone, a.prs) or checks(clone, a.repo, cmds, a.lock)
     finally:
         shutil.rmtree(clone, ignore_errors=True)

@@ -30,7 +30,7 @@
     skills.url = "git+ssh://git@github.com/sammasak/skills";
     skills.flake = false;
 
-    factum.url = "git+ssh://git@github.com/sammasak/factum?rev=7cdef8819efe6c84ccaf13f8434d6036bdba17a8";
+    factum.url = "git+ssh://git@github.com/sammasak/factum?rev=ffb32673478341e746e32adfebfb7082dc495b81";
     factum.flake = false;
 
     nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=873626bcb22115fc5ac2e80f518cc4c01216a132";
@@ -39,7 +39,7 @@
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
     llm-gateway.flake = false;
 
-    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=ebf9ee3996e24d1e1d994fc39a34bad77ea57693";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=d20f99ae160dc1fe5f7a1ccf098e5e45615f98fc";
     herman.flake = false;
 
     pi-harness.url = "git+ssh://git@github.com/sammasak/pi-harness?rev=176ea6c4de2ac31627d37cc5e990533f7a4ef588";
