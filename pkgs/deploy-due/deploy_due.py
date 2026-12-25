@@ -76,8 +76,10 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     BASE?rev=REV#liveChecks.HOST names the checks there, and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); a PR
-    without a line or whose NAME is not there gets no entry, and a failed gh or evaluation records nothing for the PRs
-    it hides. Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
+    without a line gets no entry; one whose body is unread or whose NAME is not there is unknown, and so is every one
+    while STATE/HOST.boot exists (the rev runs only after a reboot); a "run" entry for the rev, unknown, is written
+    first and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown.
+    Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
     a deploy."""
 
 from __future__ import annotations
@@ -400,15 +402,16 @@ def failure(e: Exception) -> str:
     return e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) and e.stderr else repr(e)
 
 
-def named(github: str, old: str, new: str) -> dict[str, str]:
+def named(github: str, old: str, new: str) -> dict[str, str | None]:
     subjects = gh("--paginate", f"repos/{github}/compare/{old}...{new}", "--jq",
                   '.commits[].commit.message | split("\\n")[0]')
-    checks: dict[str, str] = {}
+    checks: dict[str, str | None] = {}
     for pr in dict.fromkeys(m[1] for m in map(MERGE.match, subjects.splitlines()) if m):
         try:
             body = gh(f"repos/{github}/pulls/{pr}", "--jq", ".body")
         except (subprocess.SubprocessError, OSError) as e:
-            say(f"could not read the body of #{pr}: {failure(e)}: no live entry for it")
+            say(f"could not read the body of #{pr}: {failure(e)}: unknown")
+            checks[pr] = None
             continue
         line = LIVE_LINE.search(body)
         if line:
@@ -453,6 +456,8 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     if new is None or not re.fullmatch(r"[0-9a-f]{40}", old) or old == new:
         say(f"no earlier good deploy of {host} before this rev: no live checks")
         return 0
+    mark = {"sha": new, "check": "", "result": "unknown", "at": int(time.time())}
+    write(a.state, f"{host}.live", json.dumps({**entries(a.state, host), "run": mark}, sort_keys=True))
     try:
         checks = named(a.github, old, new)
     except (subprocess.SubprocessError, OSError) as e:
@@ -466,16 +471,21 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     except (subprocess.CalledProcessError, OSError, ValueError) as e:
         say(f"could not evaluate liveChecks.{host} at {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
+    staged = (a.state / f"{host}.boot").exists()
     results: dict[str, object] = {}
     for pr, name in checks.items():
-        if not LIVE_NAME.fullmatch(name) or not isinstance(programs, dict) or name not in programs:
-            say(f"#{pr} names Live-check {name}, not in liveChecks.{host} at {new[:12]}: no entry")
-            continue
-        results[pr] = {"sha": new, "check": name, "at": int(time.time()),
-                       "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)}
+        known = name is not None and LIVE_NAME.fullmatch(name) and isinstance(programs, dict) and name in programs
+        if name is not None and not known:
+            say(f"#{pr} names Live-check {name}, not in liveChecks.{host} at {new[:12]}: unknown")
+        if known and staged:
+            say(f"{host} runs {new[:12]} only after its next boot: #{pr} unknown")
+        results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),
+                       "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
+                       if known and not staged else "unknown"}
     say(f"{len(results)} live checks of {len(checks)} named for {host} at {new[:12]}")
-    if results:
-        write(a.state, f"{host}.live", json.dumps({**entries(a.state, host), **results}, sort_keys=True))
+    got = {**entries(a.state, host), **results}
+    got.pop("run", None)
+    write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))
     return 0
 
 

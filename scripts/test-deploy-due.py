@@ -11,9 +11,10 @@ unit switch-to-configuration counts as failed (an auto-restart after a non-zero 
 no record carries the constant rolled_back, units_restarted or failed_units (#1927); --record-failure writes one
 result=fail record with the rev's sha for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
 --live on a fake gh (merge subjects, PR bodies) and a fixture liveChecks: a Live-check exiting 0 is pass, 1 fail and no
-pass, an unbuildable one unknown; a PR without a whole Live-check line, a squash subject, a name not in
-liveChecks.HOST or a hostile name gets no entry and never reaches nix; other PRs' entries are kept; a failed gh or
-evaluation, or no earlier sha, records nothing and exits 0; --record says live=fail, unknown, pass or none (#1972).
+pass, an unbuildable one unknown; a PR without a whole Live-check line, a squash subject or a hostile name gets no
+entry, a name not in liveChecks.HOST or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
+staged boot runs nothing and is unknown; a failed gh or evaluation leaves an unknown run entry, no earlier sha records
+nothing, all exit 0; --record says live=fail, unknown, pass or none (#1972).
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
 narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
 target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
@@ -599,9 +600,11 @@ def main():
                   "14": "no line, though it says Live-check: good inline", "15": "Live-check: absent",
                   "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good"}
 
-        def checked(old=OTHER, **env):
+        def checked(old=OTHER, boot=False, **env):
             shutil.rmtree(lstate, ignore_errors=True)
             lstate.mkdir()
+            if boot:
+                (lstate / "lenovo.boot").write_text("staged\n")
             for f in ("nix-argv.live", "nix-argv.gh", "live-ran"):
                 (t / f).unlink(missing_ok=True)
             (lstate / "lenovo.rev").write_text(HEAD + "\n")
@@ -620,12 +623,13 @@ def main():
 
         rc, err, got, nixed, asked = checked()
         results = {pr: (e["result"], e["check"]) for pr, e in got.items() if e["sha"] == HEAD}
-        check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken")}
+        check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken"),
+                                      "15": ("unknown", "")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
               f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; no entry for a PR "
-              f"without a whole Live-check line, a name not in liveChecks.lenovo, a hostile name or a squash subject "
+              f"without a whole Live-check line, a hostile name or a squash subject; a name not in liveChecks.lenovo unknown "
               f"(#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13"},
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "15"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
         check((t / "live-ran").read_text().split() == ["localhost", "localhost"],
               f"--live runs each built check with the target as its one argument ({(t / 'live-ran').read_text()!r})")
@@ -674,15 +678,29 @@ def main():
                                              DEPLOY_DUE_LIVE_TIMEOUT="1")
         check(rc == 0 and got["19"]["result"] == "fail" and "ran past 1 s" in err and time.monotonic() - started < 20,
               f"--live: a check running past the timeout is fail ({rc}, {got}, {err!r})")
+        unknown_run = {"sha": HEAD, "check": "", "result": "unknown"}
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
-        check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and "could not list the PRs" in err and "502" in err,
-              f"--live: a failed gh compare records nothing, evaluates nothing, says why and exits 0 ({rc}, {got}, {err!r})")
+        check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
+              and {k: got["run"][k] for k in unknown_run} == unknown_run and nixed == []
+              and "could not list the PRs" in err and "502" in err,
+              f"--live: a failed gh compare evaluates nothing, leaves an unknown run entry, says why and exits 0 "
+              f"({rc}, {got}, {err!r})")
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(journal.read_text().strip().endswith("live=unknown"),
+              f"--record: a live step that did not finish says live=unknown, never none ({journal.read_text()!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="pulls/12")
-        check(rc == 0 and got["12"]["sha"] == OTHER and got["11"]["result"] == "pass" and "body of #12" in err,
-              f"--live: a failed body read records nothing for that PR alone ({rc}, {got}, {err!r})")
+        check(rc == 0 and got["12"] == {**got["12"], "sha": HEAD, "check": "", "result": "unknown"}
+              and got["11"]["result"] == "pass" and "run" not in got and "body of #12" in err,
+              f"--live: a failed body read is unknown for that PR alone ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_LIVE=None)
-        check(rc == 0 and set(got) == {"9", "12"} and got["12"]["sha"] == OTHER and "could not evaluate" in err,
-              f"--live: a rev whose liveChecks do not evaluate records nothing and exits 0 ({rc}, {got}, {err!r})")
+        check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
+              and got["run"]["result"] == "unknown" and "could not evaluate" in err,
+              f"--live: a rev whose liveChecks do not evaluate leaves an unknown run entry, exit 0 ({rc}, {got}, {err!r})")
+        rc, err, got, nixed, asked = checked(boot=True)
+        check(rc == 0 and not (t / "live-ran").exists() and [a for a in nixed if a[0] == "build"] == []
+              and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err,
+              f"--live: a rev staged for the next boot runs no check, each named PR unknown ({rc}, {got}, {err!r})")
         for old, why in ((None, "no earlier sha"), (HEAD, "the same sha")):
             rc, err, got, nixed, asked = checked(old=old)
             check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and asked == [] and "no live checks" in err,
