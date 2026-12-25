@@ -70,9 +70,9 @@ deploy-due --record-failure HOST
     one deploy record result=fail (reason: that result, seconds, the sha of STATE/HOST.rev, "unknown" without one), so
     a failed or rolled-back deploy shows on the dashboards; always exit 0.
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
-    before --record: the PRs first deployed, `Merge pull request #N from` subjects in `gh api` compare from
-    STATE/HOST.sha to STATE/HOST.rev (nothing without an earlier sha or with the same), each with a whole `Live-check:
-    NAME` line in its body, NAME [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of
+    before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` subjects in `gh api`
+    compare from STATE/HOST.sha to STATE/HOST.rev (nothing without an earlier sha or with the same), each with a whole
+    `Live-check: NAME` line in its body, NAME [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of
     BASE?rev=REV#liveChecks.HOST names the checks there, and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); a PR
@@ -106,7 +106,7 @@ NEXT = "/nix/var/nix/profiles/system"
 LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system.boot.loader.kernelFile}" ]'
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STORE = "/nix/store/"
-MERGE = re.compile(r"Merge pull request #([0-9]+) from ")
+MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
@@ -406,7 +406,7 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
     subjects = gh("--paginate", f"repos/{github}/compare/{old}...{new}", "--jq",
                   '.commits[].commit.message | split("\\n")[0]')
     checks: dict[str, str | None] = {}
-    for pr in dict.fromkeys(m[1] for m in map(MERGE.match, subjects.splitlines()) if m):
+    for pr in dict.fromkeys(m[1] or m[2] for m in map(MERGE.match, subjects.splitlines()) if m):
         try:
             body = gh(f"repos/{github}/pulls/{pr}", "--jq", ".body")
         except (subprocess.SubprocessError, OSError) as e:
