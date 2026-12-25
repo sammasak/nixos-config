@@ -85,6 +85,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 `/etc/grafana-dashboards` into the Observability folder.
 - A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
   hosts become its options, all selected; no dashboard lists a host by hand.
+- `nix run .#dashboard-review -- DIR` renders every dashboard of the working tree to screenshots from a throwaway
+  anonymous Grafana on loopback; [the review loop](dashboard-review.md) of #2057 reads them.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - The factory's front page (#2018) is generated in Nix: `modules/homelab/monitoring/dashboards/factory-map.nix` draws one Canvas panel per
