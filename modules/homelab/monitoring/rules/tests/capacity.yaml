@@ -1,0 +1,308 @@
+rule_files: [../capacity.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '1000+100x19 3000x10'
+      - series: 'container_memory_working_set_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slots"}'
+        values: '4000000000x30'
+      - series: 'container_memory_max_usage_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '5000x30'
+      - series: 'container_memory_swap{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '7x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slots"}'
+        values: '12000000000x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",instance="msi-ms7758",node="msi-ms7758",cgroup="slots"}'
+        values: '0x30'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+90x30'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slots"}'
+        values: '0+120x30'
+      - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1",device="/dev/sda"}'
+        values: '0+600x30'
+      - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1",device="/dev/sdb"}'
+        values: '0+600x30'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1",device="/dev/sda"}'
+        values: '0+60x30'
+      - series: 'container_pressure_cpu_waiting_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+12x30'
+      - series: 'container_pressure_cpu_stalled_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+3x30'
+      - series: 'container_pressure_memory_waiting_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+6x30'
+      - series: 'container_pressure_memory_stalled_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+3x30'
+      - series: 'container_pressure_io_waiting_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+30x30'
+      - series: 'container_pressure_io_stalled_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0+24x30'
+      - series: 'container_oom_events_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0x10 1x10 2x10'
+      - series: 'node_memory_MemTotal_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '16000000000x30'
+      - series: 'node_memory_MemAvailable_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '6000000000x30'
+      - series: 'node_memory_MemTotal_bytes{job="node-exporter",instance="192.168.10.154:9100",node="lenovo-21CB001PMX"}'
+        values: '16000000000x30'
+      - series: 'node_memory_MemAvailable_bytes{job="node-exporter",instance="192.168.10.154:9100",node="lenovo-21CB001PMX"}'
+        values: '8000000000x30'
+      - series: 'node_cpu_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",cpu="0",mode="idle"}'
+        values: '0+30x30'
+      - series: 'node_cpu_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",cpu="0",mode="user"}'
+        values: '0+30x30'
+      - series: 'node_cpu_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",cpu="1",mode="idle"}'
+        values: '0x30'
+      - series: 'node_cpu_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",cpu="1",mode="iowait"}'
+        values: '0+60x30'
+      - series: 'node_cpu_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",cpu="1",mode="system"}'
+        values: '0+120x30'
+      - series: 'node_memory_SwapTotal_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '8000x30'
+      - series: 'node_memory_SwapFree_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '6000x30'
+      - series: 'node_vmstat_oom_kill{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '0x10 2x20'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",device="/dev/sda2",fstype="ext4",mountpoint="/nix/store"}'
+        values: '50000x30'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",device="/dev/sda2",fstype="ext4",mountpoint="/var/lib/workers"}'
+        values: '40000x30'
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '0+18x30'
+      - series: 'node_pressure_memory_waiting_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '0+3x30'
+      - series: 'node_pressure_memory_stalled_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '0+0.75x30'
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '0+9x30'
+      - series: 'node_pressure_io_stalled_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '0+4.5x30'
+    promql_expr_test:
+      - expr: slot:memory_working_set_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:memory_working_set_bytes{node="acer-swift",slot="dev1"}'
+            value: 3000
+      - expr: slot:memory_working_set_bytes:max24h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="dev1"}'
+            value: 3000
+      - expr: slot:memory_working_set_bytes:p95_24h
+        eval_time: 18m
+        exp_samples:
+          - labels: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+            value: 2710
+      - expr: slot:memory_peak_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:memory_peak_bytes{node="acer-swift",slot="dev1"}'
+            value: 5000
+      - expr: slot:memory_swap_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:memory_swap_bytes{node="acer-swift",slot="dev1"}'
+            value: 7
+      - expr: slot:cpu_cores:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:cpu_cores:rate5m{node="acer-swift",slot="dev1"}'
+            value: 1.5
+      - expr: slot:cpu_cores:p95_24h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:cpu_cores:p95_24h{node="acer-swift",slot="dev1"}'
+            value: 1.5
+      - expr: slot:io_read_bytes:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:io_read_bytes:rate5m{node="acer-swift",slot="dev1"}'
+            value: 20
+      - expr: slot:io_write_bytes:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:io_write_bytes:rate5m{node="acer-swift",slot="dev1"}'
+            value: 1
+      - expr: slot:pressure_cpu_some:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:pressure_cpu_some:ratio5m{node="acer-swift",slot="dev1"}'
+            value: 0.2
+      - expr: slot:pressure_cpu_full:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:pressure_cpu_full:ratio5m{node="acer-swift",slot="dev1"}'
+            value: 0.05
+      - expr: slot:pressure_memory_some:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:pressure_memory_some:ratio5m{node="acer-swift",slot="dev1"}'
+            value: 0.1
+      - expr: slot:pressure_memory_full:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:pressure_memory_full:ratio5m{node="acer-swift",slot="dev1"}'
+            value: 0.05
+      - expr: slot:pressure_io_some:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:pressure_io_some:ratio5m{node="acer-swift",slot="dev1"}'
+            value: 0.5
+      - expr: slot:pressure_io_full:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:pressure_io_full:ratio5m{node="acer-swift",slot="dev1"}'
+            value: 0.4
+      - expr: slot:oom_kills:increase1h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slot:oom_kills:increase1h{node="acer-swift",slot="dev1"}'
+            value: 2
+      - expr: node:memory_total_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:memory_total_bytes{node="acer-swift"}'
+            value: 16000000000
+          - labels: 'node:memory_total_bytes{node="lenovo-21CB001PMX"}'
+            value: 16000000000
+      - expr: node:cpu_cores:count
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:cpu_cores:count{node="acer-swift"}'
+            value: 2
+      - expr: node:memory_slots_limit_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:memory_slots_limit_bytes{node="acer-swift"}'
+            value: 12000000000
+      - expr: node:memory_host_services_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:memory_host_services_bytes{node="acer-swift"}'
+            value: 6000000000
+      - expr: node:memory_host_services_bytes:p95_24h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
+            value: 6000000000
+      - expr: node:cpu_host_services_cores:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:cpu_host_services_cores:rate5m{node="acer-swift"}'
+            value: 0.5
+      - expr: node:cpu_host_services_cores:p95_24h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:cpu_host_services_cores:p95_24h{node="acer-swift"}'
+            value: 0.5
+      - expr: node:swap_used_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:swap_used_bytes{node="acer-swift"}'
+            value: 2000
+      - expr: node:oom_kills:increase1h
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:oom_kills:increase1h{node="acer-swift"}'
+            value: 2
+      - expr: node:nix_store_avail_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:nix_store_avail_bytes{node="acer-swift"}'
+            value: 50000
+      - expr: node:scratch_avail_bytes
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:scratch_avail_bytes{node="acer-swift"}'
+            value: 40000
+      - expr: node:pressure_cpu_some:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:pressure_cpu_some:ratio5m{node="acer-swift"}'
+            value: 0.3
+      - expr: node:pressure_memory_some:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:pressure_memory_some:ratio5m{node="acer-swift"}'
+            value: 0.05
+      - expr: node:pressure_memory_full:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:pressure_memory_full:ratio5m{node="acer-swift"}'
+            value: 0.0125
+      - expr: node:pressure_io_some:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:pressure_io_some:ratio5m{node="acer-swift"}'
+            value: 0.15
+      - expr: node:pressure_io_full:ratio5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'node:pressure_io_full:ratio5m{node="acer-swift"}'
+            value: 0.075
+
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '_x30'
+      - series: 'node_memory_MemTotal_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '16000000000x30'
+      - series: 'node_memory_MemAvailable_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '6000000000x30'
+      - series: 'container_spec_memory_limit_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slots"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: slot:memory_working_set_bytes
+        eval_time: 30m
+        exp_samples: []
+      - expr: node:memory_host_services_bytes
+        eval_time: 30m
+        exp_samples: []
+      - expr: node:memory_slots_limit_bytes
+        eval_time: 30m
+        exp_samples: []
+      - expr: node:heavy_lock_held
+        eval_time: 30m
+        exp_samples: []
+      - expr: node:heavy_lock_wait_seconds:max1h
+        eval_time: 30m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'worker_heavy_lock_held{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758"}'
+        values: '0x29 1x30'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",waiter="host"}'
+        values: '0x50 1x9'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",waiter="dev1"}'
+        values: '0x40 2x19'
+      - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",waiter="host"}'
+        values: '0x50 60+60x9'
+      - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",waiter="dev1"}'
+        values: '0x40 900+60x10 0x8'
+    promql_expr_test:
+      - expr: node:heavy_lock_held
+        eval_time: 59m
+        exp_samples:
+          - labels: 'node:heavy_lock_held{node="msi-ms7758"}'
+            value: 1
+      - expr: node:heavy_lock_held:ratio1h
+        eval_time: 59m
+        exp_samples:
+          - labels: 'node:heavy_lock_held:ratio1h{node="msi-ms7758"}'
+            value: 0.5
+      - expr: node:heavy_lock_waiters
+        eval_time: 55m
+        exp_samples:
+          - labels: 'node:heavy_lock_waiters{node="msi-ms7758"}'
+            value: 3
+      - expr: node:heavy_lock_wait_seconds
+        eval_time: 59m
+        exp_samples:
+          - labels: 'node:heavy_lock_wait_seconds{node="msi-ms7758"}'
+            value: 540
+      - expr: node:heavy_lock_wait_seconds:max1h
+        eval_time: 59m
+        exp_samples:
+          - labels: 'node:heavy_lock_wait_seconds:max1h{node="msi-ms7758"}'
+            value: 1500
