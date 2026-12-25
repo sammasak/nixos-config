@@ -12,10 +12,6 @@ let
   marked = {
     egress-proxy = [ "github-egress" ];
     model-endpoint = [ "paddock-asus" ];
-    edge = [
-      "edge-metrics"
-      "gateway-api"
-    ];
   };
 
   classes =
@@ -29,9 +25,10 @@ let
         lib.mapAttrs (_: names: elem name names) marked
         // {
           store-cache = elem name (map (h: "store-cache-${h}") caches);
+          edge = l.host == fleet.edge;
           edge-site = elem name fleet.sites;
           served-beyond-listeners = lib.any (
-            p: p.port == l.port && (p.host == null || p.host == l.host)
+            p: (p.port == null || p.port == l.port) && (p.host == null || p.host == l.host)
           ) fleet.public;
           not-tcp = l.proto != "tcp";
           zero-port = l.port == 0;
@@ -92,10 +89,13 @@ let
 
   refusals =
     {
-      fleet,
-      eligible,
+      config,
       selection ? null,
     }:
+    let
+      fleet = config.sam.fleet;
+      inherit (config.homelab.artex) eligible;
+    in
     eligibleRefusals fleet eligible
     ++ lib.optionals (selection != null) (selectionRefusals fleet eligible selection);
 
@@ -117,12 +117,12 @@ in
   inherit refusals;
 
   resolve =
-    args@{ fleet, selection, ... }:
+    args@{ config, selection }:
     let
       refused = refusals args;
     in
     if refused != [ ] then
       throw "artex-scope: ${concatStringsSep "; " refused}"
     else
-      map (tuple fleet) (lib.sort lib.lessThan selection.listeners);
+      map (tuple config.sam.fleet) (lib.sort lib.lessThan selection.listeners);
 }

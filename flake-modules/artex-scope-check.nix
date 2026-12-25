@@ -15,8 +15,12 @@ let
         port = 18080;
       };
       ssh-fixture = {
-        host = "lenovo-21CB001PMX";
+        host = "asus-b460m";
         port = 22;
+      };
+      tailnet-fixture = {
+        host = "lenovo-21CB001PMX";
+        port = 18082;
       };
       dns-fixture = {
         host = "lenovo-21CB001PMX";
@@ -60,22 +64,16 @@ let
   resolves =
     eligible: selection:
     let
-      c = eval fixture eligible;
       tuples = scope.resolve {
-        fleet = c.sam.fleet;
-        inherit (c.homelab.artex) eligible;
+        config = eval fixture eligible;
         inherit selection;
       };
     in
     builtins.tryEval (builtins.deepSeq tuples tuples);
   refusedBy =
     eligible: selection:
-    let
-      c = eval fixture eligible;
-    in
     scope.refusals {
-      fleet = c.sam.fleet;
-      inherit (c.homelab.artex) eligible;
+      config = eval fixture eligible;
       inherit selection;
     };
   expect = name: ok: lib.assertMsg ok "artex-scope: ${name}";
@@ -144,6 +142,15 @@ in
           assert expect "a listener on DNS's port is eligible" (
             never "dns-fixture" "served-beyond-listeners"
           );
+          assert expect "a listener on a host with an every-port public entry is eligible" (
+            never "tailnet-fixture" "served-beyond-listeners"
+          );
+          assert expect "lenovo's node exporter, open on its tailnet interface, is eligible" (
+            never "node-exporter-lenovo-21CB001PMX" "served-beyond-listeners"
+          );
+          assert expect "the edge host's gateway admin port is eligible" (never "gateway-admin" "edge");
+          assert expect "the edge host's Alloy is eligible" (never "alloy-http" "edge");
+          assert expect "the edge host's node exporter is eligible" (never "node-exporter-acer-swift" "edge");
           assert expect "a UDP listener is eligible" (never "udp-fixture" "not-tcp");
           assert expect "a zero port is eligible" (never "zero-fixture" "zero-port");
           assert expect "a record that forwards is eligible" (
