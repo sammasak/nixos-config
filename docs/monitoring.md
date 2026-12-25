@@ -106,7 +106,7 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   `{ uid; title; repo; panels; }` in `dashboards.nix`: `repo` pins the page to one repository, and `panels` are that
   project's own panels, laid out from `y = 0` in a 24-column grid and placed under the six tiles, above the rest.
 - The blind reviewer's score (#2057) is a metric: each review is one `dashboard_review:score` recording rule in
-  `rules/dashboard-review.yaml`, its value the score out of 10, `review` its two-digit number and `counted` "yes"
+  `modules/homelab/monitoring/rules/dashboard-review.yaml`, its value the score out of 10, `review` its two-digit number and `counted` "yes"
   only when every data source answered in the render. Add a rule after each review; "Start here" draws them as one
   bar per review with the line at 9, counted in the accent colour and the rest grey.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
