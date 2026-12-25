@@ -27,6 +27,7 @@ let
       coreutils
       herdr
       jq
+      systemd
     ];
     text = ''
       mkdir -p "$(dirname ${state})"
@@ -75,6 +76,13 @@ let
         echo "nightly-retro: $label started in $pane"
       else
         echo "nightly-retro: no agent registered in $pane within 60 s, left unnamed; the retro still runs"
+      fi
+      if herdr agent get "$pane" >/dev/null 2>&1 \
+        && systemd-run --user --collect --no-block --service-type=oneshot \
+          --unit="claude-nightly-retro-close-$workspace" \
+          -p "ExecStartPost=${pkgs.herdr}/bin/herdr workspace close $workspace" \
+          ${pkgs.herdr}/bin/herdr agent wait "$pane" --until "done" --timeout 43200000; then
+        echo "nightly-retro: $label ($workspace) closes once $pane is done"
       fi
     '';
   };

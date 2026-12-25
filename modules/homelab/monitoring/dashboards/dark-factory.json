@@ -1662,6 +1662,198 @@
         "colorMode": "none",
         "graphMode": "none"
       }
+    },
+    {
+      "id": 42,
+      "type": "row",
+      "title": "Funnel (#1687)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 97
+      },
+      "panels": []
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "PRs opened and merged in the last 24 h, by harness",
+      "description": "Counts the factory-outcomes PRs whose opened or merged time falls in the 24 h before each point, per harness; empty means no PR moved in that day or factory-outcomes exported nothing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 98
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count by (harness) (factory_pr_opened_timestamp_seconds{job=\"node-exporter\"} > time() - 86400)",
+          "legendFormat": "opened {{harness}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "count by (harness) (factory_pr_merged_timestamp_seconds{job=\"node-exporter\"} > time() - 86400)",
+          "legendFormat": "merged {{harness}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 44,
+      "type": "stat",
+      "title": "First-pass rate and median review rounds, by harness",
+      "description": "Share of PRs with a first Grade: verdict whose first grade is 9 or more, and the median verdicts up to the first 9, per harness; empty means no PR has a grade yet.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 8,
+        "y": 98
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count by (harness) (factory_review_first_grade{job=\"node-exporter\"} >= 9) or 0 * count by (harness) (factory_review_first_grade{job=\"node-exporter\"})) / count by (harness) (factory_review_first_grade{job=\"node-exporter\"})",
+          "legendFormat": "first pass {{harness}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "quantile by (harness) (0.5, factory_review_rounds{job=\"node-exporter\"})",
+          "legendFormat": "rounds {{harness}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 45,
+      "type": "stat",
+      "title": "Median hours from merge to verified live, by host",
+      "description": "Median of the hours between a PR's merge and the sample that first found its host live with it, per host; empty means no merge since --live-since was verified live yet.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 12,
+        "y": 98
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile by (host) (0.5, (factory_pr_verified_live_timestamp_seconds{job=\"node-exporter\"} - on (repo, pr) group_left () max by (repo, pr) (factory_pr_merged_timestamp_seconds{job=\"node-exporter\"})) / 3600)",
+          "legendFormat": "{{host}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 46,
+      "type": "stat",
+      "title": "Merges awaiting live now, by host and repo",
+      "description": "Counts merged deploy-repository PRs per host and repo that the host has not yet been found live with (rule 7 counts a backlog deployed together as one row); empty means none is awaiting live.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 98
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count by (host, repo) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\"})",
+          "legendFormat": "{{host}} {{repo}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none"
+      }
     }
   ]
 }
