@@ -167,7 +167,7 @@ def slot(name, kinds=None, host="acer-swift"):
 
 def prom(pairs=(), last=NOW_TS):
     out = Out()
-    lab = {"harness": "claude", "model": "m", "task": "none"}
+    lab = {"harness": "claude", "model": 'x", pr=', "task": 'a", pr="9\\'}
     for r, p, h in pairs:
         out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo=r, pr=p, host=h)
     out.add("factory_pr_live_timestamp_seconds", 1, **lab, repo="x", pr="90", host="acer-swift", result="pass")
