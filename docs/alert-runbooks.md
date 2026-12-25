@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
-`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/forks.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -132,6 +132,18 @@ generation itself), is over 21 days old for an hour. The newest wins, so a host 
 fire it; no host serving the series does not fire it either.
 First: `nix flake metadata --json | jq .locks.nodes.nixpkgs.locked` on main for the lock's date; if main is fresh, a
 deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the weekly nixpkgs update is stuck.
+
+## ForkBehindUpstream
+
+Fires: a fork we run (`run = true` in `lib/forks.nix`) has `fork_behind_commits` above 0 on its patch branch against
+its parent's default branch, and `fork_last_sync_timestamp_seconds`, the committer time of their merge base (the newest
+upstream commit the patch branch holds), is over 14 days old, for an hour. Lenovo's `fork-metrics.service`
+(`modules/homelab/fork-metrics.nix`, hourly) reads both from GitHub's compare API. The merge base's age is the upstream
+commit's, so a quiet upstream that commits again after 14 days fires on its first new commit. A fork the collector
+could not read has no series and fails the unit (NodeSystemdUnitFailed), so it does not fire this.
+First: `gh api 'repos/sammasak/<fork>/compare/<parent owner>:<default branch>...<patch branch>' --jq '{ahead_by,behind_by}'`,
+then merge the parent's default branch into the patch branch by a PR on the fork (a merge, never a rebase); a conflict
+gets a ticket naming the patch it hit.
 
 ## FactoryPrReadyToMerge
 

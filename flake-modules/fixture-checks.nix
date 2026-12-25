@@ -161,6 +161,11 @@ in
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
             ${test "herdr-metrics"}
           '';
+          fork-metrics = run "fork-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/fork-metrics.py ${self}/scripts/test-fork-metrics.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/fork-metrics.py
+            ${test "fork-metrics"}
+          '';
           worker-metrics = run "worker-metrics" [ pkgs.ruff pkgs.mypy pkgs.git ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/worker-metrics.py ${self}/scripts/test-worker-metrics.py
             mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/worker-metrics.py

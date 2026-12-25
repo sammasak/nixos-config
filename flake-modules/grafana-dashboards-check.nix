@@ -873,6 +873,7 @@ in
               python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
               # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
               python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
+              python3 -I ${../scripts/fork-metrics.py} --list > fork.prom
               # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
               python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
@@ -889,7 +890,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=fork.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
                 node-exporter=${pkgs.writeText "factory-pick.prom" "${pickStamp}\n"}
                 node-exporter=${compactionInfo}
