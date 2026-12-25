@@ -501,7 +501,7 @@ lenovo's factory-outcomes collector). `team: shipping`, so Alertmanager holds it
 bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
 itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
 likely stale: read the pane and ask it to check its shells.
-A pi-view pane (`role="viewer"`) has two hours too, then fires as a pane left open: read it and close it.
+A pi-view pane (`role="viewer"`) has two hours too, with or without ready issues, then fires as a pane left open: read it and close it.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 

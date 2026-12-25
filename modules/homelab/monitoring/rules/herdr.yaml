@@ -19,18 +19,18 @@ groups:
           (
             max by (node, pane, name, harness, status, shells) (herdr_pane_idle_seconds{role="worker",shells!="1"}) > 900
             or max by (node, pane, name, harness, status, shells) (herdr_pane_idle_seconds{role="worker",shells="1"}) > 7200
-            or max by (node, pane, name, harness, status, shells, role) (herdr_pane_idle_seconds{role="viewer"}) > 7200
           )
           and on () sum(factory_issues{job="node-exporter",state="ready"}) > 0
+          or max by (node, pane, name, harness, status, shells, role) (herdr_pane_idle_seconds{role="viewer"}) > 7200
         for: 1m
         labels:
           severity: warning
           team: shipping
         annotations:
-          summary: "A Herdr agent pane has sat idle or done past its limit ({{ if eq $labels.role \"viewer\" }}2 hours as a viewer{{ else if eq $labels.shells \"1\" }}2 hours while its own shells run{{ else }}15 minutes{{ end }}) while ready issues wait"
+          summary: "A Herdr agent pane has sat idle or done past its limit ({{ if eq $labels.role \"viewer\" }}2 hours as a viewer){{ else if eq $labels.shells \"1\" }}2 hours while its own shells run) while ready issues wait{{ else }}15 minutes) while ready issues wait{{ end }}"
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
           query: 'herdr_pane_idle_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}"}'
-          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been {{ $labels.status }} for {{ $value | humanizeDuration }} while ready issues wait in the queue. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been {{ $labels.status }} for {{ $value | humanizeDuration }}{{ if eq $labels.role \"viewer\" }}, a viewer nobody closed. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; close it.{{ else }} while ready issues wait in the queue. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; give it the next brief or close it.{{ end }}"
       - alert: HerdrMetricsStale
         expr: time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/herdr[.]prom"} > 300
         for: 10m

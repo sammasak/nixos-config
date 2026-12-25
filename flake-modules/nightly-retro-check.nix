@@ -25,15 +25,16 @@ in
               case "$1 $2" in
                 "workspace get") echo '{"result":{"workspace":{"label":"retro-1224"}}}' ;;
                 "workspace create") echo '{"result":{"workspace":{"workspace_id":"w42"},"root_pane":{"pane_id":"w42:p1"}}}' ;;
-                "agent get") [ "$3" = "w42:p1" ] || [ "$3" = "w7:p1" ] ;;
+                "agent get") { [ "$3" = "w42:p1" ] && [ "$REGISTER" = 1 ]; } || [ "$3" = "w7:p1" ] ;;
               esac
               EOF
               cat >bin/systemd-run <<'EOF'
               #!${pkgs.runtimeShell}
               printf '%s\n' "$@" >"$RUN"
               EOF
+              printf '#!${pkgs.runtimeShell}\n' >bin/sleep
               chmod +x bin/*
-              export PATH=$PWD/bin:$PATH LOG=$PWD/log RUN=$PWD/run
+              export PATH=$PWD/bin:$PATH LOG=$PWD/log RUN=$PWD/run REGISTER=1
               mkdir -p state/nightly-retro
               echo "w7 w7:p1 retro-1224" >state/nightly-retro/workspaces
               sed -e '/^export PATH=/d' -e 's|${home.xdg.stateHome}|'"$PWD"'/state|g' ${launcher} >launcher
@@ -46,6 +47,10 @@ in
                 -p "ExecStartPost=${pkgs.herdr}/bin/herdr workspace close w42" \
                 ${pkgs.herdr}/bin/herdr agent wait w42:p1 --until done --timeout 43200000)
               [ "$(cat run)" = "$want" ] || { echo "waiter: $(cat run)"; exit 1; }
+
+              rm run
+              REGISTER=0 bash launcher
+              [ ! -e run ] || { echo "waiter started for an unregistered agent: $(cat run)"; exit 1; }
               touch $out
             '';
       };
