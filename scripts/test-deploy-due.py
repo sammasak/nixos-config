@@ -10,6 +10,10 @@ a record the journal refuses writes no sha and exits 1 (#1633); --healthy skips 
 unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip;
 no record carries the constant rolled_back, units_restarted or failed_units (#1927); --record-failure writes one
 result=fail record with the rev's sha for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
+--live on a fake gh (merge subjects, PR bodies) and a fixture liveChecks: a Live-check exiting 0 is pass, 1 fail and no
+pass, an unbuildable one unknown; a PR without a whole Live-check line, a squash subject, a name not in
+liveChecks.HOST or a hostile name gets no entry and never reaches nix; other PRs' entries are kept; a failed gh or
+evaluation, or no earlier sha, records nothing and exits 0; --record says live=fail, unknown, pass or none (#1972).
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
 narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
 target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
@@ -104,6 +108,31 @@ elif name == "nix" and args[0] == "run":
     with open(os.environ["FAKE_NIX"], "w") as f:
         f.write("\n".join(args))
     sys.exit(int(os.environ.get("FAKE_NIX_RC", "0")))
+elif name == "gh":
+    with open(os.environ["FAKE_NIX"] + ".gh", "a") as f:
+        f.write(json.dumps(args) + "\n")
+    fail = os.environ.get("FAKE_GH_FAIL")
+    if fail and any(fail in a for a in args):
+        print("HTTP 502: Bad Gateway", file=sys.stderr)
+        sys.exit(1)
+    if "--paginate" in args:
+        print(os.environ.get("FAKE_GH_SUBJECTS", ""))
+    else:
+        print(json.loads(os.environ.get("FAKE_GH_BODIES", "{}")).get(args[1].rsplit("/", 1)[1], ""))
+elif name == "nix" and any("#liveChecks" in a for a in args):
+    with open(os.environ["FAKE_NIX"] + ".live", "a") as f:
+        f.write(json.dumps(args) + "\n")
+    live = json.loads(os.environ.get("FAKE_LIVE", "null"))
+    if live is None:
+        print("error: flake does not provide attribute 'liveChecks'", file=sys.stderr)
+        sys.exit(1)
+    if args[0] == "eval":
+        print(json.dumps({n: prog for n, (prog, _) in live.items()}))
+    elif live[args[-1].rsplit(".", 1)[1]][1] is None:
+        print("error: builder for '/nix/store/x-broken.drv' failed with exit code 1", file=sys.stderr)
+        sys.exit(1)
+    else:
+        print(live[args[-1].rsplit(".", 1)[1]][1])
 elif name == "nix" and args[0] == "eval" and "systemd.package" in args[-1]:
     if "FAKE_EVAL" not in os.environ:
         sys.exit(1)
@@ -184,7 +213,7 @@ def main():
         t = pathlib.Path(t)
         bins = t / "bin"
         bins.mkdir()
-        for n in ("git", "ssh", "systemctl", "systemd-cat", "nix", "machinectl"):
+        for n in ("git", "ssh", "systemctl", "systemd-cat", "nix", "machinectl", "gh"):
             (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
             (bins / n).chmod(0o755)
         (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
@@ -343,7 +372,7 @@ def main():
         recs = journal.read_text().splitlines() if journal.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
-              and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot") and not CONST.search(recs[0])
+              and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot live=none") and not CONST.search(recs[0])
               and not (state / "acer-swift.rev").exists()
               and not (state / "acer-swift.heavy").exists(),
               f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
@@ -355,7 +384,7 @@ def main():
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         journal.unlink()
         rc, err = run(*common, "--record", "msi-ms7758", FAKE_START_USEC="1")
-        check(rc == 0 and journal.read_text().strip().endswith("heavy_builds=unknown mode=switch"),
+        check(rc == 0 and journal.read_text().strip().endswith("heavy_builds=unknown mode=switch live=none"),
               f"--record with no count from --run says heavy_builds=unknown ({rc}, {journal.read_text()!r})")
         (state / "msi-ms7758.sha").unlink()
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
@@ -554,6 +583,94 @@ def main():
         rc, err, recs = health(FAKE_SSH_RC="255")
         check(rc == 1 and len(recs) == 1 and "reason=unreadable" in recs[0] and not CONST.search(recs[0]),
               f"--healthy: state unreadable: skipped, not deployed blind ({rc}, {recs}, {err!r})")
+
+        lstate, ran = t / "live", t / "live-ran"
+        checks = {}
+        for prog, code in (("ok-check", 0), ("bad-check", 1)):
+            (t / prog / "bin").mkdir(parents=True)
+            (t / prog / "bin" / prog).write_text(f'#!/bin/sh\necho "$@" >> {ran}\nexit {code}\n')
+            (t / prog / "bin" / prog).chmod(0o755)
+            checks[prog] = str(t / prog)
+        fixture = {"good": ["ok-check", checks["ok-check"]], "bad": ["bad-check", checks["bad-check"]],
+                   "broken": ["ok-check", None]}
+        subjects = "\n".join([*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in range(11, 18)),
+                              "fix: squashed (#18)", "Merge branch 'main' into pool/x"])
+        bodies = {"11": "Summary\r\nLive-check: good\r\n", "12": "Live-check: bad", "13": "Live-check:\tbroken ",
+                  "14": "no line, though it says Live-check: good inline", "15": "Live-check: absent",
+                  "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good"}
+
+        def checked(old=OTHER, **env):
+            shutil.rmtree(lstate, ignore_errors=True)
+            lstate.mkdir()
+            for f in ("nix-argv.live", "nix-argv.gh", "live-ran"):
+                (t / f).unlink(missing_ok=True)
+            (lstate / "lenovo.rev").write_text(HEAD + "\n")
+            if old:
+                (lstate / "lenovo.sha").write_text(old + "\n")
+            (lstate / "lenovo.live").write_text(json.dumps({
+                "9": {"sha": OTHER, "check": "good", "result": "pass", "at": 1},
+                "12": {"sha": OTHER, "check": "bad", "result": "pass", "at": 1}}))
+            env = {"FAKE_GH_SUBJECTS": subjects, "FAKE_GH_BODIES": json.dumps(bodies), "FAKE_LIVE": json.dumps(fixture),
+                   **env}
+            rc, err = run("--state", str(lstate), "--live", "lenovo", "--flake", flake, "--target", "localhost",
+                          "--github", "o/r", "--", str(bins / "nix"), **{k: v for k, v in env.items() if v is not None})
+            read = (lambda f: [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else [])
+            return (rc, err, json.loads((lstate / "lenovo.live").read_text()), read(t / "nix-argv.live"),
+                    read(t / "nix-argv.gh"))
+
+        rc, err, got, nixed, asked = checked()
+        results = {pr: (e["result"], e["check"]) for pr, e in got.items() if e["sha"] == HEAD}
+        check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken")}
+              and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
+              f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; no entry for a PR "
+              f"without a whole Live-check line, a name not in liveChecks.lenovo, a hostile name or a squash subject "
+              f"(#1972) ({rc}, {got}, {err!r})")
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13"},
+              f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
+        check((t / "live-ran").read_text().split() == ["localhost", "localhost"],
+              f"--live runs each built check with the target as its one argument ({(t / 'live-ran').read_text()!r})")
+        evals = [a for a in nixed if a[0] == "eval"]
+        builds = sorted(a[-1] for a in nixed if a[0] == "build")
+        check(len(evals) == 1 and evals[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#liveChecks"]
+              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "broken", "good")]
+              and all(a[:3] == ["build", "--no-link", "--print-out-paths"] for a in nixed if a[0] == "build"),
+              f"--live: one evaluation of the deployed rev's liveChecks, then a build of each named check found there "
+              f"({nixed})")
+        sent = json.dumps([nixed, asked])
+        check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
+              f"--live never hands a hostile or absent name to nix ({nixed})")
+        check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
+              and sorted(a[1] for a in asked[1:]) == [f"repos/o/r/pulls/{n}" for n in range(11, 18)],
+              f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
+        journal.unlink(missing_ok=True)
+        rc, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(rc == 0 and journal.read_text().strip().endswith("live=fail"),
+              f"--record: a failed live check of this rev says live=fail ({rc}, {journal.read_text()!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS="Merge pull request #11 from sammasak/pool/x-11")
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(rc == 0 and got["11"]["result"] == "pass" and journal.read_text().strip().endswith("live=pass"),
+              f"--live: a passing check alone: pass, and --record says live=pass ({got}, {journal.read_text()!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS="Merge pull request #13 from sammasak/pool/x-13")
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(journal.read_text().strip().endswith("live=unknown"),
+              f"--record: an unbuildable check alone says live=unknown, never pass ({journal.read_text()!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
+        check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and "could not list the PRs" in err and "502" in err,
+              f"--live: a failed gh compare records nothing, evaluates nothing, says why and exits 0 ({rc}, {got}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="pulls/12")
+        check(rc == 0 and got["12"]["sha"] == OTHER and got["11"]["result"] == "pass" and "body of #12" in err,
+              f"--live: a failed body read records nothing for that PR alone ({rc}, {got}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_LIVE=None)
+        check(rc == 0 and set(got) == {"9", "12"} and got["12"]["sha"] == OTHER and "could not evaluate" in err,
+              f"--live: a rev whose liveChecks do not evaluate records nothing and exits 0 ({rc}, {got}, {err!r})")
+        for old, why in ((None, "no earlier sha"), (HEAD, "the same sha")):
+            rc, err, got, nixed, asked = checked(old=old)
+            check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and asked == [] and "no live checks" in err,
+                  f"--live with {why}: nothing asked or recorded, exit 0 ({rc}, {got}, {err!r})")
+        rc, err = run("--live", "lenovo", "--flake", flake, "--target", "localhost", "--", str(bins / "nix"))
+        check(rc == 2 and "--github" in err, f"--live without --github is a usage error ({rc}, {err!r})")
 
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
