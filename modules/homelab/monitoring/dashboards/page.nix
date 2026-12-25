@@ -4,7 +4,12 @@ let
   inherit (look) ink status prom;
 in
 rec {
-  inherit ink status prom;
+  inherit
+    look
+    ink
+    status
+    prom
+    ;
   loki = {
     type = "loki";
     uid = "loki";
@@ -12,15 +17,7 @@ rec {
   job = ''job="node-exporter"'';
   github = "https://github.com/sammasak";
   active = "ready|running|review|fix|mergeable|merged_not_live";
-  steps = [
-    "ready"
-    "running"
-    "review"
-    "fix"
-    "mergeable"
-    "merged_not_live"
-    "hold"
-  ];
+  steps = look.workItemOrder;
   grid = x: y: w: h: {
     inherit
       x

@@ -100,6 +100,11 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   open pull requests and its alerts, each pull request number a link to GitHub. Both take their helpers from
   `page.nix` and their status colours from `factory-look.nix`; neutral numbers wear the theme's text colour, so
   both read in light and dark.
+- `project.nix` is a function. `import ./dashboards/project.nix { inherit lib; } { }` is the page with the Project
+  picker (the same `repo` variable as the factory map, one value at a time), and its links open the map and the
+  work item page filtered to that project. A project that wants a page of its own calls it with
+  `{ uid; title; repo; panels; }` in `dashboards.nix`: `repo` pins the page to one repository, and `panels` are that
+  project's own panels, laid out from `y = 0` in a 24-column grid and placed under the six tiles, above the rest.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens
   per request than off ones, compactions per request not rising. "The 300K window helps": a worker with a 300K window
