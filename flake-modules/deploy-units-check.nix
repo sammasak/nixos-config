@@ -104,6 +104,23 @@ let
     && due != null
     && at > due;
   hosts = lib.attrNames c.homelab.deployUnits.hosts;
+  liveFirst =
+    h: steps:
+    let
+      at = lib.lists.findFirstIndex (lib.hasInfix "/bin/deploy-due --live ${h} ") null steps;
+      recorded = lib.lists.findFirstIndex (lib.hasSuffix "--record ${h}") null steps;
+      step = lib.elemAt steps at;
+    in
+    at != null
+    && recorded != null
+    && at < recorded
+    &&
+      builtins.match "-/nix/store/[^ ]+/bin/timeout 15m /nix/store/[^ ]+/bin/deploy-due --live .*" step
+      != null
+    && lib.hasInfix " --github sammasak/nixos-config -- " step
+    && lib.hasSuffix "/bin/nix" step
+    && !lib.hasInfix "flock" step;
+  post = h: c.systemd.services."deploy-${h}".serviceConfig.ExecStartPost;
   conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
 in
 {
@@ -279,6 +296,30 @@ in
               lib.head acer.serviceConfig.ExecStartPost
             )
             && lib.hasSuffix "--record acer-swift" (lib.last acer.serviceConfig.ExecStartPost)
+          );
+          assert expect
+            "every deploy runs the live checks of the PRs it first deployed after the host settles and before the record moves rev to sha, ignoring their exit, with gh and nix outside the lane (#1972)"
+            (
+              lib.all (
+                h:
+                liveFirst h (post h)
+                && lib.any (p: lib.getName p == "gh") c.systemd.services."deploy-${h}".path
+                && c.systemd.services."deploy-${h}".environment.GH_PROMPT_DISABLED == "1"
+              ) (hosts ++ [ "lenovo" ])
+            );
+          assert expect "seeded: the live step after the record is caught" (
+            !liveFirst "acer-swift" (lib.reverseList (post "acer-swift"))
+          );
+          assert expect "seeded: a deploy without the live step is caught" (
+            !liveFirst "acer-swift" (lib.filter (x: !lib.hasInfix "--live" x) (post "acer-swift"))
+          );
+          assert expect "seeded: a live step whose exit fails the deploy is caught" (
+            !liveFirst "acer-swift" (map (lib.removePrefix "-") (post "acer-swift"))
+          );
+          assert expect "seeded: a live step with no time bound is caught" (
+            !liveFirst "acer-swift" (
+              map (builtins.replaceStrings [ "/bin/timeout 15m " ] [ "/bin/env " ]) (post "acer-swift")
+            )
           );
           assert expect
             "acer's unit: /var/lib/deploy as its state directory, in the nixwork slice, 6G, 2 h, as the owner, paging on failure"
