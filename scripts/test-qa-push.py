@@ -277,11 +277,12 @@ if pe and fs:
             f"held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
             "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list':\n"
             f"    open({str(t / 'lanes')!r}, 'a').write('list ' + str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
-            "    print(json.dumps({'x86_64-linux': ['plain', 'big'] + ['c%d' % i for i in range(7)], 'aarch64-linux': []})); sys.exit()\n"
+            "    print(json.dumps({'x86_64-linux': json.loads(os.environ.get('CHECKS', 'null')) or ['plain', 'big'] + ['c%d' % i for i in range(7)], 'aarch64-linux': []})); sys.exit()\n"
             "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
             f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + ' ' + os.environ.get('GC_MAXIMUM_HEAP_SIZE', '-') + chr(10))\n"
             "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
             "    if s and len(s['names']) > 1 and os.environ.get('BATCH_OOM'): print('error: out of memory', file=sys.stderr); sys.exit(1)\n"
+            "    if s and len(s['names']) > 1 and os.environ.get('GC_MAXIMUM_HEAP_SIZE') and set(os.environ.get('HEAVY', '').split(',')) & set(s['names']): print('error: out of memory', file=sys.stderr); sys.exit(1)\n"
             f"    print(json.dumps({{k: 0 for k in {kinds!r} if k != 'checks'}} if s is None else {{'checks': {{s['system']: {{n: {{'name': n}} for n in s['names']}}}}}}))\n"
             "    sys.exit(int(os.environ.get('SHOW_RC', 0)) if os.environ.get('SHOW_FAIL') is None or (s and os.environ['SHOW_FAIL'] in s['names']) else 0)\n")
         (t / "bin/nix").chmod(0o755)
@@ -327,6 +328,24 @@ if pe and fs:
               and lanes[1:] == ["True 1 9G", "True 1 3G"] + ["True 1 -"] * 8 + ["True 1 3G"]
               and "failed under GC_MAXIMUM_HEAP_SIZE=3G: each of its checks in a process of its own" in err,
               f"PE seeded: a batch out of memory under its cap is shown again one check per process, uncapped, and the push eval passes ({rc}, {len(shows)}, {lanes}, {err[-300:]!r})")
+        heavy = ["rf-lab-boundary-off"] + [f"c{i}" for i in range(7)]
+
+        def heavy_run(names, marked):
+            calls.write_text("")
+            (t / "lanes").unlink(missing_ok=True)
+            r = subprocess.run([str(show)], cwd=pr, env={**genv, "CHECKS": json.dumps(names), "HEAVY": ",".join(marked)}, capture_output=True, text=True, check=False)
+            shown = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
+            merged = json.loads(r.stdout) if r.returncode == 0 else None
+            ok = merged == {**{k: 0 for k in kinds if k != "checks"}, "checks": {"x86_64-linux": {n: {"name": n} for n in names}}}
+            return r.returncode == 0 and ok and "failed under" not in r.stderr, len(shown) - 1, (t / "lanes").read_text().splitlines(), r.stderr
+
+        ok, n, lanes, err = heavy_run(heavy, ["rf-lab-boundary-off"])
+        check(ok and n <= 4 and lanes[2:] == ["True 1 -", "True 1 3G"],
+              f"PE a batch of 8 holding a check too big for the 3G cap takes at most 4 check processes, that check uncapped, none failed, the JSON unchanged ({ok}, {n}, {lanes}, {err[-300:]!r})")
+        slow = ["llm-gateway-asus", "llm-gateway-pi-lane", "llm-gateway-settings-seeds-acer-swift", "rf-lab-boundary", "rf-lab-boundary-off"]
+        ok, n, lanes, err = heavy_run(slow + ["c0", "c1"], slow)
+        check(ok and n == 6 and lanes[2:] == ["True 1 -"] * 5 + ["True 1 3G"],
+              f"PE each of the five slow checks of #1986 is shown alone, uncapped, before the batches ({ok}, {n}, {lanes}, {err[-300:]!r})")
         rc, shows, lanes, err = run_(SHOW_FAIL="big", SHOW_RC="137")
         check(rc == 137 and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","names":["big"]} exited 137' in err
               and "nixos-push-eval: a nix flake show was killed (SIGKILL)" in err,

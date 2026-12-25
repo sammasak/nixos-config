@@ -2,18 +2,18 @@
 """The dark factory's outcomes (nixos-config#1687, metric contract stages 4 to 8) as one node-exporter textfile.
 
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
-repository: opened, merged, or closed without a merge, its closing issue's open time, the first `Grade: N/10 (head
-<sha>)` verdict (the last one in an issue comment or a submitted, undismissed PR review, in time order, naming
-one of the PR's commits, indented or relayed inline, never quoted), the
-rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it is 9 or more (ready to merge),
-the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy repository the merge time of a PR merged since
---live-since that awaits live on a host and the time a host's deploy record first contained its merge commit (`git
-merge-base --is-ancestor` in a cached clone); a merge already in the record when the host is first seen is unknown, not
-stamped. For each other repository the deploy repository's main pins as a root input of its flake.lock, the age of
-the oldest merged PR read that is not the pinned commit and merged after its lastModified, 0 when none. Labels: repo,
-task (closing issue or none), pr, harness and model (whole `Harness:` and `Model:` lines of the PR body, else unknown),
-and host where one applies. A repository whose query fails leaves its series out and is marked
-failed, one cut short by the page cap is marked truncated; a sha the clone does not have is unknown, never a no.
+repository: its open and merge times, the first `Grade: N/10 (head <sha>)` verdict and its time (the last one in an
+issue comment or a submitted, undismissed PR review, in time order, naming one of the PR's commits, indented or
+relayed inline, never quoted), the rounds to reach 9 and whether it did, the newest verdict on an open PR's head
+while it is 9 or more (ready to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
+repository the merge time of a PR merged since --live-since that awaits live on a host and the time a host's deploy
+record first contained its merge commit (`git merge-base --is-ancestor` in a cached clone); a merge already in the
+record when the host is first seen is unknown, not stamped. For each other repository the deploy repository's main
+pins as a root input of its flake.lock, the age of the oldest merged PR read that is not the pinned commit and
+merged after its lastModified, 0 when none. Labels: repo, task (closing issue or none), pr, harness and model (whole
+`Harness:` and `Model:` lines of the PR body, else unknown), and host where one applies. A repository whose query
+fails leaves its series out and is marked failed, one cut short by the page cap is marked truncated; a sha the clone
+does not have is unknown, never a no.
 
 The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
 --probes when its record contains it, no <host>.boot is pending and each of the host's inside probes has its latest
@@ -29,11 +29,12 @@ label, since that label; its open, non-draft PR overrides it (review with no ver
 head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
 newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
-file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell), and merged PRs
-whose closing issue's comments from its implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines
-or a merge comment (unattended). Slots of running workers (worker_work_entries
-on Prometheus) that the picker's --slots list holds are busy with a worker_task_info naming a running or fix item,
-free when empty, else stuck.
+file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
+and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
+to the merge are only Slot:, Job:, Grade: and Evidence: lines or a merge comment (unattended); a malformed state file
+is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the
+picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, else
+stuck.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
@@ -110,10 +111,9 @@ ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $sinc
 }"""
 METRICS = {
     "factory_pr_opened_timestamp_seconds": "Unix time the pull request was opened (open, merged or closed).",
-    "factory_pr_closed_timestamp_seconds": "Unix time a pull request was closed without a merge.",
     "factory_pr_merged_timestamp_seconds": "Unix time the pull request was merged.",
-    "factory_task_opened_timestamp_seconds": "Unix time the pull request's closing issue (the task) was opened.",
     "factory_review_first_grade": "The first Grade: N/10 (head <sha>) verdict on the pull request.",
+    "factory_review_first_grade_timestamp_seconds": "Unix time of the comment or review holding the first verdict.",
     "factory_review_rounds": "Verdicts up to the first grade of 9 or more, or all while none reached 9.",
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
@@ -138,6 +138,7 @@ METRICS = {
     "factory_state_breaches_total": "Entries into a state that passed its limit.",
     "factory_state_dwell_seconds_sum": "Seconds items spent in a state they left.",
     "factory_state_dwell_seconds_count": "Items that left the state.",
+    "factory_state_dwell_seconds_bucket": "Items that left the state after at most le seconds in it.",
     "factory_slots": "Worker slots by host and busy, free or stuck.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
     "lines or merge comments from its implement claim to the merge.",
@@ -149,7 +150,8 @@ METRICS = {
 }
 
 COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count",
-            "factory_unattended_merges_total"}
+            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total"}
+DWELL_LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
 LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
           ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
           ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60}
@@ -514,8 +516,9 @@ def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, A
 
 def settle(state: State, current: dict[str, Item], read: set[str], now: float) -> None:
     """Fold this run's items of the repositories read into the kept ones: an item that left its state adds the time
-    to its next state's start (now when none) to the dwell sum and count, an item past its limit one breach per entry,
-    each marked so no later run counts it again. An unread repository's items stay as they were."""
+    to its next state's start (now when none) to the dwell sum and count and one to each bucket it fits, an item past
+    its limit one breach per entry, each marked so no later run counts it again. An unread repository's items stay as
+    they were."""
     c = state.counters
     for key, (repo, was, since) in state.items.items():
         new = current.get(key)
@@ -523,6 +526,8 @@ def settle(state: State, current: dict[str, Item], read: set[str], now: float) -
             left = new.since if new and since <= new.since <= now else now
             c[f"dwell_sum\t{repo}\t{was}"] = c.get(f"dwell_sum\t{repo}\t{was}", 0.0) + left - since
             c[f"dwell_count\t{repo}\t{was}"] = c.get(f"dwell_count\t{repo}\t{was}", 0.0) + 1
+            for le in (b for b in DWELL_LE if left - since <= float(b)):
+                c[f"dwell_bucket\t{repo}\t{was}\t{le}"] = c.get(f"dwell_bucket\t{repo}\t{was}\t{le}", 0.0) + 1
     for key, it in current.items():
         mark = f"{key}\t{it.state}\t{it.since!r}"
         if it.limit is not None and now - it.since > it.limit and mark not in state.breached:
@@ -599,23 +604,38 @@ class Loop:
     deploy_dir: pathlib.Path
 
 
+NUM = (int, float)
+
+
+def typed(v: Any, kind: type | tuple[type, ...]) -> Any:
+    """v itself when it is a `kind` and not a bool, else TypeError."""
+    if isinstance(v, bool) or not isinstance(v, kind):
+        raise TypeError(f"{type(v).__name__} is not {kind}")
+    return v
+
+
 def load_state(path: pathlib.Path) -> State:
-    """Deploy times by repo#pr@host (None: already deployed when the host was first seen) and the hosts seen."""
+    """Deploy times by repo#pr@host (None: already deployed when the host was first seen) and the hosts seen; empty when
+    missing, and empty with one line on stderr when malformed (a part or stamp of the wrong type)."""
     try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
+        text = path.read_text()
+    except OSError:
         return State({}, set())
-    if not isinstance(data, dict):
+    try:
+        data = typed(json.loads(text), dict)
+        if "deployed" not in data:
+            return State({k: float(typed(v, NUM)) for k, v in data.items()}, {k.rsplit("@", 1)[-1] for k in data})
+        return State({k: None if v is None else float(typed(v, NUM)) for k, v in typed(data["deployed"], dict).items()},
+                     {typed(h, str) for h in typed(data.get("hosts") or [], list)},
+                     {k: float(typed(v, NUM)) for k, v in typed(data.get("live") or {}, dict).items()},
+                     {k: (typed(r, str), typed(s, str), float(typed(t, NUM))) for k, (r, s, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("items") or {}, dict).items())},
+                     {typed(m, str) for m in typed(data.get("breached") or [], list)},
+                     {k: float(typed(v, NUM)) for k, v in typed(data.get("counters") or {}, dict).items()},
+                     {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()})
+    except (TypeError, ValueError, OverflowError):
+        print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
-    if "deployed" not in data:
-        return State({str(k): float(v) for k, v in data.items()}, {str(k).rsplit("@", 1)[-1] for k in data})
-    deployed = {str(k): None if v is None else float(v) for k, v in data["deployed"].items()}
-    live = {str(k): float(v) for k, v in (data.get("live") or {}).items()}
-    kept = {str(k): (str(r), str(s), float(t)) for k, (r, s, t) in (data.get("items") or {}).items()}
-    return State(deployed, {str(h) for h in data.get("hosts", [])}, live, kept,
-                 {str(m) for m in data.get("breached", [])},
-                 {str(k): float(v) for k, v in (data.get("counters") or {}).items()},
-                 {str(k): float(v) for k, v in (data.get("unattended") or {}).items()})
 
 
 def dump(state: State) -> str:
@@ -679,10 +699,6 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
            "harness": harness, "model": model}
     out.add("factory_pr_opened_timestamp_seconds", epoch(pr["createdAt"]), **lab)
-    if pr.get("state") == "CLOSED" and not pr.get("mergedAt") and pr.get("closedAt"):
-        out.add("factory_pr_closed_timestamp_seconds", epoch(pr["closedAt"]), **lab)
-    if issues:
-        out.add("factory_task_opened_timestamp_seconds", epoch(issues[0]["createdAt"]), **lab)
     comments = thread(pr)
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
     verdicts = grades(comments, commits)
@@ -691,6 +707,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_review_first_grade", r.first, **lab)
         out.add("factory_review_rounds", r.rounds, **lab)
         out.add("factory_review_reached", 1 if r.reached else 0, **lab)
+        if verdicts[0].at:
+            out.add("factory_review_first_grade_timestamp_seconds", epoch(verdicts[0].at), **lab)
     at = ready(pr, verdicts)
     if at is not None:
         out.add("factory_pr_ready_timestamp_seconds", at, **lab)
@@ -821,6 +839,9 @@ def main(argv: list[str] | None = None) -> int:
                                   ("factory_state_dwell_seconds_sum", "dwell_sum"),
                                   ("factory_state_dwell_seconds_count", "dwell_count")):
                 out.add(name, state.counters.get(f"{counter}\t{repo}\t{s}", 0.0), repo=repo, state=s)
+            for le in DWELL_LE:
+                n = state.counters.get(f"dwell_bucket\t{repo}\t{s}\t{le}", 0.0)
+                out.add("factory_state_dwell_seconds_bucket", n, repo=repo, state=s, le=le)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
     listed = {(e["host"], e["slot"]) for e in json.loads(pathlib.Path(a.slots).read_text())}
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed).items()):

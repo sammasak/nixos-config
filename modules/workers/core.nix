@@ -571,23 +571,38 @@ in
               CPUWeight = 200;
             };
           })
-          (lib.nameValuePair "container-idle-restart-${w.name}" {
-            description = "Restart idle slot ${w.name} on every start and switch, even when it runs the current system: no checkout, session or transient unit";
-            wantedBy = [ "multi-user.target" ];
-            before = [ "container@${w.name}.service" ];
-            unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
-            serviceConfig = {
-              Type = "oneshot";
-              ExecCondition = lib.concatStringsSep " " [
-                "${pkgs.findutils}/bin/find"
-                "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
-                "( -name session-*.scope -o -name container-shell@*.service"
-                "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
-                "-exec ${pkgs.coreutils}/bin/false {} +"
-              ];
-              ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
-            };
-          })
+          (lib.nameValuePair "container-idle-restart-${w.name}" (
+            let
+              h = "${cfg.stateDir}/${w.name}/home";
+            in
+            {
+              description = "Restart idle slot ${w.name}, a claude slot's home first emptied outside work/, ~/.cache/nix, transcripts and hook logs, on every start and switch, even when it runs the current system: no checkout, session or transient unit";
+              wantedBy = [ "multi-user.target" ];
+              before = [ "container@${w.name}.service" ];
+              unitConfig.ConditionDirectoryNotEmpty = "!${cfg.stateDir}/${w.name}/home/work";
+              serviceConfig = {
+                Type = "oneshot";
+                ExecCondition = lib.concatStringsSep " " [
+                  "${pkgs.findutils}/bin/find"
+                  "/sys/fs/cgroup/${slice}.slice/container@${w.name}.service/payload"
+                  "( -name session-*.scope -o -name container-shell@*.service"
+                  "-o ( ( -path */app.slice/* -o -path */background.slice/* ) ( -name *.service -o -name *.scope ) ) )"
+                  "-exec ${pkgs.coreutils}/bin/false {} +"
+                ];
+                ExecStart = "${config.systemd.package}/bin/systemctl --no-block try-restart container@${w.name}.service";
+              }
+              // lib.optionalAttrs (lib.elem "claude" w.headlessAgents) {
+                ExecStartPre = lib.concatStringsSep " " [
+                  "${pkgs.findutils}/bin/find ${h} -mindepth 1"
+                  "( -path ${h}/work -o -path ${h}/.cache/nix -o -path ${h}/.local/state/claude-hooks"
+                  "-o -path ${h}/.claude/projects/*/*.jsonl ) -prune"
+                  "-o -type d ( -path ${h}/.cache -o -path ${h}/.local -o -path ${h}/.local/state -o -path ${h}/.claude"
+                  "-o -path ${h}/.claude/projects -o -path ${h}/.claude/projects/* ! -path ${h}/.claude/projects/*/* )"
+                  "-o -prune -exec ${pkgs.coreutils}/bin/rm -rf --one-file-system {} +"
+                ];
+              };
+            }
+          ))
         ]) instances
       );
 

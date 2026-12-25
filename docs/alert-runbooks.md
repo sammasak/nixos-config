@@ -186,6 +186,7 @@ Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min ol
 after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
+It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
 
 ## FactoryOutcomesIncomplete
 
@@ -211,6 +212,15 @@ First: `systemctl --user status factory-pick` and `journalctl --user -u factory-
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`): it gets no job until
 worker-reset empties it. It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
+
+## FactoryNoDelivery
+
+Fires: for 4 h, a picker slot is busy (`factory_slots{state="busy"}`) while `factory:verified_deliveries:count24h`
+(the `factory.measures` group: repo and pr pairs with a `factory_pr_verified_live_timestamp_seconds` in 24 h, 0 when
+none) has not risen. A delivery ageing out of the window lowers the count and does not restart the 4 h; a new one does.
+The shipping night mute holds it, so it pages by day only.
+First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
+FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
 
 ## LocalLaneRescueHigh
 
