@@ -512,3 +512,87 @@ tests:
         exp_samples:
           - labels: 'factory:output_tokens_per_delivery:p50_24h'
             value: 500
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '3000+60x30'
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '600x30'
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '7200x30'
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="review"}'
+        values: '9000x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
+        values: '1x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="review"}'
+        values: '1x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="fix"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactoryStateUnassigned
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: FactoryStateUnassigned
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: review}
+            exp_annotations:
+              summary: "nixos-config has an unassigned review item for 1h 1m 0s"
+              description: "For 10 min the oldest nixos-config item in review has had no slot working on it for 1h 1m 0s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} and on (job, instance, node) factory_free_slots{job="node-exporter"} > 0'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1200x30'
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '3000x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
+        values: '1x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="review"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryStateUnassigned
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: ready}
+            exp_annotations:
+              summary: "skills has an unassigned ready item for 20m 0s"
+              description: "For 10 min the oldest skills item in ready has had no slot working on it for 20m 0s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} and on (job, instance, node) factory_free_slots{job="node-exporter"} > 0'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
+
+  - interval: 5m
+    input_series:
+      - series: 'factory_slot_host_deployed_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",sha="5ea91bc5ea91bc5ea91bc5ea91bc5ea91bc5ea91"}'
+        values: '1x40'
+      - series: 'factory_slot_host_deployed_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",sha="d634c49d634c49d634c49d634c49d634c49d634"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 85m
+        alertname: FactoryFleetSkew
+        exp_alerts: []
+      - eval_time: 95m
+        alertname: FactoryFleetSkew
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "Picker slot hosts run 2 different deployed shas"
+              description: "For 90 min the deploy records of the picker slot hosts have named 2 different shas: the slots build and review on different code, and a fleet listener on one may refuse the other (acer refused msi with 403 on 25 Dec). Deploy origin/main to the host that is behind (just deploy HOST on lenovo) and read its deploy unit's journal for why its timer did not."
+              query: 'factory_slot_host_deployed_info{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryfleetskew"
+
+  - interval: 5m
+    input_series:
+      - series: 'factory_slot_host_deployed_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",sha="5ea91bc5ea91bc5ea91bc5ea91bc5ea91bc5ea91"}'
+        values: '1x40'
+      - series: 'factory_slot_host_deployed_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",sha="5ea91bc5ea91bc5ea91bc5ea91bc5ea91bc5ea91"}'
+        values: '1x40'
+      - series: 'factory_slot_host_deployed_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",sha="d634c49d634c49d634c49d634c49d634c49d634"}'
+        values: '_x10 1x10'
+    alert_rule_test:
+      - eval_time: 95m
+        alertname: FactoryFleetSkew
+        exp_alerts: []

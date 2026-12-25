@@ -76,12 +76,16 @@ let
       title = "Work item";
       line = "A work item is an issue and the change that closes it. It moves left to right; the lower row holds the detours.";
       columns = 7;
-      rows = 4;
+      rows = 5;
       dive = state: "/d/factory-work-item?var-state=${state}";
       targets = [
         {
           expr = "sum by (state) (factory_state_items{${job}})";
           legend = "{{state}} items";
+        }
+        {
+          expr = "sum by (state) (factory_state_items{${job}}) - sum by (state) (factory_state_unassigned_items{${job}})";
+          legend = "{{state}} assigned";
         }
         {
           expr = "max by (state) (factory_state_oldest_seconds{${job}})";
@@ -122,7 +126,13 @@ let
           live = state: {
             count = "${state} items";
             status = "${state} load";
-            rows = flow state;
+            rows = flow state ++ [
+              {
+                label = "Assigned";
+                field = "${state} assigned";
+                total = "${state} items";
+              }
+            ];
           };
         in
         [
@@ -243,6 +253,7 @@ let
               row = 1;
               title = "On hold";
               limit = "7 days";
+              rows = flow "hold";
               to = [
                 (detour "ready" top bottom)
                 (detour "dropped" left right)
@@ -755,15 +766,32 @@ let
           (text "${id} label ${toString i}" (place (x + 14) (rowAt i) 76 card.line) 11 ink.secondary "left" (
             fixed r.label
           ))
-          (text "${id} ${suffix}" (place (x + 80) (rowAt i) (inner - 66) card.line) 11 (
-            if quiet then
-              ink.dim
-            else if live then
-              ink.primary
-            else
-              ink.secondary
-          ) "right" value)
         ]
+        ++ (
+          if r ? total then
+            [
+              (text "${id} ${suffix}" (place (x + 80) (rowAt i) 52 card.line) 11 ink.primary "right" (
+                bound r.field "unknown"
+              ))
+              (text "${id} ${suffix} of" (place (x + 132) (rowAt i) 18 card.line) 11 ink.secondary "center" (
+                fixed "of"
+              ))
+              (text "${id} ${suffix} total" (place (x + 150) (rowAt i) (
+                inner - 136
+              ) card.line) 11 ink.primary "right" (bound r.total "unknown"))
+            ]
+          else
+            [
+              (text "${id} ${suffix}" (place (x + 80) (rowAt i) (inner - 66) card.line) 11 (
+                if quiet then
+                  ink.dim
+                else if live then
+                  ink.primary
+                else
+                  ink.secondary
+              ) "right" value)
+            ]
+        )
       ) rows
     )
     ++ [
@@ -886,7 +914,7 @@ let
           {
             matcher = {
               id = "byRegexp";
-              options = "/ (items|slots|left)$/";
+              options = "/ (items|slots|left|assigned)$/";
             };
             properties = [
               {
@@ -1229,20 +1257,20 @@ in
             }
         )
       )
-      (canvas "work-item" (grid 0 2 24 9))
-      (canvas "slot" (grid 0 11 12 8))
-      (canvas "delivery" (grid 12 11 12 8))
-      (canvas "improvement" (grid 0 19 12 8))
+      (canvas "work-item" (grid 0 2 24 10))
+      (canvas "slot" (grid 0 12 12 8))
+      (canvas "delivery" (grid 12 12 12 8))
+      (canvas "improvement" (grid 0 20 12 8))
       {
         type = "text";
         title = "How to read this page";
-        gridPos = grid 12 19 12 8;
+        gridPos = grid 12 20 12 8;
         options = {
           mode = "markdown";
           content = ''
             The dark factory turns issues into changes that are live on the homelab, with no person in the loop for routine work. Four machines describe it. Each card on this page is one state of one machine.
 
-            A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
+            A card shows how many are in the state now, how many of them a worker holds (Assigned, n of m), how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
 
             Select a card to open the page behind it, or start at the [work item deep dive](/d/factory-work-item). The states, limits and arrows come from [docs/factory-states.md](https://github.com/sammasak/nixos-config/blob/main/docs/factory-states.md); a check fails when this page and that document disagree.
           '';
@@ -1252,15 +1280,15 @@ in
         type = "row";
         title = "The last 24 hours";
         collapsed = false;
-        gridPos = grid 0 27 24 1;
+        gridPos = grid 0 28 24 1;
         panels = [ ];
       }
     ]
-    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 28 4 3) "s" f.expr { }) flow
+    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 29 4 3) "s" f.expr { }) flow
     ++ [
       (tile "Unattended merges"
         "Share of merges in 24 h that needed no comment from a person between the worker's claim and the merge."
-        (grid 20 28 4 3)
+        (grid 20 29 4 3)
         "percentunit"
         "factory:unattended_merge:ratio24h"
         { }
@@ -1270,7 +1298,7 @@ in
         title = "Was each work item state within its limit?";
         description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it.";
         datasource = prom;
-        gridPos = grid 0 31 24 9;
+        gridPos = grid 0 32 24 9;
         targets = [
           {
             datasource = prom;
