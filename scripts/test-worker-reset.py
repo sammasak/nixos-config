@@ -1180,6 +1180,12 @@ def listed(home: Path) -> Path:
     return home / "kept" / f"slot-{sha(home / 'slot.tar.zst')}.tar.zst"
 
 
+def linked(home: Path, name: str) -> None:
+    listed(home)
+    (home / name).rename(home / "real")
+    (home / name).symlink_to(home / "real")
+
+
 for what, setup, needle in (
         ("an archive slot.discarded does not list (a refused reset kept the task)", kept_t1, "slot.discarded does not list"),
         ("no archive", lambda home: None, "slot.tar.zst"),
@@ -1188,7 +1194,10 @@ for what, setup, needle in (
              sha(home / "slot.tar.zst") + "\n" + "A" * 64 + "\n"), "holds a record that is no sha256"),
         ("an unreadable slot.discarded", lambda home: listed(home) and (home / "slot.discarded").chmod(0), "slot.discarded"),
         ("no kept dir", lambda home: listed(home) and (home / "kept").rmdir(), "kept"),
-        ("a kept archive of that sha256 already there", lambda home: listed(home).write_bytes(b"older\n"), "already")):
+        ("a kept archive of that sha256 already there", lambda home: listed(home).write_bytes(b"older\n"), "already"),
+        ("a listed archive that is a symlink", lambda home: linked(home, "slot.tar.zst"),
+         "slot.tar.zst is unreadable or a symlink"),
+        ("a kept dir that is a symlink", lambda home: linked(home, "kept"), "kept is no directory, a symlink")):
     @case(f"the keep refuses {what} and changes nothing")
     def _(name, home, setup=setup, needle=needle):
         (home / "kept").mkdir()

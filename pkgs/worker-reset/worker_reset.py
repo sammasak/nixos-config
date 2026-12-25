@@ -10,7 +10,8 @@ sha256, on its own line, to SNAPSHOT's sibling <slot>.discarded, which must exis
 to replace an archive while that file is missing, unreadable, holds a token that is no sha256 or lists the archive's.
 The reset refuses a SNAPSHOT a rename replaced.
 worker-reset --keep SNAPSHOT KEPT LOCK: under LOCK, renames SNAPSHOT to KEPT/<slot>-<sha256>.tar.zst only when
-<slot>.discarded lists its sha256 and holds no other token, and refuses, changing nothing, in any other state.
+<slot>.discarded lists its sha256 and holds no other token, and refuses, changing nothing, in any other state, a
+symlinked SNAPSHOT or KEPT included.
 """
 
 from __future__ import annotations
@@ -306,24 +307,28 @@ def keep(snapshot: Path, kept: Path, lock: Path) -> int:
     tomb = tombstone(snapshot)
     try:
         records = tomb.read_bytes().split()
-        with open(snapshot, "rb") as f:
+        with open(os.open(snapshot, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
             sha = digest(f)
     except OSError as e:
-        return no(f"{e.filename or tomb} is unreadable ({e.strerror})")
+        return no(f"{e.filename or tomb} is unreadable or a symlink ({e.strerror})")
     if any(len(r) != 64 or not HEX >= set(r.decode("latin-1")) for r in records):
         return no(f"{tomb} holds a record that is no sha256: repair it by hand")
     if sha.encode() not in records:
         return no(f"{tomb} does not list {snapshot} ({sha}), so no reset discarded its task")
-    dest = kept / f"{snapshot.name.removesuffix('.tar.zst')}-{sha}.tar.zst"
-    if os.path.lexists(dest):
-        return no(f"{dest} is already there")
     try:
-        os.rename(snapshot, dest)
-        fsync(kept, os.O_RDONLY | os.O_DIRECTORY)
+        into = os.open(kept, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        return no(f"{kept} is no directory, a symlink or unreadable ({e.strerror})")
+    name = f"{snapshot.name.removesuffix('.tar.zst')}-{sha}.tar.zst"
+    if name in os.listdir(into):
+        return no(f"{kept / name} is already there")
+    try:
+        os.rename(snapshot, name, dst_dir_fd=into)
+        os.fsync(into)
         fsync(snapshot.parent, os.O_RDONLY | os.O_DIRECTORY)
     except OSError as e:
-        return no(f"{snapshot} did not become {dest} ({e.strerror})")
-    print(f"worker-reset: kept {snapshot} as {dest}")
+        return no(f"{snapshot} did not become {kept / name} ({e.strerror})")
+    print(f"worker-reset: kept {snapshot} as {kept / name}")
     return 0
 
 
