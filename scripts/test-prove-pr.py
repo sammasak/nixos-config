@@ -152,7 +152,11 @@ with tempfile.TemporaryDirectory() as t:
     check("an unmapped test file is named, not skipped",
           (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
     check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-1:],
-          ["verdict: UNKNOWN, not run: scripts/test-orphan.py"])
+          ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: none"])
+    p = prove(tmp, "nixos-config", bare, [37], ["true", "echo hi"])
+    check("an UNKNOWN verdict names the --check commands that ran, not push-eval",
+          p.stdout.splitlines()[-1:],
+          ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: true rc=0, echo hi rc=0"])
     p = prove(tmp, "nixos-config", bare, [38], [])
     check("an edited VM check module appends the check it defines",
           ("test flake-modules/baz-vm-check.nix -> checks.x86_64-linux.baz" in p.stdout,

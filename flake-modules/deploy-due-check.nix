@@ -8,7 +8,8 @@
           cp ${../scripts/gate_probe.py} gate_probe.py
           PYTHONPATH=$PWD python3 ${../scripts/test-deploy-due.py} ${
             lib.getExe (pkgs.callPackage ../pkgs/deploy-due/package.nix { })
-          } ${../pkgs/platform-record/platform_record.py} | tee $out
+          } ${../pkgs/platform-record/platform_record.py}
+          touch $out
         '';
       };
     };
