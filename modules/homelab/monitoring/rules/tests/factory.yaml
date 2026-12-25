@@ -540,7 +540,7 @@ tests:
             exp_annotations:
               summary: "nixos-config has an unassigned review item for 1h 1m 0s"
               description: "For 10 min the oldest nixos-config item in review has had no slot working on it for 1h 1m 0s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} and on (job, instance, node) factory_free_slots{job="node-exporter"} > 0'
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
 
   - interval: 1m
@@ -561,7 +561,7 @@ tests:
             exp_annotations:
               summary: "skills has an unassigned ready item for 20m 0s"
               description: "For 10 min the oldest skills item in ready has had no slot working on it for 20m 0s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} and on (job, instance, node) factory_free_slots{job="node-exporter"} > 0'
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
 
   - interval: 5m
@@ -596,3 +596,24 @@ tests:
       - eval_time: 95m
         alertname: FactoryFleetSkew
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '2600x30'
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '3700x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="review"}'
+        values: '1x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="fix"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryStateUnassigned
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: fix}
+            exp_annotations:
+              summary: "herman has an unassigned fix item for 1h 1m 40s"
+              description: "For 10 min the oldest herman item in fix has had no slot working on it for 1h 1m 40s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"

@@ -109,7 +109,7 @@ groups:
         annotations:
           summary: "{{ $labels.repo }} has an unassigned {{ $labels.state }} item for {{ $value | humanizeDuration }}"
           description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} and on (job, instance, node) factory_free_slots{job="node-exporter"} > 0'
+          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
       - alert: FactoryFleetSkew
         expr: count by (job, instance, node) (count by (job, instance, node, sha) (factory_slot_host_deployed_info{job="node-exporter"})) > 1
