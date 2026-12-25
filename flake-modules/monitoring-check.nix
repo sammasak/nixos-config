@@ -462,18 +462,14 @@ in
               route ntfy-improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
               pickStale=$(yq -r '.groups[].rules[] | select(.alert == "FactoryPickStale") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
               route ntfy-improvements alertname=FactoryPickStale $pickStale
-              amtool config routes test --config.file="$configPath" --tree alertname=FactoryPickStale $pickStale | grep -qF '{notify="improvements"}' || {
-                echo "monitoring-alert-routes: FactoryPickStale does not take the improvements route" >&2
-                exit 1
-              }
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"improvements\""])]
-                | length == 1 and (.[0].mute_time_intervals // []) == []' "$configPath" > /dev/null || {
+                | length == 1 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
                 echo "monitoring-alert-routes: the improvements route is muted at night" >&2
                 exit 1
               }
               ready="alertname=FactoryPrReadyToMerge severity=warning team=shipping repo=nixos-config pr=1713"
               route ntfy $ready
-              amtool config routes test --config.file="$configPath" --tree $ready | grep -qF '{alertname="FactoryPrReadyToMerge"}' || {
+              amtool config routes test --config.file="$configPath" --tree $ready | grep -F '{alertname="FactoryPrReadyToMerge"}' > /dev/null || {
                 echo "monitoring-alert-routes: a ready PR joins the shipping group, so a second one waits group_interval" >&2
                 exit 1
               }
