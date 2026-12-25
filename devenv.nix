@@ -507,6 +507,7 @@ let
         mkdir "$dir/out"
         opts=(--no-write-lock-file --option allow-import-from-derivation false --override-input target .)
         per=8 heap=3G
+        alone='["llm-gateway-asus","llm-gateway-pi-lane","llm-gateway-settings-seeds-acer-swift","rf-lab-boundary","rf-lab-boundary-off"]'
         lane() {
           local rc=0 shard=$1
           printf '%s\n' "$shard" >"$dir/shard.json"
@@ -527,8 +528,22 @@ let
           echo "nixos-flake-show: the flake show of every output but checks exited $rc" >&2
           exit "$rc"
         }
-        list=$(jq -c --argjson per "$per" \
-          'to_entries[] | .key as $system | .value as $names | range(0; $names | length; $per) | { $system, names: $names[.:. + $per] }' \
+        single() {
+          show "$1" env -u GC_MAXIMUM_HEAP_SIZE >"$2" || {
+            rc=$?
+            echo "nixos-flake-show: the flake show of $1 exited $rc" >&2
+            exit "$rc"
+          }
+        }
+        solo=$(jq -c --argjson alone "$alone" \
+          'to_entries[] | .key as $system | .value[] | select(IN($alone[])) | { $system, names: [.] }' "$dir/list.json")
+        singles=()
+        [ -z "$solo" ] || mapfile -t singles <<<"$solo"
+        for c in "''${!singles[@]}"; do
+          single "''${singles[c]}" "$dir/out/alone-$c.json"
+        done
+        list=$(jq -c --argjson per "$per" --argjson alone "$alone" \
+          'to_entries[] | .key as $system | (.value - $alone) as $names | range(0; $names | length; $per) | { $system, names: $names[.:. + $per] }' \
           "$dir/list.json")
         batches=()
         [ -z "$list" ] || mapfile -t batches <<<"$list"
@@ -539,19 +554,15 @@ let
           list=$(jq -c '.system as $system | .names[] | { $system, names: [.] }' <<<"''${batches[b]}")
           mapfile -t singles <<<"$list"
           for c in "''${!singles[@]}"; do
-            show "''${singles[c]}" env -u GC_MAXIMUM_HEAP_SIZE >"$dir/out/$b-$c.json" || {
-              rc=$?
-              echo "nixos-flake-show: the flake show of ''${singles[c]} exited $rc" >&2
-              exit "$rc"
-            }
+            single "''${singles[c]}" "$dir/out/$b-$c.json"
           done
         done
         jq -s 'reduce .[] as $o ({}; . * $o)' "$dir"/out/*.json
       '';
   # the flake show, import-from-derivation off, so an output that needs IFD fails it (the light lane, per process, as
   # eval-only). Not in the pre-push hook (about 10 min): `just prove-pr nixos-config N` runs it on the PR-plus-main tree
-  # for the merge comment (#1888). flakeShow runs its checks 8 to a nix process under a 3G heap cap,
-  # a batch over it one check per process, 3.65 GiB at most measured on 2 Dec. No check's derivation is evaluated,
+  # for the merge comment (#1888). flakeShow runs the 5 checks of `alone` (2.1 to 3.5 GiB each, #1986) one per
+  # process uncapped, the rest 8 to a process under a 3G heap cap, a batch over it one check per process. No check's derivation is evaluated,
   # and nothing is built: a check failing only when built waits for the scheduled full gate (or `just check-commit`).
   pushEvalTask = "nixos:push-eval";
   pushEval =

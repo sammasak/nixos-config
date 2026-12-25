@@ -3,9 +3,9 @@
 worker-snapshot-<slot>@<task> freezes the slot and runs this as its ExecStart: it starts
 worker-snapshot-tar-<slot>@<task> and, after a good snapshot only, writes worker-snapshot-<slot>.prom in the textfile
 directory with its size, the seconds the tar unit took and the time it finished. A failed snapshot keeps the last
-good one's file and exits with the tar unit's start status, or 3 when the tar unit's gate refused and left the
-archive in place; a good snapshot whose metrics cannot be written says so
-on stderr and still exits 0.
+good one's file and exits 1 when systemctl could not start the tar unit, whatever its status (its 3 would read
+as a refusal), or 3 when the tar unit's gate refused and left the archive in place; a good snapshot whose metrics
+cannot be written says so on stderr and still exits 0.
 
 Usage: worker-snapshot.py SYSTEMCTL SLOT TASK HOST SNAPSHOT TEXTFILE_DIR
 """
@@ -55,7 +55,7 @@ def main(argv: list[str]) -> int:
     begun = time.monotonic()
     code = subprocess.run([systemctl, "start", f"worker-snapshot-tar-{slot}@{task}.service"], check=False).returncode
     if code != 0:
-        return code
+        return 1
     if inode(snapshot) == prior:
         print(f"worker-snapshot: the tar unit's gate refused, {snapshot} is kept", file=sys.stderr)
         return 3

@@ -2,6 +2,7 @@
 import atexit
 import importlib.util
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,20 +18,20 @@ CHILDREN: list[int] = []
 GONE_PID = 4194400
 
 UNITS = {
-    "dev1": "ActiveState=active\nFreezerState=running\nActiveEnterTimestamp=@1797509564\nMemoryCurrent=113999872\n",
+    "dev1": "ActiveState=active\nFreezerState=running\nActiveEnterTimestamp=@1797509564\nMemoryCurrent=113999872\nCPUUsageNSec=7250000000\n",
     "dev2": "ActiveState=active\nFreezerState=frozen\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=385982464\n",
     "pi1": "ActiveState=inactive\nFreezerState=running\nActiveEnterTimestamp=@1797400000\nMemoryCurrent=[not set]\n",
-    "dev4": "ActiveState=deactivating\nFreezerState=running\nActiveEnterTimestamp=@1797450000\nMemoryCurrent=8192\n",
+    "dev4": "ActiveState=deactivating\nFreezerState=running\nActiveEnterTimestamp=@1797450000\nMemoryCurrent=8192\nCPUUsageNSec=99\n",
     "dev3": "ActiveState=active\nFreezerState=freezing\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
     "thaw": "ActiveState=active\nFreezerState=thawing\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
     "nest": "ActiveState=active\nFreezerState=frozen-by-parent\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
     "nesting": "ActiveState=active\nFreezerState=freezing-by-parent\nActiveEnterTimestamp=@1797500000\nMemoryCurrent=4096\n",
-    "odd": "ActiveState=active\nFreezerState=melting\nActiveEnterTimestamp=@17975e5\nMemoryCurrent=\u00b2\n",
+    "odd": "ActiveState=active\nFreezerState=melting\nActiveEnterTimestamp=@17975e5\nMemoryCurrent=\u00b2\nCPUUsageNSec=1e9\n",
     **{s: "ActiveState=active\nActiveEnterTimestamp=\nMemoryCurrent=[not set]\n" for s in ("crowd", "pids", "cgroups", "deep")},
 }
 FAKE_SYSTEMCTL = r"""import sys
 names = [a.removeprefix("container@") for a in sys.argv[2:] if a.startswith("container@")]
-if sys.argv[1] != "show" or "--timestamp=unix" not in sys.argv or "-pLoadState" not in sys.argv or "fail" in names:
+if sys.argv[1] != "show" or "--timestamp=unix" not in sys.argv or "-pLoadState" not in sys.argv or "-pCPUUsageNSec" not in sys.argv or "fail" in names:
     sys.exit(1)
 blocks = []
 for name in names:
@@ -251,6 +252,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (state / "empty" / "home" / "work").mkdir(parents=True)
     (state / "nowork" / "home").mkdir(parents=True)
     head(state / "gone" / "home" / "work", "t", b"ref: refs/heads/pool/gone-1\n")
+    kept = state / "snapshots" / "kept"
+    kept.mkdir(parents=True)
+    (kept / "dev1-a.tar.zst").write_bytes(b"x" * 1000)
+    (kept / "dev2-b.tar.zst").write_bytes(b"y" * 234)
+    (host / "outside.tar.zst").write_bytes(b"z" * 5000)
+    (kept / "link.tar.zst").symlink_to(host / "outside.tar.zst")
+    (kept / "sub").mkdir()
+    (kept / "sub" / "inner.tar.zst").write_bytes(b"w" * 7000)
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake,
            "--cgroup-root", cg, "--proc", "/proc"]
@@ -268,10 +277,14 @@ with tempfile.TemporaryDirectory() as tmp:
           {s: rows.get(f'worker_work_entries{{slot="{s}"}}') for s in ("dev1", "dev4", "empty", "nowork", "pi1", "alias", "broken")},
           {"dev1": str(len(os.listdir(work1))), "dev4": "1", "empty": "0", "nowork": "0", "pi1": None, "alias": None,
            "broken": None})
-    check("a running slot: up, not frozen, its memory and start time",
+    check("worker_kept_bytes and worker_kept_archives sum and count the regular files directly in snapshots/kept, one"
+          " host series each with no slot label; a symlink to a file and a subdirectory's files are not counted",
+          [rows.get(m) for m in ("worker_kept_bytes", "worker_kept_archives")], ["1234", "2"])
+    check("a run with a kept directory names no kept line on stderr", "kept" in done.stderr, False)
+    check("a running slot: up, not frozen, its memory, CPU used and start time",
           [rows.get(f'{m}{{slot="dev1"}}') for m in ("worker_up", "worker_frozen", "worker_memory_bytes",
-                                                     "worker_started_timestamp_seconds")],
-          ["1", "0", "113999872", "1797509564"])
+                                                     "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds")],
+          ["1", "0", "113999872", "7250000000", "1797509564"])
     check("a frozen slot (a paused task) is up and frozen",
           {k: rows.get(k) for k in ('worker_up{slot="dev2"}', 'worker_frozen{slot="dev2"}')},
           {'worker_up{slot="dev2"}': "1", 'worker_frozen{slot="dev2"}': "1"})
@@ -279,9 +292,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a stopped slot is down and not frozen", [rows.get(f'{m}{{slot="pi1"}}') for m in ("worker_up", "worker_frozen")],
           ["0", "0"])
     check("a stopped slot, its MemoryCurrent [not set], has no memory series", rows.get('worker_memory_bytes{slot="pi1"}'), None)
-    check("a stopping (deactivating) slot is down, with no memory or start time though systemd still reports both",
-          [rows.get(f'{m}{{slot="dev4"}}') for m in ("worker_up", "worker_memory_bytes", "worker_started_timestamp_seconds")],
-          ["0", None, None])
+    check("a stopping (deactivating) slot is down, with no memory, CPU or start time though systemd still reports them",
+          [rows.get(f'{m}{{slot="dev4"}}') for m in ("worker_up", "worker_memory_bytes", "worker_cpu_usage_nanoseconds",
+                                                     "worker_started_timestamp_seconds")],
+          ["0", None, None, None])
     check("a stopped slot has no start time, though systemd keeps its last ActiveEnterTimestamp",
           rows.get('worker_started_timestamp_seconds{slot="pi1"}'), None)
     check("a slot systemctl cannot read or has not loaded gets no series at all, its tasks included",
@@ -292,13 +306,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a slot systemd is thawing is not frozen", rows.get('worker_frozen{slot="thaw"}'), "0")
     check("a slot frozen or freezing by its parent slice counts as frozen",
           [rows.get(f'worker_frozen{{slot="{s}"}}') for s in ("nest", "nesting")], ["1", "1"])
-    check("a FreezerState outside systemd's six, a MemoryCurrent or start time that is no plain integer, give no series",
+    check("a FreezerState outside systemd's six, a MemoryCurrent, CPUUsageNSec or start time that is no plain integer, give no series",
           [k for k in rows if 'slot="odd"' in k], ['worker_up{slot="odd"}'])
     odd = [line for line in done.stderr.splitlines() if "container@odd" in line]
     check("each odd value is one stderr line naming the slot, the property and the value",
           [sum(f"{p}={v!r}" in line for line in odd) for p, v in
-           (("FreezerState", "melting"), ("MemoryCurrent", "\u00b2"), ("ActiveEnterTimestamp", "@17975e5"))] + [len(odd)],
-          [1, 1, 1, 3])
+           (("FreezerState", "melting"), ("MemoryCurrent", "\u00b2"), ("CPUUsageNSec", "1e9"),
+            ("ActiveEnterTimestamp", "@17975e5"))] + [len(odd)],
+          [1, 1, 1, 1, 4])
     check("a finished task's leftover checkout, a pool branch no process in the slot works in, gives no series",
           [k for k in rows if 'repo="leftover"' in k], [])
     check("a checkout is busy while a process in the slot's cgroup tree has its cwd in it or below it (repo/a/b/c,"
@@ -361,6 +376,21 @@ with tempfile.TemporaryDirectory() as tmp:
     stalled = collect([*run, "stall"], timeout=10)
     check("a FIFO HEAD with no writer is skipped without blocking the run, inside the unit's 10 s start timeout",
           (stalled.returncode, stalled.stderr, "written" if out.exists() else "missing"), (0, "", "written"))
+    bare = root / "bare"
+    bare.mkdir()
+    missing = collect([sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", bare, "--systemctl", fake])
+    check("a state dir with no snapshots/kept gives no kept series (unknown, never 0) and one stderr line",
+          (missing.returncode, [line.split()[0] for line in out.read_text().splitlines() if line.startswith("worker_kept")],
+           sum("kept archives unreadable" in line for line in missing.stderr.splitlines())), (0, [], 1))
+    full = bare / "snapshots" / "kept"
+    full.mkdir(parents=True)
+    for i in range(1025):
+        (full / f"dev1-{i}.tar.zst").write_bytes(b"z")
+    over = collect([sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", bare, "--systemctl", fake])
+    check("a kept directory over 1024 entries gives no kept series (unknown, never an undercount) and one stderr line",
+          (over.returncode, [line.split()[0] for line in out.read_text().splitlines() if line.startswith("worker_kept")],
+           sum("kept archives over 1024 entries" in line for line in over.stderr.splitlines())), (0, [], 1))
+    shutil.rmtree(bare)
     out.unlink(missing_ok=True)
     listed = collect([sys.executable, HERE / "worker-metrics.py", "--list"])
     check("--list exits 0 and names every metric the textfile declares", (listed.returncode, listed.stdout.split()),

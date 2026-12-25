@@ -18,7 +18,8 @@
               cp ${../scripts/test-factory-pr-tokens.py} scripts/test-factory-pr-tokens.py
               python3 scripts/test-factory-pr-tokens.py ${
                 lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })
-              } ${inputs.skills}/skills/factory-loop | tee $out
+              } ${inputs.skills}/skills/factory-loop
+              touch $out
             '';
       };
     };

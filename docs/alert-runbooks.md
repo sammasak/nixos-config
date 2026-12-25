@@ -119,7 +119,7 @@ and `journalctl -u flake-check -n 50`.
 
 ## FlakeCheckTimerSilent
 
-Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
+Fires: `flake-check.timer` has not fired for 18 hours, four of its 4-hourly triggers (it fires whether or not main
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
@@ -136,8 +136,10 @@ deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the week
 ## FactoryPrReadyToMerge
 
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
-newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, and that verdict is over 15 min old. A push
-or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, GitHub calls it `MERGEABLE` (not
+`CONFLICTING` or `UNKNOWN`), its repository is read as not paused (no open issue labelled `agent:pool-pause`, the
+whole issue list read: `factory_repo_paused` 0), and that verdict is over 15 min old. A push, a lower verdict on the
+head, a conflict or a pause clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
 page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging; the
 shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears it within one exporter run, one
@@ -148,11 +150,12 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
 inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
-merged over 4 days ago. The rule that clears it is in pkgs/factory-outcomes' docstring: the host's record contains the
-merge, no reboot is pending, and each probe's own latest sample (`timestamp()`) passed after the record and the boot.
-A skipped deploy writes no record, so the merge stays outstanding.
-First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
-`probe_success{job="inside-names"}` series in Prometheus.
+merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
+or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
+#1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
+settles it on every host.
+First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot) and that host's `.live` entry
+for the PR; then take the reading and post the `Live:` line.
 
 ## FactoryStateOverLimit
 
@@ -186,11 +189,12 @@ Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min ol
 after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
+It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
 
 ## FactoryOutcomesIncomplete
 
-Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
-boot query failed or lacked a probe or node of `--probes`, so nothing new is verified live) or
+Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, a slot
+query failed, so the slots are not counted) or
 `factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start; for `<repo>-issue-timeline`,
 an issue's label timeline passed the 100 items the exporter reads, and that issue is left out) is 1 for one `source`.
 That repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
@@ -208,9 +212,20 @@ First: `systemctl --user status factory-pick` and `journalctl --user -u factory-
 
 ## FactorySlotStuck
 
-Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`): it gets no job until
-worker-reset empties it. It goes to homelab-improvements, not the owner page.
+Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
+over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
+reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
+background subagent, counts as busy. It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
+
+## FactoryNoDelivery
+
+Fires: for 4 h, a picker slot is busy (`factory_slots{state="busy"}`) while `factory:verified_deliveries:count24h`
+(the `factory.measures` group: repo and pr pairs with a `factory_pr_verified_live_timestamp_seconds` in 24 h, 0 when
+none) has not risen. A delivery ageing out of the window lowers the count and does not restart the 4 h; a new one does.
+The shipping night mute holds it, so it pages by day only.
+First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
+FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
 
 ## LocalLaneRescueHigh
 
@@ -486,8 +501,9 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
 `modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. Only `role="worker"`
-panes page: the coordinator's own pane (workspace `coordinator`) and a pi-view pane (a `pi` agent titled `pi: …`, left
-open after a run that did not pass) are exported with `role="coordinator"` and `role="viewer"` and never fire it or HerdrPaneIdle.
+panes page at 10 minutes: the coordinator's own pane (workspace `coordinator`) is exported with `role="coordinator"` and
+never fires it or HerdrPaneIdle. A pi-view pane (a `pi` agent titled `pi: …`, left open after a run that did not pass) is
+exported with `role="viewer"` and fires it only past 2 hours.
 The page comes about 11 to 12 minutes after the pane blocked and resolves within 5 minutes of it moving on.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
@@ -500,6 +516,7 @@ lenovo's factory-outcomes collector). `team: shipping`, so Alertmanager holds it
 bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
 itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
 likely stale: read the pane and ask it to check its shells.
+A pi-view pane (`role="viewer"`) has two hours too, with or without ready issues, then fires as a pane left open: read it and close it.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 

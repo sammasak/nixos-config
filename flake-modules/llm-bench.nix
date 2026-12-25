@@ -261,7 +261,9 @@ in
                   assert actual == [value], (name, actual, value)
               PY
               kill "$exporter"
-              grep '^nvidia_smi_' metrics > $out
+              grep '^nvidia_smi_' metrics
+              mkdir $out
+              grep -o '^nvidia_smi_[A-Za-z0-9_:]*' metrics | sort -u > $out/nvidia.prom
             '';
         llm-bench-scorecard =
           assert lib.assertMsg (

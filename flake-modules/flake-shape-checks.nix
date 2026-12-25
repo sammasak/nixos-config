@@ -5,6 +5,7 @@ let
     "deploy"
     "formatter"
     "legacyPackages"
+    "liveChecks"
     "nixosConfigurations"
     "overlays"
     "packages"

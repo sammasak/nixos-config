@@ -129,8 +129,8 @@ let
     pkgs: name: test: values:
     pkgs.runCommand name { nativeBuildInputs = [ pkgs.python3 ]; } ''
       cp ${../scripts/gate_probe.py} gate_probe.py
-      PYTHONPATH=$PWD python3 ${test} ${pkgs.writeText "${name}.json" (builtins.toJSON values)} > $out
-      cat $out
+      PYTHONPATH=$PWD python3 ${test} ${pkgs.writeText "${name}.json" (builtins.toJSON values)}
+      touch $out
     '';
 in
 {

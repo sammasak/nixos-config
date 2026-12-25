@@ -36,6 +36,7 @@ let
         kinds = [
           "implement"
           "review"
+          "fix"
         ];
       }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
     )
