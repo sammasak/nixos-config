@@ -206,6 +206,9 @@ let
     http://:${toString ghFleet.port} {
       log github-fleet
       @outside not remote_ip ${toString (lib.concatMap fleetAddresses ghFleet.from)}
+      handle @outside {
+        respond 403
+      }
       @unnamed {
         ${lib.concatMapStrings (h: ''
           not {
@@ -213,9 +216,6 @@ let
             header_regexp X-Pool-Slot ^${lib.escapeRegex h}-dev[1-9][0-9]{0,2}$
           }
         '') ghFleet.from}
-      }
-      handle @outside {
-        respond 403
       }
       handle @unnamed {
         respond 403
