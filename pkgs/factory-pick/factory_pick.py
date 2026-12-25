@@ -39,7 +39,7 @@ GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTIL
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
-DONE_PR = re.compile(r"Done: PR #[1-9][0-9]{0,9} \(head [0-9a-f]{40}\)")
+DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+",.*\bpr="([^"]*)",repo="([^"]*)"',
                       re.MULTILINE)
@@ -228,9 +228,13 @@ def free(ctx: Step, slot: str, task: str) -> list[Step]:
             {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
 
-def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str] | None:
+def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
     prefix = "Triage:" if c.job == "triage" else "Done:"
     body = next((b for i, b in reversed(c.item.comments) if c.id < i < until and b.startswith(prefix)), None)
+    if body is None and issue is not None and c.job == "fix":
+        body = next((b for i, b in reversed(issue.comments) if c.id < i < until
+                     and (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
+                     and (until < math.inf or m.group(2) == c.item.sha)), None)
     if body is None:
         return None
     lines = [line.rstrip() for line in body.split("\n")] + [""]
@@ -302,7 +306,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         for k, c in enumerate(mine):
             last = k + 1 == len(mine)
             try:
-                got = close(c, math.inf if last else mine[k + 1].id)
+                got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             except Failed:
                 got = None
             if got is None:
@@ -320,7 +324,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         c = latest(it)
         try:
             return bool(c and c.slot in busy and (c is max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
-                                                  or close(c) is None))
+                                                  or close(c, issue=linked.get(it.key)) is None))
         except Failed:
             return True
 
@@ -363,7 +367,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for it in items:
         c = latest(it)
         try:
-            got = close(c) if c else None
+            got = close(c, issue=linked.get(it.key)) if c else None
         except Failed as e:
             bad.add(it.key)
             if c is None:

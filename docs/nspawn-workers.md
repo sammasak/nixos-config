@@ -136,6 +136,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
     add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
     reason label, and `Next: none` on an implement issue with no linked PR leaves it with no pool label, so the next
     tick triages it again, until the bound holds it.
+  - a fix claim on a PR with no `Done:` of its own also closes on a comment on its linked issue, after the claim,
+    whose first line is the PR form naming that PR and its current head (#1994); any other comment there is ignored.
 
   Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
   comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
