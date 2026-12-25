@@ -87,7 +87,7 @@ in
               ${slot "pi1"}
               ${slot "agent1"}
               ${pi "pi1" "control"}
-              if ! ls $TMPDIR/control/task/picode_*.py > /dev/null 2>&1; then
+              if [ -z "$(find $TMPDIR/control/task -name 'picode_*.py')" ]; then
                 echo "pi-slot-session: the control run, with PICODE_MAX_TASK_CHARS unset, wrote no picode file: the harness's fast path did not run" >&2
                 ok=0
               fi
