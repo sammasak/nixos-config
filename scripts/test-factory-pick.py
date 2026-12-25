@@ -1,7 +1,7 @@
 """pkgs/factory-pick against a fake gh and a fake herdr first on PATH, each serving a seeded world and recording its argv.
 Every tick is derived from the open sammasak items, their sammasak comments and the hosts' panes: triage, implement,
 review and fix jobs, Pi slots first, --repo order, then oldest first; links, stop labels, in-flight claims and your
-own PR; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
+own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
 (snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
 per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
@@ -1079,6 +1079,74 @@ def check_timeout(tmp):
           f"an expired claim on a held issue is reaped and freed but not labelled ready ({r.ghwrites()}, {r.err[-300:]})")
 
 
+def check_fix_done(tmp):
+    done = f"Done: PR #21 (head {HEAD})\n-- acer-swift dev1"
+    exit2 = ["--machine", "acer-swift", "pane", "run", "w3:p1", "/exit"]
+    freed = ("POST", "repos/o/r/issues/21/comments", "body=Freed: acer-swift-dev1")
+    fix = [*reviewed(comment(1, f"Grade: 6/10 (head {OLD_HEAD[:7]})")), claim(20, "dev1", "fix", at=ago(50))]
+    first = [claim(2, "dev1", "implement"), comment(3, f"Done: PR #21 (head {OLD_HEAD})")]
+    world = {"issues": {"o/r": [issue(20, 1), issue(22, 1)]},
+             "pulls": {"o/r": [pull(21, 2, body="Closes #20"), pull(23, 2, ref="pool/r-22", sha=OLD_HEAD)]},
+             "comments": {"o/r#21": fix, "o/r#20": [*first, comment(30, done)],
+                          "o/r#23": [*reviewed(comment(4, f"Grade: 6/10 (head {OLD_HEAD[:7]})")), claim(45, "dev2", "fix", at=ago(50))]},
+             "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 3, "acer-swift/pi1": 0},
+             "herdr": {"acer-swift": herdr(dev1="w1:p1", dev2="w3:p1")}}
+    world["herdr"]["acer-swift"]["procs"]["w3:p1"] = proc("dev2", tail=("o/r", "22"))
+    slots = [slot("dev1"), slot("dev2"), slot("pi1")]
+    r = run(tmp, world, slots=slots, args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites() == [freed],
+          f"a fix claim on PR #21 and, after it, a Done: on linked issue #20 naming PR #21 and its head: dev1 alone is "
+          f"reaped and freed with Freed: on the PR, and dev2's fix claim on PR #23 stays open (#1994) "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    after = {**world, "herdr": {"acer-swift": {**herdr(), "procs": {**herdr()["procs"], "w3:p1": proc("dev2", tail=("o/r", "22"))}}},
+             "comments": {**world["comments"], "o/r#21": [*fix, comment(31, "Freed: acer-swift-dev1")]}}
+    for tick in ("next", "one after"):
+        r = run(tmp, after, slots=slots, args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-pi1\nJob: review")]
+              and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w2:p1",
+                                       launch("pi1", "o/r", 20, 21, agent="pi", review=True)]] and not r.units(),
+              f"the {tick} tick neither reaps nor frees dev1 again and hands the new head to a slot that did not write "
+              f"it as a review ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    review = {**after, "herdr": {"acer-swift": herdr(dev2="w3:p1", pi1="w2:p1")},
+              "comments": {**after["comments"], "o/r#21": [*after["comments"]["o/r#21"], claim(32, "pi1", "review")]}}
+    r = run(tmp, review, slots=slots, args=APPLY)
+    check(r.rc == 0 and not r.mutations(), f"with the review claimed, the closed fix claim plans nothing more "
+                                           f"({r.mutations()}, {r.err[-300:]})")
+    for what, over in [
+            ("posted before the claim", {"o/r#20": [*first, comment(15, done)]}),
+            ("naming another PR of the same head", {"o/r#20": [*first, comment(30, f"Done: PR #23 (head {HEAD})")]}),
+            ("naming a head the PR has left", {"o/r#20": [*first, comment(30, f"Done: PR #21 (head {OLD_HEAD})")]}),
+            ("in the slot form", {"o/r#20": [*first, comment(30, "Done: acer-swift-dev1\nNext: review")]}),
+            ("by a stranger", {"o/r#20": [*first, comment(30, done, user="stranger")]}),
+            ("on an issue the PR does not link", {"o/r#20": first, "o/r#22": [comment(30, done)]}),
+            ("answering a review claim, not a fix claim",
+             {"o/r#21": [claim(20, "dev1", "review")], "o/r#20": [comment(30, done)]})]:
+        r = run(tmp, {**world, "comments": {**world["comments"], **over}}, slots=slots, args=APPLY)
+        check(r.rc == 0 and not r.mutations(), f"a Done: {what} closes no claim: no reap, no unit, no comment "
+                                               f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    both = {**world, "comments": {**world["comments"], "o/r#22": [comment(46, f"Done: PR #23 (head {OLD_HEAD})")]}}
+    r = run(tmp, both, slots=slots, args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, exit2]
+          and [w for w in r.ghwrites() if "Freed" in w[-1]] == [freed, ("POST", "repos/o/r/issues/23/comments",
+                                                                         "body=Freed: acer-swift-dev2")],
+          f"two fix claims, each with its own Done: on its own issue: each slot is reaped and freed once on its own PR "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    old = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+           "comments": {"o/r#20": [comment(25, f"Done: PR #21 (head {OLD_HEAD})")],
+                        "o/r#21": [*reviewed(comment(1, f"Grade: 6/10 (head {OLD_HEAD[:7]})")), claim(20, "dev1", "fix"),
+                                   claim(40, "pi1", "review"), comment(41, "Done: acer-swift-pi1\nNext: none"),
+                                   claim(50, "pi1", "review"), comment(51, "Done: acer-swift-pi1\nNext: none")]}}
+    r = run(tmp, old, slots=[slot("pi2")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-pi2", "o/r#21", "review")] and "Held" not in str(r.ghwrites()),
+          f"an earlier fix claim closed on the issue for the head of its time is not fruitless once the head has moved "
+          f"on: two gradeless reviews after it do not hold the PR ({r.claims()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**old, "comments": {**old["comments"], "o/r#20": [comment(60, f"Done: PR #21 (head {HEAD})")]}},
+            slots=[slot("pi2")], args=APPLY)
+    check(r.rc == 0 and not r.claims() and post(21, HOLD) in r.ghwrites(),
+          f"the same Done: posted after a later claim on the PR does not close the earlier fix claim: three fruitless "
+          f"claims hold the PR ({r.claims()}, {r.ghwrites()}, {r.err[-300:]})")
+
+
 CLOCK = r"""
 import os, runpy, subprocess, sys, time
 def clock():
@@ -1207,7 +1275,7 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free, check_deadline, check_timeout):
+                     check_machines, check_free, check_deadline, check_timeout, check_fix_done):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)
