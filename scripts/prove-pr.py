@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """The PR-plus-main proof for a merge comment (nixos-config#1863): a fresh clone of sammasak/REPO, each PR in order
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
-each under the heavy-work lock, and for nixos-config nixos:push-eval first, then a `--rebuild` build of each check
-that a changed test file (a flake-modules check or test module, a tests/*.nix, a scripts/test-*) maps to, every one
-when it maps to several (#1888; a cache hit is not a run, each run bounded by --timeout once it holds the lock, an unmapped test file is
-printed), and the glue ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its
-rc, and for nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman
-builds in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only
-its own clone, by its literal path.
+each under the heavy-work lock, and for nixos-config nixos:push-eval first, then what each changed file selects
+(#1979), each run bounded by --timeout once it holds the lock: a `--rebuild` build (a cache hit is not a run) of
+every check the flake-modules file defining it declares (flake-parts' own definition locations, generated names
+included), and of every check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
+`test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
+monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/test-* file; a build of the liveChecks
+packages for flake-modules/live-checks.nix. A test file (a flake-modules check or test module, a tests/*.nix, a
+scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
+ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
+nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
+in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its
+own clone, by its literal path.
 
 With --pin (nixos-config, one PR, #1899) it prints the rule 2 pin-bump merge comment instead: the input moved by the
 PR's one `?rev=` and its lock node, or by a flake.lock-only change of one root input's node when
@@ -23,7 +28,7 @@ failed post is printed and leaves rc as the checks set it. Its last
 line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
-8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed.
+8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on a host without gh exits 2.
 """
 
 import argparse
@@ -45,9 +50,17 @@ PUSH_EVAL = "devenv tasks run nixos:push-eval"
 SUMMARY = {"herman": re.compile(r"^test result|wasm\.gz|gz ")}
 IDENT = ["-c", "user.name=proof", "-c", "user.email=proof@localhost"]
 VOLATILE = ("rev", "narHash", "lastModified", "revCount")
-CHECK_NAMES = "nix eval --json .#checks.x86_64-linux --apply builtins.attrNames"
+DEFS = ("let f = builtins.getFlake (toString ./.); ev = f.inputs.flake-parts.lib.mkFlake { inputs = f.inputs // "
+        "{ self = f; }; } { imports = [ (f.inputs.import-tree (f.outPath + \"/flake-modules\")) ]; debug = true; }; "
+        "in map (d: { inherit (d) file; names = builtins.attrNames d.value; }) "
+        "ev.debug.allSystems.x86_64-linux.allModuleArgs.options.checks.definitionsWithLocations")
+CHECK_DEFS = f"nix eval --impure --json --expr {shlex.quote(DEFS)}"
+LIVE = "liveChecks"
+LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
+              "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
+RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
+MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
-GENERATED = re.compile(r"mapAttrs'|nameValuePair|genAttrs|listToAttrs|^\s*\"[^\"\n]*\$\{[^\"\n]*\"\s*=", re.M)
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
@@ -94,22 +107,42 @@ def defined(text: str, names: list[str]) -> list[tuple[int, str]]:
             if (m := re.match(r'\s*"?([A-Za-z0-9_-]+)"?\s*=', ln)) and m.group(1) in names]
 
 
-def mapped(clone: Path, path: str, names: list[str]) -> set[str]:
-    if path.startswith("flake-modules/"):
-        text = (clone / path).read_text()
-        generated = {f"{path} (generated checks)"} if GENERATED.search(text) else set()
-        return {n for _, n in defined(text, names)} | generated
+def task_of(clone: Path, path: str) -> set[str]:
+    devenv = clone / "devenv.nix"
+    lines = devenv.read_text().splitlines() if devenv.is_file() else []
+    found = set()
+    for i, ln in enumerate(lines):
+        if path in ln and (b := next((m.group(1) for ln2 in reversed(lines[:i + 1])
+                                      if (m := re.match(r"  ([A-Za-z0-9_]+) =", ln2))), None)):
+            found |= {f"devenv:{t}" for t in re.findall(
+                rf'"([^"]+)" =\s*task\s+"(?:[^"\\]|\\.)*"\s+{b}\s*;', "\n".join(lines))}
+    return found
+
+
+def named_by(path: str) -> re.Pattern[str]:
     stem = re.fullmatch(r"scripts/test-(.+)\.py", path)
-    refs = re.compile(re.escape(path) + (rf'|\btest "{re.escape(stem.group(1))}"' if stem else ""))
-    found: set[str] = set()
+    pkg = re.fullmatch(r"(pkgs/[^/]+)/.+", path)
+    return re.compile("|".join([re.escape(path), *([rf'\btest "{re.escape(stem.group(1))}"'] if stem else []),
+                                *([re.escape(pkg.group(1)) + r"(?![\w.-])"] if pkg else [])]))
+
+
+def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
+    if path in owners:
+        return set(owners[path])
+    if path == "flake-modules/live-checks.nix":
+        return {LIVE}
+    names = {n for own in owners.values() for n in own}
+    found = {n for n in MONITORING if n in names} if RULES.fullmatch(path) else set()
+    stem, refs = re.fullmatch(r"scripts/test-(.+)\.py", path), named_by(path)
     for module in sorted((clone / "flake-modules").glob("*.nix")):
+        rel = str(module.relative_to(clone))
         lines = module.read_text().splitlines()
-        defs = defined("\n".join(lines), names)
+        defs = defined("\n".join(lines), owners.get(rel, []))
         for i, ln in enumerate(lines):
             if refs.search(ln) and not ln.lstrip().startswith("#"):
-                found.add(next((n for j, n in reversed(defs) if j <= i and inside(lines, j, i)),
-                               f"{module.relative_to(clone)}:{i + 1} (no named check)"))
-    return found
+                at = next((n for j, n in reversed(defs) if j <= i and inside(lines, j, i)), None)
+                found |= {at} if at else set(owners.get(rel, [])) or {f"{rel}:{i + 1} (no check)"}
+    return found | (task_of(clone, path) if stem else set())
 
 
 def inside(lines: list[str], start: int, at: int) -> bool:
@@ -118,32 +151,51 @@ def inside(lines: list[str], start: int, at: int) -> bool:
                for ln in lines[start + 1:at + 1] if ln.strip())
 
 
+def command(label: str, timeout: int) -> str:
+    if label == LIVE:
+        return f"timeout -k 30 {timeout} bash -c " + shlex.quote(
+            f"a=$({LIVE_ATTRS}) && {{ [ -z \"$a\" ] || nix build --no-link $a; }}")
+    if label.startswith("devenv:"):
+        return f"timeout -k 30 {timeout} devenv tasks run {label[7:]}"
+    return rebuild(label, timeout)
+
+
+def shown(label: str) -> str:
+    return "the liveChecks packages" if label == LIVE else f"devenv tasks run {label[7:]}" \
+        if label.startswith("devenv:") else f"checks.x86_64-linux.{label}"
+
+
 def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, list[str]]:
-    changed = [f for f in git(clone, "diff", "--name-only", "origin/main", "HEAD").stdout.split()
-               if TEST_FILE.fullmatch(f) or re.fullmatch(r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file()
-               and "checks" in (clone / f).read_text()]
-    unknown = [f for f in changed if not (clone / f).is_file()]
+    changed = git(clone, "diff", "--name-only", "origin/main", "HEAD").stdout.split()
+    held = {f for f in changed if TEST_FILE.fullmatch(f) or re.fullmatch(r"flake-modules/[^/]+\.nix", f)
+            and (clone / f).is_file() and "checks" in (clone / f).read_text()}
+    unknown = [f for f in changed if f in held and not (clone / f).is_file()]
     for f in unknown:
         print(f"unmapped: {f} (deleted)")
-        changed.remove(f)
+    texts = [m.read_text() for m in (clone / "flake-modules").glob("*.nix")]
+    changed = [f for f in changed if (clone / f).is_file() and (f in held or RULES.fullmatch(f) or any(
+        named_by(f).search(t) for t in texts))]
     if not changed:
         return [], 0, unknown
-    p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_NAMES], cwd=clone, capture_output=True, text=True)
+    p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)
     if p.returncode:
-        print(f"[{CHECK_NAMES}] rc={p.returncode}")
+        print(f"[{CHECK_DEFS}] rc={p.returncode}")
         print("\n".join(p.stderr.splitlines()[-8:]))
         return [], 1, unknown
-    names = json.loads(p.stdout)
+    owners: dict[str, list[str]] = {}
+    for d in json.loads(p.stdout):
+        owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
     found: list[str] = []
     for f in changed:
-        hit = sorted(mapped(clone, f, names))
-        if hit and all(h in names for h in hit):
-            print(f"test {f} -> {', '.join(f'checks.x86_64-linux.{h}' for h in hit)}")
-            found += [h for h in hit if h not in found]
-        else:
-            print(f"unmapped: {f}" + (f" (maps to {len(hit)} checks: {', '.join(hit)})" if hit else ""))
+        hit = sorted(mapped(clone, f, owners))
+        named = [h for h in hit if not h.endswith("(no check)")]
+        if named and (f not in held or named == hit):
+            print(f"test {f} -> {', '.join(map(shown, named))}")
+            found += [h for h in named if h not in found]
+        elif f in held:
+            print(f"unmapped: {f}" + (f" (maps to {len(hit)}: {', '.join(hit)})" if hit else ""))
             unknown.append(f)
-    return [rebuild(n, timeout) for n in found], 0, unknown
+    return [command(n, timeout) for n in found], 0, unknown
 
 
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> tuple[int, list[str]]:
@@ -356,6 +408,9 @@ def main() -> int:
     cmds = [PUSH_EVAL, *a.check] if a.repo == "nixos-config" else a.check or (HERMAN if a.repo == "herman" else [])
     if not cmds:
         print(f"prove-pr: no --check for {a.repo}", file=sys.stderr)
+        return 2
+    if a.pin and not shutil.which("gh"):
+        print("prove-pr: --pin reads each range PR's grade with gh, and this host has none", file=sys.stderr)
         return 2
     if (holder := held_by_ancestor(a.lock)) is not None:
         print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
