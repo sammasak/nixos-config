@@ -84,6 +84,9 @@ Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits a
 
 ## Picking the next job (factory-pick)
 
+The states an item, a slot and a delivery pass through, with each exit and limit, are in
+[factory-states.md](factory-states.md).
+
 `factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
 `pkgs/factory-pick/factory_pick.py` every five minutes: one pass, no daemon and no state of its own. Each pass reads
 the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak` (an item or
