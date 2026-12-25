@@ -184,6 +184,23 @@ let
         }
       ];
     };
+  factoryMap =
+    edit:
+    let
+      d = dashboards."factory-map.json";
+    in
+    {
+      file = "factory-map.json";
+      dashboard = d // {
+        panels = map (
+          p:
+          if p.type or null == "canvas" then
+            lib.recursiveUpdate p { options.root.elements = edit p.options.root.elements; }
+          else
+            p
+        ) d.panels;
+      };
+    };
   seeds = {
     unknown-metric = {
       dashboard = seed "rate(node_no_such_metric_total[5m])" "prometheus";
@@ -381,6 +398,49 @@ let
       };
       reason = "duplicate uid";
     };
+    map-state-missing = factoryMap (lib.filter (e: e.name != "work-item/fix")) // {
+      reason = "state work-item/fix of docs/factory-states.md has no node on the map";
+    };
+    map-node-not-a-state =
+      factoryMap (
+        es:
+        es
+        ++ [
+          {
+            name = "slot/bogus";
+            type = "rectangle";
+          }
+        ]
+      )
+      // {
+        reason = "node slot/bogus is not a state of docs/factory-states.md";
+      };
+    map-edge-not-a-transition =
+      factoryMap (
+        map (
+          e:
+          if e.name == "work-item/ready" then
+            e // { connections = e.connections or [ ] ++ [ { targetName = "work-item/completed"; } ]; }
+          else
+            e
+        )
+      )
+      // {
+        reason = "edge work-item/ready -> work-item/completed is not a transition of docs/factory-states.md";
+      };
+    map-limit-wrong =
+      factoryMap (
+        map (
+          e:
+          if e.name == "work-item/ready limit" then
+            lib.recursiveUpdate e { config.text.fixed = "20 min"; }
+          else
+            e
+        )
+      )
+      // {
+        reason = "work-item/ready shows limit '20 min', docs/factory-states.md says '15 min'";
+      };
   };
   renders =
     v:
@@ -655,6 +715,7 @@ in
               amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
+                factory_states = builtins.readFile ../docs/factory-states.md;
                 label_values =
                   let
                     otlp = {
