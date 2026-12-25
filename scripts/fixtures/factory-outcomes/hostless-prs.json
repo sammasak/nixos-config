@@ -1,0 +1,502 @@
+[
+ {
+  "case": "docs-only",
+  "want": "complete",
+  "pr": {
+   "number": 1,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000001000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "docs/factory-states.md"
+     },
+     {
+      "path": "docs/adr/0100-x.md"
+     },
+     {
+      "path": "README.md"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "check-only",
+  "want": "complete",
+  "pr": {
+   "number": 2,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000002000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "flake-modules/live-check-lint-check.nix"
+     },
+     {
+      "path": "scripts/test-lint-live-check.py"
+     },
+     {
+      "path": "scripts/fixtures/factory-outcomes/nixos-config.json"
+     },
+     {
+      "path": "modules/homelab/monitoring/rules/tests/factory.yaml"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "ratchet-only",
+  "want": "complete",
+  "pr": {
+   "number": 3,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000003000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "scripts/glue-ratchet.allow"
+     },
+     {
+      "path": "scripts/path-pointers.allow"
+     },
+     {
+      "path": "comment-ban-baseline.json"
+     },
+     {
+      "path": "statix.toml"
+     },
+     {
+      "path": "CLAUDE.md"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "module",
+  "want": "awaiting",
+  "pr": {
+   "number": 4,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000004000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/homelab/monitoring/rules/factory.yaml"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "docs-and-module",
+  "want": "awaiting",
+  "pr": {
+   "number": 5,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000005000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "docs/monitoring.md"
+     },
+     {
+      "path": "modules/core/fleet.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "module-markdown",
+  "want": "awaiting",
+  "pr": {
+   "number": 6,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000006000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/homelab/finding.md"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "script-a-module-reads",
+  "want": "awaiting",
+  "pr": {
+   "number": 7,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000007000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "scripts/shipping-metrics.py"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "dashboard",
+  "want": "awaiting",
+  "pr": {
+   "number": 8,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000008000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/homelab/monitoring/dashboards/dark-factory.json"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "lock",
+  "want": "awaiting",
+  "pr": {
+   "number": 9,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000009000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "flake.lock"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "files-cut-at-100",
+  "want": "awaiting",
+  "pr": {
+   "number": 10,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "000000a000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": true
+    },
+    "nodes": [
+     {
+      "path": "docs/a.md"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "files-unread",
+  "want": "awaiting",
+  "pr": {
+   "number": 11,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "000000b000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   }
+  }
+ },
+ {
+  "case": "no-files",
+  "want": "awaiting",
+  "pr": {
+   "number": 12,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "000000c000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": []
+   }
+  }
+ },
+ {
+  "case": "docs-dir-lookalike",
+  "want": "awaiting",
+  "pr": {
+   "number": 13,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "000000d000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/docs/x.md"
+     },
+     {
+      "path": "pkgs/x/docs/y.md"
+     }
+    ]
+   }
+  }
+ }
+]
