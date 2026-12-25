@@ -38,10 +38,10 @@ let
                 enable = true;
                 hosts = {
                   acer-swift.calendar = "*-*-* 08..19:50";
-                  msi-ms7758.calendar = "Mon-Fri 09:10";
-                  asus-b460m.calendar = "Mon-Fri 09:50";
+                  msi-ms7758.calendar = "Mon-Fri 09..16:10";
+                  asus-b460m.calendar = "Mon-Fri 09..16:50";
                   black-pi = {
-                    calendar = "Mon-Fri 09..12:30";
+                    calendar = "Mon-Fri 09..16:30";
                     needs = [ "msi-ms7758" ];
                   };
                 };
@@ -55,6 +55,9 @@ let
   c = bare [ ];
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
+  lateHourly = bare [
+    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..17:10"; }
+  ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
   duty = since: [
@@ -101,6 +104,23 @@ let
     && due != null
     && at > due;
   hosts = lib.attrNames c.homelab.deployUnits.hosts;
+  liveFirst =
+    h: steps:
+    let
+      at = lib.lists.findFirstIndex (lib.hasInfix "/bin/deploy-due --live ${h} ") null steps;
+      recorded = lib.lists.findFirstIndex (lib.hasSuffix "--record ${h}") null steps;
+      step = lib.elemAt steps at;
+    in
+    at != null
+    && recorded != null
+    && at < recorded
+    &&
+      builtins.match "-/nix/store/[^ ]+/bin/timeout 15m /nix/store/[^ ]+/bin/deploy-due --live .*" step
+      != null
+    && lib.hasInfix " --github sammasak/nixos-config -- " step
+    && lib.hasSuffix "/bin/nix" step
+    && !lib.hasInfix "flock" step;
+  post = h: c.systemd.services."deploy-${h}".serviceConfig.ExecStartPost;
   conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
 in
 {
@@ -278,25 +298,49 @@ in
             && lib.hasSuffix "--record acer-swift" (lib.last acer.serviceConfig.ExecStartPost)
           );
           assert expect
-            "acer's unit: /var/lib/deploy as its state directory, in the nixwork slice, 6G, 6 h, as the owner, paging on failure"
+            "every deploy runs the live checks of the PRs it first deployed after the host settles and before the record moves rev to sha, ignoring their exit, with gh and nix outside the lane (#1972)"
+            (
+              lib.all (
+                h:
+                liveFirst h (post h)
+                && lib.any (p: lib.getName p == "gh") c.systemd.services."deploy-${h}".path
+                && c.systemd.services."deploy-${h}".environment.GH_PROMPT_DISABLED == "1"
+              ) (hosts ++ [ "lenovo" ])
+            );
+          assert expect "seeded: the live step after the record is caught" (
+            !liveFirst "acer-swift" (lib.reverseList (post "acer-swift"))
+          );
+          assert expect "seeded: a deploy without the live step is caught" (
+            !liveFirst "acer-swift" (lib.filter (x: !lib.hasInfix "--live" x) (post "acer-swift"))
+          );
+          assert expect "seeded: a live step whose exit fails the deploy is caught" (
+            !liveFirst "acer-swift" (map (lib.removePrefix "-") (post "acer-swift"))
+          );
+          assert expect "seeded: a live step with no time bound is caught" (
+            !liveFirst "acer-swift" (
+              map (builtins.replaceStrings [ "/bin/timeout 15m " ] [ "/bin/env " ]) (post "acer-swift")
+            )
+          );
+          assert expect
+            "acer's unit: /var/lib/deploy as its state directory, in the nixwork slice, 6G, 2 h, as the owner, paging on failure"
             (
               acer.serviceConfig.Slice == "system-nixwork.slice"
               && acer.serviceConfig.StateDirectory == "deploy"
               && acer.serviceConfig.MemoryMax == "6G"
-              && acer.serviceConfig.TimeoutStartSec == "6h"
+              && acer.serviceConfig.TimeoutStartSec == "2h"
               && acer.serviceConfig.User == "lukas"
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and black-pi timers hourly by day, acer's last at 19:50 so a slow run ends before the 21:00 quiet (#1876), black-pi on msi's weekdays (its builder) with its last run 8 h before msi's power-off; msi and asus daily (#1864)"
+            "lenovo's acer and black-pi timers hourly by day, acer's last at 19:50 so a slow run ends before the 21:00 quiet (#1876), msi, asus and black-pi hourly on msi's weekdays with each last run 4 h before power-off (#1926)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
                 OnCalendar = "*-*-* 08..19:50";
                 Persistent = false;
               }
-              && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..12:30"
-              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09:10"
-              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09:50"
+              && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:30"
+              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10"
+              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09..16:50"
             );
           assert expect
             "every deploy's failure pager pages once per failure streak: deploy-due --first-failure as its ExecCondition (#1876)"
@@ -387,10 +431,10 @@ in
           pkgs.writeText "deploy-units-seed-pi-before-builder-opens" "ok";
         deploy-units-seed-pi-hourly-late =
           assert expect
-            "seeded: black-pi hourly to Mon-Fri 13:30, its last run's 6 h bound past msi's power-off less two hours, passes"
+            "seeded: black-pi hourly to Mon-Fri 17:30, its last run's 2 h bound past msi's power-off less two hours, passes"
             (
-              caught "black-pi at Mon-Fri 09..13:30 is not inside the window of msi-ms7758" (
-                failing (piAt "Mon-Fri 09..13:30" [ ])
+              caught "black-pi at Mon-Fri 09..17:30 is not inside the window of msi-ms7758" (
+                failing (piAt "Mon-Fri 09..17:30" [ ])
               )
             );
           assert expect "seeded: black-pi hourly from Mon-Fri 07:30, before msi wakes, passes" (
@@ -401,7 +445,7 @@ in
           pkgs.writeText "deploy-units-seed-pi-hourly-late" "ok";
         deploy-units-seed-pi-off-duty =
           let
-            real = piAt "Mon-Fri 09..12:30" [ ];
+            real = piAt "Mon-Fri 09..16:30" [ ];
             justOpen = piAt "Mon-Fri 08:41" [ ];
             conds = real.systemd.services.deploy-black-pi.serviceConfig.ExecCondition;
             gate =
@@ -412,7 +456,7 @@ in
             msi = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758") null conds;
           in
           assert expect
-            "off duty: black-pi at its real Mon-Fri 09..12:30 fails no assertion (${toString (failing real)})"
+            "off duty: black-pi at its real Mon-Fri 09..16:30 fails no assertion (${toString (failing real)})"
             (failing real == [ ]);
           assert expect
             "off duty: black-pi at Mon-Fri 08:41, the minute after nix-builder-window opens, fails no assertion (${toString (failing justOpen)})"
@@ -425,6 +469,11 @@ in
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (
             caught "msi-ms7758 at Mon-Fri 20:30 is not inside the window of msi-ms7758" (failing late)
           );
+          assert expect
+            "seeded: msi hourly to Mon-Fri 17:10, its last run's 2 h bound past power-off less two hours, passes"
+            (
+              caught "msi-ms7758 at Mon-Fri 09..17:10 is not inside the window of msi-ms7758" (failing lateHourly)
+            );
           pkgs.writeText "deploy-units-seed-msi-late" "ok";
         deploy-units-seed-deployer-listed =
           assert expect "seeded: lenovo among the hosts passes" (

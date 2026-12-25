@@ -24,8 +24,8 @@ in
         agent-run-spool =
           pkgs.runCommand "agent-run-spool-test" { nativeBuildInputs = [ pkgs.python3 ]; }
             ''
-              python3 ${../scripts/test-agent-run-spool.py} ${lib.getExe agentRun} ${lib.escapeShellArgs (lib.concatLists args)} > $out || { cat $out; exit 1; }
-              cat $out
+              python3 ${../scripts/test-agent-run-spool.py} ${lib.getExe agentRun} ${lib.escapeShellArgs (lib.concatLists args)}
+              touch $out
             '';
       };
     };

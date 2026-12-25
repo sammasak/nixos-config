@@ -3,8 +3,8 @@ a verdict is a comment's or submitted review's last `Grade: N/10 (head <sha>)`, 
 on a quoted line, and only when its head is one of the PR's commits (real comments of #1684, #1651, #1645 and #1702);
 the first grade and the rounds to reach 9 come from the verdicts in order; the newest `Live: PASS|FAIL (<sha>) <host>`
 line wins; harness and model are whole `Harness:`/`Model:` lines with a known harness, else unknown; every page of a
-repository's PRs back to the window is read, and a page cap that stops short is marked truncated; a closed, unmerged PR
-counts as opened and closed; a nixos-config merge counts as deployed on a host when it is an ancestor of
+repository's PRs back to the window is read, and a page cap that stops short is marked truncated; the first verdict's
+comment or review time is stamped where a verdict exists, and no close or task-open time is written; a nixos-config merge counts as deployed on a host when it is an ancestor of
 /var/lib/deploy/<host>.sha in the cached clone, at that record's time, kept from the first run that saw it, and unknown
 when it was already in the record the first time the host was seen; a sha the clone does not have is unknown, never a
 no; a repository whose query fails leaves its series out and is marked failed; a PR not updated in the window is not read.
@@ -25,11 +25,17 @@ untouched, and raise their OSError, not wrapped, to the caller (the rename's own
 exits 1 with its state file still written, mode 0644; a successful write, under umask 077 and over a 0600 target, leaves
 only the target, mode 0644, with the exact text. A failing chmod is not exercised (#1749's goal names it, no criterion
 does).
+An item's exit from a state adds one to each cumulative dwell bucket (le 300 s to +Inf) its time fits, read from
+scripts/fixtures/factory-outcomes/dwell-buckets.json and through a run's textfile; an item still in its state adds
+none. A malformed state file (a part or a stamp of the wrong type, not JSON) loads empty with one `malformed, read as
+empty` line on stderr; a well-formed one, the old flat form included, and a missing one load as before, silently.
 Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
 
+import contextlib
 import errno
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -121,8 +127,9 @@ os.execv(REAL_GIT, ["git", *args])
 '''
 
 
-MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timestamp_seconds",
-                "factory_pr_merged_timestamp_seconds", "factory_task_opened_timestamp_seconds", "factory_review_first_grade",
+LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
+MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_grade_timestamp_seconds",
+                "factory_pr_merged_timestamp_seconds", "factory_state_dwell_seconds_bucket", "factory_review_first_grade",
                 "factory_review_rounds", "factory_review_reached", "factory_pr_live_timestamp_seconds",
                 "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
@@ -134,6 +141,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_pr_closed_timest
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
+SLOTS = [{"host": h, "slot": s, "kinds": ["implement", "review"]}
+         for h in ("acer-swift", "msi-ms7758") for s in ("dev1", "dev2")]
 
 
 class Prometheus(BaseHTTPRequestHandler):
@@ -244,7 +253,7 @@ def check_states(fo, exe):
     label; its open, non-draft PR overrides it (review without a verdict on the head, fix under 9, mergeable at 9 or
     more, since that verdict), a merged PR awaiting live is merged_not_live since its merge. The limits come from one
     table: running by size label (xs 45 min, m 120 min), hold 7 days unless epic, needs-owner or tracking. A breach is
-    counted once per entry into a state, a left state adds its time to the dwell sum and count, both kept through the
+    counted once per entry into a state, a left state adds its time to the dwell sum, count and buckets, all kept through the
     state file across runs, and an unread repository's items are kept as they were. A slot is busy with a live claim
     (running or fix), free with an empty work dir, else stuck. A merged PR with a closing issue is unattended when every
     issue comment from the implement claim to the merge is only Slot:, Job:, Grade: and Evidence: lines or a merge
@@ -322,18 +331,25 @@ def check_states(fo, exe):
           and c.get("dwell_count\tr\trunning") == 1,
           f"through the state file: the breach of r#2, which left running, kept and not counted again, ready left at "
           f"the running label after 15 min, merged_not_live left by the run that no longer sees it ({c})")
+    for case in json.loads((FIXTURES / "dwell-buckets.json").read_text()):
+        st = fo.State({}, set(), items={k: ("r", s, now - m * 60) for k, (s, m) in case["kept"].items()})
+        fo.settle(st, {k: fo.Item("r", s, now - m * 60, None) for k, (s, m) in case["current"].items()}, {"r"}, now)
+        got = [st.counters.get(f"dwell_bucket\tr\tready\t{b}", 0) for b in LE]
+        check(got == case["ready"], f"{case['case']}: ready's dwell buckets le {LE} ({got}, want {case['ready']})")
     fo.settle(kept, {}, set(), now + 900)
     check(kept.items.keys() == later.keys() and kept.counters == c,
           f"an unread repository's items and counters are kept as they were ({sorted(kept.items)})")
 
     work = [({"node": "acer-swift", "slot": "dev1"}, 2.0), ({"node": "acer-swift", "slot": "dev2"}, 0.0),
-            ({"node": "msi-ms7758", "slot": "dev1"}, 1.0)]
+            ({"node": "msi-ms7758", "slot": "dev1"}, 1.0), ({"node": "acer-swift", "slot": "pi1"}, 0.0),
+            ({"node": "acer-swift", "slot": "pi2"}, 0.0), ({"node": "asus-b460m", "slot": "dev1"}, 1.0)]
     tasks = [{"node": "acer-swift", "slot": "dev1", "repo": "r", "issue": "2"},
              {"node": "msi-ms7758", "slot": "dev1", "repo": "r", "issue": "4"}]
-    got = fo.slots(work, tasks, fo.claims(kept.items))
+    got = fo.slots(work, tasks, fo.claims(kept.items), {(e["host"], e["slot"]) for e in SLOTS})
     check(got == {("acer-swift", "busy"): 1, ("acer-swift", "free"): 1, ("acer-swift", "stuck"): 0,
                   ("msi-ms7758", "busy"): 0, ("msi-ms7758", "free"): 0, ("msi-ms7758", "stuck"): 1},
-          f"a slot is busy on a running claim, free when empty, stuck with work and no live claim (a held issue) ({got})")
+          f"a picker slot is busy on a running claim, free when empty, stuck with work and no live claim (a held "
+          f"issue); pi slots and asus, which the picker does not serve, are not counted ({got})")
 
     machine = [(60, "Triage: s, implement."), (50, "Slot: acer-swift-dev1\nJob: implement"),
                (20, "Grade: 9/10 (head " + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10")]
@@ -365,6 +381,35 @@ def check_states(fo, exe):
           f"two PRs sharing a Session: export unknown and no number, a PR with its own session unchanged ({rows})")
 
 
+def check_state_file(fo, tmp):
+    """load_state on hand-written files: malformed ones load empty with one stderr line, others as before, silently."""
+    good = {"deployed": {"r#1@h": 1, "r#2@h": None}, "hosts": ["h"], "live": {"r#1@h": 2.5},
+            "items": {"r#3": ["r", "ready", 3]}, "breached": ["m"], "counters": {"c": 1}, "unattended": {"r#4": 4}}
+    cases = [(good, fo.State({"r#1@h": 1.0, "r#2@h": None}, {"h"}, {"r#1@h": 2.5}, {"r#3": ("r", "ready", 3.0)},
+                             {"m"}, {"c": 1.0}, {"r#4": 4.0})), ({"r#1@g": 5}, fo.State({"r#1@g": 5.0}, {"g"})),
+             (None, fo.State({}, set()))]
+    cases += [(bad, "malformed") for bad in ([], "not json", {"r#1@h": "5"}, {"deployed": [["r#1@h", 1]]},
+                                             {**good, "deployed": {"r#1@h": "1"}}, {**good, "live": {"x": True}},
+                                             {**good, "hosts": "h"}, {**good, "items": {"r#3": ["r", "ready"]}},
+                                             {**good, "items": {"r#3": ["r", "ready", [3]]}},
+                                             {**good, "counters": {"c": {"n": 1}}}, {**good, "unattended": {"r#4": 10**400}})]
+    wrong = []
+    for i, (data, want) in enumerate(cases):
+        path, err = tmp / f"state-file-{i}.json", io.StringIO()
+        if data is not None:
+            path.write_text(data if isinstance(data, str) else json.dumps(data))
+        with contextlib.redirect_stderr(err):
+            try:
+                got = fo.load_state(path)
+            except Exception as e:
+                got = e
+        line = f"factory-outcomes: {path} malformed, read as empty\n" if want == "malformed" else ""
+        if (got, err.getvalue()) != (fo.State({}, set()) if want == "malformed" else want, line):
+            wrong.append((data, got, err.getvalue()))
+    check(not wrong, f"a malformed state file loads empty with one stderr line, never raising; a well-formed one, the "
+          f"old flat form included, and a missing one load as before, silently ({wrong})")
+
+
 def check_containment(fo, d, shas):
     c1, c2, c3, c4 = shas
     got = [fo.contained(d, c2, c3), fo.contained(d, c4, c3), fo.contained(d, c1, c1), fo.contained(d, c2, "f" * 40),
@@ -380,7 +425,9 @@ def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheu
     probes = tmp / "probes.json"
     if not probes.exists():
         probes.write_text(json.dumps(TARGETS))
-    extra = ("--prometheus", prometheus, "--probes", str(probes), *extra)
+    picked = tmp / "slots.json"
+    picked.write_text(json.dumps(SLOTS))
+    extra = ("--prometheus", prometheus, "--probes", str(probes), "--slots", str(picked), *extra)
     env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / bindir}:{os.environ['PATH']}", **(more or {})}
     env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
     try:
@@ -447,7 +494,7 @@ def check_run(exe, tmp, src, shas):
     want = {
         key("factory_pr_opened_timestamp_seconds", **pr101): 1797753600,
         key("factory_pr_merged_timestamp_seconds", **pr101): 1797768000,
-        key("factory_task_opened_timestamp_seconds", **pr101): 1797667200,
+        key("factory_review_first_grade_timestamp_seconds", **pr101): 1797757200,
         key("factory_review_first_grade", **pr101): 6,
         key("factory_review_rounds", **pr101): 2,
         key("factory_review_reached", **pr101): 1,
@@ -458,7 +505,6 @@ def check_run(exe, tmp, src, shas):
         key("factory_pr_live_timestamp_seconds", **pr101, host="acer-swift", result="pass"): 1797775200,
         key("factory_pr_merged_timestamp_seconds", **pr110): 1797328800,
         key("factory_pr_opened_timestamp_seconds", **pr111): 1797840000,
-        key("factory_pr_closed_timestamp_seconds", **pr111): 1797847200,
         key("factory_review_first_grade", **pr111): 4,
         key("factory_pr_merged_timestamp_seconds", **sk7): 1797836400,
         key("factory_review_rounds", **sk7): 1,
@@ -467,6 +513,7 @@ def check_run(exe, tmp, src, shas):
         key("factory_review_first_grade", **pr112): 4,
         key("factory_review_rounds", **pr112): 3,
         key("factory_review_reached", **pr112): 1,
+        key("factory_review_first_grade_timestamp_seconds", **pr112): 1797846600,
         key("factory_pr_ready_timestamp_seconds", **pr112): 1797849000,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"): 1797843600,
         key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi"): 1797843600,
@@ -487,9 +534,10 @@ def check_run(exe, tmp, src, shas):
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if 'pr="111"' in k and ("merged" in k or "ready" in k or "awaiting" in k)] \
         + [k for k in rows if "live" in k and 'result="fail"' in k] \
-        + [k for k in rows if k.startswith("factory_pr_closed_timestamp_seconds") and 'pr="111"' not in k] \
+        + [k for k in rows if k.startswith(("factory_pr_closed_", "factory_task_opened_"))] \
+        + [k for k in rows if k.startswith("factory_review_first_grade_timestamp_seconds") and 'pr="110"' in k] \
         + [k for k in rows if k.startswith("factory_pin_behind_seconds") and 'repo="skills"' not in k]
-    check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, a merged PR's close, or a pin of the deploy repository or a failed one ({absent})")
+    check(not absent, f"no series for a failed repository, a PR out of the window, an open PR's merge, a closed PR's merge, readiness or awaited live, a superseded live marker, any close or task-open time, a first-grade time without a grade (110), or a pin of the deploy repository or a failed one ({absent})")
     ready = sorted(k for k in rows if k.startswith("factory_pr_ready_timestamp_seconds{"))
     check(ready == sorted([key("factory_pr_ready_timestamp_seconds", **pr105), key("factory_pr_ready_timestamp_seconds", **pr112)]),
           f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more, from a comment or a PR review (112): not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head), 111 (closed) or a merged one ({ready})")
@@ -504,13 +552,23 @@ def check_run(exe, tmp, src, shas):
              "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count")
     states = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
     want = {key(n, repo="skills", state=s) for n in names for s in states} | {key("factory_unattended_merges_total", repo="skills")}
+    want |= {key("factory_state_dwell_seconds_bucket", le=b, repo="skills", state=s) for b in LE for s in states}
     got = {k for k in rows if k.startswith(("factory_state_", "factory_unattended_"))}
     text = out.read_text() if out.exists() else ""
     breached = {k: v for k, v in rows.items() if k.startswith("factory_state_breaches_total")}
     check(got == want and sum(breached.values()) >= 1 and "# TYPE factory_state_breaches_total counter" in text
-          and "# TYPE factory_state_items gauge" in text,
+          and "# TYPE factory_state_items gauge" in text and "# TYPE factory_state_dwell_seconds_bucket counter" in text,
           f"every state series for skills, read whole, none for nixos-config (its issues failed) or herman; skills' "
           f"long-ready #11 breaches; counters typed counter (extra {sorted(got - want)}, missing {sorted(want - got)})")
+
+    seeded, dwell = tmp / "dwell-state", tmp / "out" / "dwell.prom"
+    seeded.mkdir()
+    (seeded / "deployed.json").write_text(json.dumps({"deployed": {}, "items": {"skills#999": ["skills", "ready", 1797853800]}}))
+    r = run(exe, tmp, deploy, clone, seeded, dwell, "skills")
+    got = [series(dwell.read_text() if dwell.exists() else "").get(
+        key("factory_state_dwell_seconds_bucket", le=b, repo="skills", state="ready")) for b in LE]
+    check(r.returncode == 0 and got == [0, 1, 1, 1, 1, 1, 1, 1, 1], f"a kept item 10 min ready that the run no longer"
+          f" sees writes one to ready's buckets from le 900 to +Inf, none to le 300 ({got}, {r.stderr[-300:]})")
 
     record("acer-swift", c3, 1797850000)
     record("lenovo", c4, 1797860000)
@@ -836,7 +894,7 @@ def check_default_deadline(exe, fo, tmp):
             rc = m.main(["--out", str(out), "--state", str(state), "--deploy-dir", str(deploy), "--clone", str(clone),
                          "--owner", "sammasak", "--repos", "nixos-config,skills,herman,pi-harness", "--deploy-repo",
                          "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--prometheus", "http://127.0.0.1:1",
-                         "--probes", str(tmp / "probes.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
+                         "--probes", str(tmp / "probes.json"), "--slots", str(tmp / "slots.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
         except BaseException as e:
             rc = e
         finally:
@@ -1095,6 +1153,7 @@ def main():
         src.mkdir()
         shas = make_repo(src)
         check_containment(fo, src, shas)
+        check_state_file(fo, tmp)
         check_run(exe, tmp, src, shas)
         check_deadline(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])

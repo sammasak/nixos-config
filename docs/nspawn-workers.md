@@ -52,7 +52,7 @@ login shell sources the guest's egress environment). Fallback from a Herdr pane 
 Herdr identifies the agent from the argv[0] of the pane's local foreground process, hence `exec -a claude`; no socket
 enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the lenovo ssh route the fallback. A guest
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
-from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
+from lenovo. Its home is `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own, and keeps nothing between jobs outside `~/work`, `~/.cache/nix`, the session transcripts `~/.claude/projects/*/*.jsonl` and the hook log dir `~/.local/state/claude-hooks`: `container-idle-restart-<slot>`, last in the picker's Free step and run only on an empty `~/work` with no session or transient unit left, deletes the rest before the restart, after the snapshot took the task's sessions, so no file a job writes elsewhere (`~/.claude/CLAUDE.md`, a project's `memory`, settings, a fish `conf.d` snippet, a git config, a hook cache) reaches the next job, which may review the first one's PR (#1933). The transcripts and the hook log stay because `nav-metrics-guest@<slot>`, the token metrics and shunt-metrics read them; they are records, and no later job reads a transcript back (worker-start opens a fresh session; a moved task resumes from its snapshot). This covers the claude dev slots on acer, msi and asus; acer's `pi1` and `pi2` keep their home. Free runs only after an implementation, fix or review job, so a triage job's writes outside `~/work` are wiped at the next freed job in that slot. Home Manager and tmpfiles recreate the system's files at the guest's start; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
@@ -129,7 +129,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   - triage: a first line `Triage: <class>`. `duplicate` and `wontfix` add that label, `ready` adds
     `agent:pool-ready`, and `tracking`, `needs-owner`, `epic`, `blocked` or `question` add `agent:pool-hold` and the
     class.
-  - implement, review and fix: a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
+  - implement, review and fix: a first line `Done: PR #<n> (head <40-hex sha>)`, the work prompt's form, read as
+    `Next: review`; or a first line `Done: <host>-<slot>` naming the claim's slot, then `Next: review`,
     `hold`, `parked` or `none`. On an implement issue `hold` and `parked` add `agent:pool-hold` or
     `agent:pool-parked`, and every `Next:` removes `agent:pool-running`; on a review or fix PR `hold` and `parked`
     add their label and `review` and `none` add none. Two known gaps: `Next: hold` on an implement issue adds no
@@ -138,14 +139,18 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
 
   Labels are added before any is removed, and only the difference to the item's labels is written, so a closing
   comment seen again writes nothing. Then, if the slot is busy and this was its latest claim, its pane runs
-  `/exit` and the pass waits up to 30 s for the pane's session to end, else logs it and exits 1. A closing comment outside the grammar applies nothing, reaps nothing, keeps the item from new jobs and
-  makes the pass exit 1.
+  `/exit` and the pass waits up to 30 s for the pane's session to end, else logs it and exits 1. A closing comment outside the grammar applies nothing it says and reaps nothing: the pass comments
+  `Unparsed: <host>-<slot>` once, adds `agent:pool-hold`, removes `agent:pool-running` and, once the pane has exited,
+  frees the slot as below, so the item is bounded (#1890). The pass never reaps that pane, so while its session
+  runs the slot stays held until the coordinator exits it. To release it, post a closing comment
+  in the grammar, then remove the hold.
 - **Free.** In the same pass once that pane has exited (so the issue closing by the PR's merge right after
   cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (not a triage) is still the slot's latest, the slot's
   machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
-  deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` (its condition is an empty
-  `~/work`, and a refused reset exits 3, which its unit counts as success), then comments `Freed: <host>-<slot>`
+  deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
+  `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
+  skips the wipe with `Result=exec-condition`, so Stuck:, not Freed:), then comments `Freed: <host>-<slot>`
   on the item (#1879). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
@@ -157,10 +162,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   the timer's next ticks.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
-pass. A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
+pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
-`implement` and `review`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
+`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
 build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The
@@ -248,7 +253,7 @@ build in an environment spikes to 4 to 5G.
 | Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
-| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
+| Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all, and `container-idle-restart-<slot>` then empties a claude slot's home outside `~/work`, `~/.cache/nix`, the transcripts and the hook log; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
 | Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset, keep and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
@@ -286,10 +291,11 @@ reset discarded, even when its id comes back to the slot. After a reset, `worker
 after it) renames the slot's archive to `snapshots/kept/<slot>-<sha256>.tar.zst` on the same filesystem, so the next
 `worker-snapshot-<slot>@<id>` runs. It takes the slot's lock without waiting and renames only when
 `snapshots/<slot>.discarded` lists that archive's sha256 and holds no other token, and no kept file of that name
-exists; any other state exits 1, fails the unit and moves nothing. It runs as root with only `CAP_DAC_READ_SEARCH`
+exists, and neither the archive nor `kept/` is a symlink; any other state exits 1, fails the unit and moves nothing. It runs as root with only `CAP_DAC_READ_SEARCH`
 (to read the checker's 0600 record), in an empty root holding the store and the snapshots dir, the record and lock
 read-only. Nothing prunes `kept/`: kept archives grow until a later decision, and each is a discarded task's only
-copy. A reload of `container@<slot>` meanwhile fails at once rather than
+copy. worker-metrics exports their total as `worker_kept_bytes` and their count as `worker_kept_archives` per host,
+no series when `kept/` is missing, unreadable or over 1024 entries (#1890). A reload of `container@<slot>` meanwhile fails at once rather than
 hanging (#1688 R3). A task id with no `work/<id>/repo` checkout fails the start (`AssertPathExists`) before the freeze, so
 a typo never replaces the slot's snapshot with an empty archive. Claude Code asks for folder trust in a git checkout whose own root is not trusted, and trust on `~/work` does not cover it, so `worker-start OWNER/REPO N` (in every guest) requires `work/<repo>-<N>/repo` to be the root of a git worktree at its own path with that origin, trusts exactly that root in `~/.claude.json` and prints it; the resume then reaches its prompt with no dialog. The thaw is unconditional: snapshotting a slot that
 was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.

@@ -30,7 +30,14 @@ let
     config.homelab ? clusterWatchdog
   ) config.homelab.clusterWatchdog.topic;
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
-  alertTopics = lib.unique ([ pageTopic ] ++ watchdogTopics);
+  improvementsTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.improvementsUrl;
+  alertTopics = lib.unique (
+    [
+      pageTopic
+      improvementsTopic
+    ]
+    ++ watchdogTopics
+  );
   platformKinds = [
     "checks-run"
     "coverage"
@@ -207,7 +214,7 @@ in
       type = lib.types.listOf lib.types.str;
       readOnly = true;
       default = alertTopics;
-      defaultText = lib.literalMD "the topic of `sam.fleet.pageUrl` and cluster-watchdog's topic";
+      defaultText = lib.literalMD "the topics of `sam.fleet.pageUrl` and `sam.fleet.improvementsUrl`, and cluster-watchdog's topic";
       description = "The ntfy topics whose publish lines ship as receipts; derived, not set.";
     };
   };

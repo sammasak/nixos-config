@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
@@ -18,10 +19,10 @@ class Refused(Exception):
     pass
 
 
-def git(*args: str, cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess[str]:
+def git(*args: str, cwd: pathlib.Path | None = None, stderr: int | None = None) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(["git", *args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=sys.stderr, text=True, check=False, timeout=600)
+                              stderr=sys.stderr if stderr is None else stderr, text=True, check=False, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refused(f"git {args[0]}: {e}") from e
 
@@ -33,10 +34,25 @@ def must(*args: str, cwd: pathlib.Path | None = None) -> str:
     return r.stdout.strip()
 
 
+def clone(url: str, root: pathlib.Path) -> None:
+    made = not root.parent.exists()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    for retry in (True, False):
+        r = git("clone", "--quiet", url, str(root), stderr=subprocess.PIPE)
+        sys.stderr.write(r.stderr)
+        if r.returncode == 0:
+            return
+        if not (retry and re.search(r"returned error: 5[0-9][0-9]", r.stderr)):
+            break
+        time.sleep(5)
+    if made:
+        root.parent.rmdir()
+    raise Refused(f"git clone --quiet {url} {root} failed ({r.returncode})")
+
+
 def checkout(url: str, root: pathlib.Path, branch: str) -> None:
     if not root.exists() and not root.is_symlink():
-        root.parent.mkdir(parents=True, exist_ok=True)
-        must("clone", "--quiet", url, str(root))
+        clone(url, root)
     top = git("rev-parse", "--show-toplevel", cwd=root)
     if top.returncode != 0 or top.stdout.strip() != str(root):
         raise Refused(f"{root} is not a git checkout at its own path")

@@ -441,6 +441,7 @@ in
               nativeBuildInputs = [
                 pkgs.prometheus-alertmanager
                 pkgs.jq
+                pkgs.yq-go
               ];
               config = builtins.toJSON black-pi.config.services.prometheus.alertmanager.configuration;
               passAsFile = [ "config" ];
@@ -457,9 +458,18 @@ in
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
+              route ntfy-improvements alertname=FactorySlotStuck severity=warning team=shipping notify=improvements
+              route ntfy-improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
+              pickStale=$(yq -r '.groups[].rules[] | select(.alert == "FactoryPickStale") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
+              route ntfy-improvements alertname=FactoryPickStale $pickStale
+              jq -e '[.route.routes[] | select(.matchers == ["notify = \"improvements\""])]
+                | length == 1 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the improvements route is muted at night" >&2
+                exit 1
+              }
               ready="alertname=FactoryPrReadyToMerge severity=warning team=shipping repo=nixos-config pr=1713"
               route ntfy $ready
-              amtool config routes test --config.file="$configPath" --tree $ready | grep -qF '{alertname="FactoryPrReadyToMerge"}' || {
+              amtool config routes test --config.file="$configPath" --tree $ready | grep -F '{alertname="FactoryPrReadyToMerge"}' > /dev/null || {
                 echo "monitoring-alert-routes: a ready PR joins the shipping group, so a second one waits group_interval" >&2
                 exit 1
               }
@@ -467,6 +477,12 @@ in
                 | length == 1 and (.[0].group_by | index("repo") != null and index("pr") != null)
                 and .[0].mute_time_intervals == ["night"]' "$configPath" > /dev/null || {
                 echo "monitoring-alert-routes: the ready route is not one group per repo and pr, muted at night" >&2
+                exit 1
+              }
+              route ntfy-improvements alertname=FactoryStateOverLimit severity=warning team=shipping repo=herman state=review
+              jq -e '[.route.routes[] | select(.matchers == ["alertname = \"FactoryStateOverLimit\""])]
+                | length == 1 and .[0].group_by == ["alertname", "repo", "state"]' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the state route is not one group per repo and state" >&2
                 exit 1
               }
               # seeded: without the label the same alert would notify

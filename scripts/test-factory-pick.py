@@ -63,7 +63,7 @@ if TOOL == "gh":
         sys.exit(2)
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
     if "show" in args:
-        print(world.get("emptied", "yes"))
+        print(world.get("emptied", "ConditionResult=yes\nResult=success"))
 elif TOOL == "ssh":
     host, slot = args[0], args[3]
     machines = world.get("machines")
@@ -421,6 +421,22 @@ def check_own_pr(tmp):
           f"nor does the slot that fixed it ({r.claims()})")
 
 
+def check_review_while_author_busy(tmp):
+    h = herdr()
+    h["procs"]["w1:p1"] = proc("dev1", tail=("o/r", "30"))
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(30, 2, "agent:pool-running")]},
+             "pulls": {"o/r": [pull(21, 3, body="Closes #20")]},
+             "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})"),
+                                     comment(3, "Freed: acer-swift-dev1")],
+                          "o/r#30": [claim(10, "dev1", "implement")]},
+             "herdr": {"acer-swift": h}}
+    r = run(tmp, world, slots=[slot("dev1"), slot("dev2")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")],
+          f"a closed claim whose slot is busy on another item does not hold its PR's review ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "herdr": {"acer-swift": herdr()}}, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [], f"the author slot, once idle, still does not review its own PR ({r.claims()})")
+
+
 def check_review_first(tmp):
     world = {"issues": {"o/r": [issue(19, 1, "agent:pool-ready"), issue(20, 1, "agent:pool-running")]},
              "pulls": {"o/r": [pull(21, 3, body="Closes #20")]},
@@ -651,12 +667,12 @@ def delete(n, label):
 EXIT = ["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]
 
 
-def closing(tmp, job, body, labels=(), busy=True, extra=None):
+def closing(tmp, job, body, labels=(), busy=True, extra=None, work=0):
     target = 21 if job in ("review", "fix") else 20
     world = {"issues": {"o/r": [issue(20, 1, *(labels if target == 20 else ["agent:pool-running"]))]},
              "pulls": {"o/r": [pull(21, 2, *(labels if target == 21 else []), body="Closes #20")]} if target == 21 else {},
              "comments": {f"o/r#{target}": [claim(5, "dev1", job), comment(6, body), *(extra or [])]},
-             "herdr": {"acer-swift": herdr(dev1="w1:p1") if busy else herdr()}}
+             "herdr": {"acer-swift": herdr(dev1="w1:p1") if busy else herdr()}, "work": {"acer-swift/dev1": work}}
     return run(tmp, world, slots=[slot("dev1")], args=APPLY, wip=prom([("x", "1", "a"), ("x", "2", "b")]))
 
 
@@ -702,23 +718,47 @@ def check_close(tmp):
                               ("implement", f"Done: PR #21 (head {HEAD.upper()})", ["agent:pool-running"]),
                               ("review", "Done: acer-swift-dev1\nNext: ready", ())]:
         n = 21 if job == "review" else 20
-        r = closing(tmp, job, body, labels=labels)
-        check(r.rc == 0 and r.ghwrites() == [("POST", f"repos/o/r/issues/{n}/comments", "body=Unparsed: acer-swift-dev1")]
-              and not r.herdrwrites() and r.err.count("not reaped") == 1,
-              f"a malformed closing comment {body!r} on a {job} job is logged once with Unparsed:, applies nothing, "
-              f"does not reap, exits 0 ({r.rc}, {r.mutations()}, {r.err[-200:]})")
-        r = closing(tmp, job, body, labels=labels, extra=[comment(7, "Unparsed: acer-swift-dev1")])
+        hold = [post(n, HOLD), *([delete(n, "agent:pool-running")] if labels else [])]
+        r = closing(tmp, job, body, labels=labels, work=3)
+        check(r.rc == 0 and r.ghwrites() == [("POST", f"repos/o/r/issues/{n}/comments", "body=Unparsed: acer-swift-dev1"),
+                                             *hold]
+              and not r.herdrwrites() and not r.units() and r.err.count("not reaped") == 1,
+              f"a malformed closing comment {body!r} on a {job} job is logged once with Unparsed:, holds the item "
+              f"{hold}, neither reaps nor frees the busy slot, exits 0 ({r.rc}, {r.mutations()}, {r.err[-200:]})")
+        unparsed = [comment(7, "Unparsed: acer-swift-dev1")]
+        r = closing(tmp, job, body, labels=labels, extra=unparsed)
+        check(r.rc == 0 and r.ghwrites() == hold and "not reaped" not in r.err,
+              f"the same malformed {body!r} marked Unparsed: by an earlier pass but not held: the hold only, no second "
+              f"Unparsed: ({r.rc}, {r.mutations()}, {r.err[-200:]})")
+        r = closing(tmp, job, body, labels=[HOLD], extra=unparsed)
         check(r.rc == 0 and not r.mutations() and "not reaped" not in r.err,
-              f"the same malformed {body!r} seen again after Unparsed: is silent and writes nothing "
+              f"the same malformed {body!r} seen again, held: silent and writes nothing "
               f"({r.rc}, {r.mutations()}, {r.err[-200:]})")
+    bad = "Done: acer-swift-dev1\nNext: merged"
+    r = closing(tmp, "implement", bad, labels=["agent:pool-running"], busy=False, work=3)
+    check(r.rc == 0 and r.units() == FREE and not r.herdrwrites()
+          and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments", "body=Unparsed: acer-swift-dev1"), post(20, HOLD),
+                               delete(20, "agent:pool-running"),
+                               ("POST", "repos/o/r/issues/20/comments", "body=Freed: acer-swift-dev1")],
+          f"a malformed implement close on an exited slot with a full work dir: Unparsed:, the hold, then the snapshot "
+          f"and reset chain and Freed: ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    done = [comment(7, "Unparsed: acer-swift-dev1"), comment(8, "Freed: acer-swift-dev1")]
+    for what, kw in [("freed and held, seen again", {"labels": [HOLD], "extra": done}),
+                     ("a triage claim", {"job": "triage", "body": "Triage: Ready"}),
+                     ("an empty work dir", {"work": 0})]:
+        kw = {"job": "implement", "body": bad, "labels": ["agent:pool-running"], "busy": False, "work": 3, **kw}
+        r = closing(tmp, kw.pop("job"), kw.pop("body"), **kw)
+        check(r.rc == 0 and not r.units() and "Freed" not in str(r.ghwrites()) and not r.herdrwrites(),
+              f"a malformed close on an exited slot, {what}: no unit, no Freed: ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(22, 2, "agent:pool-running")]},
              "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: merged")],
                           "o/r#22": [claim(7, "dev2", "implement"), comment(8, "Done: acer-swift-dev2\nNext: none")]},
              "herdr": {"acer-swift": herdr(dev1="w1:p1", dev2="w2:p1")}}
     r = run(tmp, world, slots=[slot("dev1"), slot("dev2")], args=APPLY)
     check(r.rc == 0 and ("POST", "repos/o/r/issues/20/comments", "body=Unparsed: acer-swift-dev1") in r.ghwrites()
-          and delete(22, "agent:pool-running") in r.ghwrites() and delete(20, "agent:pool-running") not in r.ghwrites(),
-          f"a malformed claim is skipped and the tick goes on to close the next one, exit 0 ({r.rc}, {r.mutations()}, "
+          and post(20, HOLD) in r.ghwrites() and delete(20, "agent:pool-running") in r.ghwrites()
+          and delete(22, "agent:pool-running") in r.ghwrites(),
+          f"a malformed claim is held and the tick goes on to close the next one, exit 0 ({r.rc}, {r.mutations()}, "
           f"{r.err[-300:]})")
     r = closing(tmp, "triage", "Triage: ready", busy=False)
     check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
@@ -874,7 +914,7 @@ def start(unit, host="acer-swift"):
 
 FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.service"),
         start("worker-reset-keep@dev1.service"), start("container-idle-restart-dev1.service"),
-        ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult", "--value", "container-idle-restart-dev1.service"]]
+        ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult,Result", "container-idle-restart-dev1.service"]]
 
 
 def check_free(tmp):
@@ -912,7 +952,10 @@ def check_free(tmp):
                           ("worker-reset@", 2, {"fail": {"ssh": ["worker-reset@"]}}),
                           ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),
                           ("container-idle-restart-", 4, {"fail": {"ssh": ["start container-idle-restart-"]}}),
-                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5, {"emptied": "no"})]:
+                          ("reset that kept the work dir (exit 3, #1875): ConditionResult", 5,
+                           {"emptied": "ConditionResult=no\nResult=success"}),
+                          ("idle-restart skipped by a leftover process (#1933): Result", 5,
+                           {"emptied": "ConditionResult=yes\nResult=exec-condition"})]:
         r = run(tmp, {**world, "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}, **fail},
                 slots=[slot("dev1"), slot("dev2")], args=APPLY)
         check(r.rc == 0 and r.units() == FREE[:n] and r.claims() == [("acer-swift-dev2", "o/r#21", "review")]
@@ -1036,6 +1079,31 @@ def check_timeout(tmp):
           f"an expired claim on a held issue is reaped and freed but not labelled ready ({r.ghwrites()}, {r.err[-300:]})")
 
 
+CLOCK = r"""
+import os, runpy, subprocess, sys, time
+def clock():
+    with open(os.environ["FP_LOG"]) as f:
+        return 1000.0 * sum('"-X"' in line for line in f)
+time.monotonic = clock
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def check_deadline(tmp):
+    argv = [sys.executable, "-c", CLOCK, EXE, "--slots", str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"),
+            "--night", NIGHT, "--now", NOW, "--prometheus", PROM, *APPLY]
+    r = run(tmp, {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}, slots=[slot("dev1"), slot("dev2")], argv=argv)
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
+          and len(r.herdrwrites()) == 1 and "deadline" in r.err,
+          f"a group that runs past the deadline (a long free chain) leaves the remaining groups to the next tick, logged, "
+          f"and the pass keeps its rc 0 ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}, "fail": {"herdr": ["pane run"]}},
+            slots=[slot("dev1"), slot("dev2")], argv=argv)
+    check(r.rc == 1 and len(r.ghwrites()) == 1 and "deadline" in r.err,
+          f"past the deadline after a failed write, the pass keeps the rc 1 it already had ({r.rc}, {r.err[-300:]})")
+
+
 def check_waits(tmp, path):
     want = json.loads(pathlib.Path(path).read_text())
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
@@ -1066,10 +1134,10 @@ def check_unit(tmp, path):
           f"the unit applies to herman first, then nixos-config and skills ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    want = [slot(d, ["implement", "review"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
+    want = [slot(d, ["implement", "review", "fix"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer and msi, implement and review, no Pi slot and no asus slot; empty when a host "
+          f"the unit's slots are dev1 and dev2 on acer and msi, implement, review and fix, no Pi slot and no asus slot; empty when a host "
           f"leaves the always-on set, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
@@ -1101,6 +1169,21 @@ def check_unit(tmp, path):
           and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
           f"the unit's own command hands a Done: PR to a slot other than its author's, launched with the review prompt "
           f"on the linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
+    world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
+             "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
+             "comments": {"sammasak/nixos-config#8": [claim(1, "dev1", "implement"),
+                                                      comment(2, f"Done: PR #9 (head {HEAD})")],
+                          "sammasak/nixos-config#9": [claim(3, "pi2", "review"),
+                                                      comment(4, f"Review\nGrade: 8/10 (head {HEAD})\nEvidence: x"),
+                                                      comment(5, "Done: acer-swift-pi2\nNext: review")]},
+             "herdr": {h: herdr() for h in hosts},
+             "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
+    r = run(tmp, world, argv=argv)
+    launches = [p for p in r.plan if p.get("do") == "launch"]
+    check(r.rc == 0 and [c[1:] for c in r.claims()] == [("sammasak/nixos-config#9", "fix")] and len(launches) == 1
+          and "--review" not in launches[0]["command"] and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
+          f"the unit's own command hands a PR graded 8/10 inside a review claim to a slot as a fix, launched on the "
+          f"linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
 
 def main():
     global EXE, PROM
@@ -1123,8 +1206,8 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free, check_timeout):
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_machines, check_free, check_deadline, check_timeout):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)

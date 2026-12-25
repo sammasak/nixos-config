@@ -119,7 +119,7 @@ and `journalctl -u flake-check -n 50`.
 
 ## FlakeCheckTimerSilent
 
-Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
+Fires: `flake-check.timer` has not fired for 18 hours, four of its 4-hourly triggers (it fires whether or not main
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
@@ -154,6 +154,15 @@ A skipped deploy writes no record, so the merge stays outstanding.
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
 `probe_success{job="inside-names"}` series in Prometheus.
 
+## FactoryStateOverLimit
+
+Fires: for 15 min, `factory_state_oldest_seconds` (pkgs/factory-outcomes on lenovo) says the oldest item of herman,
+nixos-config or skills in `review` is over 90 min (twice its 45 min limit in `LIMITS`) or in `merged_not_live` over
+180 min (twice 90 min). One alert per repo and state, not per item, to homelab-improvements and not to the owner.
+Other repositories are left out: paddock holds a review item days old that would fire for ever.
+First: for review, `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head and a reviewer on a free
+slot; for merged_not_live, the FactoryNotLiveOnHost runbook above.
+
 ## FactoryPinBehind
 
 Fires: `factory_pin_behind_seconds` says a repository that ships by a nixos-config pin (a root input of flake.lock on
@@ -171,6 +180,14 @@ fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
+## FactoryPickStale
+
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
+after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
+First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
+`herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
+It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
+
 ## FactoryOutcomesIncomplete
 
 Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
@@ -181,6 +198,29 @@ That repository's `factory_*` series are missing or cut short, so its alerts can
 First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
 modules/homelab/factory-outcomes.nix or shorten `--days`; for a timeline cut, find the issue with over 100 label, close
 and reopen events; it is left out of the series.
+
+## FactoryReadyUnclaimed
+
+Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
+reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
+factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
+(rule 7). It goes to homelab-improvements, not the owner page.
+First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
+
+## FactorySlotStuck
+
+Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`): it gets no job until
+worker-reset empties it. It goes to homelab-improvements, not the owner page.
+First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
+
+## FactoryNoDelivery
+
+Fires: for 4 h, a picker slot is busy (`factory_slots{state="busy"}`) while `factory:verified_deliveries:count24h`
+(the `factory.measures` group: repo and pr pairs with a `factory_pr_verified_live_timestamp_seconds` in 24 h, 0 when
+none) has not risen. A delivery ageing out of the window lowers the count and does not restart the 4 h; a new one does.
+The shipping night mute holds it, so it pages by day only.
+First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
+FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
 
 ## LocalLaneRescueHigh
 
@@ -456,8 +496,9 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
 `modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. Only `role="worker"`
-panes page: the coordinator's own pane (workspace `coordinator`) and a pi-view pane (a `pi` agent titled `pi: …`, left
-open after a run that did not pass) are exported with `role="coordinator"` and `role="viewer"` and never fire it or HerdrPaneIdle.
+panes page at 10 minutes: the coordinator's own pane (workspace `coordinator`) is exported with `role="coordinator"` and
+never fires it or HerdrPaneIdle. A pi-view pane (a `pi` agent titled `pi: …`, left open after a run that did not pass) is
+exported with `role="viewer"` and fires it only past 2 hours.
 The page comes about 11 to 12 minutes after the pane blocked and resolves within 5 minutes of it moving on.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
@@ -470,6 +511,7 @@ lenovo's factory-outcomes collector). `team: shipping`, so Alertmanager holds it
 bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
 itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
 likely stale: read the pane and ask it to check its shells.
+A pi-view pane (`role="viewer"`) has two hours too, with or without ready issues, then fires as a pane left open: read it and close it.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 

@@ -16,7 +16,7 @@ let
   ssh = "${pkgs.openssh}/bin/ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes";
   flake = "git+ssh://git@github.com/${cfg.repo}";
   remote = "git@github.com:${cfg.repo}.git";
-  timeout = 6;
+  timeout = 2;
   units = cfg.hosts // {
     ${deployerAttr} = {
       calendar = null;
@@ -93,7 +93,7 @@ in
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 6 h bound two hours before power-off.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
@@ -156,9 +156,14 @@ in
         "deploy-${h}" = {
           description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
           restartIfChanged = false;
+          environment = {
+            GH_NO_UPDATE_NOTIFIER = "1";
+            GH_PROMPT_DISABLED = "1";
+          };
           path = [
             config.nix.package
             pkgs.git
+            pkgs.gh
             pkgs.openssh
             pkgs.iputils
             (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
@@ -192,8 +197,10 @@ in
             }${lib.optionalString cfg.refuseHeavyBuilds " --refuse-heavy"} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
             ExecStartPost = [
               "${ssh} deploy@${target h} systemctl is-system-running --wait"
+              "-${pkgs.coreutils}/bin/timeout 15m ${due} --live ${h} --flake ${flake} --target ${target h} --github ${cfg.repo} -- ${config.nix.package}/bin/nix"
               "${due} --repo ${remote} --record ${h}"
             ];
+            ExecStopPost = "${due} --record-failure ${h}";
           };
           onSuccess = [ "deploy-${h}-reboot-pending.service" ];
         };

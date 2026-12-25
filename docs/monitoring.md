@@ -111,6 +111,15 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - Prometheus loads, by directory, `modules/homelab/monitoring/rules/upstream/*.yaml` (the kube-prometheus-stack mixins)
   and `modules/homelab/monitoring/rules/*.yaml` (`homelab.yaml` rendered by `modules/homelab/monitoring/rules/homelab.nix` from the fleet's power windows), the
   llm-bench scorecard and the shipping rules from `modules/homelab/monitoring/rules/shipping.nix` (`prometheus.nix`).
+  - `factory.measures` (`factory.yaml`, #1945): the factory's stage times over 24 h as `:p50_24h` and `:p90_24h`
+    (`factory:issue_to_claim_seconds` and `factory:claim_to_done_seconds` from the ready and running dwell buckets,
+    `factory:done_to_first_grade_seconds`, `factory:done_to_merge_seconds`, `factory:merge_to_live_seconds` from the PR
+    timestamps), `factory:verified_deliveries:count24h`, `factory:output_tokens_per_delivery:p50_24h` and
+    `factory:unattended_merge:ratio24h`. Readers: #1921 (issue to claim), #1920 (claim to Done), #1922 (first grade),
+    FactoryPrReadyToMerge (merge), FactoryNotLiveOnHost and the picker's rule 7 gate (live), FactoryNoDelivery
+    (deliveries), #1944 roadmap 7 (tokens), the #1815 dashboard row (all).
+    Deliveries, merge to live and tokens per delivery count nixos-config PRs only (the verified-live time exists for
+    the deploy repository alone); a window with no exit or no PR records NaN or no series.
 - Loki's ruler (`homelab.loki.ruler`) evaluates the LogQL rules in `modules/homelab/loki-rules/fake/`: it
   remote-writes recordings to Prometheus and sends alerts to Alertmanager, both on black-pi over lo. Prometheus's
   rule view does not list them; Loki's `/prometheus/api/v1/rules` does. The `loki-ruler-black-pi` check runs them.
@@ -174,7 +183,7 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 | `monitoring-rules-tests` | `promtool test rules` on every file in `modules/homelab/monitoring/rules/tests`, against `homelab.yaml` as rendered |
 | `monitoring-config-msi-ms7758`, `monitoring-rules-sleeping-hosts` | black-pi's Prometheus, Alertmanager and blackbox configs checked on an x86 seed; the sleeping-host rules per host |
 | `loki-config-msi-ms7758`, `loki-ruler-black-pi`, `journal-collector-config-black-pi` | Loki's config, black-pi's ruler and rules end to end (synthetic lines to Prometheus and a stub Alertmanager) and the Pi's journal collector, on x86 |
-| `journal-collector-ntfy-lenovo` (`journal-collector-check.nix`) | lenovo's journal collector config in real Alloy (`scripts/test-journal-filter-runtime.py`): an ntfy publish to each topic its receipt stage keeps (`homelab.journalCollector.alertTopics`: `sam.fleet.pageUrl`'s and cluster-watchdog's) ships as a body-free receipt, one to another topic not at all, and an ntfy line still naming `message_body` is dropped and counted as `ntfy_body_unparsed`; an Alertmanager webhook topic on black-pi it does not keep fails the evaluation |
+| `journal-collector-ntfy-lenovo` (`journal-collector-check.nix`) | lenovo's journal collector config in real Alloy (`scripts/test-journal-filter-runtime.py`): an ntfy publish to each topic its receipt stage keeps (`homelab.journalCollector.alertTopics`: `sam.fleet.pageUrl`'s, `sam.fleet.improvementsUrl`'s and cluster-watchdog's) ships as a body-free receipt, one to another topic not at all, and an ntfy line still naming `message_body` is dropped and counted as `ntfy_body_unparsed`; an Alertmanager webhook topic on black-pi it does not keep fails the evaluation |
 | `alert-fire-resolve` (VM) | synthetic rules travel Prometheus and black-pi's Alertmanager configuration, its ntfy payload template included, to ntfy with lenovo's settings, read back through its poll API: one page per group with the exact title, tags, priority, click and body, firing then resolved; a page with no runbook or query, an oversized summary cut to 1000 characters, and a summary ending in a colon still arrive; the same colon body without the template's YAML guard is refused; the info twin reaches Alertmanager and no page. About 6 min: the resolved page waits for the 5m group_interval |
 | `shipping-*` (`shipping-check.nix`) | the Shipping rules and dashboard |
 | `checks.x86_64-linux.caddy-edge` (`scripts/test-caddy-edge.py`, facts from `flake-modules/probe-ported-checks.nix`) | acer's Caddyfile through acer's Caddy; the deployed config run on loopback, where a stray name or Host port adds no series and Authentik sees only the served names |

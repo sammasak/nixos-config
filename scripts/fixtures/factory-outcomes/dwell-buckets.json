@@ -1,0 +1,6 @@
+[
+  {"case": "ready for 10 min, then claimed (running)", "kept": {"r#1": ["ready", 10]}, "current": {"r#1": ["running", 0]},
+   "ready": [0, 1, 1, 1, 1, 1, 1, 1, 1]},
+  {"case": "still open in ready after 40 min", "kept": {"r#2": ["ready", 40]}, "current": {"r#2": ["ready", 40]},
+   "ready": [0, 0, 0, 0, 0, 0, 0, 0, 0]}
+]

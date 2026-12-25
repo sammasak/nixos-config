@@ -155,10 +155,10 @@
       enable = true;
       hosts = {
         acer-swift.calendar = "*-*-* 08..19:50";
-        msi-ms7758.calendar = "Mon-Fri 09:10";
-        asus-b460m.calendar = "Mon-Fri 09:50";
+        msi-ms7758.calendar = "Mon-Fri 09..16:10";
+        asus-b460m.calendar = "Mon-Fri 09..16:50";
         black-pi = {
-          calendar = "Mon-Fri 09..12:30";
+          calendar = "Mon-Fri 09..16:30";
           needs = [ "msi-ms7758" ];
         };
       };
