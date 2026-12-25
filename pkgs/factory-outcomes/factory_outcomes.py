@@ -490,6 +490,13 @@ def limit(state: str, labels: frozenset[str]) -> float | None:
     return LIMITS[state, size] * 60.0
 
 
+def limit_ratio(current: dict[str, Item], repo: str, state: str, now: float) -> float:
+    """The largest age over its limit of the repository's items in the state that have a limit, 0 when none is past
+    its start."""
+    return max([0.0, *((now - it.since) / it.limit for it in current.values()
+                       if (it.repo, it.state) == (repo, state) and it.limit)])
+
+
 def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple[str, float] | None:
     if pr.get("mergedAt"):
         return ("merged_not_live", epoch(pr["mergedAt"])) if awaiting else None
@@ -864,9 +871,7 @@ def main(argv: list[str] | None = None) -> int:
             ages = [now.timestamp() - it.since for it in current.values() if (it.repo, it.state) == (repo, s)]
             out.add("factory_state_items", len(ages), repo=repo, state=s)
             out.add("factory_state_oldest_seconds", max(ages, default=0.0), repo=repo, state=s)
-            out.add("factory_state_limit_ratio", max(((now.timestamp() - it.since) / it.limit for it in current.values()
-                                                      if (it.repo, it.state) == (repo, s) and it.limit), default=0.0),
-                    repo=repo, state=s)
+            out.add("factory_state_limit_ratio", limit_ratio(current, repo, s, now.timestamp()), repo=repo, state=s)
             for name, counter in (("factory_state_breaches_total", "breaches"),
                                   ("factory_state_dwell_seconds_sum", "dwell_sum"),
                                   ("factory_state_dwell_seconds_count", "dwell_count")):

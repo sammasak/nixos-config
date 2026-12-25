@@ -175,7 +175,9 @@ First, by `state`:
 - mergeable: merge it on its green narrow check under rule 2 (FactoryPrReadyToMerge), or say on the PR why not.
 - merged_not_live: the FactoryNotLiveOnHost runbook above.
 - hold: read its reason. For `needs-owner`, decide it (relabel or `Drop:`), or record the rule 3 gate with the exact
-  command and leave the label. Any other hold: clear the reason and relabel it ready, or close it with `Drop:`.
+  command and leave the label. A recorded gate keeps the repo's hold alert firing to homelab-improvements until the
+  owner acts, and it hides any other hold of that repo past its limit: read `factory_state_items{state="hold"}` too.
+  Any other hold: clear the reason and relabel it ready, or close it with `Drop:`.
 
 ## FactoryPinBehind
 

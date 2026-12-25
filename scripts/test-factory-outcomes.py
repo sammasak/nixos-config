@@ -321,6 +321,15 @@ def check_states(fo, exe):
           f"each item in exactly one state, an issue's open PR winning, since its newest pool label, limits by size "
           f"and hold's exempt classes ({by}, {[(k, it.since, it.limit) for k, it in sorted(current.items())]})")
 
+    mixed = current | {"q#1": fo.Item("q", "ready", now - 3600, 15 * 60), "r#99": fo.Item("r", "ready", now + 60, 900),
+                       "q#2": fo.Item("q", "hold", now + 60, 86400)}
+    ratios = {s: fo.limit_ratio(mixed, "r", s, now) for s in fo.ITEM_STATES}
+    check(ratios == {"ready": 10 / 15, "running": 50 / 45, "review": 30 / 45, "fix": 10 / 60, "mergeable": 5 / 30,
+                     "merged_not_live": 60 / 90, "hold": 1500 / 1440}
+          and fo.limit_ratio(mixed, "q", "ready", now) == 4.0 and fo.limit_ratio(mixed, "q", "hold", now) == 0.0,
+          f"the largest age over its own limit per repository and state: running's xs item over m's, the needs-owner "
+          f"hold over epic and tracking with none, another repository's items apart, 0 with none or one not begun "
+          f"({ratios})")
     state = fo.State({}, set())
     fo.settle(state, current, {"r"}, now)
     fo.settle(state, current, {"r"}, now)
