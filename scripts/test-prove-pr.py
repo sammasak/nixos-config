@@ -309,6 +309,22 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [89], [])
     check("a test named inside a check and also outside any check is unmapped",
           (p.returncode, "unmapped: scripts/test-mix.py" in p.stdout, built(p.stdout)), (0, True, []))
+    defs.write_text(defs_of({**owners, "check-out-constant-check": ["check-out-constant"], "new-check": ["newc"]}))
+    scanned, _ = remote(tmp, "scanned", {"scripts/lint_ratchet.py": "print('glue')\n", "lib/a.nix": "1\n",
+                                      "lib/b.nix": "1\n", "flake-modules/deploy.nix": "{ }\n",
+                                      "flake-modules/check-out-constant-check.nix": "{ checks.check-out-constant = 1; }\n"},
+                     {91: {"flake-modules/new-check.nix": "{\n  checks = {\n    newc = 1;\n  };\n}\n"},
+                      92: {"lib/a.nix": "2\n"}, 93: {"flake-modules/deploy.nix": "{ x = 1; }\n"},
+                      94: {"lib/b.nix": None}})
+    for n, what, want in ((91, "a new *-check.nix", ["check-out-constant", "newc"]),
+                          (92, "a lib/ file", ["check-out-constant"]),
+                          (93, "a flake-modules file that defines no check", ["check-out-constant"])):
+        p = prove(tmp, "nixos-config", scanned, [n], [])
+        check(f"{what} also rebuilds check-out-constant, which scans it, and passes",
+              (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, want, ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", scanned, [94], [])
+    check("a deleted lib/ file leaves check-out-constant nothing to scan and selects nothing",
+          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, [], ["verdict: PASS"]))
     defs.write_text(defs_of({**owners, "grafana-dashboards-check": ["grafana-dashboards", "grafana-dashboard-removal"]}))
     p = prove(tmp, "nixos-config", bare, [82], [])
     defs.write_text(defs_of(owners))
