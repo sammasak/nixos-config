@@ -407,7 +407,7 @@ tests:
         alertname: FactoryCanScaleUp
         exp_alerts: []
 
-  - name: the fleet scales up on demand and room, holds without demand
+  - name: the fleet scales up on demand and room after 2 h of busy history, holds without demand
     interval: 1m
     input_series:
       - series: 'node:memory_total_bytes{node="msi-ms7758"}'
@@ -422,7 +422,7 @@ tests:
         values: '0x160'
       - series: 'slot:cpu_cores:p95_24h{node="msi-ms7758",slot="dev1"}'
         values: '1x160'
-      - series: 'worker_up{job="node-exporter",instance="m",node="msi-ms7758",slot="dev1"}'
+      - series: 'worker_up{job="node-exporter",instance="msi-ms7758",node="msi-ms7758",slot="dev1"}'
         values: '1x160'
       - series: 'node:pressure_memory_some:ratio5m{node="msi-ms7758"}'
         values: '0x160'
@@ -438,21 +438,201 @@ tests:
         exp_samples:
           - labels: 'factory:scale_verdict'
             value: 0
+      - expr: factory:scale_demand
+        eval_time: 110m
+        exp_samples:
+          - labels: 'factory:scale_demand'
+            value: 0
       - expr: factory:scale_verdict
-        eval_time: 80m
+        eval_time: 125m
         exp_samples:
           - labels: 'factory:scale_verdict'
             value: 1
     alert_rule_test:
-      - eval_time: 70m
+      - eval_time: 130m
         alertname: FactoryCanScaleUp
         exp_alerts: []
-      - eval_time: 80m
+      - eval_time: 135m
         alertname: FactoryCanScaleUp
         exp_alerts:
           - exp_labels: {severity: info, team: shipping, node: msi-ms7758, resource: memory}
             exp_annotations:
               summary: "msi-ms7758 can carry another slot (memory limits it)"
-              description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot at the 24 h median, and slots were over 80 % busy for 2 h) while msi-ms7758 had room for at least one more slot by its measured p95 slot cost, memory the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
+              description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot, at the 24 h median or still open, and slots were over 80 % busy for a full 2 h) while msi-ms7758 had room for at least one more slot by its measured p95 slot cost, memory the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
               query: 'factory_host_slot_headroom{node="msi-ms7758"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorycanscaleup"
+
+  - name: an open ready wait over 30 min is demand when no item left ready in 24 h
+    interval: 1m
+    input_series:
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="l",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '2400x160'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="l",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '9000x160'
+      - series: 'factory_slots{job="node-exporter",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="busy"}'
+        values: '1x160'
+    promql_expr_test:
+      - expr: factory:scale_demand
+        eval_time: 125m
+        exp_samples:
+          - labels: 'factory:scale_demand'
+            value: 1
+
+  - name: no open ready wait over 30 min and no p50 is no demand
+    interval: 1m
+    input_series:
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="l",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '1800x160'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="l",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '9000x160'
+      - series: 'factory_slots{job="node-exporter",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="busy"}'
+        values: '1x160'
+    promql_expr_test:
+      - expr: factory:scale_demand
+        eval_time: 125m
+        exp_samples:
+          - labels: 'factory:scale_demand'
+            value: 0
+
+  - name: boundaries, a lock-only scale down, the fleet slot cost for a host with none, the memory cost floor
+    interval: 1m
+    input_series:
+      - series: 'node:memory_total_bytes{node="acer-swift"}'
+        values: '16000000000x30'
+      - series: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
+        values: '4000000000x30'
+      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+        values: '2000000000x30'
+      - series: 'node:cpu_cores:count{node="acer-swift"}'
+        values: '8x30'
+      - series: 'node:cpu_host_services_cores:p95_24h{node="acer-swift"}'
+        values: '0x30'
+      - series: 'slot:cpu_cores:p95_24h{node="acer-swift",slot="dev1"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="acer-swift",node="acer-swift",slot="dev1"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="acer-swift",node="acer-swift",slot="dev2"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="acer-swift",node="acer-swift",slot="dev3"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="acer-swift",node="acer-swift",slot="dev4"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="acer-swift",node="acer-swift",slot="dev5"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="acer-swift",node="acer-swift",slot="dev6"}'
+        values: '1x30'
+      - series: 'node:pressure_memory_some:ratio5m{node="acer-swift"}'
+        values: '0x30'
+      - series: 'node:memory_total_bytes{node="msi-ms7758"}'
+        values: '16000000000x30'
+      - series: 'node:memory_host_services_bytes:p95_24h{node="msi-ms7758"}'
+        values: '4000000000x30'
+      - series: 'slot:memory_working_set_bytes:p95_24h{node="msi-ms7758",slot="dev1"}'
+        values: '2000000000x30'
+      - series: 'node:cpu_cores:count{node="msi-ms7758"}'
+        values: '8x30'
+      - series: 'node:cpu_host_services_cores:p95_24h{node="msi-ms7758"}'
+        values: '0x30'
+      - series: 'slot:cpu_cores:p95_24h{node="msi-ms7758",slot="dev1"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="msi-ms7758",node="msi-ms7758",slot="dev1"}'
+        values: '1x30'
+      - series: 'node:pressure_memory_some:ratio5m{node="msi-ms7758"}'
+        values: '0x30'
+      - series: 'node:pressure_memory_full:ratio5m{node="msi-ms7758"}'
+        values: '0.05x30'
+      - series: 'node:heavy_lock_wait_seconds:max1h{node="msi-ms7758"}'
+        values: '1500x30'
+      - series: 'node:memory_total_bytes{node="asus-b460m"}'
+        values: '16000000000x30'
+      - series: 'node:memory_host_services_bytes:p95_24h{node="asus-b460m"}'
+        values: '4000000000x30'
+      - series: 'slot:memory_working_set_bytes:p95_24h{node="asus-b460m",slot="dev1"}'
+        values: '0x30'
+      - series: 'node:cpu_cores:count{node="asus-b460m"}'
+        values: '8x30'
+      - series: 'node:cpu_host_services_cores:p95_24h{node="asus-b460m"}'
+        values: '0x30'
+      - series: 'slot:cpu_cores:p95_24h{node="asus-b460m",slot="dev1"}'
+        values: '1x30'
+      - series: 'worker_up{job="node-exporter",instance="asus-b460m",node="asus-b460m",slot="dev1"}'
+        values: '1x30'
+      - series: 'node:pressure_memory_some:ratio5m{node="asus-b460m"}'
+        values: '0.1x30'
+      - series: 'node:memory_total_bytes{node="black-pi"}'
+        values: '8000000000x30'
+      - series: 'node:memory_host_services_bytes:p95_24h{node="black-pi"}'
+        values: '0x30'
+      - series: 'node:cpu_cores:count{node="black-pi"}'
+        values: '4x30'
+      - series: 'node:cpu_host_services_cores:p95_24h{node="black-pi"}'
+        values: '0x30'
+      - series: 'worker_up{job="node-exporter",instance="black-pi",node="black-pi",slot="dev1"}'
+        values: '1x30'
+      - series: 'node:pressure_memory_some:ratio5m{node="black-pi"}'
+        values: '0x30'
+      - series: 'node:pressure_memory_full:ratio5m{node="lenovo-21CB001PMX"}'
+        values: '0.06x30'
+      - series: 'factory_slots{job="node-exporter",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="busy"}'
+        values: '1x30'
+      - series: 'factory_slots{job="node-exporter",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="stuck"}'
+        values: '1x30'
+      - series: 'factory_slots{job="other",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="busy"}'
+        values: '5x30'
+    promql_expr_test:
+      - expr: factory:host_slot_memory_bytes:p95_24h
+        eval_time: 12m
+        exp_samples:
+          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="acer-swift"}'
+            value: 2000000000
+          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="msi-ms7758"}'
+            value: 2000000000
+          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="asus-b460m"}'
+            value: 268435456
+          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="black-pi"}'
+            value: 2000000000
+      - expr: factory_host_slot_capacity
+        eval_time: 12m
+        exp_samples:
+          - labels: 'factory_host_slot_capacity{node="acer-swift",resource="memory"}'
+            value: 6
+          - labels: 'factory_host_slot_capacity{node="msi-ms7758",resource="memory"}'
+            value: 6
+          - labels: 'factory_host_slot_capacity{node="asus-b460m",resource="cpu"}'
+            value: 8
+          - labels: 'factory_host_slot_capacity{node="black-pi",resource="memory"}'
+            value: 4
+      - expr: factory:host_scale_verdict
+        eval_time: 12m
+        exp_samples:
+          - labels: 'factory:host_scale_verdict{node="acer-swift",resource="memory"}'
+            value: 0
+          - labels: 'factory:host_scale_verdict{node="msi-ms7758",resource="heavy-lock"}'
+            value: -1
+          - labels: 'factory:host_scale_verdict{node="asus-b460m",resource="cpu"}'
+            value: 0
+          - labels: 'factory:host_scale_verdict{node="black-pi",resource="memory"}'
+            value: 1
+          - labels: 'factory:host_scale_verdict{node="lenovo-21CB001PMX",resource="memory"}'
+            value: -1
+      - expr: factory:slots_busy:ratio
+        eval_time: 12m
+        exp_samples:
+          - labels: 'factory:slots_busy:ratio'
+            value: 0.5
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: FactoryOverCommitted
+        exp_alerts:
+          - exp_labels: {severity: info, team: shipping, node: msi-ms7758, resource: heavy-lock}
+            exp_annotations:
+              summary: "msi-ms7758 is over-committed on heavy-lock"
+              description: "msi-ms7758 is over-committed on heavy-lock (1500): memory is memory pressure (full) over 5 % for 10 min, oom is a kill in a slot pool within the hour, heavy-lock is a heavy-lock wait over 20 min within the hour. Read factory:host_scale_input for that host on the factory map's Capacity row, then hold new work there or remove a slot."
+              query: 'factory:host_scale_input{node="msi-ms7758"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryovercommitted"
+          - exp_labels: {severity: info, team: shipping, node: lenovo-21CB001PMX, resource: memory}
+            exp_annotations:
+              summary: "lenovo-21CB001PMX is over-committed on memory"
+              description: "lenovo-21CB001PMX is over-committed on memory (0.06): memory is memory pressure (full) over 5 % for 10 min, oom is a kill in a slot pool within the hour, heavy-lock is a heavy-lock wait over 20 min within the hour. Read factory:host_scale_input for that host on the factory map's Capacity row, then hold new work there or remove a slot."
+              query: 'factory:host_scale_input{node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryovercommitted"

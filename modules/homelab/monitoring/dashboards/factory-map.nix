@@ -1347,10 +1347,10 @@ let
     }
     {
       field = "Value #CAP";
-      expr = "max by (node, resource) (factory_host_slot_capacity)";
+      expr = "max by (node) (factory_host_slot_capacity)";
       properties = [
         (prop "displayName" "Capacity now")
-        (prop "description" "Worker slots this host could carry now, from its free memory and CPU.")
+        (prop "description" "Worker slots this host could carry now: its memory and cores less the p95 of its own services, divided by the p95 cost of one slot, whichever is smaller.")
         (prop "decimals" 0)
       ];
     }
@@ -1373,7 +1373,7 @@ let
     }
     {
       field = "Value #VERDICT";
-      expr = "max by (node) (factory:host_scale_verdict)";
+      expr = "max by (node, resource) (factory:host_scale_verdict)";
       properties = [
         (prop "displayName" "Verdict")
         (prop "description" "What this host's readings say: add slots, keep them, or remove some.")
@@ -1472,7 +1472,7 @@ let
         ])
         (byName "resource" [
           (prop "displayName" "Limiting resource")
-          (prop "description" "The resource that runs out first on this host: memory or cpu.")
+          (prop "description" "What decides the verdict: memory or cpu when it is the capacity, or the over-commit reason (memory, oom, heavy-lock) when the verdict is scale down.")
         ])
       ]
       ++ map (c: byName c.field c.properties) capacityColumns;

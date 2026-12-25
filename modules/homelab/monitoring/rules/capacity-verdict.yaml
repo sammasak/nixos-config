@@ -4,9 +4,19 @@ groups:
       - record: factory_host_slots_configured
         expr: count by (node) (worker_up{job="node-exporter"})
       - record: factory:host_slot_memory_bytes:p95_24h
-        expr: max by (node) (slot:memory_working_set_bytes:p95_24h)
+        expr: |
+          clamp_min(
+            max by (node) (slot:memory_working_set_bytes:p95_24h)
+            or on (node) (factory_host_slots_configured * 0 + on () group_left () max(slot:memory_working_set_bytes:p95_24h)),
+            268435456
+          )
       - record: factory:host_slot_cpu_cores:p95_24h
-        expr: clamp_min(max by (node) (slot:cpu_cores:p95_24h), 0.1)
+        expr: |
+          clamp_min(
+            max by (node) (slot:cpu_cores:p95_24h)
+            or on (node) (factory_host_slots_configured * 0 + on () group_left () max(slot:cpu_cores:p95_24h)),
+            0.1
+          )
       - record: factory:host_memory_budget_bytes
         expr: clamp_min(node:memory_total_bytes - on (node) node:memory_host_services_bytes:p95_24h, 0)
       - record: factory:host_cpu_budget_cores
@@ -49,7 +59,11 @@ groups:
         expr: sum(factory_slots{job="node-exporter",state="busy"}) / sum(factory_slots{job="node-exporter"})
       - record: factory:scale_demand
         expr: |
-          ((factory:issue_to_claim_seconds:p50_24h > 1800 and on () min_over_time(factory:slots_busy:ratio[2h]) > 0.8) * 0 + 1)
+          (
+            (factory:issue_to_claim_seconds:p50_24h > 1800 or on () max(factory_state_oldest_seconds{job="node-exporter",state="ready"}) > 1800)
+            and on () min_over_time(factory:slots_busy:ratio[2h]) > 0.8
+            and on () (time() - min_over_time(timestamp(factory:slots_busy:ratio)[2h:1m])) > 6900
+          ) * 0 + 1
           or on () (factory:slots_busy:ratio * 0)
       - record: factory:scale_verdict
         expr: |
@@ -67,7 +81,7 @@ groups:
           team: shipping
         annotations:
           summary: "{{ $labels.node }} can carry another slot ({{ $labels.resource }} limits it)"
-          description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot at the 24 h median, and slots were over 80 % busy for 2 h) while {{ $labels.node }} had room for at least one more slot by its measured p95 slot cost, {{ $labels.resource }} the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
+          description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot, at the 24 h median or still open, and slots were over 80 % busy for a full 2 h) while {{ $labels.node }} had room for at least one more slot by its measured p95 slot cost, {{ $labels.resource }} the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
           query: 'factory_host_slot_headroom{node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorycanscaleup"
       - alert: FactoryOverCommitted

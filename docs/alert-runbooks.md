@@ -231,12 +231,14 @@ FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
 
 ## FactoryCanScaleUp
 
-Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` over 30 min and
-`factory:slots_busy:ratio` over 0.8 for all of the last 2 h) and the host's `factory:host_scale_verdict` is 1: its
-`factory_host_slot_headroom` is at least 1 and its memory pressure (some) is under 10 %. Capacity is
-floor(min(memory budget / p95 slot memory, core budget / p95 slot cores)), the budget being the host's total less its
-own services' p95 (`modules/homelab/monitoring/rules/capacity-verdict.yaml`); `resource` names the smaller. Model
-quota is not read yet. Info: it reaches no one, it shows on the factory map's Capacity row.
+Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` or the oldest open ready
+item over 30 min, and `factory:slots_busy:ratio` over 0.8 for a full 2 h of samples) and the host's
+`factory:host_scale_verdict` is 1: its `factory_host_slot_headroom` is at least 1 and its memory pressure (some) is
+under 10 %. Capacity is floor(min(memory budget / p95 slot memory, core budget / p95 slot cores)), the budget being the
+host's total less its own services' p95 (`modules/homelab/monitoring/rules/capacity-verdict.yaml`); `resource` names
+the smaller. A slot's cost is the host's costliest slot p95, or the fleet's for a host with slots but no reading yet,
+at least 256 MiB and 0.1 core. Model quota is not read yet. Any host at scale down makes the fleet verdict scale down.
+Info: it reaches no one, it shows on the factory map's Capacity row.
 First: the Capacity row on `/d/factory-map`, then add a slot on that host.
 
 ## FactoryOverCommitted
