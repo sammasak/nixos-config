@@ -136,8 +136,10 @@ deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the week
 ## FactoryPrReadyToMerge
 
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
-newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, and that verdict is over 15 min old. A push
-or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, GitHub calls it `MERGEABLE` (not
+`CONFLICTING` or `UNKNOWN`), its repository is read as not paused (no open issue labelled `agent:pool-pause`, the
+whole issue list read: `factory_repo_paused` 0), and that verdict is over 15 min old. A push, a lower verdict on the
+head, a conflict or a pause clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
 page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging; the
 shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears it within one exporter run, one
@@ -148,11 +150,12 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
 inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
-merged over 4 days ago. The rule that clears it is in pkgs/factory-outcomes' docstring: the host's record contains the
-merge, no reboot is pending, and each probe's own latest sample (`timestamp()`) passed after the record and the boot.
-A skipped deploy writes no record, so the merge stays outstanding.
-First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot), then the host's
-`probe_success{job="inside-names"}` series in Prometheus.
+merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
+or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
+#1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
+settles it on every host.
+First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot) and that host's `.live` entry
+for the PR; then take the reading and post the `Live:` line.
 
 ## FactoryStateOverLimit
 
@@ -190,8 +193,8 @@ It goes to homelab-improvements, not the owner page, so the night mute does not 
 
 ## FactoryOutcomesIncomplete
 
-Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, the probe or
-boot query failed or lacked a probe or node of `--probes`, so nothing new is verified live) or
+Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed; for `prometheus`, a slot
+query failed, so the slots are not counted) or
 `factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start; for `<repo>-issue-timeline`,
 an issue's label timeline passed the 100 items the exporter reads, and that issue is left out) is 1 for one `source`.
 That repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
@@ -209,8 +212,10 @@ First: `systemctl --user status factory-pick` and `journalctl --user -u factory-
 
 ## FactorySlotStuck
 
-Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`): it gets no job until
-worker-reset empties it. It goes to homelab-improvements, not the owner page.
+Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
+over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
+reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
+background subagent, counts as busy. It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryNoDelivery
