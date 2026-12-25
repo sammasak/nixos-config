@@ -338,6 +338,63 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",slot="dev1"}'
+        values: '_x4 600x10'
+      - series: 'factory_pick_slot_result_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",slot="dev1"}'
+        values: '300x15'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FactorySlotDead
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: FactorySlotDead
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: msi-ms7758, slot: dev1}
+            exp_annotations:
+              summary: "Slot dev1 on msi-ms7758 ended three claims in a row with no result"
+              description: "The picker's last three claims on msi-ms7758's dev1, the oldest claimed 1970-01-01 00:10:00 +0000 UTC, ended with no closing comment (a Timeout:, an exited pane or a newer claim), and no closing comment from it was seen since: the slot takes jobs and returns nothing. Attach to the slot's Herdr pane on msi-ms7758 or read worker-start's output in it, fix the cause (a refused cache, a broken guest), then free the slot."
+              query: 'factory_pick_slot_fruitless_claims{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotdead"
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",slot="dev1"}'
+        values: '600x10'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: FactorySlotDead
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: msi-ms7758, slot: dev1}
+            exp_annotations:
+              summary: "Slot dev1 on msi-ms7758 ended three claims in a row with no result"
+              description: "The picker's last three claims on msi-ms7758's dev1, the oldest claimed 1970-01-01 00:10:00 +0000 UTC, ended with no closing comment (a Timeout:, an exited pane or a newer claim), and no closing comment from it was seen since: the slot takes jobs and returns nothing. Attach to the slot's Herdr pane on msi-ms7758 or read worker-start's output in it, fix the cause (a refused cache, a broken guest), then free the slot."
+              query: 'factory_pick_slot_fruitless_claims{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotdead"
+      - eval_time: 16m
+        alertname: FactorySlotDead
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",slot="dev1"}'
+        values: '_x4 600x10'
+      - series: 'factory_pick_slot_result_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="msi-ms7758",slot="dev1"}'
+        values: '900x2 300x12'
+      - series: 'factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1"}'
+        values: '600x14'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactorySlotDead
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, slot: dev1}
+            exp_annotations:
+              summary: "Slot dev1 on acer-swift ended three claims in a row with no result"
+              description: "The picker's last three claims on acer-swift's dev1, the oldest claimed 1970-01-01 00:10:00 +0000 UTC, ended with no closing comment (a Timeout:, an exited pane or a newer claim), and no closing comment from it was seen since: the slot takes jobs and returns nothing. Attach to the slot's Herdr pane on acer-swift or read worker-start's output in it, fix the cause (a refused cache, a broken guest), then free the slot."
+              query: 'factory_pick_slot_fruitless_claims{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotdead"
+
+  - interval: 1m
+    input_series:
       - series: 'factory_pick_last_success_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
         values: '0x20'
     alert_rule_test:

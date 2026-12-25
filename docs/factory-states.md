@@ -141,6 +141,8 @@ The exporter has three slot states and reads no `Stuck:` line. Free is 0 entries
 (an item in running or fix) or 15 min of CPU at 0.05 cores or more. Stuck is the rest, and `FactorySlotStuck` pages
 on it. So a slot that reviews, or an implement slot whose PR is already open, shows as stuck when its CPU is flat.
 And a slot with a `Stuck:` line and a busy guest shows as busy.
+Three claims in a row on one slot that end with no closing comment (dead, timed out, or a failed launch) raise
+`FactorySlotDead` from the picker's `factory_pick_slot_*` series (#2065).
 
 ## C. Delivery (a merged change until it is live)
 

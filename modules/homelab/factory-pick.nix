@@ -82,6 +82,8 @@ in
           "${night.start}-${night.end}"
           "--prometheus"
           config.sam.fleet.listeners.prometheus.url
+          "--metrics-file"
+          "${stampDir}/factory-pick-slots.prom"
         ];
         ExecStartPost = [
           (lib.escapeShellArgs [

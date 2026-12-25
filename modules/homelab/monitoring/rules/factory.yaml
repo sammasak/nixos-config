@@ -105,6 +105,21 @@ groups:
           description: "For 30 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
           query: 'factory_slots{job="node-exporter",state="stuck"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
+      - alert: FactorySlotDead
+        expr: |
+          factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter"}
+            unless on (job, instance, host, slot)
+              (max_over_time(factory_pick_slot_result_timestamp_seconds{job="node-exporter"}[7d])
+                > on (job, instance, host, slot) factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter"})
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "Slot {{ $labels.slot }} on {{ $labels.host }} ended three claims in a row with no result"
+          description: "The picker's last three claims on {{ $labels.host }}'s {{ $labels.slot }}, the oldest claimed {{ $value | humanizeTimestamp }}, ended with no closing comment (a Timeout:, an exited pane or a newer claim), and no closing comment from it was seen since: the slot takes jobs and returns nothing. Attach to the slot's Herdr pane on {{ $labels.host }} or read worker-start's output in it, fix the cause (a refused cache, a broken guest), then free the slot."
+          query: 'factory_pick_slot_fruitless_claims{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotdead"
       - alert: FactoryNoDelivery
         expr: |
           sum(factory_slots{job="node-exporter",state="busy"}) > 0
