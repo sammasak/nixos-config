@@ -486,8 +486,9 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
 question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
 `modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason. Only `role="worker"`
-panes page: the coordinator's own pane (workspace `coordinator`) and a pi-view pane (a `pi` agent titled `pi: …`, left
-open after a run that did not pass) are exported with `role="coordinator"` and `role="viewer"` and never fire it or HerdrPaneIdle.
+panes page at 10 minutes: the coordinator's own pane (workspace `coordinator`) is exported with `role="coordinator"` and
+never fires it or HerdrPaneIdle. A pi-view pane (a `pi` agent titled `pi: …`, left open after a run that did not pass) is
+exported with `role="viewer"` and fires it only past 2 hours.
 The page comes about 11 to 12 minutes after the pane blocked and resolves within 5 minutes of it moving on.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
@@ -500,6 +501,7 @@ lenovo's factory-outcomes collector). `team: shipping`, so Alertmanager holds it
 bar still counts background shells (`shells="1"`) ended its turn waiting on its own builds or subagents and resumes by
 itself, so it has two hours, not 15 minutes: on 23 Dec 5 of 11 paged panes were such panes. Past two hours the shell is
 likely stale: read the pane and ask it to check its shells.
+A pi-view pane (`role="viewer"`) has two hours too, with or without ready issues, then fires as a pane left open: read it and close it.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 
