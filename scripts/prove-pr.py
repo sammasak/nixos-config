@@ -16,8 +16,13 @@ the sammasak input, each PR merged in the first-parent range with its newest gra
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] REPO N...
+On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
+failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
+`UNKNOWN main=...`, never success; a stack posts none, its tree is no single head's. Its last
+line is `prove-pr: rc=N main=<sha12> seconds=S`.
+
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
-8 a PR conflicts (named), 9 the clone or a fetch failed.
+8 a PR conflicts (named), 9 the clone, a fetch or a status post failed.
 """
 
 import argparse
@@ -30,6 +35,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv tasks run herman:web-dist",
@@ -139,7 +145,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     return [rebuild(n, timeout) for n in found], 0, unknown
 
 
-def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> int:
+def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> tuple[int, list[str]]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -164,7 +170,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
         print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}" if unknown else "PASS"))
-    return failed
+    return failed, unknown
 
 
 def gh(*args: str) -> object:
@@ -305,6 +311,28 @@ def held_by_ancestor(lock: str) -> int | None:
     return None
 
 
+def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int) -> int:
+    main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
+    if rc in (0, 1) and len(a.prs) > 1:
+        print("status: none posted, a stack's tree is no single PR's")
+    elif rc in (0, 1):
+        state = "failure" if rc or unknown else "success"
+        top = f"refs/prove/{a.prs[0]}" if a.pin else "HEAD"
+        tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
+        for n in a.prs:
+            head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+            p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
+                                f"state={state}", "-f", "context=prove/pr-plus-main", "-f",
+                                f"description={'UNKNOWN ' if unknown else ''}main={main} tree={tree} {seconds}s"],
+                               capture_output=True, text=True)
+            print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}")
+            if p.returncode:
+                print(p.stderr.strip()[-300:])
+                rc = 9
+    print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
+    return rc
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--check", action="append", default=[],
@@ -331,6 +359,7 @@ def main() -> int:
         print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
               "per check", file=sys.stderr)
         return 2
+    start = time.monotonic()
     workdir = Path(a.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     clone = workdir / f"prove-{a.repo}-{'-'.join(map(str, a.prs))}"
@@ -343,11 +372,15 @@ def main() -> int:
             return 9
         if a.pin:
             try:
-                return pin(clone, a.prs[0], a.check, a.lock)
+                rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
             except RuntimeError as e:
                 print(f"prove-pr: {e}", file=sys.stderr)
                 return 9
-        return stack(clone, a.prs) or checks(clone, a.repo, cmds, a.lock, a.timeout)
+        else:
+            rc, unknown = stack(clone, a.prs), list[str]()
+            if not rc:
+                rc, unknown = checks(clone, a.repo, cmds, a.lock, a.timeout)
+        return report(clone, a, rc, unknown, round(time.monotonic() - start))
     finally:
         shutil.rmtree(clone, ignore_errors=True)
 
