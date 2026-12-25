@@ -822,14 +822,14 @@ def check_contract(tmp, skills):
                                        ("Done: acer-swift-dev1", "implement", ["agent:pool-running"],
                                         [delete(20, "agent:pool-running")])]:
         r = closing(tmp, job, blocks.get(first, first + " missing from the skill"), labels=labels)
-        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-              f"the skill's {first!r} example, verbatim, writes {writes} and reaps ({r.mutations()}, {r.err[-200:]})")
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on()] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"the skill's {first!r} example, verbatim, writes {writes}, reaps and frees ({r.mutations()}, {r.err[-200:]})")
     work = pathlib.Path(skills, "skills/factory-loop/prompts/work.md").read_text()
     done = re.findall(r'"(Done: [^"]*)"', work)
     check(done == ["Done: PR #<n> (head <sha>)"], f"prompts/work.md names one Done line, Done: PR #<n> (head <sha>) ({done})")
     body = (done or ["Done: missing from prompts/work.md"])[0].replace("<n>", "21").replace("<sha>", HEAD)
     r = closing(tmp, "implement", body, labels=["agent:pool-running"])
-    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running")] and r.herdrwrites() == [EXIT],
+    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running"), freed_on()] and r.herdrwrites() == [EXIT],
           f"prompts/work.md's Done line {body!r} closes the implement claim as Next: review ({r.mutations()}, {r.err[-200:]})")
 
 
