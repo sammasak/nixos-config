@@ -136,11 +136,12 @@ deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the week
 ## ForkBehindUpstream
 
 Fires: a fork we run (`run = true` in `lib/forks.nix`) has `fork_behind_commits` above 0 on its patch branch against
-its parent's default branch, and `fork_last_sync_timestamp_seconds`, the committer time of their merge base (the newest
-upstream commit the patch branch holds), is over 14 days old, for an hour. Lenovo's `fork-metrics.service`
-(`modules/homelab/fork-metrics.nix`, hourly) reads both from GitHub's compare API. The merge base's age is the upstream
-commit's, so a quiet upstream that commits again after 14 days fires on its first new commit. A fork the collector
-could not read has no series and fails the unit (NodeSystemdUnitFailed), so it does not fire this.
+its parent's default branch, and `fork_last_sync_timestamp_seconds`, the last time the branch is known to have held all
+of upstream, is over 14 days old, for an hour. Lenovo's `fork-metrics.service` (`modules/homelab/fork-metrics.nix`,
+hourly) reads both from GitHub's compare API: while behind, the sync time is the later of the merge base's committer
+time and that of the oldest upstream commit the branch lacks (commit dates are not topological); when not behind, the
+run's own time. A fork the collector could not read has no series and fails the unit (NodeSystemdUnitFailed, also on a
+timeout), so it does not fire this.
 First: `gh api 'repos/sammasak/<fork>/compare/<parent owner>:<default branch>...<patch branch>' --jq '{ahead_by,behind_by}'`,
 then merge the parent's default branch into the patch branch by a PR on the fork (a merge, never a rebase); a conflict
 gets a ticket naming the patch it hit.

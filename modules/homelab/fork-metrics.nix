@@ -8,6 +8,7 @@ let
   inherit (config.sam.fleet) deployer;
   dir = "/var/lib/fork-metrics";
   user = config.sam.profile.username;
+  callTimeout = 20;
   runForks = lib.mapAttrs (_: f: { inherit (f) parent patchBranch; }) (
     lib.filterAttrs (_: f: f.run) (import ../../lib/forks.nix).forks
   );
@@ -36,10 +37,12 @@ in
         config.sam.userConfig.git.userName
         "--out"
         "${dir}/fork.prom"
+        "--timeout"
+        (toString callTimeout)
       ];
       StateDirectory = "fork-metrics";
       StateDirectoryMode = "0755";
-      TimeoutStartSec = 300;
+      TimeoutStartSec = 60 + 2 * callTimeout * lib.length (lib.attrNames runForks) + 60;
       MemoryMax = "48M";
       Nice = 10;
       ProtectSystem = "strict";

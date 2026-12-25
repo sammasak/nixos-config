@@ -2,11 +2,14 @@
 """Fork drift metrics: for each fork we run (lib/forks.nix, those with run = true), read through `gh api` as the
 owner's user, how far its patch branch has drifted from its parent's default branch, as one node-exporter textfile.
 The fork's own repository names its parent; a parent that differs from the listed one fails that fork. The compare
-of the parent's default branch with the patch branch gives the commits behind and ahead, and the committer time of
-their merge base: the newest upstream commit the patch branch contains. A failed fork leaves no series, prints one
-line to stderr and makes the run exit 1 after the file is written; the other forks are still written.
+of the patch branch with the parent's default branch gives the commits behind (its ahead_by) and ahead (its
+behind_by), and, while behind, the oldest upstream commit the branch lacks (commits[0]). The last sync is the last time
+the branch is known to have held all of upstream: the run's own time when it is not behind, else the later of the
+merge base's and that oldest missing commit's committer times (commit dates are not topological, so neither alone is
+a bound). A failed fork leaves no series, prints one line to stderr and makes the run exit 1 after the file is
+written; the other forks are still written.
 
-Usage: fork-metrics.py --forks FILE --owner OWNER --out FILE [--gh BIN]
+Usage: fork-metrics.py --forks FILE --owner OWNER --out FILE [--gh BIN] [--timeout SECONDS]
        fork-metrics.py --list   (the metric names it can emit, one per line)"""
 import argparse
 import json
@@ -14,6 +17,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,7 +25,7 @@ from datetime import datetime
 METRICS = {
     "fork_behind_commits": "Commits on the parent's default branch that the fork's patch branch does not contain.",
     "fork_ahead_commits": "Commits on the fork's patch branch that are not on the parent's default branch.",
-    "fork_last_sync_timestamp_seconds": "Committer time of the merge base of the patch branch and the parent's default branch: the newest upstream commit the patch branch contains.",
+    "fork_last_sync_timestamp_seconds": "Last time the patch branch is known to have held all of the parent's default branch: the collector's run time when it is not behind, else the later committer time of the merge base and the oldest upstream commit it lacks.",
 }
 
 
@@ -58,6 +62,17 @@ def text_field(data: object, path: str) -> str:
     return value
 
 
+def timestamp(data: object, path: str) -> int:
+    date = text_field(data, path)
+    try:
+        parsed = datetime.fromisoformat(date.replace("Z", "+00:00"))
+    except ValueError:
+        raise ForkError(f"{path} {date!r} is not ISO 8601") from None
+    if parsed.tzinfo is None:
+        raise ForkError(f"{path} {date!r} has no time zone")
+    return int(parsed.timestamp())
+
+
 def int_field(data: object, path: str) -> int:
     value = field(data, path)
     if not isinstance(value, int) or isinstance(value, bool):
@@ -86,7 +101,7 @@ class GitHub:
             raise ForkError(f"gh api {path} printed no JSON") from None
 
 
-def drift(github: GitHub, owner: str, name: str, parent: str, branch: str) -> Drift:
+def drift(github: GitHub, owner: str, name: str, parent: str, branch: str, now: int) -> Drift:
     repo = github.api(f"repos/{owner}/{name}")
     actual = text_field(repo, "parent.full_name")
     if actual.lower() != parent.lower():
@@ -94,14 +109,16 @@ def drift(github: GitHub, owner: str, name: str, parent: str, branch: str) -> Dr
     default = text_field(repo, "parent.default_branch")
     base = f"{actual.split('/', 1)[0]}:{urllib.parse.quote(default, safe='/')}"
     compare = github.api(
-        f"repos/{owner}/{name}/compare/{base}...{urllib.parse.quote(branch, safe='/')}?per_page=1")
-    date = text_field(compare, "merge_base_commit.commit.committer.date")
-    try:
-        synced = int(datetime.fromisoformat(date.replace("Z", "+00:00")).timestamp())
-    except ValueError:
-        raise ForkError(f"merge base date {date!r} is not ISO 8601") from None
-    return Drift(fork=name, parent=parent, branch=branch, behind=int_field(compare, "behind_by"),
-                 ahead=int_field(compare, "ahead_by"), synced=synced)
+        f"repos/{owner}/{name}/compare/{urllib.parse.quote(branch, safe='/')}...{base}?per_page=1")
+    behind, ahead = int_field(compare, "ahead_by"), int_field(compare, "behind_by")
+    synced = now
+    if behind > 0:
+        commits = field(compare, "commits")
+        if not isinstance(commits, list) or not commits:
+            raise ForkError(f"behind by {behind} but commits is empty or not a list")
+        synced = max(timestamp(compare, "merge_base_commit.commit.committer.date"),
+                     timestamp(commits[0], "commit.committer.date"))
+    return Drift(fork=name, parent=parent, branch=branch, behind=behind, ahead=ahead, synced=synced)
 
 
 def render(drifts: list[Drift]) -> str:
@@ -150,7 +167,8 @@ def main() -> int:
     parser.add_argument("--owner")
     parser.add_argument("--out")
     parser.add_argument("--gh", default="gh")
-    parser.add_argument("--timeout", type=float, default=60.0, help=argparse.SUPPRESS)
+    parser.add_argument("--now", type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--timeout", type=float, default=20.0)
     args = parser.parse_args()
     if args.list:
         print("\n".join(METRICS))
@@ -162,11 +180,12 @@ def main() -> int:
     except (OSError, ValueError) as e:
         parser.error(f"--forks {args.forks}: {e}")
     github = GitHub(args.gh, args.timeout)
+    now = int(time.time()) if args.now is None else args.now
     drifts, failed = [], False
     for name in sorted(forks):
         parent, branch = forks[name]
         try:
-            drifts.append(drift(github, args.owner, name, parent, branch))
+            drifts.append(drift(github, args.owner, name, parent, branch, now))
         except ForkError as e:
             print(f"fork-metrics: {name}: {e}", file=sys.stderr)
             failed = True
