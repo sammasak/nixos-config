@@ -1,0 +1,328 @@
+{ pkgs }:
+let
+  inherit (pkgs) lib;
+  asusAddress = "192.168.10.113";
+  edgeAddress = "192.168.10.110";
+  otherAddress = "192.168.10.235";
+  guest = "10.234.0.2";
+  hostEnd = "10.234.0.1";
+  stem = (import ../modules/homelab/paddock-arms.nix).served.stem;
+  paddockFixture = pkgs.writers.writePython3 "paddock-fixture" { } ''
+    import http.server
+    import json
+
+    MODEL = "${stem}"
+    BODY = json.dumps(
+        {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
+    ).encode()
+
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            with open("/tmp/paddock-fixture.log", "a") as log:
+                log.write(f"{self.client_address[0]} {self.path}\n")
+            if self.path != "/v1/models":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(BODY)))
+            self.end_headers()
+            self.wfile.write(BODY)
+
+
+    http.server.HTTPServer(("${asusAddress}", 11540), Handler).serve_forever()
+  '';
+  sink = name: listen: {
+    description = "Sink ${name}: logs any packet it receives";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig.ExecStart = "${lib.getExe pkgs.socat} -d -d -u ${listen},fork,reuseaddr OPEN:/tmp/sink-${name},creat,append";
+  };
+  lan = address: {
+    virtualisation.vlans = [ 1 ];
+    networking = {
+      useDHCP = false;
+      interfaces.eth1.ipv4.addresses = lib.mkForce address;
+    };
+  };
+in
+pkgs.testers.runNixOSTest {
+  name = "artex-vm";
+  globalTimeout = 1500;
+
+  nodes.asus =
+    { lib, ... }:
+    {
+      imports = [
+        ../modules/core/fleet.nix
+        ../modules/core/network.nix
+        ../modules/homelab/artex.nix
+        (lan [
+          {
+            address = asusAddress;
+            prefixLength = 24;
+          }
+        ])
+      ];
+      options.sam = {
+        profile.hostname = lib.mkOption { type = lib.types.str; };
+        desktop.enable = lib.mkEnableOption "desktop";
+      };
+      config = {
+        sam.profile.hostname = "asus-b460m";
+        networking.networkmanager.enable = lib.mkForce false;
+        homelab.artex.enable = true;
+        virtualisation = {
+          memorySize = 2048;
+          cores = 2;
+        };
+        boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
+        environment.systemPackages = with pkgs; [
+          curl
+          dig
+          iputils
+          jq
+          nftables
+        ];
+        systemd.services = {
+          paddock-fixture = {
+            description = "A fake OpenAI-compatible model endpoint at Paddock's listener";
+            wantedBy = [ "multi-user.target" ];
+            after = [ "network-online.target" ];
+            wants = [ "network-online.target" ];
+            unitConfig.StartLimitIntervalSec = 0;
+            serviceConfig = {
+              ExecStart = paddockFixture;
+              Restart = "on-failure";
+              RestartSec = 1;
+            };
+          };
+          artex-run-fixture = {
+            description = "A later per-run container's unit, as far as its Conflicts";
+            conflicts = [ "container@artex.service" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = "${pkgs.coreutils}/bin/true";
+            };
+          };
+          sink-tcp = sink "tcp" "TCP-LISTEN:9100";
+          sink-udp = sink "udp" "UDP-RECVFROM:53";
+        };
+      };
+    };
+
+  nodes.edge = {
+    imports = [
+      (lan [
+        {
+          address = edgeAddress;
+          prefixLength = 24;
+        }
+        {
+          address = otherAddress;
+          prefixLength = 24;
+        }
+      ])
+    ];
+    networking.firewall.enable = false;
+    environment.systemPackages = [ pkgs.curl ];
+    systemd.services = {
+      sink-tcp = sink "tcp" "TCP-LISTEN:80";
+      sink-udp = sink "udp" "UDP-RECVFROM:53";
+    };
+  };
+
+  testScript = ''
+    import json
+    from datetime import timedelta
+
+    T = timedelta(seconds=60)
+    GUEST = "${guest}"
+    HOST_END = "${hostEnd}"
+    ASUS = "${asusAddress}"
+    EDGE = "${edgeAddress}"
+    OTHER = "${otherAddress}"
+    CURL = "${lib.getExe pkgs.curl}"
+    DIG = "${lib.getExe' pkgs.dig "dig"}"
+    PING = "${lib.getExe' pkgs.iputils "ping"}"
+    IP = "${lib.getExe' pkgs.iproute2 "ip"}"
+    SS = "${lib.getExe' pkgs.iproute2 "ss"}"
+
+
+    def inside(cmd, **kw):
+        return asus.execute(
+            f"nixos-container run artex -- {cmd}", timeout=T, **kw)
+
+
+    def sinks_empty():
+        for m in (asus, edge):
+            for s in ("tcp", "udp"):
+                out = m.succeed(f"cat /tmp/sink-{s} 2>/dev/null || true")
+                assert out == "", (m.name, s, out)
+            j = m.succeed("journalctl -u sink-tcp -u sink-udp -o cat")
+            assert "accepting connection" not in j, (m.name, j)
+            assert "received packet" not in j, (m.name, j)
+
+
+    def no_table():
+        status, out = asus.execute("nft list table inet artex 2>&1", timeout=T)
+        assert status == 1 and "No such file" in out, (status, out)
+
+
+    def drops():
+        rules = json.loads(asus.succeed("nft -j list table inet artex"))
+        return sum(
+            e["counter"]["packets"]
+            for r in rules["nftables"] if "rule" in r
+            for e in r["rule"]["expr"] if "counter" in e)
+
+
+    start_all()
+    edge.wait_for_unit("multi-user.target")
+    asus.wait_for_unit("paddock-fixture.service")
+
+    with subtest("the container starts only with the table loaded"):
+        asus.wait_for_unit("container@artex.service", timeout=300)
+        asus.succeed("systemctl is-active artex-firewall.service")
+        asus.succeed("systemctl stop artex-firewall.service", timeout=T)
+        no_table()
+        st = asus.succeed(
+            "systemctl show -p ActiveState --value container@artex").strip()
+        assert st in ("inactive", "failed"), st
+        asus.succeed(
+            "mkdir -p /run/systemd/system/artex-firewall.service.d && "
+            "printf '[Service]\\nExecStartPre=/run/current-system/sw/bin/false\\n'"
+            " > /run/systemd/system/artex-firewall.service.d/fail.conf && "
+            "systemctl daemon-reload")
+        asus.fail("systemctl start container@artex.service", timeout=T)
+        no_table()
+        st = asus.succeed(
+            "systemctl show -p ActiveState --value container@artex").strip()
+        assert st in ("inactive", "failed"), st
+        asus.succeed(
+            "rm -r /run/systemd/system/artex-firewall.service.d && "
+            "systemctl daemon-reload && systemctl reset-failed")
+        asus.succeed("systemctl start container@artex.service", timeout=300)
+        asus.succeed("nft list table inet artex")
+        print("PASS: the container starts only with the table loaded")
+
+    with subtest("/api/ready answers from the host side"):
+        asus.wait_until_succeeds(
+            f"{CURL} --fail --max-time 5 http://{GUEST}:8787/api/ready",
+            timeout=300)
+        print("PASS: /api/ready answers from the host side")
+
+    with subtest("the edge reaches the UI through artex-ui, no other host"):
+        edge.wait_until_succeeds(
+            f"curl --fail --max-time 5 --interface {EDGE} "
+            f"http://{ASUS}:11541/api/ready", timeout=120)
+        status, out = edge.execute(
+            f"curl --silent --max-time 5 --interface {OTHER} "
+            f"http://{ASUS}:11541/api/ready", timeout=T)
+        assert status == 28, (status, out)
+        print("PASS: the edge reaches the UI through artex-ui, no other host")
+
+    with subtest("the setup token is in the guest journal, not the host's"):
+        status, line = inside(
+            "journalctl -u artex -o cat --grep 'Setup token'")
+        assert status == 0, line
+        token = line.strip().splitlines()[-1].rsplit(" ", 1)[-1]
+        assert len(token) >= 16, line
+        host_log = asus.succeed("journalctl -m -o cat --no-pager")
+        assert token not in host_log
+        on_disk = asus.succeed(
+            "find /var/log/journal /var/lib/nixos-containers/artex/var/log "
+            "-name '*.journal' -newer /etc/machine-id 2>/dev/null | "
+            "xargs -r grep -l 'Setup token' || true")
+        assert on_disk.strip() == "", on_disk
+        print("PASS: the setup token is in the guest journal, not the host's")
+
+    with subtest("ARTEX lists the model at the Paddock fixture"):
+        body = json.dumps(
+            {"password": "Fixture-Passw0rd-artex!", "setup_token": token})
+        jwt = json.loads(asus.succeed(
+            f"{CURL} --fail --max-time 10 -H 'Content-Type: application/json' "
+            f"-d '{body}' http://{GUEST}:8787/api/auth/init"))["token"]
+        req = json.dumps({"provider": "ollama",
+                          "base_url": f"http://{ASUS}:11540/v1"})
+        out = asus.succeed(
+            f"{CURL} --fail --max-time 30 -H 'Content-Type: application/json' "
+            f"-H 'Authorization: Bearer {jwt}' -d '{req}' "
+            f"http://{GUEST}:8787/api/llm/models")
+        assert "${stem}" in out, out
+        seen = asus.succeed("cat /tmp/paddock-fixture.log")
+        assert f"{GUEST} /v1/models" in seen, seen
+        print("PASS: ARTEX lists the model at the Paddock fixture")
+
+    with subtest("from inside, everything but Paddock fails"):
+        asus.succeed("systemctl stop firewall.service", timeout=T)
+        status, _ = inside(
+            f"{CURL} --fail --max-time 5 http://{ASUS}:11540/v1/models")
+        assert status == 0, "control: Paddock must answer the container"
+        inside(f"{IP} route replace default via {HOST_END} dev artex0")
+        before = drops()
+        for url in (f"http://{ASUS}:9100/", f"http://{HOST_END}:9100/",
+                    f"http://{ASUS}:11541/", f"http://{ASUS}:5000/",
+                    f"http://{HOST_END}:11540/", f"http://{EDGE}:80/"):
+            status, out = inside(f"{CURL} --silent --max-time 5 {url}")
+            assert status == 28, (url, status, out)
+        for server in (HOST_END, ASUS, EDGE):
+            status, out = inside(
+                f"{DIG} +time=2 +tries=1 @{server} example.org")
+            assert status != 0, (server, out)
+            status, out = inside(f"{PING} -c1 -W2 {server}")
+            assert status != 0, (server, out)
+        status, out = inside(
+            f"{CURL} --silent --max-time 5 -6 http://[fe80::1%artex0]/")
+        assert status != 0, out
+        assert drops() > before
+        sinks_empty()
+        inside(f"{IP} route del default")
+        asus.succeed("systemctl start firewall.service", timeout=T)
+        print("PASS: from inside, everything but Paddock fails")
+
+    with subtest("IPv6 is off inside and the daemon socket absent"):
+        _, v6 = inside("cat /proc/sys/net/ipv6/conf/all/disable_ipv6")
+        assert v6.strip() == "1", v6
+        asus.succeed("test -S /nix/var/nix/daemon-socket/socket")
+        asus.succeed("test -e /nix/var/nix/db/db.sqlite")
+        status, _ = inside("test -e /nix/var/nix/daemon-socket/socket")
+        assert status == 1
+        status, _ = inside("test -e /nix/var/nix/db/db.sqlite")
+        assert status == 1
+        status, out = inside("grep -c nameserver /etc/resolv.conf")
+        assert out.strip() in ("", "0"), out
+        print("PASS: IPv6 is off inside and the daemon socket absent")
+
+    with subtest("listening sockets are exactly the expected ones"):
+        _, socks = inside(f"{SS} -Hlntu")
+        local = sorted(line.split()[4] for line in socks.splitlines())
+        assert local == [f"{GUEST}:8787"], socks
+        host = asus.succeed("ss -Hlnt 'sport = :11541'")
+        assert f"{ASUS}:11541" in host, host
+        _, envs = inside("systemctl show artex -p Environment --value")
+        assert "PATH=/var/empty" in envs and "API_KEY" not in envs, envs
+        assert "ARTEX_TASK_BUDGET_TURNS=300" in envs, envs
+        print("PASS: listening sockets are exactly the expected ones")
+
+    with subtest("the target set is empty"):
+        s = json.loads(asus.succeed("nft -j list set inet artex targets"))
+        sets = [o["set"] for o in s["nftables"] if "set" in o]
+        assert len(sets) == 1 and "elem" not in sets[0], sets
+        print("PASS: the target set is empty")
+
+    with subtest("a per-run unit's Conflicts stops the container for good"):
+        asus.succeed("systemctl start artex-run-fixture.service", timeout=T)
+        asus.succeed("sleep 45")
+        st = asus.succeed(
+            "systemctl show -p ActiveState --value container@artex").strip()
+        assert st == "inactive", st
+        asus.succeed("systemctl stop artex-run-fixture.service", timeout=T)
+        asus.succeed("systemctl start container@artex.service", timeout=300)
+        asus.wait_until_succeeds(
+            f"{CURL} --fail --max-time 5 http://{GUEST}:8787/api/ready",
+            timeout=300)
+        print("PASS: a per-run unit's Conflicts stops the container for good")
+  '';
+}
