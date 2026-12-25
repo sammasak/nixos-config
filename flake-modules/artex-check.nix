@@ -9,7 +9,10 @@ let
   cloud = "no cloud key, proxy, archive or update check";
   named = "outside its named list";
   nix = "must keep nix.enable = false";
-  writer = "only artex-firewall may name";
+  globalEnv = "systemd.globalEnvironment holds";
+  defaultEnv = "systemd.settings.Manager sets DefaultEnvironment";
+  passEnv = "ARTEX's unit sets PassEnvironment";
+  exec = "ARTEX's ExecStart is not the module's own";
   cases = {
     real = {
       got = failing asus.config;
@@ -78,18 +81,30 @@ let
       });
       expect = [ nix ];
     };
-    host-admit-unit = {
-      got = seeded {
-        systemd.services.artex-admit.script = "nft add element inet artex targets { 192.0.2.1 . 80 }";
-      };
-      expect = [ writer ];
-    };
-    guest-admit-unit = {
+    global-environment = {
       got = seeded (inGuest {
-        systemd.services.artex-admit.serviceConfig.ExecStart =
-          "/bin/nft add element inet artex targets { 192.0.2.1 . 80 }";
+        systemd.globalEnvironment.OPENAI_API_KEY = "fixture";
       });
-      expect = [ writer ];
+      expect = [ globalEnv ];
+    };
+    manager-default-environment = {
+      got = seeded (inGuest {
+        systemd.settings.Manager.DefaultEnvironment = "OPENAI_API_KEY=fixture";
+      });
+      expect = [ defaultEnv ];
+    };
+    pass-environment = {
+      got = seeded (inGuest {
+        systemd.services.artex.serviceConfig.PassEnvironment = "OPENAI_API_KEY";
+      });
+      expect = [ passEnv ];
+    };
+    exec-start = {
+      got = seeded (inGuest {
+        systemd.services.artex.serviceConfig.ExecStart =
+          lib.mkForce "/run/current-system/sw/bin/env OPENAI_API_KEY=fixture /bin/artex";
+      });
+      expect = [ exec ];
     };
   };
   failsExactly =
@@ -111,9 +126,8 @@ in
             wrong == { }
           ) "artex-eval: cases that do not fail exactly as expected: ${builtins.toJSON wrong}";
           pkgs.runCommand "artex-eval" { } ''
-            grep -q 'set targets {' ${table}
-            if grep -q elements ${table}; then
-              echo "artex-eval: ${table} loads elements into the table" >&2
+            if grep -qE '(^|[[:space:]])set [a-z_]+ [{]|@|elements' ${table}; then
+              echo "artex-eval: ${table} declares, reads or fills a named set; the standing table has none" >&2
               exit 1
             fi
             echo ${lib.escapeShellArg (lib.concatStringsSep " " (lib.attrNames cases))} > $out

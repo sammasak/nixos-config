@@ -18,6 +18,11 @@ let
   api = 8787;
   nft = lib.getExe pkgs.nftables;
   modelUrl = "${paddock.url}/v1";
+  execStart = "${lib.getExe pkgs.artex} -addr ${guest}:${toString api} -data /var/lib/artex/data -proxy= -exec-uid -1";
+  systemEnv = [
+    "LOCALE_ARCHIVE"
+    "TZDIR"
+  ];
   cloudKeys = [
     "ANTHROPIC_API_KEY"
     "OPENAI_API_KEY"
@@ -50,16 +55,11 @@ let
     table inet artex
     delete table inet artex
     table inet artex {
-      set targets {
-        type ipv4_addr . inet_service
-        flags timeout
-      }
       chain input {
         type filter hook input priority filter; policy accept;
         iifname != "${veth}" accept
         meta nfproto ipv6 drop
         ip saddr ${guest} ip daddr ${paddockAddress} tcp dport ${toString paddock.port} accept
-        ip saddr ${guest} ip daddr . tcp dport @targets accept
         ip saddr ${guest} ip daddr ${hostEnd} tcp sport ${toString api} ct state established accept
         counter drop
       }
@@ -69,16 +69,12 @@ let
         oifname != "${veth}" accept
         meta nfproto ipv6 drop
         ip saddr ${paddockAddress} tcp sport ${toString paddock.port} ip daddr ${guest} ct state established accept
-        ip saddr . tcp sport @targets ip daddr ${guest} ct state established accept
         ip saddr ${hostEnd} ip daddr ${guest} tcp dport ${toString api} meta skuid { root, artex-ui } accept
         counter drop
       }
       chain forward {
         type filter hook forward priority filter; policy accept;
         iifname != "${veth}" oifname != "${veth}" accept
-        meta nfproto ipv6 drop
-        iifname "${veth}" ip saddr ${guest} ip daddr . tcp dport @targets accept
-        oifname "${veth}" ip saddr . tcp sport @targets ip daddr ${guest} ct state established accept
         counter drop
       }
     }
@@ -146,7 +142,7 @@ let
         PATH = lib.mkForce "/var/empty";
       };
       serviceConfig = {
-        ExecStart = "${lib.getExe pkgs.artex} -addr ${guest}:${toString api} -data /var/lib/artex/data -proxy= -exec-uid -1";
+        ExecStart = execStart;
         User = "artex";
         Group = "artex";
         StateDirectory = [
@@ -194,21 +190,7 @@ let
   };
   artexUnit = config.containers.artex.config.systemd.services.artex;
   env = artexUnit.environment;
-  unitText =
-    u:
-    toString (
-      [
-        u.script
-        u.preStart
-        u.postStart
-        u.reload
-        u.preStop
-        u.postStop
-      ]
-      ++ lib.mapAttrsToList (n: v: if lib.hasPrefix "Exec" n then v else "") u.serviceConfig
-    );
-  writers =
-    units: lib.attrNames (lib.filterAttrs (_: u: lib.hasInfix "inet artex" (unitText u)) units);
+  guestSystemd = config.containers.artex.config.systemd;
 in
 {
   options.homelab.artex.enable = lib.mkEnableOption "ARTEX on Paddock in the container `artex`, its UI for the edge on sam.fleet.listeners.artex-ui";
@@ -218,10 +200,12 @@ in
       autoStart = true;
       ephemeral = false;
       privateNetwork = true;
+      privateUsers = "pick";
       restartIfChanged = true;
       extraFlags = [
         "--inaccessible=/nix/var/nix/daemon-socket"
         "--inaccessible=/nix/var/nix/db"
+        "--private-users-ownership=chown"
       ];
       extraVeths.${veth} = {
         hostAddress = hostEnd;
@@ -333,15 +317,20 @@ in
         message = "modules/homelab/artex.nix: the container must keep nix.enable = false (no daemon socket inside); the host table is its firewall.";
       }
       {
-        assertion =
-          writers config.systemd.services == [ "artex-firewall" ]
-          && writers config.containers.artex.config.systemd.services == [ ];
-        message = "modules/homelab/artex.nix: only artex-firewall may name the table inet artex, which loads its set `targets` empty; also naming it: ${
-          toString (
-            lib.remove "artex-firewall" (writers config.systemd.services)
-            ++ writers config.containers.artex.config.systemd.services
-          )
-        }.";
+        assertion = lib.attrNames guestSystemd.globalEnvironment == systemEnv;
+        message = "modules/homelab/artex.nix: the container's systemd.globalEnvironment holds ${toString (lib.attrNames guestSystemd.globalEnvironment)}, not only ${toString systemEnv}; every unit in it, ARTEX included, would inherit the rest.";
+      }
+      {
+        assertion = !(guestSystemd.settings.Manager ? DefaultEnvironment);
+        message = "modules/homelab/artex.nix: the container's systemd.settings.Manager sets DefaultEnvironment, which every unit in it, ARTEX included, inherits.";
+      }
+      {
+        assertion = !(artexUnit.serviceConfig ? PassEnvironment);
+        message = "modules/homelab/artex.nix: ARTEX's unit sets PassEnvironment, which hands it the container manager's variables.";
+      }
+      {
+        assertion = artexUnit.serviceConfig.ExecStart == execStart;
+        message = "modules/homelab/artex.nix: ARTEX's ExecStart is not the module's own (${execStart}); a changed command line can set variables or flags past the named list.";
       }
     ];
   };

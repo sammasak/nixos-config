@@ -102,8 +102,11 @@ pkgs.testers.runNixOSTest {
         virtualisation = {
           memorySize = 2048;
           cores = 2;
+          useNixStoreImage = true;
+          writableStore = false;
         };
         boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
+        systemd.tmpfiles.rules = [ "f /nix/var/nix/db/db.sqlite 0644 root root" ];
         environment.systemPackages = with pkgs; [
           curl
           dig
@@ -325,7 +328,7 @@ pkgs.testers.runNixOSTest {
         asus.succeed("systemctl start firewall.service", timeout=T)
         print("PASS: from inside, everything but Paddock fails")
 
-    with subtest("IPv6 is off inside and the daemon socket absent"):
+    with subtest("IPv6 is off inside, the daemon socket absent, users mapped"):
         _, v6 = inside("cat /proc/sys/net/ipv6/conf/all/disable_ipv6")
         assert v6.strip() == "1", v6
         asus.succeed("test -S /nix/var/nix/daemon-socket/socket")
@@ -336,7 +339,14 @@ pkgs.testers.runNixOSTest {
         assert status == 1
         status, out = inside("grep -c nameserver /etc/resolv.conf")
         assert out.strip() in ("", "0"), out
-        print("PASS: IPv6 is off inside and the daemon socket absent")
+        _, uidmap = inside("cat /proc/self/uid_map")
+        inner, outer, _ = uidmap.split()
+        assert inner == "0" and int(outer) >= 65536, uidmap
+        owner = asus.succeed(
+            "stat -c %u /var/lib/nixos-containers/artex/var/lib/artex/keys")
+        assert int(owner) >= int(outer), (owner, outer)
+        print("PASS: IPv6 is off inside and the daemon socket absent; "
+              f"root inside is host uid {outer}, ARTEX's keys host uid {owner.strip()}")
 
     with subtest("listening sockets are exactly the expected ones"):
         _, socks = inside(f"{SS} -Hlntu")
@@ -349,11 +359,34 @@ pkgs.testers.runNixOSTest {
         assert "ARTEX_TASK_BUDGET_TURNS=80" in envs, envs
         print("PASS: listening sockets are exactly the expected ones")
 
-    with subtest("the target set is empty"):
-        s = json.loads(asus.succeed("nft -j list set inet artex targets"))
-        sets = [o["set"] for o in s["nftables"] if "set" in o]
-        assert len(sets) == 1 and "elem" not in sets[0], sets
-        print("PASS: the target set is empty")
+    with subtest("the table has no set and forwards nothing for artex0"):
+        objs = json.loads(asus.succeed("nft -j list table inet artex"))["nftables"]
+        assert not [o for o in objs if "set" in o or "map" in o], objs
+        forward = [o["rule"]["expr"] for o in objs
+                   if "rule" in o and o["rule"]["chain"] == "forward"]
+        for expr in forward:
+            if any("accept" in e for e in expr):
+                names = [e["match"] for e in expr if "match" in e
+                         and "meta" in e["match"]["left"]
+                         and e["match"]["left"]["meta"]["key"] in ("iifname", "oifname")]
+                assert names and all(m["op"] == "!=" and m["right"] == "artex0"
+                                     for m in names), expr
+
+        def forward_drops():
+            rules = json.loads(asus.succeed("nft -j list chain inet artex forward"))
+            return sum(e["counter"]["packets"]
+                       for r in rules["nftables"] if "rule" in r
+                       for e in r["rule"]["expr"] if "counter" in e)
+
+        asus.succeed("sysctl -n net.ipv4.ip_forward | grep -qx 1")
+        inside(f"{IP} route replace default via {HOST_END} dev artex0")
+        before = forward_drops()
+        status, out = inside(f"{CURL} --silent --max-time 5 http://{EDGE}:80/")
+        assert status == 28, (status, out)
+        assert forward_drops() > before, (before, forward_drops())
+        sinks_empty()
+        inside(f"{IP} route del default")
+        print("PASS: the table has no set and forwards nothing for artex0")
 
     with subtest("a per-run unit's Conflicts stops the container for good"):
         asus.succeed("systemctl start artex-run-fixture.service", timeout=T)
