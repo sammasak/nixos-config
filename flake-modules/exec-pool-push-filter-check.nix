@@ -20,8 +20,8 @@
               export HOME=$TMPDIR
               PYTHONPATH=$PWD python3 ${../scripts/test-exec-pool-push-filter.py} ${
                 lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
-              } > $out
-              cat $out
+              }
+              touch $out
             '';
       };
     };

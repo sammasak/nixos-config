@@ -56,7 +56,7 @@ in
             ''
               llm-gateway ${config'} > log 2>&1 && { echo "llm-gateway started without its credentials" >&2; exit 1; }
               grep -q 'cannot read /run/credentials/llm-gateway.service/project-keys.toml' log || { cat log >&2; exit 1; }
-              cp log $out
+              touch $out
             '';
       };
     };

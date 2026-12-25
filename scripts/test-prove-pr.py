@@ -61,9 +61,10 @@ def argv_env(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]
 
 
 def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str],
-          extra: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
+          extra: tuple[str, ...] = (), path: str = "") -> subprocess.CompletedProcess[str]:
     argv, env = argv_env(tmp, repo, bare, prs, checks)
     argv[3:3] = extra
+    env["PATH"] = path or env["PATH"]
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
                          start_new_session=True)
     out, err = wait_group(p, 60)
@@ -91,7 +92,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\n")
     (tmp / "bin" / "devenv").chmod(0o755)
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && exit 1\nexit 0\n")
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
@@ -140,11 +141,23 @@ with tempfile.TemporaryDirectory() as t:
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
     gh_fail.unlink()
-    check("a failed status post exits 9", (p.returncode, p.stdout.splitlines()[-1].startswith("prove-pr: rc=9 ")),
-          (9, True))
+    check("a failed status post is printed and keeps the checks' rc",
+          (p.returncode, "status prove/pr-plus-main success on " in p.stdout and " rc=1\ngh-denied" in p.stdout,
+           p.stdout.splitlines()[-1].startswith("prove-pr: rc=0 ")), (0, True, True))
+    nogh = tmp / "nogh"
+    nogh.mkdir()
+    for tool in ("git", "flock", "bash", "sh", "devenv", "python3", "timeout", "env", "cat"):
+        found = shutil.which(tool, path=f"{tmp / 'bin'}:{GIT_ENV['PATH']}")
+        if found:
+            (nogh / tool).symlink_to(found)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [31], [], path=str(nogh))
+    check("a host without gh posts no status and keeps the checks' rc",
+          (p.returncode, "status: none posted, no gh on this host" in p.stdout, gh_runs.exists(),
+           p.stdout.splitlines()[-1].startswith("prove-pr: rc=0 ")), (0, True, False, True))
     red, _ = remote(tmp, "red", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n"},
                     {32: {"g": "1\n"}})
-    gh_runs.unlink()
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", red, [32], [])
     check("a red ratchet exits 1 and posts failure",
           (p.returncode, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout,
@@ -164,7 +177,9 @@ with tempfile.TemporaryDirectory() as t:
                                            "scripts/test-foo.py": "1\n", "scripts/test-orphan.py": "1\n",
                                            "flake-modules/baz-vm-check.nix": "{\n  baz = 1;\n}\n"},
                      {35: {"scripts/test-foo.py": "2\n"}, 36: {"g": "1\n"}, 37: {"scripts/test-orphan.py": "2\n"},
-                      38: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"}})
+                      38: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"},
+                      39: {"flake-modules/x-check.nix": module.replace("true", "false")},
+                      40: {"flake-modules/x-check.nix": module.replace("true", "false"), "scripts/test-foo.py": "3\n"}})
     foo = "timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo"
     p = prove(tmp, "nixos-config", bare, [35], [])
     check("an edited test file appends its one check, built with --rebuild once valid",
@@ -182,14 +197,25 @@ with tempfile.TemporaryDirectory() as t:
     check("an unmapped test file is named, not skipped",
           (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
     check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-3:-2],
-          ["verdict: UNKNOWN, not run: scripts/test-orphan.py"])
+          ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: none"])
     check("an UNKNOWN verdict posts failure, described UNKNOWN, never success",
           [("state=failure" in ln, "description=UNKNOWN main=" in ln) for ln in
            (gh_runs.read_text().splitlines() if gh_runs.exists() else [])], [(True, True)])
+    p = prove(tmp, "nixos-config", bare, [37], ["true", "echo hi"])
+    check("an UNKNOWN verdict names the --check commands that ran, not push-eval", p.stdout.splitlines()[-3:-2],
+          ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: [true] [echo hi]"])
     p = prove(tmp, "nixos-config", bare, [38], [])
     check("an edited VM check module appends the check it defines",
           ("test flake-modules/baz-vm-check.nix -> checks.x86_64-linux.baz" in p.stdout,
            "nix path-info .#checks.x86_64-linux.baz" in p.stdout), (True, True))
+    p = prove(tmp, "nixos-config", bare, [39], [])
+    check("a check module that defines several checks rebuilds every one and passes",
+          (p.returncode, "test flake-modules/x-check.nix -> checks.x86_64-linux.bar, checks.x86_64-linux.foo"
+           in p.stdout, [c for c in ("bar", "foo") if f"nix path-info .#checks.x86_64-linux.{c} " in p.stdout],
+           p.stdout.splitlines()[-3:-2]), (0, True, ["bar", "foo"], ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", bare, [40], [])
+    check("a check two changed files map to is rebuilt once",
+          (p.returncode, p.stdout.count("nix path-info .#checks.x86_64-linux.foo ")), (0, 1))
     pkg = "{\n  x = ''\n    ${../scripts/test-gen.py}\n  '';\n}\n"
     gen = "{\n  checks = lib.genAttrs hosts (h: 1) // {\n    baz = 2;\n  };\n}\n"
     bare, _ = remote(tmp, "mapped-more", {"scripts/lint_ratchet.py": "print('glue')\n", "scripts/test-gen.py": "1\n",
@@ -351,17 +377,20 @@ with tempfile.TemporaryDirectory() as t:
     foreign, _ = remote(tmp, "pins-foreign", {"flake.nix": foreign_nix, "flake.lock": lock(revs[1], at=foreign_url)},
                         {75: {"flake.lock": lock(revs[3], at=foreign_url)}})
 
-    def pin(n: int, checks: tuple[str, ...] = (), at: Path = cfg) -> subprocess.CompletedProcess[str]:
+    def pin(n: int, checks: tuple[str, ...] = (), at: Path = cfg, path: str = "") -> subprocess.CompletedProcess[str]:
         argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(at), "--workdir", str(tmp / "work"),
                 "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), "nixos-config",
                 "--pin", str(n)]
         env = {**GIT_ENV, "GIT_CONFIG_GLOBAL": str(gitconfig), "HOME": str(tmp / "home"),
-               "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
+               "PATH": path or f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
         return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
 
     p = pin(65)
     out = p.stdout
     check("pin: a clean range exits 0", (p.returncode, p.stderr), (0, ""))
+    p = pin(65, path=str(nogh))
+    check("pin: a host without gh exits 9 with its error, no traceback",
+          (p.returncode, "prove-pr: " in p.stderr, "Traceback" in p.stderr), (9, True, False))
     check("pin: posts success on the PR head", f"statuses/{cfg_heads[65]} -f state=success" in gh_runs.read_text(),
           True)
     check("pin: the input with old and new rev", f"herman {revs[1]} -> {revs[3]}" in out, True)

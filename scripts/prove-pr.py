@@ -2,8 +2,8 @@
 """The PR-plus-main proof for a merge comment (nixos-config#1863): a fresh clone of sammasak/REPO, each PR in order
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
 each under the heavy-work lock, and for nixos-config nixos:push-eval first, then a `--rebuild` build of each check
-that a changed test file (a flake-modules check or test module, a tests/*.nix, a scripts/test-*) maps to exactly one
-of (#1888; a cache hit is not a run, each run bounded by --timeout once it holds the lock, an unmapped test file is
+that a changed test file (a flake-modules check or test module, a tests/*.nix, a scripts/test-*) maps to, every one
+when it maps to several (#1888; a cache hit is not a run, each run bounded by --timeout once it holds the lock, an unmapped test file is
 printed), and the glue ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its
 rc, and for nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman
 builds in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only
@@ -18,11 +18,12 @@ the consumer eval on the PR head (default acer-swift's drvPath; it serves herman
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] REPO N...
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
-`UNKNOWN main=...`, never success; a stack posts none, its tree is no single head's. Its last
+`UNKNOWN main=...`, never success; a stack posts none, its tree is no single head's, nor does a host without gh. A
+failed post is printed and leaves rc as the checks set it. Its last
 line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
-8 a PR conflicts (named), 9 the clone, a fetch or a status post failed.
+8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed.
 """
 
 import argparse
@@ -136,9 +137,9 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     found: list[str] = []
     for f in changed:
         hit = sorted(mapped(clone, f, names))
-        if len(hit) == 1 and hit[0] in names:
-            print(f"test {f} -> checks.x86_64-linux.{hit[0]}")
-            found += [] if hit[0] in found else hit
+        if hit and all(h in names for h in hit):
+            print(f"test {f} -> {', '.join(f'checks.x86_64-linux.{h}' for h in hit)}")
+            found += [h for h in hit if h not in found]
         else:
             print(f"unmapped: {f}" + (f" (maps to {len(hit)} checks: {', '.join(hit)})" if hit else ""))
             unknown.append(f)
@@ -150,7 +151,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
-    failed, unknown, extra = 0, list[str](), list[str]()
+    failed, unknown, extra, given = 0, list[str](), list[str](), [f"[{c}]" for c in cmds if c != PUSH_EVAL]
     if repo == "nixos-config":
         extra, failed, unknown = test_checks(clone, lock, timeout)
         cmds = [*cmds, *extra]
@@ -169,7 +170,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
-        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}" if unknown else "PASS"))
+        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
+                             f"{' '.join(given) or 'none'}" if unknown else "PASS"))
     return failed, unknown
 
 
@@ -315,6 +317,8 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
     if rc in (0, 1) and len(a.prs) > 1:
         print("status: none posted, a stack's tree is no single PR's")
+    elif rc in (0, 1) and not shutil.which("gh"):
+        print("status: none posted, no gh on this host; rc is the checks' own")
     elif rc in (0, 1):
         state = "failure" if rc or unknown else "success"
         top = f"refs/prove/{a.prs[0]}" if a.pin else "HEAD"
@@ -325,10 +329,8 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
                                 f"state={state}", "-f", "context=prove/pr-plus-main", "-f",
                                 f"description={'UNKNOWN ' if unknown else ''}main={main} tree={tree} {seconds}s"],
                                capture_output=True, text=True)
-            print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}")
-            if p.returncode:
-                print(p.stderr.strip()[-300:])
-                rc = 9
+            print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
+                  + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
     print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
     return rc
 
@@ -373,7 +375,7 @@ def main() -> int:
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
-            except RuntimeError as e:
+            except (RuntimeError, OSError) as e:
                 print(f"prove-pr: {e}", file=sys.stderr)
                 return 9
         else:

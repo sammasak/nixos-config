@@ -241,7 +241,8 @@ in
               ];
             }
             ''
-              python3 ${../scripts/test-worker-reset.py} ${lib.getExe resetter} ${lib.escapeShellArg snapshotTar} | tee $out
+              python3 ${../scripts/test-worker-reset.py} ${lib.getExe resetter} ${lib.escapeShellArg snapshotTar}
+              touch $out
             '';
       };
     };

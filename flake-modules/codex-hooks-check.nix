@@ -55,8 +55,8 @@ in
                 };
               }
             )
-          } > $out || { cat $out; exit 1; }
-          cat $out
+          }
+          touch $out
         '';
       };
     };

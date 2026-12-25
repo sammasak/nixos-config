@@ -260,7 +260,8 @@ in
               other=work/t2
               tar --zstd -tf $state/snapshots/dev1.tar.zst | grep -x "$other/repo/.git/HEAD" > /dev/null \
                 || { echo "worker-snapshot: t2 did not replace a snapshot of t1, still in work/" >&2; exit 1; }
-              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, a guest running unfrozen or a repo/.git/HEAD gone fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back" | tee $out
+              echo "worker-snapshot: dev1's ExecStart on a fixture home, extracted with the move recipe's flags: $want equal, a result link kept, build dirs, task t2 and codex left out; again without a Pi session dir and without any session dir; an unreadable file or session dir, a guest running unfrozen or a repo/.git/HEAD gone fails the start, keeps the last good snapshot and leaves no .part; a snapshot of t2 never replaces one of a discarded t1, and does once t1 is back"
+              touch $out
             '';
       };
     };
