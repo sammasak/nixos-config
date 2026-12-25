@@ -325,33 +325,47 @@ def listeners_wrong(listeners):
 def check_fleet_site(site, fleet):
     addrs = fleet.get("addresses", {})
     callers = " ".join(a for h in fleet.get("from", []) for a in addrs[h])
-    check(fleet.get("from") == FLEET_FROM and f"@outside not remote_ip {callers}\n" in site and "header_up X-Pool-Slot {pool_slot}\n" in site
-          and all(f"{a} {h}\n" in site for h in FLEET_FROM for a in addrs.get(h, ["none"])),
-          f"acer's github-fleet site admits msi's and asus's addresses alone and names the filter slot by the caller's address ({fleet})")
+    check(fleet.get("from") == FLEET_FROM and f"@outside not remote_ip {callers}\n" in site
+          and "header_up X-Pool-Slot {http.request.header.X-Pool-Slot}\n" in site and "{pool_slot}" not in site
+          and all(f"remote_ip {' '.join(addrs.get(h, ['none']))}\n" in site and f"header_regexp X-Pool-Slot ^{h}-dev[1-9][0-9]{{0,2}}$\n" in site
+                  for h in FLEET_FROM),
+          f"acer's github-fleet site admits msi's and asus's addresses alone, each naming a slot of its own host, and names the filter slot by that header ({fleet})")
     outside = site_wrong(site, r"https://(api\.)?github\.com", [("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", False),
                                                                ("POST", "/repos/sammasak/nixos-config/pulls", False),
                                                                ("GET", "/x/pub/info/refs?service=git-upload-pack", False)])
     check(outside == [], f"acer's github-fleet site refuses a caller off its callers' addresses ({outside})")
-    msi = addrs.get("msi-ms7758", ["none"])[0]
-    local = site.replace(f"{msi} msi-ms7758\n", "127.0.0.1 msi-ms7758\n").replace(f"remote_ip {callers}\n", f"remote_ip {callers} 127.0.0.1\n")
-    filtered_slot("acer's github-fleet, called from msi's address,", local, r"https://(api\.)?github\.com")
+    open_site = site.replace(f"@outside not remote_ip {callers}\n", f"@outside not remote_ip {callers} 127.0.0.1\n")
+
+    def called_from(h):
+        return open_site.replace(f"remote_ip {' '.join(addrs.get(h, ['none']))}\n", "remote_ip 127.0.0.1\n")
+
+    local = called_from("msi-ms7758")
+    filtered_slot("acer's github-fleet, called from msi's address,", local, r"https://(api\.)?github\.com", {"X-Pool-Slot": "msi-ms7758-dev2"})
     GitHubRecorder.seen, GitHubRecorder.slots = [], []
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    pulls = "/repos/sammasak/nixos-config/pulls"
     try:
+        to = f"http://127.0.0.1:{upstream.server_port}"
         wrong = site_wrong(re.sub(r"unix/\S+", f"127.0.0.1:{upstream.server_port}", local), r"https://(api\.)?github\.com",
-                           [("POST", "/repos/sammasak/nixos-config/pulls", 200, {"X-Pool-Slot": "dev1"}, 2)], f"http://127.0.0.1:{upstream.server_port}")
+                           [("POST", pulls, 200, {"X-Pool-Slot": "msi-ms7758-dev2"}, 2)]
+                           + [("POST", pulls, 403, h, 2) for h in ({}, {"X-Pool-Slot": "dev1"}, {"X-Pool-Slot": "asus-b460m-dev2"},
+                                                                  {"X-Pool-Slot": "msi-ms7758-dev0"}, {"X-Pool-Slot": "msi-ms7758-dev2x"},
+                                                                  {"X-Pool-Slot": "msi-ms7758"})]
+                           + [("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 403)], to)
+        wrong += site_wrong(re.sub(r"unix/\S+", f"127.0.0.1:{upstream.server_port}", called_from("asus-b460m")),
+                            r"https://(api\.)?github\.com", [("POST", pulls, 403, {"X-Pool-Slot": "msi-ms7758-dev2"}, 2)], to)
     finally:
         upstream.shutdown()
-    check(wrong == [] and GitHubRecorder.slots == ["msi-ms7758"],
-          f"a pull request from msi's address reaches the filter as slot msi-ms7758, whatever slot the caller names ({wrong}, {GitHubRecorder.slots})")
+    check(wrong == [] and GitHubRecorder.slots == ["msi-ms7758-dev2"],
+          f"a pull request from msi's address naming msi-ms7758-dev2 reaches the filter as that slot; no slot, another host's, a bare or malformed one, or msi's slot from asus's address is refused ({wrong}, {GitHubRecorder.slots})")
 
 
 def check_forward_site(site, url):
-    GitHubRecorder.seen = []
+    GitHubRecorder.seen, GitHubRecorder.slots = [], []
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    auth = {"Authorization": "token held-by-the-host"}
+    auth = {"Authorization": "token held-by-the-host", "X-Pool-Slot": "acer-swift-dev1"}
     try:
         wrong = site_wrong(site, re.escape(url), [
             ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 200, auth, 2),
@@ -362,8 +376,8 @@ def check_forward_site(site, url):
     finally:
         upstream.shutdown()
     check(wrong == [] and re.findall(r"reverse_proxy (\S+)", site) == [url] and len(GitHubRecorder.seen) == 4
-          and all(a is None for _, a in GitHubRecorder.seen),
-          f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen})")
+          and all(a is None for _, a in GitHubRecorder.seen) and GitHubRecorder.slots == ["msi-ms7758-dev1"] * 4,
+          f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, as slot msi-ms7758-dev1 whatever the guest names, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen}, {GitHubRecorder.slots})")
 
 
 IDLE_TREE = ["system.slice/run-wrappers.mount", "user.slice/user-1000.slice/user@1000.service/init.scope",
@@ -420,7 +434,8 @@ def check_push_filter():
     acer = json.loads(out.stdout) if out.returncode == 0 else {}
     f = acer.get("filter", {})
     slots = f.get("slots", {})
-    check(slots and all(v == {"repos": acer.get("repos")} for n, v in slots.items())
+    check(slots and all(v == {"repos": acer.get("repos"), **({"fleet": True} if n in FLEET_FROM else {})}
+                        and (n in FLEET_FROM or n.startswith("acer-swift-")) for n, v in slots.items())
           and f.get("User") == acer.get("egressUser") == "dev-env-egress" and f.get("DynamicUser") is True
           and acer.get("egressDynamic") is True and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"],
           f"acer's filter reads each agent's repositories with no network, as the proxy's dynamic user dev-env-egress, so the socket pair shares one uid and lukas owns neither ({f or out.stderr.strip()[-300:]})")
@@ -491,7 +506,8 @@ def check_push_filter():
     check(set(FLEET_FROM) <= set(slots), f"acer's filter holds msi's and asus's forwarded calls as slots of their own ({sorted(slots)})")
     check_fleet_site(sites.get("github-fleet", ""), acer.get("fleet", {}))
     check_forward_site(sites_of(acer.get("msiCaddy", "")).get("github-dev1", ""), acer.get("fleet", {}).get("url", "none"))
-    for n in (n for n in slots if n not in FLEET_FROM):
+    for slot in (n for n in slots if n not in FLEET_FROM):
+        n = slot.removeprefix("acer-swift-")
         site = sites.get(f"github-{n}", "")
         if n == "ticket1":
             with tempfile.TemporaryDirectory() as t:
@@ -501,13 +517,13 @@ def check_push_filter():
                          + [("GET", "/repos/sammasak/nixos-config/issues", False), ("POST", "/graphql", False),
                             ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 502)])
                 wrong = site_wrong(stub, r"https://(api\.)?github\.com", cases) if site else ["no site"]
-                check(not wrong and "header_up X-Pool-Slot ticket1" in site and site.find("handle @receive {") < site.find("handle @git {"),
+                check(not wrong and "header_up X-Pool-Slot acer-swift-ticket1\n" in site and site.find("handle @receive {") < site.find("handle @git {"),
                       f"ticket1 can fetch and use the pool push filter while REST and GraphQL are denied ({wrong})")
             continue
-        check(f"header_up X-Pool-Slot {n}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
+        check(f"header_up X-Pool-Slot {slot}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
               and -1 < site.find("handle @pulls {") < site.find("handle @read {")
               and -1 < site.find("handle @pullEdit {") < site.find("handle @read {") and "@write" not in site,
-              f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {n}, ahead of its git and read routes, and has no direct write route")
+              f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {slot}, ahead of its git and read routes, and has no direct write route")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
     push_site("acer", sites.get("github-push", ""), r"https://(api\.)?github\.com", True)
     push = "/run/dev-env-egress-push/push.sock"
@@ -707,7 +723,7 @@ def check_agent_stop(u):
           f"stop whose park cannot push exits the container with 1 and fails, without powering off (exit {rc}, systemctl {systemctl(log)}, {len(pushes(log))} pushes)")
 
 
-def filtered_slot(what, site, upstream_re):
+def filtered_slot(what, site, upstream_re, slot=None):
     GitHubRecorder.seen, GitHubRecorder.overrides = [], []
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
@@ -717,7 +733,7 @@ def filtered_slot(what, site, upstream_re):
         check(set(re.findall(r"unix/(\S+)", local.split("\n", 2)[2])) == {f"{t}/filter.sock"},
               f"{what} site under test proxies to no socket outside its temp dir")
         try:
-            wrong = site_wrong(local, upstream_re, [("POST", p, 502) for p in RECEIVE + PULLS] + [("POST", "/graphql", False)]
+            cases = ([("POST", p, 502) for p in RECEIVE + PULLS] + [("POST", "/graphql", False)]
                                + [(m, p, 502) for m, p in ISSUES]
                                + [("POST", "/repos/sammasak/nixos-config/labels", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/labels/bug", False),
@@ -737,8 +753,9 @@ def filtered_slot(what, site, upstream_re):
                                   ("PATCH", "/repos/sammasak/nixos-config/check-runs/1", False),
                                   ("POST", "/repos/sammasak/nixos-config/check-suites", False),
                                   ("GET", "/repos/sammasak/nixos-config/pulls?override", True,
-                                   {"X-HTTP-Method-Override": "PATCH"}, 2)],
-                               f"http://127.0.0.1:{upstream.server_port}")
+                                   {"X-HTTP-Method-Override": "PATCH"}, 2)])
+            cases = [(m, p, a, {**(slot or {}), **(more[0] if more else {})}, 2) for m, p, a, *more in cases]
+            wrong = site_wrong(local, upstream_re, cases, f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
     check(GitHubRecorder.overrides == [] and "/repos/sammasak/nixos-config/pulls?override" in [p for p, _ in GitHubRecorder.seen],

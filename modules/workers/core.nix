@@ -595,7 +595,7 @@ in
                 ExecStartPre = lib.concatStringsSep " " [
                   "${pkgs.findutils}/bin/find ${h} -mindepth 1"
                   "( -path ${h}/work -o -path ${h}/.cache/nix -o -path ${h}/.local/state/claude-hooks"
-                  "-o -path ${h}/.claude/projects/*/*.jsonl ) -prune"
+                  "-o -path ${h}/.claude/projects/*/*.jsonl -type f ) -prune"
                   "-o -type d ( -path ${h}/.cache -o -path ${h}/.local -o -path ${h}/.local/state -o -path ${h}/.claude"
                   "-o -path ${h}/.claude/projects -o -path ${h}/.claude/projects/* ! -path ${h}/.claude/projects/*/* )"
                   "-o -prune -exec ${pkgs.coreutils}/bin/rm -rf --one-file-system {} +"
