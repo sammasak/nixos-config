@@ -174,7 +174,9 @@ in
               // (mkSkillLinks ".codex/skills" codexSkillNames)
               // {
                 ".agents/skills/workspace-routing" = workspaceRoutingSkill;
-                ".codex/skills/workspace-routing" = workspaceRoutingSkill;
+                ".codex/skills/workspace-routing" = workspaceRoutingSkill // {
+                  recursive = false;
+                };
                 ".codex/config.toml".text = codexConfig;
                 ".codex/AGENTS.md".source = "${skillsSrc}/global-context.md";
               };
