@@ -1047,10 +1047,10 @@ def check_unit(tmp, path):
           f"the unit applies to herman first, then nixos-config and skills ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    want = [slot(d, ["implement", "review"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
+    want = [slot(d, ["implement", "review", "fix"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer and msi, implement and review, no Pi slot and no asus slot; empty when a host "
+          f"the unit's slots are dev1 and dev2 on acer and msi, implement, review and fix, no Pi slot and no asus slot; empty when a host "
           f"leaves the always-on set, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
@@ -1082,6 +1082,21 @@ def check_unit(tmp, path):
           and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
           f"the unit's own command hands a Done: PR to a slot other than its author's, launched with the review prompt "
           f"on the linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
+    world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
+             "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
+             "comments": {"sammasak/nixos-config#8": [claim(1, "dev1", "implement"),
+                                                      comment(2, f"Done: PR #9 (head {HEAD})")],
+                          "sammasak/nixos-config#9": [claim(3, "pi2", "review"),
+                                                      comment(4, f"Review\nGrade: 8/10 (head {HEAD})\nEvidence: x"),
+                                                      comment(5, "Done: acer-swift-pi2\nNext: review")]},
+             "herdr": {h: herdr() for h in hosts},
+             "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
+    r = run(tmp, world, argv=argv)
+    launches = [p for p in r.plan if p.get("do") == "launch"]
+    check(r.rc == 0 and [c[1:] for c in r.claims()] == [("sammasak/nixos-config#9", "fix")] and len(launches) == 1
+          and "--review" not in launches[0]["command"] and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
+          f"the unit's own command hands a PR graded 8/10 inside a review claim to a slot as a fix, launched on the "
+          f"linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
 
 def main():
     global EXE, PROM

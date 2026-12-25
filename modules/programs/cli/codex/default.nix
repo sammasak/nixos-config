@@ -10,7 +10,10 @@ let
   # nativeOtel (no relay, no secret), so its Codex follows the sam.claude.telemetry its host sets
   nativeOtel = config.sam.profile.nativeOtel || config.sam.claude.telemetry.enable;
   home = config.users.users.${config.sam.profile.username}.home;
-  portableSkillNames = [
+  codexSkillNames = lib.attrNames (
+    lib.filterAttrs (_: type: type == "directory") (builtins.readDir "${skillsSrc}/skills")
+  );
+  agentSkillNames = [
     "credentials"
     "knowledge-vault"
     "nix-audit-operator"
@@ -22,14 +25,14 @@ let
   ];
 
   mkSkillLinks =
-    prefix:
+    prefix: names:
     builtins.listToAttrs (
       map (name: {
         name = "${prefix}/${name}";
         value = {
           source = "${skillsSrc}/skills/${name}";
         };
-      }) portableSkillNames
+      }) names
     );
 
   workspaceRoutingSkill = {
@@ -167,8 +170,8 @@ in
             packages = [ pkgs.codex ];
 
             file =
-              (mkSkillLinks ".agents/skills")
-              // (mkSkillLinks ".codex/skills")
+              (mkSkillLinks ".agents/skills" agentSkillNames)
+              // (mkSkillLinks ".codex/skills" codexSkillNames)
               // {
                 ".agents/skills/workspace-routing" = workspaceRoutingSkill;
                 ".codex/skills/workspace-routing" = workspaceRoutingSkill;
@@ -185,7 +188,7 @@ in
               manifest_file="$skill_dir/.codex-generated.manifest"
               set -e
               mkdir -p "$skill_dir"
-              for name in ${lib.concatStringsSep " " portableSkillNames}; do
+              for name in ${lib.concatStringsSep " " codexSkillNames}; do
                 target="$skill_dir/$name"
                 if [ -e "$target" ]; then
                   rm -rf "$target"

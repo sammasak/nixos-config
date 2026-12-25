@@ -49,8 +49,8 @@ in
           cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
           python3 scripts/test-factory-pick.py ${
             lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
-          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits} | tee log
-          grep -c '^PASS' log > $out
+          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits}
+          touch $out
         '';
       };
     };

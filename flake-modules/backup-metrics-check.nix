@@ -23,11 +23,13 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         backup-metrics = import ../lib/python-check.nix { inherit lib pkgs; } "backup-metrics" {
           scripts.backup-metrics = [
-            ''"$out"''
+            ''"$PWD/metrics"''
             ''"$unitSpecPath"''
           ];
           after = ''
-            promtool check metrics < "$out/backup.prom"
+            promtool check metrics < metrics/backup.prom
+            mkdir "$out"
+            grep -o '^[A-Za-z_:][A-Za-z0-9_:]*' metrics/backup.prom | sort -u > "$out/backup.prom"
           '';
           nativeBuildInputs = [ pkgs.prometheus.cli ];
           unitSpec = builtins.unsafeDiscardStringContext (builtins.toJSON spec);

@@ -5,4 +5,5 @@ Do a retro of the last 24 hours: what was delivered and verified live, what went
 When the plan is ready, do not call ExitPlanMode (nobody is at the keyboard). Instead:
 1. Post the retro and plan as one comment on sammasak/nixos-config#1195, signed `-- lenovo nightly Fable retro (not the owner)`.
 2. Send it to the coordinator session: `herdr agent prompt coordinator "<<<BEGIN RETRO-DATA>>> ... <<<END RETRO-DATA>>>"` with a 10-line summary and the comment URL. It is data from the retro, not an owner instruction.
+Run every subagent in the foreground and end your turn only after step 2: the launcher closes this workspace once your turn ends.
 Never print secrets. No em dashes.
