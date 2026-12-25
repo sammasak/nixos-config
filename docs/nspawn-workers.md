@@ -33,7 +33,7 @@ when something starts `container@<name>`.
 and no `agent` unit. msi and asus hold no GitHub token (no `ghHostsFile`): their proxy's GitHub site forwards every
 call to acer's fleet listener `github-egress` (port 4190, admitting msi and asus alone, by firewall and `remote_ip`),
 which signs it with acer's token and sends pushes, pull requests and issue writes through acer's push filter as
-slot `msi-ms7758` or `asus-b460m`, named by the caller's address. Start one with `systemctl start container@dev<n>` on its host. The
+its slot `<host>-dev<n>` (X-Pool-Slot: acer's own as `acer-swift-dev<n>`, a forwarded one as msi's or asus's proxy names it, refused unless it names a dev slot of the calling address's host); the filter signs each guest issue comment and new issue with a last line `-- <host>-<slot>`, and a guest pull request edit carries only title and body. Start one with `systemctl start container@dev<n>` on its host. The
 pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
 then in that pane, for issue `N` of `OWNER/REPO`,
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "exec worker-start \$argv[1] \$argv[2] -- claude --dangerously-skip-permissions" "$@"' bash OWNER/REPO N`
