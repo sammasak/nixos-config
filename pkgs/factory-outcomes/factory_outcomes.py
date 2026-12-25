@@ -5,7 +5,8 @@ Per pull request updated in the window (open, merged or closed, read page by pag
 repository: its open and merge times, the first `Grade: N/10 (head <sha>)` verdict and its time (the last one in an
 issue comment or a submitted, undismissed PR review, in time order, naming one of the PR's commits, indented or
 relayed inline, never quoted), the rounds to reach 9 and whether it did, the newest verdict on an open PR's head
-while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not paused (ready to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
+while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not paused (ready to merge), the
+newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
 repository the merge time of a PR merged since --live-since that awaits live on a host and the time a host's deploy
 record first contained its merge commit (`git merge-base --is-ancestor` in a cached clone); a merge already in the
 record when the host is first seen is unknown, not stamped. For each other repository the deploy repository's main
@@ -16,7 +17,8 @@ fails leaves its series out and is marked failed, one cut short by the page cap 
 does not have is unknown, never a no.
 
 The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
---probes only on its own reading: a `Live: PASS (<sha>) <host>` line in its thread, or a pass of the Live-check it
+--probes (read for its hosts and which are scheduled) only on its own reading: a `Live: PASS (<sha>) <host>` line in
+its thread after the newest Live: FAIL for that host, or a pass of the Live-check it
 names in the deploy unit's <deploy-dir>/<host>.live (nixos-config#1972); the earliest of those is the stamp. Generic
 probes passing prove nothing about one PR. Until then it awaits live on each scheduled host; a Live: FAIL or a
 text-only `Live: PASS (<sha>) none` marker settles it by hand.
@@ -25,8 +27,8 @@ The issue states (nixos-config#1688 PR 3) of each repository, from the issues --
 their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
 
 The item states of nixos-config#1860, from the same reads: an open issue is ready, running or hold by its newest pool
-label, since that label; a repository is paused while an open issue of it holds agent:pool-pause, unknown when its issues are not read
-whole; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
+label, since that label; a repository is paused while an open issue of it holds agent:pool-pause, unknown when its
+issues are not read whole; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
 head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
 newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
@@ -682,10 +684,12 @@ def live_checks(deploy_dir: pathlib.Path, hosts: list[str]) -> dict[str, dict[st
 
 
 def live_on(pr: dict[str, Any], markers: list[Live], host: str, loop: Loop) -> float | None:
-    """The earliest reading of this PR live on the host: a Live: PASS line naming the host, or a pass of the PR's own
-    Live-check in the host's .live record; None without one."""
+    """The earliest reading of this PR live on the host: a Live: PASS line naming the host after its newest Live: FAIL
+    there, or a pass of the PR's own Live-check in the host's .live record; None without one."""
     entry = loop.checks.get(host, {}).get(str(pr["number"]))
-    times = [epoch(m.at) for m in markers if m.result == "pass" and m.host == host and m.at]
+    mine = sorted((epoch(m.at), m.result) for m in markers if m.host == host and m.at)
+    failed = max((t for t, r in mine if r == "fail"), default=float("-inf"))
+    times = [t for t, r in mine if r == "pass" and t > failed]
     if isinstance(entry, dict) and entry.get("result") == "pass" and isinstance(entry.get("at"), NUM) \
             and not isinstance(entry.get("at"), bool):
         times.append(float(entry["at"]))

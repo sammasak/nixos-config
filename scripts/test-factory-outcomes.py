@@ -71,6 +71,9 @@ selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{([^{}]*)\}", query)
 if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submittedAt"):
     print("gh: a review's own createdAt is when its draft was started; the query must select exactly { body createdAt: submittedAt } so reviews sort with comments by submission", file=sys.stderr)
     sys.exit(1)
+if "issues(" not in query and not re.search(r"\bheadRefOid isDraft mergeable\b", query):
+    print("gh: GitHub reports a PR's mergeable only when the query selects it", file=sys.stderr)
+    sys.exit(1)
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
 after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
 states = [a.split("=", 1)[1] for a in args if a.startswith("states[]=")]
@@ -157,11 +160,13 @@ class Prometheus(BaseHTTPRequestHandler):
         a = type(self).answers
         q = parse_qs(urlparse(self.path).query).get("query", [""])[0]
         label, values = a["queries"].get(q, ("", {}))
+        vectors = a.get("vectors", {})
         if a["down"]:
             self.send_response(500)
             self.end_headers()
             return
         result = [{"metric": {label: k}, "value": [1797999999.5, str(v)]} for k, v in a[values].items()] if label else []
+        result += [{"metric": m, "value": [1797999999.5, str(v)]} for m, v in vectors.get(q, [])]
         body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
         self.send_response(200)
         self.end_headers()
@@ -365,6 +370,9 @@ def check_states(fo, exe):
     check(got == want, f"an idle claim (work, no live task) whose guest used {fo.FLAT} cores or more over 15 min is "
           f"busy, not stuck (msi dev2 at 0.4 and at {fo.FLAT}); one whose guest was flat (0, or just under) is stuck; "
           f"an empty work dir is free whatever its CPU ({got})")
+    got = fo.slots([({"node": "msi-ms7758", "slot": "dev1"}, 0.0)], [{"node": "msi-ms7758", "slot": "dev1", "repo": "r",
+                                                                      "issue": "2"}], {("r", "2")}, listed, {})
+    check(got[("msi-ms7758", "busy")] == 1, f"a live claim is busy even with no work entries ({got})")
     held = {n: fo.timeline(i, start, now) for n, i in {
         1: issue((10, "agent:pool-ready")), 2: issue((20, "agent:pool-pause"))}.items()}
     gone = dict(held)
@@ -611,6 +619,14 @@ def check_run(exe, tmp, src, shas):
                             model="unknown")))
         check(rp.returncode == 0 and seen == expect, f"through the CLI, an open issue labelled {labels[0]} gives paused "
               f"{expect[0]} and its repository's mergeable 9 on the head ready time {expect[1]} ({seen}, {rp.stderr[-300:]})")
+    more = json.loads((tmp / "fx" / "paddock-issues-open.json").read_text())
+    more["data"]["repository"]["issues"]["pageInfo"] = {"hasNextPage": True, "endCursor": "i1"}
+    (tmp / "fx" / "paddock-issues-open.json").write_text(json.dumps(more))
+    rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock", "--max-pages", "1")
+    prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
+    seen = [k for k in prows if k.startswith(("factory_repo_paused", "factory_pr_ready_timestamp_seconds"))]
+    check(rp.returncode == 0 and not seen and prows.get(key("factory_outcomes_source_truncated", source="paddock-issues")) == 1,
+          f"issues cut short by the page cap leave the pause unknown: no paused series and no ready time ({seen}, {rp.stderr[-300:]})")
     awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"),
                               key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi")]),
@@ -987,17 +1003,24 @@ def check_promql(fo, tmp, promtool):
     s = 'worker_cpu_usage_nanoseconds{job="node-exporter",instance="%s",node="%s",slot="%s"}'
     spec = {"evaluation_interval": "1m", "tests": [{"interval": "1m", "input_series": [
         {"series": s % ("a", "acer-swift", "dev1"), "values": "0+60000000000x20"},
+        {"series": s % ("b", "acer-swift", "dev1"), "values": "0+60000000000x20"},
+        {"series": s % ("a", "acer-swift", "dev3"), "values": "0+60000000000x10 600000000000x10"},
         {"series": s % ("a", "acer-swift", "dev2"), "values": "5000000000x20"},
         {"series": s % ("m", "msi-ms7758", "dev1"), "values": "0+600000000x20"}],
         "promql_expr_test": [{"expr": f"round({fo.CPU}, 0.001)", "eval_time": "20m", "exp_samples": [
             {"labels": '{node="acer-swift",slot="dev1"}', "value": 1},
             {"labels": '{node="acer-swift",slot="dev2"}', "value": 0},
-            {"labels": '{node="msi-ms7758",slot="dev1"}', "value": 0.01}]}]}]}
+            {"labels": '{node="acer-swift",slot="dev3"}', "value": round(4 * 60 / 900 * 15 / 14, 3)},
+            {"labels": '{node="msi-ms7758",slot="dev1"}', "value": 0.01}]},
+            {"expr": f"({fo.CPU}) > bool {fo.FLAT}", "eval_time": "20m", "exp_samples": [
+                {"labels": '{node="acer-swift",slot="dev1"}', "value": 1}, {"labels": '{node="acer-swift",slot="dev2"}', "value": 0},
+                {"labels": '{node="acer-swift",slot="dev3"}', "value": 1}, {"labels": '{node="msi-ms7758",slot="dev1"}', "value": 0}]}]}]}
     f = tmp / "promql-test.json"
     f.write_text(json.dumps(spec))
     r = subprocess.run([promtool, "test", "rules", str(f)], capture_output=True, text=True, check=False)
-    check(r.returncode == 0, f"CPU gives each slot its cores over 15 min (60 s a minute is 1, a flat counter 0, "
-          f"0.6 s a minute 0.01, under FLAT), on promtool ({r.stdout[-600:]} {r.stderr[-300:]})")
+    check(r.returncode == 0, f"CPU gives each slot its cores over 15 min, the larger of two scrapes of it (60 s a "
+          f"minute is 1, a flat counter 0, 0.6 s a minute 0.01, under FLAT, and one busy until 10 min before still over "
+          f"FLAT), on promtool ({r.stdout[-600:]} {r.stderr[-300:]})")
 
 
 def check_pins(fo, tmp):
@@ -1051,10 +1074,16 @@ def check_markers(fo, tmp):
             ("record-earlier", "Live: PASS (abcdef1) black-pi curl", {"black-pi": {"1": entry("pass", 1797829000)}}),
             ("record-fail", "", {"black-pi": {"1": entry("fail")}, "acer-swift": {"1": entry("unknown")}}),
             ("record-other", "", {"black-pi": {"2": entry("pass"), "run": entry("pass")}}),
-            ("record-odd", "", {"black-pi": {"1": {**entry("pass"), "at": "soon"}}, "acer-swift": {"1": "pass"}})]:
+            ("record-odd", "", {"black-pi": {"1": {**entry("pass"), "at": "soon"}}, "acer-swift": {"1": "pass"},
+                                "lenovo": {"1": {**entry("pass"), "at": True}}}),
+            ("pass-then-fail", [("10:00", "Live: PASS (abcdef1) acer-swift curl"), ("10:30", "Live: FAIL (abcdef1) acer-swift curl"),
+                                ("10:40", "Live: PASS (abcdef1) black-pi curl")], {}),
+            ("fail-then-pass", [("10:00", "Live: PASS (abcdef1) acer-swift a"), ("10:30", "Live: FAIL (abcdef1) acer-swift b"),
+                                ("10:40", "Live: PASS (abcdef1) acer-swift c"), ("10:50", "Live: PASS (abcdef1) acer-swift d")], {})]:
         pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
               "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
-              "comments": {"nodes": [{"body": body, "createdAt": "2026-12-21T10:00:00Z"}] if body else []}}
+              "comments": {"nodes": [{"body": t, "createdAt": f"2026-12-21T{at}:00Z"} for at, t in
+                                     (body if isinstance(body, list) else [("10:00", body)] if body else [])]}}
         out = fo.Out()
         st = fo.emit(out, "nixos-config", pr, {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
                      fo.Loop(targets, checks))
@@ -1069,10 +1098,12 @@ def check_markers(fo, tmp):
             "record": ([a], ["black-pi@1797830000"], "merged_not_live"),
             "record-earlier": ([a], ["black-pi@1797829000"], "merged_not_live"),
             "record-fail": ([a, b], [], "merged_not_live"), "record-other": ([a, b], [], "merged_not_live"),
-            "record-odd": ([a, b], [], "merged_not_live")}
+            "record-odd": ([a, b], [], "merged_not_live"),
+            "pass-then-fail": ([a], ["black-pi@1797849600"], "merged_not_live"), "fail-then-pass": ([b], ["acer-swift@1797849600"], "merged_not_live")}
     check(got == want, f"a recent merge awaits live on each scheduled host without its own reading there; a FAIL or a "
           f"`none` PASS settles it, a PASS line or a Live-check pass makes it live on that host only, the earlier of "
-          f"the two its stamp; a quoted line, a fail, another PR's entry or an odd entry do not ({got})")
+          f"the two its stamp; a quoted line, a fail, another PR's entry or an odd entry do not, nor a PASS a later FAIL on "
+          f"that host overrides; the first PASS after it is the stamp ({got})")
 
 
 def check_loop(exe, fo, tmp, src, shas):
@@ -1086,6 +1117,8 @@ def check_loop(exe, fo, tmp, src, shas):
         d.mkdir()
     a = Prometheus.answers
     a["queries"] = {}
+    a["vectors"] = {fo.WORK: [({"node": "msi-ms7758", "slot": "dev1"}, 1), ({"node": "msi-ms7758", "slot": "dev2"}, 2)],
+                    fo.CPU: [({"node": "msi-ms7758", "slot": "dev2"}, 0.4), ({"node": "msi-ms7758", "slot": "dev1"}, 0.0)]}
     server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
@@ -1113,12 +1146,18 @@ def check_loop(exe, fo, tmp, src, shas):
     waiting = {"awaiting@acer-swift": 1797843600, "awaiting@black-pi": 1797843600}
     step("a merge both scheduled hosts' records contain, with a live stamp an older exporter took from generic probes, "
          "awaits live on each: a probe proves nothing about one PR", waiting)
+    rows = series(out.read_text() if out.exists() else "")
+    got = {s: rows.get(key("factory_slots", host="msi-ms7758", state=s)) for s in ("busy", "free", "stuck")}
+    check(got == {"busy": 1, "free": 0, "stuck": 1}, f"through the CLI, msi dev2's idle claim with its guest at 0.4 "
+          f"cores is busy and dev1's, flat, is stuck ({got})")
     kept = json.loads((state / "deployed.json").read_text())
     check("live" not in kept, f"the state file keeps no probe-made live stamp ({sorted(kept)})")
     (deploy / "acer-swift.live").write_text(json.dumps({"102": {"sha": c4, "check": "x", "result": "fail", "at": 1797850600}}))
     (deploy / "black-pi.live").write_text(json.dumps({"101": {"sha": c4, "check": "x", "result": "pass", "at": 1797850600}}))
     step("a failed Live-check on acer and another PR's pass on black-pi leave 102 awaiting on both", waiting)
     (deploy / "acer-swift.live").write_text(json.dumps({"102": {"sha": c4, "check": "x", "result": "pass", "at": 1797850700}}))
+    (deploy / "black-pi.live").write_text("[]")
+    step("a black-pi.live that is JSON but no object is no reading", {"verified@acer-swift": 1797850700, "awaiting@black-pi": 1797843600})
     (deploy / "black-pi.live").write_text("{not json")
     step("a pass of 102's own Live-check on acer makes it live there at the entry's time; an unreadable black-pi.live "
          "is no reading, one stderr line", {"verified@acer-swift": 1797850700, "awaiting@black-pi": 1797843600},
@@ -1127,6 +1166,7 @@ def check_loop(exe, fo, tmp, src, shas):
     step("a Prometheus that refuses is a failed source and changes no live reading",
          {"verified@acer-swift": 1797850700, "awaiting@black-pi": 1797843600}, failed=1)
     a["down"] = False
+    a["vectors"] = {}
     server.shutdown()
 
 
