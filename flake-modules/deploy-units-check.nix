@@ -114,7 +114,9 @@ let
     at != null
     && recorded != null
     && at < recorded
-    && lib.hasPrefix "-/nix/store/" step
+    &&
+      builtins.match "-/nix/store/[^ ]+/bin/timeout 15m /nix/store/[^ ]+/bin/deploy-due --live .*" step
+      != null
     && lib.hasInfix " --github sammasak/nixos-config -- " step
     && lib.hasSuffix "/bin/nix" step
     && !lib.hasInfix "flock" step;
@@ -310,6 +312,14 @@ in
           );
           assert expect "seeded: a deploy without the live step is caught" (
             !liveFirst "acer-swift" (lib.filter (x: !lib.hasInfix "--live" x) (post "acer-swift"))
+          );
+          assert expect "seeded: a live step whose exit fails the deploy is caught" (
+            !liveFirst "acer-swift" (map (lib.removePrefix "-") (post "acer-swift"))
+          );
+          assert expect "seeded: a live step with no time bound is caught" (
+            !liveFirst "acer-swift" (
+              map (builtins.replaceStrings [ "/bin/timeout 15m " ] [ "/bin/env " ]) (post "acer-swift")
+            )
           );
           assert expect
             "acer's unit: /var/lib/deploy as its state directory, in the nixwork slice, 6G, 2 h, as the owner, paging on failure"

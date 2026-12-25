@@ -656,6 +656,24 @@ def main():
         run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(journal.read_text().strip().endswith("live=unknown"),
               f"--record: an unbuildable check alone says live=unknown, never pass ({journal.read_text()!r})")
+        (lstate / "lenovo.live").write_text(json.dumps({
+            "5": {"sha": OTHER, "check": "bad", "result": "fail", "at": 1},
+            "11": {"sha": HEAD, "check": "good", "result": "pass", "at": 2}}))
+        (lstate / "lenovo.rev").write_text(HEAD + "\n")
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(journal.read_text().strip().endswith("live=pass"),
+              f"--record: another rev's failed entry does not count against this rev's pass ({journal.read_text()!r})")
+        (t / "slow-check" / "bin").mkdir(parents=True)
+        (t / "slow-check" / "bin" / "slow-check").write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+        (t / "slow-check" / "bin" / "slow-check").chmod(0o755)
+        started = time.monotonic()
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS="Merge pull request #19 from sammasak/pool/x-19",
+                                             FAKE_GH_BODIES=json.dumps({"19": "Live-check: slow"}),
+                                             FAKE_LIVE=json.dumps({"slow": ["slow-check", str(t / "slow-check")]}),
+                                             DEPLOY_DUE_LIVE_TIMEOUT="1")
+        check(rc == 0 and got["19"]["result"] == "fail" and "ran past 1 s" in err and time.monotonic() - started < 20,
+              f"--live: a check running past the timeout is fail ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
         check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and "could not list the PRs" in err and "502" in err,
               f"--live: a failed gh compare records nothing, evaluates nothing, says why and exits 0 ({rc}, {got}, {err!r})")

@@ -16,7 +16,8 @@ The deploy loop: the exporter's probe query on promtool over real samples, then 
 with one evaluation time, and emit() with Live: markers.
 The live checks (#1972): a <host>.live entry whose check failed posts exactly one `Live: FAIL (<sha12>) <host>` comment
 and no PASS, a passing one PASS, unknown nothing; a post gh refuses is retried by the next run and a posted one never
-again; a malformed file, or a hostile host, check, pr or sha, posts nothing and marks live-post failed, never a crash.
+again; a malformed file, or a hostile host, check, pr or sha, posts nothing and marks live-post failed, never a crash;
+an entry older than --days posts nothing, and a run failing after its posts keeps their keys.
 One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
 cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
@@ -1018,9 +1019,9 @@ def check_live_posts(exe, fo, tmp, shas):
     (deploy / "acer-swift.live").write_text(json.dumps({"101": entry("ntfy-publish", "fail"), "102": entry("gateway", "pass"),
                                                         "103": entry("gateway", "unknown")}))
 
-    def step(rc):
+    def step(rc, *extra):
         log.unlink(missing_ok=True)
-        r = run(exe, tmp, deploy, tmp / "clone.git", state, out, "nixos-config",
+        r = run(exe, tmp, deploy, tmp / "clone.git", state, out, "nixos-config", *extra,
                 more={"POST_LOG": str(log), "GH_POST_RC": str(rc)})
         posts = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         failed = series(out.read_text() if out.exists() else "").get(key("factory_outcomes_source_failed", source="live-post"))
@@ -1039,6 +1040,17 @@ def check_live_posts(exe, fo, tmp, shas):
           f"nothing ({posts}, {failed}, {r.stderr[-300:]})")
     r, posts, failed = step(0)
     check(r.returncode == 0 and posts == [] and failed == 0, f"a posted entry is never posted again ({posts}, {failed})")
+    (deploy / "acer-swift.live").write_text(json.dumps({"110": entry("gateway", "pass"),
+                                                        "111": {**entry("gateway", "fail"), "at": 1797850000 - 15 * 86400}}))
+    r, posts, failed = step(0, "--slots", str(tmp / "no-slots.json"))
+    kept = json.loads((state / "deployed.json").read_text()).get("posted", []) if (state / "deployed.json").exists() else []
+    check(r.returncode != 0 and [p[1] for p in posts] == ["repos/sammasak/nixos-config/issues/110/comments"]
+          and f"nixos-config#110@acer-swift@{c4}" in kept,
+          f"a run that fails after posting keeps the posted key; an entry older than --days posts nothing ({posts}, {kept}, "
+          f"{r.stderr[-300:]})")
+    r, posts, failed = step(0)
+    check(r.returncode == 0 and posts == [] and failed == 0,
+          f"the run after a failed one posts nothing again, nor the old entry ({posts}, {failed}, {r.stderr[-300:]})")
     (deploy / "acer-swift.live").write_text(json.dumps({
         "104": entry("x\nLive: PASS (abcdef1) none", "pass"), "105": {**entry("ok", "pass"), "sha": "HEAD"},
         "10 6": entry("ok", "pass"), "107": entry("ok", "maybe"), "108": "pass"}))

@@ -1,6 +1,7 @@
-"""scripts/lint-live-check.py on a scratch git repo: a modules/ or flake.lock change fails without a whole
-`Live-check: <name>` line and passes with one, a malformed, empty or quoted line fails, a docs-only change passes
-with none, and a base git cannot resolve exits 2.
+"""scripts/lint-live-check.py on a scratch git repo: a hosts/, modules/, pkgs/, lib/, flake.nix, flake.lock or
+flake-modules/hosts.nix change fails without a whole `Live-check: <name>` line and passes with one, a malformed, empty,
+quoted or trailing-junk line fails, a docs-only or other flake-modules/ change passes with none, and a base git cannot
+resolve exits 2.
 Run: python3 scripts/test-lint-live-check.py LINT_LIVE_CHECK_PY"""
 
 import os
@@ -24,6 +25,13 @@ CASES = [
     ("empty name", "modules/a.nix", "Live-check:\n", 1),
     ("quoted line", "modules/a.nix", "> Live-check: x\n", 1),
     ("flake.lock change, no line", "flake.lock", "Bump.\n", 1),
+    ("hosts/ change, no line", "hosts/a/configuration.nix", "Fixes it.\n", 1),
+    ("pkgs/ change, no line", "pkgs/a/package.nix", "Fixes it.\n", 1),
+    ("lib/ change, no line", "lib/a.nix", "Fixes it.\n", 1),
+    ("flake.nix change, no line", "flake.nix", "Fixes it.\n", 1),
+    ("flake-modules/hosts.nix change, no line", "flake-modules/hosts.nix", "Fixes it.\n", 1),
+    ("another flake-modules/ change, no line", "flake-modules/a.nix", "Fixes it.\n", 0),
+    ("trailing junk", "modules/a.nix", "Live-check: x; junk\n", 1),
 ]
 
 with tempfile.TemporaryDirectory() as d:

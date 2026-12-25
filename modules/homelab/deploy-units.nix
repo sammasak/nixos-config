@@ -197,7 +197,7 @@ in
             }${lib.optionalString cfg.refuseHeavyBuilds " --refuse-heavy"} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
             ExecStartPost = [
               "${ssh} deploy@${target h} systemctl is-system-running --wait"
-              "-${due} --live ${h} --flake ${flake} --target ${target h} --github ${cfg.repo} -- ${config.nix.package}/bin/nix"
+              "-${pkgs.coreutils}/bin/timeout 15m ${due} --live ${h} --flake ${flake} --target ${target h} --github ${cfg.repo} -- ${config.nix.package}/bin/nix"
               "${due} --repo ${remote} --record ${h}"
             ];
             ExecStopPost = "${due} --record-failure ${h}";

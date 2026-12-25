@@ -74,10 +74,11 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     STATE/HOST.sha to STATE/HOST.rev (nothing without an earlier sha or with the same), each with a whole `Live-check:
     NAME` line in its body, NAME [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of
     BASE?rev=REV#liveChecks.HOST names the checks there, and each named one builds and runs its mainProgram with TARGET
-    under a 300 s timeout. Into STATE/HOST.live, merged by PR: {"N": {"sha", "check", "result", "at"}}, result pass
-    (exit 0), fail (another exit or the timeout) or unknown (no build or no program); a PR without a line or whose NAME
-    is not there gets no entry, and a failed gh or evaluation records nothing for the PRs it hides. Exit 0 but on a
-    usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails a deploy."""
+    under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
+    "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); a PR
+    without a line or whose NAME is not there gets no entry, and a failed gh or evaluation records nothing for the PRs
+    it hides. Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
+    a deploy."""
 
 from __future__ import annotations
 
@@ -106,7 +107,7 @@ STORE = "/nix/store/"
 MERGE = re.compile(r"Merge pull request #([0-9]+) from ")
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-LIVE_TIMEOUT = 300
+LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
 
 
 def say(text: str) -> None:
