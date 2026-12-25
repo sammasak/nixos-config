@@ -23,8 +23,10 @@ let
     h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses;
   fleetSlots = map (h: {
     name = h;
+    fleet = true;
     egress.github = { inherit (cfg) repos; };
   }) (lib.optionals servesFleet ghFleet.from);
+  slotId = i: i.slot or "${hostName}-${i.name}";
   refsHeld = lib.optionals signed (lib.filter onGithub (lib.attrValues dev.instances) ++ fleetSlots);
   slotNames = map (n: "dev${toString n}") (lib.range 1 cfg.slots);
   shells = lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances);
@@ -50,13 +52,13 @@ let
       }
       handle @receive {
         reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${i.name}
+          header_up X-Pool-Slot ${slotId i}
           flush_interval -1
         }
       }
       handle @pulls {
         reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${i.name}
+          header_up X-Pool-Slot ${slotId i}
         }
       }
       @pullEdit {
@@ -68,11 +70,11 @@ let
       }
       handle @pullEdit {
         reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${i.name}
+          header_up X-Pool-Slot ${slotId i}
         }
       }
       ${graphqlRoute}
-      ${issuesRoute (repoRegex i.egress.github.repos) i.name}
+      ${issuesRoute (repoRegex i.egress.github.repos) (slotId i)}
     '';
   pullPath = repos: "^/repos/${repos}/pulls/[0-9]+/?$";
   issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/(labels|comments|assignees))?)?/?$";
@@ -186,7 +188,7 @@ let
         respond 403
       }
     '';
-  forwardSite = _: ''
+  forwardSite = i: ''
     ${oddMatcher}
     handle @odd {
       respond 403
@@ -195,6 +197,7 @@ let
       reverse_proxy ${ghFleet.url} {
         header_up -Authorization
         header_up -Cookie
+        header_up X-Pool-Slot ${slotId i}
         flush_interval -1
       }
     }
@@ -202,17 +205,24 @@ let
   fleetSite = ''
     http://:${toString ghFleet.port} {
       log github-fleet
-      map {remote_host} {pool_slot} {
-        ${lib.concatMapStrings (
-          h: lib.concatMapStrings (a: "${a} ${h}\n") (fleetAddresses h)
-        ) ghFleet.from}
-      }
       @outside not remote_ip ${toString (lib.concatMap fleetAddresses ghFleet.from)}
       handle @outside {
         respond 403
       }
+      @unnamed {
+        ${lib.concatMapStrings (h: ''
+          not {
+            remote_ip ${toString (fleetAddresses h)}
+            header_regexp X-Pool-Slot ^${lib.escapeRegex h}-dev[1-9][0-9]{0,2}$
+          }
+        '') ghFleet.from}
+      }
+      handle @unnamed {
+        respond 403
+      }
       ${githubSite {
-        name = "{pool_slot}";
+        name = "fleet";
+        slot = "{http.request.header.X-Pool-Slot}";
         egress.github = { inherit (cfg) repos; };
       }}
     }
@@ -740,7 +750,14 @@ in
             } ${filterSocket} ${pushSocket} ${
               pkgs.writeText "exec-pool-push-filter-slots.json" (
                 builtins.toJSON (
-                  lib.listToAttrs (map (i: lib.nameValuePair i.name { inherit (i.egress.github) repos; }) refsHeld)
+                  lib.listToAttrs (
+                    map (
+                      i:
+                      lib.nameValuePair (if i.fleet or false then i.name else slotId i) (
+                        { inherit (i.egress.github) repos; } // lib.optionalAttrs (i.fleet or false) { fleet = true; }
+                      )
+                    ) refsHeld
+                  )
                 )
               )
             } ${filterMetrics}/push-filter.prom";
