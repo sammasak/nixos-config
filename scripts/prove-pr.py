@@ -60,7 +60,8 @@ LIVE = "liveChecks"
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
-MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]
+MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal",
+              "metric-inventory"]
 SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
