@@ -1,0 +1,226 @@
+{ lib, ... }:
+let
+  fleetModule = ../modules/core/fleet.nix;
+  scope = import ../lib/artex-scope.nix lib;
+  patched =
+    patch: args:
+    let
+      m = import fleetModule args;
+    in
+    m // { config = lib.recursiveUpdate m.config { sam.fleet = patch; }; };
+  fixture = {
+    listeners = {
+      artex-fixture = {
+        host = "asus-b460m";
+        port = 18080;
+      };
+      ssh-fixture = {
+        host = "lenovo-21CB001PMX";
+        port = 22;
+      };
+      dns-fixture = {
+        host = "lenovo-21CB001PMX";
+        port = 53;
+      };
+      udp-fixture = {
+        host = "asus-b460m";
+        port = 18081;
+        proto = "udp";
+      };
+      zero-fixture = {
+        host = "asus-b460m";
+        port = 0;
+      };
+    };
+  };
+  review = {
+    methods = [ "GET" ];
+    routes = "/ only";
+    authentication = "none";
+    forwards = false;
+    callsOut = false;
+    worstCaseGet = "one static page";
+    reviewedIn = "sammasak/nixos-config#2041";
+  };
+  eval =
+    patch: eligible:
+    (lib.evalModules {
+      modules = [
+        { options.assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; }; }
+        (patched patch)
+        ../modules/homelab/artex-scope.nix
+        { homelab.artex.eligible = eligible; }
+      ];
+    }).config;
+  failing =
+    patch: eligible: map (a: a.message) (lib.filter (a: !a.assertion) (eval patch eligible).assertions);
+  rejected =
+    patch: eligible:
+    !(builtins.tryEval (builtins.deepSeq (eval patch eligible).homelab.artex.eligible true)).success;
+  resolves =
+    eligible: selection:
+    let
+      c = eval fixture eligible;
+      tuples = scope.resolve {
+        fleet = c.sam.fleet;
+        inherit (c.homelab.artex) eligible;
+        inherit selection;
+      };
+    in
+    builtins.tryEval (builtins.deepSeq tuples tuples);
+  refusedBy =
+    eligible: selection:
+    let
+      c = eval fixture eligible;
+    in
+    scope.refusals {
+      fleet = c.sam.fleet;
+      inherit (c.homelab.artex) eligible;
+      inherit selection;
+    };
+  expect = name: ok: lib.assertMsg ok "artex-scope: ${name}";
+  never =
+    name: class:
+    lib.any (lib.hasInfix "${name} is never eligible: ${class}") (
+      failing fixture {
+        ${name} = review;
+      }
+    )
+    && !(resolves { ${name} = review; } {
+      version = 1;
+      listeners = [ name ];
+    }).success;
+  refuses =
+    eligible: selection: reason:
+    lib.any (lib.hasInfix reason) (refusedBy eligible selection)
+    && !(resolves eligible selection).success;
+  one = {
+    artex-fixture = review;
+  };
+  select = listeners: {
+    version = 1;
+    inherit listeners;
+  };
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        artex-scope = pkgs.writeText "artex-scope" (
+          assert expect "the eligible list as written fails ${toString (failing { } { })}" (
+            failing { } { } == [ ]
+          );
+          assert expect "the fixture listener fails ${toString (failing fixture one)}" (
+            failing fixture one == [ ]
+          );
+          assert expect "the fixture selection does not resolve to its one derived tuple" (
+            resolves one (select [ "artex-fixture" ]) == {
+              success = true;
+              value = [
+                {
+                  listener = "artex-fixture";
+                  scheme = "http";
+                  name = "artex-fixture.fleet.sammasak.dev";
+                  address = "192.168.10.113";
+                  port = 18080;
+                  protocol = "tcp";
+                }
+              ];
+            }
+          );
+          assert expect "an egress proxy is eligible" (never "github-egress" "egress-proxy");
+          assert expect "a store cache is eligible" (never "store-cache-lenovo-21CB001PMX" "store-cache");
+          assert expect "a store cache of a sleeping host is eligible" (
+            never "store-cache-asus-b460m" "store-cache"
+          );
+          assert expect "Paddock is eligible" (never "paddock-asus" "model-endpoint");
+          assert expect "the edge's own listener is eligible" (never "edge-metrics" "edge");
+          assert expect "the llm-gateway site's backend is eligible" (never "gateway-api" "edge");
+          assert expect "a name on both sites and listeners is eligible" (never "grafana" "edge-site");
+          assert expect "a listener on SSH's port is eligible" (
+            never "ssh-fixture" "served-beyond-listeners"
+          );
+          assert expect "a listener on DNS's port is eligible" (
+            never "dns-fixture" "served-beyond-listeners"
+          );
+          assert expect "a UDP listener is eligible" (never "udp-fixture" "not-tcp");
+          assert expect "a zero port is eligible" (never "zero-fixture" "zero-port");
+          assert expect "a record that forwards is eligible" (
+            lib.any (lib.hasInfix "artex-fixture is never eligible: forwards") (
+              failing fixture {
+                artex-fixture = review // {
+                  forwards = true;
+                };
+              }
+            )
+          );
+          assert expect "a record that calls out is eligible" (
+            lib.any (lib.hasInfix "artex-fixture is never eligible: calls-out") (
+              failing fixture {
+                artex-fixture = review // {
+                  callsOut = true;
+                };
+              }
+            )
+          );
+          assert expect "an eligible name that is no listener passes" (
+            lib.any (lib.hasInfix "nope is not a sam.fleet.listeners name") (
+              failing fixture {
+                nope = review;
+              }
+            )
+          );
+          assert expect "a review record with an unknown field passes" (
+            rejected fixture {
+              artex-fixture = review // {
+                port = 80;
+              };
+            }
+          );
+          assert expect "a review record missing a field passes" (
+            rejected fixture {
+              artex-fixture = removeAttrs review [ "worstCaseGet" ];
+            }
+          );
+          assert expect "a review record naming no PR passes" (
+            rejected fixture {
+              artex-fixture = review // {
+                reviewedIn = "later";
+              };
+            }
+          );
+          assert expect "a selected unknown name resolves" (
+            refuses one (select [ "nope" ]) "selection: nope is not a sam.fleet.listeners name"
+          );
+          assert expect "a selected listener off the eligible list resolves" (
+            refuses one (select [ "alertmanager" ]) "selection: alertmanager is not on the eligible list"
+          );
+          assert expect "a selection naming a listener twice resolves" (
+            refuses one (select [
+              "artex-fixture"
+              "artex-fixture"
+            ]) "selection: artex-fixture listed more than once"
+          );
+          assert expect "a selection with an unknown field resolves" (
+            refuses one (select [ "artex-fixture" ] // { address = "192.168.10.1"; }) "unknown address"
+          );
+          assert expect "a selection missing its version resolves" (
+            refuses one { listeners = [ "artex-fixture" ]; } "missing version"
+          );
+          assert expect "a selection of another version resolves" (
+            refuses one (select [ "artex-fixture" ] // { version = 2; }) "selection: version must be 1"
+          );
+          assert expect "a selection whose listeners are not names resolves" (
+            refuses one (select [ 1 ]) "selection: listeners must be a list of names"
+          );
+          assert expect "a selected exclusion that is also enrolled resolves" (
+            refuses { github-egress = review; } (select [
+              "github-egress"
+            ]) "github-egress is never eligible: egress-proxy"
+          );
+          "ok"
+        );
+      };
+    };
+}
