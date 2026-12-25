@@ -394,11 +394,13 @@ def check_two_ticks(tmp):
     world["pulls"] = {"o/r": [pull(21, 2, ref="pool/r-20", body="Closes #20")]}
     world["comments"]["o/r#20"].append(comment(2, "Done: acer-swift-dev1\nNext: review\n-- acer-swift dev1"))
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [("DELETE", "repos/o/r/issues/20/labels/agent%3Apool-running")]
-          and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]],
-          f"tick 3: dev1's Done: removes agent:pool-running and reaps dev1; the PR waits while dev1 still runs "
-          f"({r.plan}, {r.mutations()}, {r.err[-300:]})")
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [("DELETE", "repos/o/r/issues/20/labels/agent%3Apool-running"),
+                                                               freed_on()]
+          and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]] and r.units() == IDLE,
+          f"tick 3: dev1's Done: removes agent:pool-running, reaps dev1 and frees its empty work dir; the PR waits while "
+          f"dev1 still runs ({r.plan}, {r.mutations()}, {r.err[-300:]})")
     world["herdr"] = {"acer-swift": herdr()}
+    world["comments"]["o/r#20"].append(comment(3, "Freed: acer-swift-dev1"))
     world["issues"]["o/r"] = [issue(20, 1)]
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#21", "review")],
@@ -440,7 +442,8 @@ def check_review_while_author_busy(tmp):
 def check_review_first(tmp):
     world = {"issues": {"o/r": [issue(19, 1, "agent:pool-ready"), issue(20, 1, "agent:pool-running")]},
              "pulls": {"o/r": [pull(21, 3, body="Closes #20")]},
-             "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]}}
+             "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})"),
+                                     comment(3, "Freed: acer-swift-dev1")]}}
     r = run(tmp, world, slots=[slot("dev2")], wip=prom())
     check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")],
           f"a finished PR's review is taken before an older ready issue's implement ({r.claims()}, {r.err[-300:]})")
@@ -546,8 +549,8 @@ def check_bound(tmp):
         loop += [claim(b + 1, "pi1", "triage"), comment(b + 2, "Triage: ready"), claim(b + 3, "dev1", "implement"),
                  comment(b + 4, "Done: acer-swift-dev1\nNext: none")]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, ["acer-swift-dev1"] * 3),
-          f"triage ready, implement, Next: none, three times, holds the issue ({r.ghwrites()}, {r.err[-200:]})")
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+          f"triage ready, implement, Next: none, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     rounds = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "review"), comment(10 * k + 2, "Done: acer-swift-pi1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": rounds}}, slots=[slot("dev1")], args=APPLY)
@@ -557,8 +560,8 @@ def check_bound(tmp):
              *[x for k in range(3) for x in (claim(20 + 2 * k, "dev1", "fix"), comment(21 + 2 * k, "Done: acer-swift-dev1\nNext: review"))]]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-dev1"] * 3),
-          f"three fixes closed with the head unchanged hold the PR ({r.ghwrites()}, {r.err[-200:]})")
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3), freed_on(21)],
+          f"three fixes closed with the head unchanged hold the PR and free dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev2")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review")],
@@ -566,8 +569,8 @@ def check_bound(tmp):
     loop = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "triage"), comment(10 * k + 2, "Triage: ready"),
                                           claim(10 * k + 3, "dev1", "implement"), comment(10 * k + 4, "Done: acer-swift-dev1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(20, ["acer-swift-dev1"] * 3),
-          f"implement closed Next: review with no linked PR, three times, holds the issue ({r.ghwrites()}, {r.err[-200:]})")
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+          f"implement closed Next: review with no linked PR, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead[:2]}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")], f"two fruitless claims still claim ({r.claims()})")
     after = [*dead, comment(4, "Held: 3 claims ended with no result\nSlots: x")]
@@ -684,32 +687,35 @@ TRIAGE = [("duplicate", ["duplicate"]), ("wontfix", ["wontfix"]), ("tracking", [
 def check_close(tmp):
     for cls, adds in TRIAGE:
         r = closing(tmp, "triage", f"Triage: {cls}\ns, low: x\n-- acer-swift dev1")
-        check(r.rc == 0 and r.ghwrites() == [post(20, a) for a in adds] and r.herdrwrites() == [EXIT],
-              f"Triage: {cls} adds {adds}, then reaps the busy slot ({r.mutations()}, {r.err[-300:]})")
-        r = closing(tmp, "triage", f"Triage: {cls}\ns, low: x", labels=adds, busy=False)
+        check(r.rc == 0 and r.ghwrites() == [*[post(20, a) for a in adds], freed_on()] and r.herdrwrites() == [EXIT]
+              and r.units() == IDLE,
+              f"Triage: {cls} adds {adds}, then reaps the busy slot and frees it ({r.mutations()}, {r.err[-300:]})")
+        r = closing(tmp, "triage", f"Triage: {cls}\ns, low: x", labels=adds, busy=False, extra=[comment(7, "Freed: acer-swift-dev1")])
         check(r.rc == 0 and not r.mutations(), f"Triage: {cls} seen again, labels in place, slot free: no write ({r.mutations()})")
     for nxt, writes in [("review", [delete(20, "agent:pool-running")]), ("none", [delete(20, "agent:pool-running")]),
                         ("hold", [post(20, HOLD), delete(20, "agent:pool-running")]),
                         ("parked", [post(20, "agent:pool-parked"), delete(20, "agent:pool-running")])]:
         r = closing(tmp, "implement", f"Done: acer-swift-dev1\nNext: {nxt}\n-- acer-swift dev1", labels=["agent:pool-running"])
-        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-              f"implement, Next: {nxt}: {writes}, add before remove, then the reap ({r.mutations()}, {r.err[-300:]})")
-    r = closing(tmp, "implement", "Done: acer-swift-dev1\nNext: hold", labels=[HOLD], busy=False)
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on()] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"implement, Next: {nxt}: {writes}, add before remove, then the reap and the free ({r.mutations()}, {r.err[-300:]})")
+    r = closing(tmp, "implement", "Done: acer-swift-dev1\nNext: hold", labels=[HOLD], busy=False,
+                extra=[comment(7, "Freed: acer-swift-dev1")])
     check(r.rc == 0 and not r.mutations(), f"implement, Next: hold seen again: no write ({r.mutations()})")
     for job in ("review", "fix"):
         for nxt, writes in [("hold", [post(21, HOLD)]), ("parked", [post(21, "agent:pool-parked")]), ("review", []), ("none", [])]:
             r = closing(tmp, job, f"Done: acer-swift-dev1\nNext: {nxt}")
-            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap ({r.mutations()}, {r.err[-300:]})")
+            check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(21)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap and the free ({r.mutations()}, {r.err[-300:]})")
     for job, target in [("implement", 20), ("review", 21), ("fix", 21)]:
         r = closing(tmp, job, f"Done: PR #21 (head {HEAD})\n-- acer-swift dev1", labels=["agent:pool-running"])
         writes = [delete(20, "agent:pool-running")] if job == "implement" else []
-        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-              f"{job}, Done: PR #21 (head <sha>) is Next: review: {writes or 'no label'}, then the reap "
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(target)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"{job}, Done: PR #21 (head <sha>) is Next: review: {writes or 'no label'}, then the reap and the free "
               f"({r.mutations()}, {r.err[-300:]})")
         r = closing(tmp, job, "Done: none\nlanded in #19\n-- acer-swift dev1", labels=["agent:pool-running"])
-        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-              f"{job}, Done: none is Next: none: {writes or 'no label'}, then the reap ({r.mutations()}, {r.err[-300:]})")
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(target)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"{job}, Done: none is Next: none: {writes or 'no label'}, then the reap and the free "
+              f"({r.mutations()}, {r.err[-300:]})")
     for job, body, labels in [("triage", "Triage: Ready", ()), ("triage", "Triage: ready now", ()),
                               ("triage", "Triage: needs-decision", ()),
                               ("implement", "Done: acer-swift-dev2\nNext: review", ["agent:pool-running"]),
@@ -748,13 +754,17 @@ def check_close(tmp):
           f"a malformed implement close on an exited slot with a full work dir: Unparsed:, the hold, then the snapshot "
           f"and reset chain and Freed: ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     done = [comment(7, "Unparsed: acer-swift-dev1"), comment(8, "Freed: acer-swift-dev1")]
-    for what, kw in [("freed and held, seen again", {"labels": [HOLD], "extra": done}),
-                     ("a triage claim", {"job": "triage", "body": "Triage: Ready"}),
-                     ("an empty work dir", {"work": 0})]:
+    r = closing(tmp, "implement", bad, labels=[HOLD], busy=False, work=3, extra=done)
+    check(r.rc == 0 and not r.units() and "Freed" not in str(r.ghwrites()) and not r.herdrwrites(),
+          f"a malformed close on an exited slot, freed and held, seen again: no unit, no Freed: ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
+    for what, units, kw in [("a triage claim", FREE, {"job": "triage", "body": "Triage: Ready"}),
+                            ("an empty work dir", IDLE, {"work": 0})]:
         kw = {"job": "implement", "body": bad, "labels": ["agent:pool-running"], "busy": False, "work": 3, **kw}
         r = closing(tmp, kw.pop("job"), kw.pop("body"), **kw)
-        check(r.rc == 0 and not r.units() and "Freed" not in str(r.ghwrites()) and not r.herdrwrites(),
-              f"a malformed close on an exited slot, {what}: no unit, no Freed: ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+        check(r.rc == 0 and r.units() == units and r.ghwrites()[-1] == freed_on() and not r.herdrwrites(),
+              f"a malformed close on an exited slot, {what}: Unparsed:, the hold, then {len(units) - 1} units and Freed: "
+              f"(#1933) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(22, 2, "agent:pool-running")]},
              "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: merged")],
                           "o/r#22": [claim(7, "dev2", "implement"), comment(8, "Done: acer-swift-dev2\nNext: none")]},
@@ -766,10 +776,11 @@ def check_close(tmp):
           f"a malformed claim is held and the tick goes on to close the next one, exit 0 ({r.rc}, {r.mutations()}, "
           f"{r.err[-300:]})")
     r = closing(tmp, "triage", "Triage: ready", busy=False)
-    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
-          f"with the slot free, the labels are written and nothing is reaped ({r.mutations()}, {r.err[-200:]})")
+    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()] and not r.herdrwrites() and r.units() == IDLE,
+          f"with the slot free, the labels are written, nothing is reaped and the slot is freed ({r.mutations()}, {r.err[-200:]})")
     r = closing(tmp, "triage", "Triage: ready", extra=[comment(7, "Triage: epic", user="stranger")])
-    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")], f"a stranger's closing comment is ignored ({r.ghwrites()})")
+    check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()],
+          f"a stranger's closing comment is ignored ({r.ghwrites()})")
     world = {"issues": {"o/r": [issue(20, 1), issue(22, 2, "agent:pool-running")]},
              "comments": {"o/r#20": [comment(4, "Triage: ready"), claim(5, "dev1", "triage")],
                           "o/r#22": [claim(1, "dev2", "implement"), comment(2, "Done: acer-swift-dev2\nNext: review"),
@@ -823,8 +834,8 @@ def check_contract(tmp, skills):
                                        ("Triage: duplicate", "triage", (), [post(20, "duplicate")]),
                                        ("Triage: wontfix", "triage", (), [post(20, "wontfix")])]:
         r = closing(tmp, job, blocks.get(first, first + " missing from the skill"), labels=labels)
-        check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-              f"the skill's {first!r} example, verbatim, writes {writes} and reaps ({r.mutations()}, {r.err[-200:]})")
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on()] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"the skill's {first!r} example, verbatim, writes {writes}, reaps and frees ({r.mutations()}, {r.err[-200:]})")
     skill = pathlib.Path(skills, "skills/factory-loop/SKILL.md").read_text()
     check("`Done: PR #<n> (head <sha>)`" in skill and "`Done: none`" in skill,
           "SKILL.md names the two closing forms, Done: PR #<n> (head <sha>) and Done: none")
@@ -840,11 +851,11 @@ def check_contract(tmp, skills):
                          ("done-none", rows.get("done-none", ((), ["done-none missing"]))[1]), ("done-slot", slotted)]:
         for body in bodies:
             for job in ("implement", "review", "fix"):
-                writes = running if job == "implement" else []
+                writes = [*running, freed_on()] if job == "implement" else [freed_on(21)]
                 r = closing(tmp, job, body, labels=["agent:pool-running"])
-                check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-                      f"protocol.tsv's accepted {name} example {body!r} closes a {job} claim: {writes or 'no label'}, "
-                      f"then the reap ({r.mutations()}, {r.err[-200:]})")
+                check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                      f"protocol.tsv's accepted {name} example {body!r} closes a {job} claim: {writes}, "
+                      f"after the reap and the free ({r.mutations()}, {r.err[-200:]})")
     refused = [b for n in ("done-pr", "done-none", "done-slot") for b in rows.get(n, ((), (), []))[2]]
     refused += [f"{d}\n{n}" for d in rows.get("done-slot", ((), []))[1] for n in rows.get("next", ((), (), []))[2]]
     check(len(refused) >= 6, f"protocol.tsv refuses Done: and Next: examples ({refused})")
@@ -861,10 +872,10 @@ def check_contract(tmp, skills):
         check(done == forms, f"prompts/{prompt} names the Done lines {forms} ({done})")
         for form in done:
             body = re.sub(r"<[nP]>", "21", form).replace("<sha>", HEAD)
-            writes = running if job == "implement" else []
+            writes = [*running, freed_on()] if job == "implement" else [freed_on(21)]
             r = closing(tmp, job, body, labels=["agent:pool-running"])
-            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-                  f"prompts/{prompt}'s Done line {body!r} closes the {job} claim: {writes or 'no label'}, then the reap "
+            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                  f"prompts/{prompt}'s Done line {body!r} closes the {job} claim: {writes}, after the reap and the free "
                   f"({r.mutations()}, {r.err[-200:]})")
 
 
@@ -960,6 +971,11 @@ def start(unit, host="acer-swift"):
 FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.service"),
         start("worker-reset-keep@dev1.service"), start("container-idle-restart-dev1.service"),
         ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult,Result", "container-idle-restart-dev1.service"]]
+IDLE = FREE[3:]
+
+
+def freed_on(n=20):
+    return ("POST", f"repos/o/r/issues/{n}/comments", "body=Freed: acer-swift-dev1")
 
 
 def check_free(tmp):
@@ -981,18 +997,78 @@ def check_free(tmp):
           and not r.mutations(), f"the dry run prints the four units and starts none ({r.plan}, {r.mutations()})")
     for what, override in [
             ("the claim is open", {"comments": {"o/r#20": done[:1]}}),
-            ("the work dir is empty", {"work": {"acer-swift/dev1": 0}}),
             ("the work series is missing", {"work": {}}),
             ("the machine is not running", {"machines": {"acer-swift/dev1": "closing"}}),
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
-            ("the slot is stuck", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x")]}}),
-            ("the claim is a triage", {"comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}),
+            ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
             ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
                 **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+    triage = {**world, "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}
+    r = run(tmp, triage, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()] and not r.claims(),
+          f"a closed triage claim on an exited slot with a full work dir: the labels, then snapshot of r-20, reset, keep, "
+          f"idle-restart and Freed: (#1933) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    empty = {**world, "work": {"acer-swift/dev1": 0}}
+    r = run(tmp, empty, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [freed_on()] and not r.claims()
+          and not [u for u in r.units() if "worker-snapshot-" in u[-1] or "worker-reset" in u[-1]],
+          f"a closed implement claim on an exited slot with an empty work dir: the idle-restart that empties the home "
+          f"alone, no snapshot or reset, then Freed:, and no new job this tick (#1933) ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
+    alive = {**triage, "work": {"acer-swift/dev1": 0}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r = run(tmp, alive, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and [c[0] for c in r.mutations()] == ["gh", "herdr", "ssh", "ssh", "gh"] and r.herdrwrites() == [EXIT]
+          and r.units() == IDLE and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()],
+          f"a closed triage claim with an empty work dir and a live pane: the label, the reap, the idle-restart, then "
+          f"Freed: (#1933) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, w in [("triage, full work dir", triage), ("implement, empty work dir", empty),
+                    ("triage, empty work dir, live pane", alive)]:
+        for mark, marks in [("Freed", [comment(8, "Freed: acer-swift-dev1")]),
+                            ("Stuck twice", [comment(8, "Stuck: acer-swift-dev1\nUnit: x"),
+                                             comment(9, "Stuck: acer-swift-dev1\nUnit: x")])]:
+            r = run(tmp, {**w, "comments": {"o/r#20": [*w["comments"]["o/r#20"], *marks]}}, slots=[slot("dev1")],
+                    args=APPLY)
+            check(r.rc == 0 and not r.units() and not [x for x in r.ghwrites() if x[1] == "repos/o/r/issues/20/comments"],
+                  f"{what}, already marked {mark}: no unit, no comment on #20 ({r.rc}, {r.mutations()}, "
+                  f"{r.err[-300:]})")
+    r = run(tmp, empty, slots=[slot("dev1")])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "emptied", "comment"] and not r.mutations(),
+          f"the dry run of an empty work dir prints the idle-restart alone and starts nothing ({r.plan}, {r.mutations()})")
+    for n, fail in [(1, {"fail": {"ssh": ["start container-idle-restart-"]}}),
+                    (2, {"emptied": "ConditionResult=no\nResult=success"})]:
+        r = run(tmp, {**empty, **fail}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.units() == IDLE[:n] and not r.claims() and r.ghwrites() == [
+                  ("POST", "repos/o/r/issues/20/comments", "body=Stuck: acer-swift-dev1\nUnit: container-idle-restart-dev1.service")],
+              f"a refused idle-restart in the short chain ({fail}) posts Stuck: once, no Freed:, and the slot takes no job "
+              f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    stuck = ("POST", "repos/o/r/issues/20/comments", "body=Stuck: acer-swift-dev1\nUnit: container-idle-restart-dev1.service")
+    once = {**empty, "comments": {"o/r#20": [*done, comment(8, stuck[2][5:])]}}
+    r = run(tmp, once, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"the tick after a refused short chain, still reading 0: the idle-restart again, Freed:, and #30 waits for the "
+          f"next tick, so no job starts in the unwiped home (#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**once, "emptied": "ConditionResult=yes\nResult=exec-condition"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [stuck] and not r.claims(),
+          f"a guest still stopping refuses the retry too: a second Stuck:, no Freed:, no job (#2008) "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    twice = {**empty, "comments": {"o/r#20": [*done, comment(8, stuck[2][5:]), comment(9, stuck[2][5:])]}}
+    for tick in ("next", "one after"):
+        r = run(tmp, twice, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.units() and not r.ghwrites() and not r.claims(),
+              f"{tick} tick after two refusals, reading 0: no unit, no comment, and the slot stays held until a Freed: "
+              f"(#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**once, "work": {"acer-swift/dev1": 3}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a stale 0 whose short chain was refused, read as 3 on the next tick: the full chain with its snapshot, then "
+          f"Freed:, no hand reset (#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "work": {"acer-swift/dev1": 1}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a closed claim reading 1, one task dir as a finished job leaves it: the full chain, snapshot first, not the "
+          f"short one (#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     for unit, n, fail in [("worker-snapshot-dev1@", 1, {"fail": {"ssh": ["worker-snapshot-dev1@"]}}),
                           ("worker-reset@", 2, {"fail": {"ssh": ["worker-reset@"]}}),
                           ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),

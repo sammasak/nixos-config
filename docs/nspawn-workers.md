@@ -52,7 +52,7 @@ login shell sources the guest's egress environment). Fallback from a Herdr pane 
 Herdr identifies the agent from the argv[0] of the pane's local foreground process, hence `exec -a claude`; no socket
 enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the lenovo ssh route the fallback. A guest
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
-from lenovo. Its home is `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own, and keeps nothing between jobs outside `~/work`, `~/.cache/nix`, the session transcripts `~/.claude/projects/*/*.jsonl` and the hook log dir `~/.local/state/claude-hooks`: `container-idle-restart-<slot>`, last in the picker's Free step and run only on an empty `~/work` with no session or transient unit left, deletes the rest before the restart, after the snapshot took the task's sessions, so no file a job writes elsewhere (`~/.claude/CLAUDE.md`, a project's `memory`, settings, a fish `conf.d` snippet, a git config, a hook cache) reaches the next job, which may review the first one's PR (#1933). The transcripts and the hook log stay because `nav-metrics-guest@<slot>`, the token metrics and shunt-metrics read them; they are records, and no later job reads a transcript back (worker-start opens a fresh session; a moved task resumes from its snapshot). This covers the claude dev slots on acer, msi and asus; acer's `pi1` and `pi2` keep their home. Free runs only after an implementation, fix or review job, so a triage job's writes outside `~/work` are wiped at the next freed job in that slot. Home Manager and tmpfiles recreate the system's files at the guest's start; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
+from lenovo. Its home is `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own, and keeps nothing between jobs outside `~/work`, `~/.cache/nix`, the session transcripts `~/.claude/projects/*/*.jsonl` (regular files only) and the hook log dir `~/.local/state/claude-hooks`: `container-idle-restart-<slot>`, the picker's Free step for every closed claim and run only on an empty `~/work` with no session or transient unit left, deletes the rest before the restart, after the snapshot took the task's sessions when the job left work, so no file a job writes elsewhere (`~/.claude/CLAUDE.md`, a project's `memory`, settings, a fish `conf.d` snippet, a git config, a hook cache) reaches the next job, which may review the first one's PR (#1933). The transcripts and the hook log stay because `nav-metrics-guest@<slot>`, the token metrics and shunt-metrics read them; they are records, and no later job reads a transcript back (worker-start opens a fresh session; a moved task resumes from its snapshot). This covers the claude dev slots on acer, msi and asus; acer's `pi1` and `pi2` keep their home. A job that ends with an empty `~/work` (a triage, say) gets the wipe with no snapshot, so its non-transcript files outside `~/work` are deleted unsaved. Home Manager and tmpfiles recreate the system's files at the guest's start; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
@@ -150,17 +150,21 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   runs the slot stays held until the coordinator exits it. To release it, post a closing comment
   in the grammar, then remove the hold.
 - **Free.** In the same pass once that pane has exited (so the issue closing by the PR's merge right after
-  cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (not a triage) is still the slot's latest, the slot's
+  cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (any job) is still the slot's latest, the slot's
   machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
   skips the wipe with `Result=exec-condition`, so Stuck:, not Freed:), then comments `Freed: <host>-<slot>`
-  on the item (#1879). Host, slot, repository and N
+  on the item (#1879). With `worker_work_entries` at exactly 0 it starts `container-idle-restart-<slot>` alone (no
+  reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no reading nothing; a slot being freed takes
+  no new job in that pass (#1933). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
-  line, and the pass goes on to the other slots and still exits 0 (#1879); either comment after the claim ends the freeing for that claim, so a refusal is logged once and the slot
-  stays held (`factory_slots{state="stuck"}`) until the coordinator resets it. The pass waits on each unit its own
+  line, and the pass goes on to the other slots and still exits 0 (#1879); a `Freed:` after the claim ends the freeing for that claim. One `Stuck:` is retried once on the next pass, with
+  the chain picked from that pass's reading (a guest still stopping, or a stale 0 that now reads above 0, #2008); a
+  second `Stuck:` ends it. A slot whose latest claim has a `Stuck:` and no `Freed:` takes no new job
+  (`factory_slots{state="stuck"}`) until the coordinator frees it by hand and comments `Freed: <host>-<slot>`. The pass waits on each unit its own
   start timeout plus systemd's 90 s stop timeout and 30 s for ssh (the `factory-pick` check reads the timeouts from
   acer's units), so a slow snapshot that systemd lets finish is never posted `Stuck:`; a 150 s deadline plus one
   whole Free step is 33 min, hence the picker unit's 1980 s start timeout. A pass that runs past five minutes skips
