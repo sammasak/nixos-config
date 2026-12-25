@@ -59,13 +59,17 @@ in
     for t in TestTargetGateThroughHook TestBlockRuleWinsOverAllowAndAsk; do
       grep -q -- "^--- PASS: $t " gate-tests.log
     done
-    ! grep -q -- "--- SKIP" gate-tests.log
+    if grep -q -- "--- SKIP" gate-tests.log; then
+      exit 1
+    fi
     runHook postCheck
   '';
 
   doInstallCheck = true;
   installCheckPhase = ''
-    $out/bin/artex -help 2>&1 | grep -q -- -exec-uid
+    runHook preInstallCheck
+    $out/bin/artex -help 2>&1 | grep -- -exec-uid > /dev/null
+    runHook postInstallCheck
   '';
 
   passthru = { inherit ui; };
