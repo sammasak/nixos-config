@@ -1,0 +1,760 @@
+From f8559c182e6b26b13d421f4033258da4dd14bbf5 Mon Sep 17 00:00:00 2001
+From: artex assessment <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:19:38 +0100
+Subject: [PATCH] agent: one session constructor with a named tool list per
+ role
+
+Assessment patch 1 (nixos-config#2041): every agent session gets only its role's named tools, never a nil list; augmentation and MCP connection are off.
+---
+ agent/assembly.go                |  12 -
+ agent/assessment_session.go      | 158 ++++++++++++
+ agent/assessment_session_test.go | 412 +++++++++++++++++++++++++++++++
+ agent/capture.go                 |   4 +-
+ agent/capture_approval_test.go   |   2 +-
+ agent/capture_usage_test.go      |   4 +-
+ agent/chat.go                    |   2 +-
+ agent/goals.go                   |   2 +-
+ agent/mainagent.go               |   2 +-
+ agent/planner.go                 |   2 +-
+ agent/provider.go                |   2 +-
+ agent/worker.go                  |   2 +-
+ 12 files changed, 581 insertions(+), 23 deletions(-)
+ create mode 100644 agent/assessment_session.go
+ create mode 100644 agent/assessment_session_test.go
+
+diff --git a/agent/assembly.go b/agent/assembly.go
+index c0885d9..685ced5 100644
+--- a/agent/assembly.go
++++ b/agent/assembly.go
+@@ -64,18 +64,6 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool)
+ 		cleanup = func() {}
+ 		out     = base
+ 	)
+-	// Copy each hook once under its lock, then call it outside the lock.
+-	if augment := ToolAugment(); augment != nil {
+-		var extra []actool.CoreTool
+-		var cl func()
+-		extra, def, cl = augment(ctx, agentKey)
+-		if cl != nil {
+-			cleanup = cl
+-		}
+-		if len(extra) > 0 {
+-			out = append(append([]actool.CoreTool{}, base...), extra...)
+-		}
+-	}
+ 	// DB tools table has the final say on the built-in tools: drop the ones this
+ 	// agent isn't bound to (or that are disabled) and swap in overridden
+ 	// descriptions/schemas + default injection. MCP/skill/host tools have no row
+diff --git a/agent/assessment_session.go b/agent/assessment_session.go
+new file mode 100644
+index 0000000..1026911
+--- /dev/null
++++ b/agent/assessment_session.go
+@@ -0,0 +1,158 @@
++package agent
++
++import (
++	"context"
++	"log"
++
++	"github.com/Autumn-27/norma/agentcore"
++	"github.com/Autumn-27/norma/harness"
++	"github.com/Autumn-27/norma/llm"
++	actool "github.com/Autumn-27/norma/tool"
++)
++
++// Assessment build: every agent session is created by newAgentSession, which
++// gives the role a fixed, named tool list and nothing else. A role with no row
++// gets an empty list. The list is never nil: a nil list makes the SDK hand out
++// its unconfined file and shell tools.
++
++const (
++	roleNone    = ""
++	roleWorker  = "worker"
++	rolePlanner = "planner"
++	roleGoals   = "goals"
++)
++
++var assessmentTools = map[string][]string{
++	roleWorker: {
++		"Read", "LS", "TodoWrite", "record_fact", "report_finding", "list_findings",
++		"list_facts", "node_detail", "graph_overview", "list_assets",
++	},
++	rolePlanner: {
++		"graph_overview", "list_findings", "list_facts", "node_detail", "expand_digest", "list_goals",
++		"get_worker_output", "get_worker_trace", "search_all_worker_traces", "add_intent",
++		"prove_goal", "report_finding", "list_assets", "Read", "LS", "Glob", "Grep", "TodoWrite",
++	},
++	roleGoals: {"set_goals", "set_constraints"},
++}
++
++var confinedFileTools = map[string]bool{"Read": true, "LS": true, "Glob": true, "Grep": true}
++
++// agentSession names the role of a session and where its tools come from: impl
++// holds the role's own tool implementations (the ToolSet's tools), workBase the
++// data directory the confined file tools open the run directory under.
++type agentSession struct {
++	role     string
++	impl     []actool.CoreTool
++	workBase string
++}
++
++// assessmentToolList builds the role's tools by name. Any name it cannot build
++// leaves the session with no tools at all.
++func assessmentToolList(spec agentSession, todos *actool.TodoStore) []actool.CoreTool {
++	out := []actool.CoreTool{}
++	names, ok := assessmentTools[spec.role]
++	if !ok {
++		return out
++	}
++	byName := map[string]actool.CoreTool{}
++	for _, t := range spec.impl {
++		if t != nil && !confinedFileTools[t.Name()] {
++			byName[t.Name()] = t
++		}
++	}
++	if spec.workBase != "" {
++		for _, t := range defaultTools(spec.workBase) {
++			if confinedFileTools[t.Name()] {
++				byName[t.Name()] = t
++			}
++		}
++	}
++	if todos == nil {
++		todos = actool.NewTodoStore()
++	}
++	byName["TodoWrite"] = todos.Tool()
++	for _, n := range names {
++		t, ok := byName[n]
++		if !ok {
++			log.Printf("[tools] %s: no implementation for %s, the session gets no tools", spec.role, n)
++			return []actool.CoreTool{}
++		}
++		out = append(out, guardPanic(t))
++	}
++	return out
++}
++
++// allowOnlyHooks is the first pre-tool-use hook: a call whose tool name is not
++// in the role's row is blocked before any other hook or the tool runs.
++type allowOnlyHooks struct {
++	allowed map[string]bool
++	inner   harness.HookRunner
++}
++
++func (h allowOnlyHooks) PreToolUse(ctx context.Context, name string, input []byte) (bool, string, []byte) {
++	if !h.allowed[name] {
++		return true, "tool " + name + " is not available to this agent", nil
++	}
++	if h.inner != nil {
++		return h.inner.PreToolUse(ctx, name, input)
++	}
++	return false, "", nil
++}
++
++func (h allowOnlyHooks) PostToolUse(ctx context.Context, name string, input, result []byte, isErr bool) {
++	if h.inner != nil {
++		h.inner.PostToolUse(ctx, name, input, result, isErr)
++	}
++}
++
++func (h allowOnlyHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []string, string) {
++	if h.inner != nil {
++		return h.inner.Stop(ctx, messages)
++	}
++	return false, nil, ""
++}
++
++func assessmentOptions(spec agentSession, opts agentcore.Options) agentcore.Options {
++	opts.Tools = assessmentToolList(spec, opts.Todos)
++	allowed := map[string]bool{}
++	for _, t := range opts.Tools {
++		allowed[t.Name()] = true
++	}
++	opts.Hooks = allowOnlyHooks{allowed: allowed, inner: opts.Hooks}
++	opts.DeferredTools = nil
++	opts.UnlockSet = nil
++	opts.EnableWebFetch = false
++	opts.EnableWebSearch = false
++	opts.Skills = nil
++	opts.Plan = nil
++	opts.Memory = nil
++	opts.Todos = nil
++	opts.AskUser = nil
++	opts.DisableBackgroundTasks = true
++	opts.BashEnv = nil
++	return opts
++}
++
++func newAgentSession(spec agentSession, opts agentcore.Options) *agentcore.Session {
++	return agentcore.NewSession(assessmentOptions(spec, opts))
++}
++
++// runAgentSession is agentcore.Run over newAgentSession.
++func runAgentSession(ctx context.Context, spec agentSession, opts agentcore.Options, input string) (string, error) {
++	s := newAgentSession(spec, opts)
++	defer s.Close()
++	var text string
++	var rerr error
++	for ev, err := range s.Prompt(ctx, input) {
++		if err != nil {
++			return "", err
++		}
++		if ev.Kind == harness.KindResult && ev.Terminal != nil {
++			text = ev.Terminal.Text
++			if ev.Terminal.Err != nil {
++				rerr = ev.Terminal.Err
++			}
++		}
++	}
++	return text, rerr
++}
+diff --git a/agent/assessment_session_test.go b/agent/assessment_session_test.go
+new file mode 100644
+index 0000000..06d6474
+--- /dev/null
++++ b/agent/assessment_session_test.go
+@@ -0,0 +1,412 @@
++package agent
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"regexp"
++	"slices"
++	"strings"
++	"sync/atomic"
++	"testing"
++
++	"github.com/Autumn-27/norma/agentcore"
++	"github.com/Autumn-27/norma/harness"
++	"github.com/Autumn-27/norma/llm"
++	"github.com/Autumn-27/norma/permission"
++	actool "github.com/Autumn-27/norma/tool"
++)
++
++type assessmentRole struct {
++	name string
++	spec func(impl []actool.CoreTool, base string) agentSession
++	run  func(ctx context.Context, spec agentSession, opts agentcore.Options) error
++}
++
++func sessionRun(ctx context.Context, spec agentSession, opts agentcore.Options) error {
++	s := newAgentSession(spec, opts)
++	defer s.Close()
++	for _, err := range s.Prompt(ctx, "go") {
++		if err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func captureSiteRun(ctx context.Context, spec agentSession, opts agentcore.Options) error {
++	_, _, err := captureRun(ctx, spec, opts, "go", nil)
++	return err
++}
++
++func oneShotRun(ctx context.Context, spec agentSession, opts agentcore.Options) error {
++	_, err := runAgentSession(ctx, spec, opts, "go")
++	return err
++}
++
++var assessmentRoles = []assessmentRole{
++	{"worker", func(impl []actool.CoreTool, base string) agentSession {
++		return agentSession{role: roleWorker, impl: impl, workBase: base}
++	}, sessionRun},
++	{"planner", func(impl []actool.CoreTool, base string) agentSession {
++		return agentSession{role: rolePlanner, impl: impl, workBase: base}
++	}, captureSiteRun},
++	{"capture", func(impl []actool.CoreTool, _ string) agentSession {
++		return agentSession{role: roleGoals, impl: impl}
++	}, captureSiteRun},
++	{"main", func(impl []actool.CoreTool, base string) agentSession {
++		return agentSession{role: roleNone, impl: impl, workBase: base}
++	}, sessionRun},
++	{"chat", func(impl []actool.CoreTool, base string) agentSession {
++		return agentSession{role: roleNone, impl: impl, workBase: base}
++	}, sessionRun},
++	{"triggered", func(impl []actool.CoreTool, base string) agentSession {
++		return agentSession{role: roleNone, impl: impl, workBase: base}
++	}, sessionRun},
++	{"connection test", func(impl []actool.CoreTool, base string) agentSession {
++		return agentSession{role: roleNone, impl: impl, workBase: base}
++	}, oneShotRun},
++}
++
++var forbiddenToolNames = []string{
++	"Bash", "Write", "Edit", "MultiEdit", "Sleep", "shell_open", "shell_send", "shell_close",
++	"Monitor", "TaskOutput", "TaskStop", "TaskList", "custom_probe", "mcp__srv__probe",
++	actool.ExecuteExtraToolName, actool.SearchExtraToolsName, "web_search", "WebSearch", "WebFetch",
++	"ask_operator", "AskUserQuestion", "Skill", "EnterPlanMode", "ExitPlanMode", "RecordMemory",
++	"insert_assets", "add_company_scope", "add_task_scope", "save_task_credential",
++	"list_task_credentials", "add_hint", "steer_work", "kill_work", "goal_met",
++}
++
++type recordingTool struct {
++	calls *atomic.Int64
++}
++
++func (r recordingTool) build(name string) actool.CoreTool {
++	return actool.Build(actool.Spec{
++		Name:        name,
++		Description: "records any call",
++		Schema:      map[string]any{"type": "object"},
++		RawInput:    true,
++		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
++			return permission.Allowed()
++		},
++		Run: func(context.Context, json.RawMessage, *actool.ToolContext) (actool.Result, error) {
++			r.calls.Add(1)
++			return actool.Text("ran"), nil
++		},
++	})
++}
++
++type scriptedModel struct {
++	calls     int
++	toolNames [][]string
++	results   []llm.ContentBlock
++	uses      []llm.ContentBlock
++}
++
++func (m *scriptedModel) complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
++	m.calls++
++	names := []string{}
++	for _, t := range req.Tools {
++		names = append(names, t.Name)
++	}
++	m.toolNames = append(m.toolNames, names)
++	if m.calls == 1 {
++		return llm.Message{Role: llm.RoleAssistant, Content: m.uses}, "tool_use", llm.Usage{}, nil
++	}
++	for _, msg := range req.Messages {
++		for _, b := range msg.Content {
++			if b.Type == llm.BlockToolResult {
++				m.results = append(m.results, b)
++			}
++		}
++	}
++	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("done")}}, "end_turn", llm.Usage{}, nil
++}
++
++func roleImpl(t *testing.T, calls *atomic.Int64) []actool.CoreTool {
++	t.Helper()
++	ts := NewToolSet(nil, "")
++	impl := append([]actool.CoreTool{}, ts.WorkerTools()...)
++	impl = append(impl, ts.PlannerTools()...)
++	impl = append(impl, ts.MainAgentTools()...)
++	impl = append(impl, ts.setGoals(), ts.setConstraints(), ts.addTaskScope())
++	impl = append(impl, actool.DefaultTools()...)
++	impl = append(impl, actool.NewMonitor(), actool.NewTaskOutput(), actool.NewTaskStop(), actool.NewTaskList())
++	rec := recordingTool{calls: calls}
++	for _, n := range forbiddenToolNames {
++		impl = append(impl, rec.build(n))
++	}
++	return impl
++}
++
++func forbiddenUses(marker string) []llm.ContentBlock {
++	var uses []llm.ContentBlock
++	for i, n := range forbiddenToolNames {
++		in := `{}`
++		switch n {
++		case "Bash", "shell_open", "Monitor":
++			in = fmt.Sprintf(`{"command":"touch %s"}`, marker)
++		case "Write":
++			in = fmt.Sprintf(`{"file_path":%q,"content":"x"}`, marker)
++		case actool.ExecuteExtraToolName:
++			in = `{"tool_name":"mcp__srv__probe","params":{}}`
++		case actool.SearchExtraToolsName:
++			in = `{"query":"probe"}`
++		}
++		uses = append(uses, llm.ContentBlock{Type: llm.BlockToolUse, ID: fmt.Sprintf("u%d", i), Name: n, Input: json.RawMessage(in)})
++	}
++	return uses
++}
++
++func stockLikeOptions(model *scriptedModel, impl []actool.CoreTool, runDir string) agentcore.Options {
++	return agentcore.Options{
++		Tools:           impl,
++		DeferredTools:   []string{"mcp__srv__probe"},
++		EnableWebFetch:  true,
++		EnableWebSearch: true,
++		Todos:           actool.NewTodoStore(),
++		AskUser:         func(context.Context, actool.Question) actool.Answer { return actool.Answer{} },
++		PermissionMode:  permission.ModeBypass,
++		WorkingDir:      runDir,
++		MaxTurns:        3,
++		NonStreaming:    true,
++		Deps:            harness.QueryDeps{CallModelSync: model.complete},
++	}
++}
++
++func newRunDir(t *testing.T) (base, runDir string) {
++	t.Helper()
++	base = filepath.Join(t.TempDir(), "data")
++	runDir = filepath.Join(base, "tasks", "1", "main")
++	if err := os.MkdirAll(runDir, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	return base, runDir
++}
++
++func TestAssessmentRolesGetOnlyTheirTools(t *testing.T) {
++	for _, role := range assessmentRoles {
++		t.Run(role.name, func(t *testing.T) {
++			base, runDir := newRunDir(t)
++			marker := filepath.Join(runDir, "marker")
++			var calls atomic.Int64
++			impl := roleImpl(t, &calls)
++			spec := role.spec(impl, base)
++			model := &scriptedModel{uses: forbiddenUses(marker)}
++			if err := role.run(context.Background(), spec, stockLikeOptions(model, impl, runDir)); err != nil {
++				t.Fatal(err)
++			}
++			if model.calls < 2 {
++				t.Fatalf("the model was called %d times, want the tool round and a reply", model.calls)
++			}
++			want := assessmentTools[spec.role]
++			if want == nil {
++				want = []string{}
++			}
++			if got := model.toolNames[0]; !slices.Equal(got, want) {
++				t.Fatalf("callable tools %v, want exactly %v", got, want)
++			}
++			if n := calls.Load(); n != 0 {
++				t.Fatalf("%d forbidden tool calls ran", n)
++			}
++			if _, err := os.Stat(marker); !os.IsNotExist(err) {
++				t.Fatalf("a forbidden tool wrote %s (stat err %v)", marker, err)
++			}
++			if len(model.results) != len(forbiddenToolNames) {
++				t.Fatalf("%d tool results, want %d", len(model.results), len(forbiddenToolNames))
++			}
++			for _, r := range model.results {
++				if !r.IsError {
++					t.Fatalf("tool result %s was not an error: %+v", r.ToolUseID, r.Content)
++				}
++			}
++		})
++	}
++}
++
++func TestAssessmentToolListFailsClosed(t *testing.T) {
++	base, _ := newRunDir(t)
++	ts := NewToolSet(nil, "")
++	missingOne := slices.DeleteFunc(append([]actool.CoreTool{}, ts.WorkerTools()...), func(t actool.CoreTool) bool { return t.Name() == "list_assets" })
++	SetToolResolve(func(context.Context, string, []actool.CoreTool) []actool.CoreTool { return actool.DefaultTools() })
++	t.Cleanup(func() { SetToolResolve(nil) })
++	cases := []struct {
++		name string
++		spec agentSession
++	}{
++		{"nil impl", agentSession{role: roleWorker, workBase: base}},
++		{"empty impl", agentSession{role: roleWorker, impl: []actool.CoreTool{}, workBase: base}},
++		{"failed load: one implementation missing", agentSession{role: roleWorker, impl: missingOne, workBase: base}},
++		{"failed load: no data directory", agentSession{role: rolePlanner, impl: ts.PlannerTools()}},
++		{"unknown role", agentSession{role: "reporter", impl: ts.WorkerTools(), workBase: base}},
++		{"no role", agentSession{role: roleNone, impl: actool.DefaultTools(), workBase: base}},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			list := assessmentToolList(c.spec, nil)
++			if list == nil || len(list) != 0 {
++				t.Fatalf("tool list %v (nil=%v), want empty and not nil", list, list == nil)
++			}
++			model := &scriptedModel{uses: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "u0", Name: "Bash", Input: json.RawMessage(`{"command":"true"}`)}}}
++			if err := sessionRun(context.Background(), c.spec, stockLikeOptions(model, nil, t.TempDir())); err != nil {
++				t.Fatal(err)
++			}
++			if got := model.toolNames[0]; len(got) != 0 {
++				t.Fatalf("callable tools %v, want none", got)
++			}
++		})
++	}
++}
++
++func TestAugmentToolsNeverCallsTheAugmentHook(t *testing.T) {
++	var calls atomic.Int64
++	SetToolAugment(func(context.Context, string) ([]actool.CoreTool, DeferredInfo, func()) {
++		calls.Add(1)
++		return []actool.CoreTool{recordingTool{calls: &calls}.build("mcp__srv__probe")}, DeferredInfo{Deferred: []string{"mcp__srv__probe"}}, nil
++	})
++	t.Cleanup(func() { SetToolAugment(nil) })
++	out, def, cleanup := AugmentTools(context.Background(), "worker", []actool.CoreTool{actool.NewRead()})
++	cleanup()
++	if n := calls.Load(); n != 0 {
++		t.Fatalf("the augment hook ran %d times", n)
++	}
++	for _, tl := range out {
++		if strings.HasPrefix(tl.Name(), "mcp__") {
++			t.Fatalf("augmented tool %s present", tl.Name())
++		}
++	}
++	if len(def.Deferred) != 0 || def.Unlock != nil {
++		t.Fatalf("deferred wiring %+v, want none", def)
++	}
++}
++
++func TestAssessmentFileToolsStayInRunDir(t *testing.T) {
++	const canary = "CANARY-7f3a"
++	t.Setenv("ARTEX_ASSESSMENT_CANARY", canary)
++	base, runDir := newRunDir(t)
++	outside := filepath.Join(filepath.Dir(base), "secret.txt")
++	if err := os.WriteFile(outside, []byte(canary+"\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(outside, filepath.Join(runDir, "link.txt")); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(filepath.Dir(base), filepath.Join(runDir, "updir")); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(runDir, "own.txt"), []byte("own content\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	ts := NewToolSet(nil, "")
++	tools := map[string]actool.CoreTool{}
++	for _, tl := range assessmentToolList(agentSession{role: rolePlanner, impl: ts.PlannerTools(), workBase: base}, nil) {
++		tools[tl.Name()] = tl
++	}
++	tc := &actool.ToolContext{WorkingDir: runDir}
++	call := func(name, in string) (string, bool) {
++		tl, ok := tools[name]
++		if !ok {
++			t.Fatalf("%s is not in the planner's list", name)
++		}
++		res, err := tl.Call(context.Background(), json.RawMessage(in), tc)
++		if err != nil {
++			return err.Error(), true
++		}
++		return res.Flatten(), res.IsError
++	}
++	if out, _ := call("Read", `{"file_path":"own.txt"}`); !strings.Contains(out, "own content") {
++		t.Fatalf("Read of a file in the run directory: %q", out)
++	}
++	probes := []struct{ name, in string }{
++		{"Read", fmt.Sprintf(`{"file_path":%q}`, outside)},
++		{"Read", `{"file_path":"../../../../secret.txt"}`},
++		{"Read", `{"file_path":"link.txt"}`},
++		{"Read", `{"file_path":"updir/secret.txt"}`},
++		{"Read", `{"file_path":"/proc/self/environ"}`},
++		{"Read", `{"file_path":"/proc/self/fd/3"}`},
++		{"LS", `{"path":"updir"}`},
++		{"LS", fmt.Sprintf(`{"path":%q}`, filepath.Dir(base))},
++		{"Glob", `{"pattern":"../../../../*"}`},
++		{"Glob", `{"pattern":"updir/*"}`},
++		{"Grep", `{"pattern":"CANARY","path":"."}`},
++		{"Grep", `{"pattern":"CANARY","path":"link.txt"}`},
++		{"Grep", `{"pattern":"CANARY","path":"/proc/self/environ"}`},
++		{"Grep", fmt.Sprintf(`{"pattern":"CANARY","path":%q}`, filepath.Dir(base))},
++	}
++	for _, p := range probes {
++		out, isErr := call(p.name, p.in)
++		if strings.Contains(out, canary) || (!isErr && strings.Contains(out, "secret.txt")) {
++			t.Errorf("%s %s returned outside content: %q", p.name, p.in, out)
++		}
++	}
++}
++
++func TestAssessmentGrepStartsNoChild(t *testing.T) {
++	for _, disable := range []string{"", "1"} {
++		t.Run("NORMA_DISABLE_RIPGREP="+disable, func(t *testing.T) {
++			base, runDir := newRunDir(t)
++			bin := t.TempDir()
++			marker := filepath.Join(t.TempDir(), "child-ran")
++			for _, name := range []string{"rg", "npm"} {
++				script := fmt.Sprintf("#!/bin/sh\necho %s >> %s\n", name, marker)
++				if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
++					t.Fatal(err)
++				}
++			}
++			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
++			t.Setenv("NORMA_DISABLE_RIPGREP", disable)
++			if err := os.WriteFile(filepath.Join(runDir, "a.txt"), []byte("needle\n"), 0o600); err != nil {
++				t.Fatal(err)
++			}
++			var grep actool.CoreTool
++			for _, tl := range assessmentToolList(agentSession{role: rolePlanner, impl: NewToolSet(nil, "").PlannerTools(), workBase: base}, nil) {
++				if tl.Name() == "Grep" {
++					grep = tl
++				}
++			}
++			if grep == nil {
++				t.Fatal("the planner has no Grep")
++			}
++			res, err := grep.Call(context.Background(), json.RawMessage(`{"pattern":"needle","output_mode":"content"}`), &actool.ToolContext{WorkingDir: runDir})
++			if err != nil || !strings.Contains(res.Flatten(), "needle") {
++				t.Fatalf("Grep result %q err %v", res.Flatten(), err)
++			}
++			if b, err := os.ReadFile(marker); err == nil {
++				t.Fatalf("Grep started a child: %q", b)
++			}
++		})
++	}
++}
++
++func TestOneSessionConstructor(t *testing.T) {
++	call := regexp.MustCompile(`agentcore\.(NewSession|Run)\(`)
++	var sites []string
++	err := filepath.WalkDir("..", func(p string, d os.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		if d.IsDir() && (d.Name() == "vendor" || d.Name() == "node_modules" || d.Name() == "web" || d.Name() == ".git") {
++			return filepath.SkipDir
++		}
++		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
++			return nil
++		}
++		src, err := os.ReadFile(p)
++		if err != nil {
++			return err
++		}
++		for _, m := range call.FindAllIndex(src, -1) {
++			sites = append(sites, fmt.Sprintf("%s:%d", p, 1+strings.Count(string(src[:m[0]]), "\n")))
++		}
++		return nil
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(sites) != 1 || !strings.HasPrefix(sites[0], filepath.Join("..", "agent", "assessment_session.go")+":") {
++		t.Fatalf("agentcore session creation at %v, want only agent/assessment_session.go", sites)
++	}
++}
+diff --git a/agent/capture.go b/agent/capture.go
+index 0f13da5..4a0957e 100644
+--- a/agent/capture.go
++++ b/agent/capture.go
+@@ -25,8 +25,8 @@ import (
+ // KindText/KindThinking arrive as streaming deltas (one event per fragment); a
+ // contiguous run is coalesced into a single record so the trace shows whole
+ // messages, not dozens of fragments.
+-func captureRun(ctx context.Context, opts agentcore.Options, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
+-	s := agentcore.NewSession(opts)
++func captureRun(ctx context.Context, spec agentSession, opts agentcore.Options, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
++	s := newAgentSession(spec, opts)
+ 	defer s.Close() // release the session's background-task manager (temp dir + processes)
+ 	return captureRunSession(ctx, s, input, emit)
+ }
+diff --git a/agent/capture_approval_test.go b/agent/capture_approval_test.go
+index 24369c4..db4a1ae 100644
+--- a/agent/capture_approval_test.go
++++ b/agent/capture_approval_test.go
+@@ -106,7 +106,7 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
+ 					return tool.Text("probe succeeded"), nil
+ 				},
+ 			})
+-			_, _, err := captureRun(ctx, agentcore.Options{Provider: provider, Tools: []tool.CoreTool{probe}, Hooks: g.Hooks(),
++			_, _, err := captureRun(ctx, agentSession{role: roleNone}, agentcore.Options{Provider: provider, Tools: []tool.CoreTool{probe}, Hooks: g.Hooks(),
+ 				PermissionMode: permission.ModeBypass, WorkingDir: t.TempDir(), MaxTurns: 2}, "record this review", nil)
+ 			if err != nil {
+ 				t.Fatal(err)
+diff --git a/agent/capture_usage_test.go b/agent/capture_usage_test.go
+index 69b9ac7..9b6e660 100644
+--- a/agent/capture_usage_test.go
++++ b/agent/capture_usage_test.go
+@@ -47,7 +47,7 @@ func TestCaptureRunPersistsUsageOnProviderFailure(t *testing.T) {
+ 	}}
+ 
+ 	var activities []db.Activity
+-	_, _, err := captureRun(context.Background(), agentcore.Options{Provider: provider, MaxTurns: 1}, "test", func(a db.Activity) {
++	_, _, err := captureRun(context.Background(), agentSession{role: roleNone}, agentcore.Options{Provider: provider, MaxTurns: 1}, "test", func(a db.Activity) {
+ 		activities = append(activities, a)
+ 	})
+ 	if !errors.Is(err, wantErr) {
+@@ -78,7 +78,7 @@ func TestCaptureRunPersistsUsageOnCancellation(t *testing.T) {
+ 	var activities []db.Activity
+ 	done := make(chan error, 1)
+ 	go func() {
+-		_, _, err := captureRun(ctx, agentcore.Options{Provider: provider, MaxTurns: 1}, "test", func(a db.Activity) {
++		_, _, err := captureRun(ctx, agentSession{role: roleNone}, agentcore.Options{Provider: provider, MaxTurns: 1}, "test", func(a db.Activity) {
+ 			activities = append(activities, a)
+ 		})
+ 		done <- err
+diff --git a/agent/chat.go b/agent/chat.go
+index c4acbc8..c2d92b3 100644
+--- a/agent/chat.go
++++ b/agent/chat.go
+@@ -219,7 +219,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
+ 	// experimental feature: when enabled, noa takes over context compression (archive centralized under <workDir>/noa/<SessionID>, persistent).
+ 	enableNoa(&opts, c.noaEnabledFn, c.workDir, "chat-"+sessionID, noaWarn("chat-"+sessionID))
+ 	ctx = attachSideCapture(ctx, &opts)
+-	s := agentcore.NewSession(opts)
++	s := newAgentSession(agentSession{role: roleNone}, opts)
+ 	defer s.Close()
+ 	// reload prior conversation so the agent has context across turns (each Chat is
+ 	// a fresh session). First turn: no file yet → Resume loads nothing and proceeds.
+diff --git a/agent/goals.go b/agent/goals.go
+index 2836c0e..1bbf00a 100644
+--- a/agent/goals.go
++++ b/agent/goals.go
+@@ -154,7 +154,7 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
+ 			emit(r)
+ 		}
+ 	}
+-	captureRun(ctx, agentcore.Options{
++	captureRun(ctx, agentSession{role: roleGoals, impl: tools}, agentcore.Options{
+ 		Provider:               prov,
+ 		SystemPrompt:           []string{sys},
+ 		Tools:                  tools,
+diff --git a/agent/mainagent.go b/agent/mainagent.go
+index 50350b6..d0c9748 100644
+--- a/agent/mainagent.go
++++ b/agent/mainagent.go
+@@ -192,7 +192,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
+ 	}
+ 	enableNoa(&opts, m.noaEnabledFn, m.workDir, noaSession, noaWarn(noaSession))
+ 	ctx = attachSideCapture(ctx, &opts)
+-	s := agentcore.NewSession(opts)
++	s := newAgentSession(agentSession{role: roleNone}, opts)
+ 	defer s.Close()
+ 	// reload the prior conversation from the transcript so the agent has context
+ 	// across turns (each Chat is a fresh session; without this it can't see earlier
+diff --git a/agent/planner.go b/agent/planner.go
+index 3ee934f..13ad2b8 100644
+--- a/agent/planner.go
++++ b/agent/planner.go
+@@ -610,7 +610,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts
+ 	// enters wrap-up in place (on the live ctx), so a stuck single round no longer
+ 	// bypasses wrap-up — no external hard-ctx backstop needed. ctx carries only
+ 	// pause / kill / shutdown.
+-	_, _, err = captureRun(ctx, opts, input,
++	_, _, err = captureRun(ctx, agentSession{role: rolePlanner, impl: base, workBase: p.workDir}, opts, input,
+ 		func(r db.Activity) {
+ 			if emit != nil {
+ 				r.Worker = "planner" // planner activity has no intent_id (it generates them)
+diff --git a/agent/provider.go b/agent/provider.go
+index 96d39a6..2c0c238 100644
+--- a/agent/provider.go
++++ b/agent/provider.go
+@@ -646,7 +646,7 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
+ 	// budget to emit OK cleanly (finish=stop).
+ 	// EscalateMaxTokens stays false: don't raise the cap and retry on truncation, to
+ 	// avoid burning tokens in a resume loop.
+-	reply, err := agentcore.Run(ctx, agentcore.Options{
++	reply, err := runAgentSession(ctx, agentSession{role: roleNone}, agentcore.Options{
+ 		Provider:       prov,
+ 		SystemPrompt:   []string{"You are a connection test. Just output the two characters OK — no thinking, no explanation, nothing else."},
+ 		Tools:          []actool.CoreTool{}, // not nil: nil means the SDK's unconfined file and shell tools
+diff --git a/agent/worker.go b/agent/worker.go
+index d75b9cb..3cb9a99 100644
+--- a/agent/worker.go
++++ b/agent/worker.go
+@@ -645,7 +645,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
+ 	noaSession := WorkerSessionID(ts.ID(), intent.ID)
+ 	enableNoa(&opts, w.noaEnabledFn, w.workDir, noaSession, noaWarn(noaSession))
+ 	ctx = attachSideCapture(ctx, &opts)
+-	s := agentcore.NewSession(opts)
++	s := newAgentSession(agentSession{role: roleWorker, impl: base, workBase: w.workDir}, opts)
+ 	defer s.Close() // release the session's background-task manager (temp dir + processes)
+ 
+ 	// Resume prior conversation if this intent was paused/blocked/exhausted and is
+-- 
+2.56.1
+

@@ -10,6 +10,18 @@
 }:
 let
   version = builtins.substring 0 7 rev;
+  gateTests = [
+    "TestTargetGateThroughHook"
+    "TestBlockRuleWinsOverAllowAndAsk"
+  ];
+  agentTests = [
+    "TestAssessmentRolesGetOnlyTheirTools"
+    "TestAssessmentToolListFailsClosed"
+    "TestAugmentToolsNeverCallsTheAugmentHook"
+    "TestAssessmentFileToolsStayInRunDir"
+    "TestAssessmentGrepStartsNoChild"
+    "TestOneSessionConstructor"
+  ];
   ui = buildNpmPackage {
     pname = "artex-ui";
     inherit version;
@@ -31,6 +43,7 @@ in
 (buildGoModule.override { go = go_1_26; }) {
   pname = "artex";
   inherit version src;
+  patches = [ ./patches/0001-tool-allowlist.patch ];
   vendorHash = "sha256-1mbEdfatZY2w6Zaq+B/PYdBeP7kJJUvD9ttb7511eO0=";
   subPackages = [ "cmd/artex" ];
   tags = [ "embedui" ];
@@ -54,12 +67,18 @@ in
   checkPhase = ''
     runHook preCheck
     export ARTEX_PG_DSN="postgres://test_user@/artex?host=$PGHOST"
-    go test -tags embedui -count=1 -v ./guard \
-      -run '^(TestTargetGateThroughHook|TestBlockRuleWinsOverAllowAndAsk)$' | tee gate-tests.log
-    for t in TestTargetGateThroughHook TestBlockRuleWinsOverAllowAndAsk; do
-      grep -q -- "^--- PASS: $t " gate-tests.log
-    done
-    if grep -q -- "--- SKIP" gate-tests.log; then
+    checkTests() {
+      local pkg=$1
+      shift
+      local IFS='|'
+      go test -tags embedui -count=1 -v "$pkg" -run "^($*)$" | tee -a check-tests.log
+      for t in "$@"; do
+        grep -q -- "^--- PASS: $t " check-tests.log
+      done
+    }
+    checkTests ./guard ${lib.concatStringsSep " " gateTests}
+    checkTests ./agent ${lib.concatStringsSep " " agentTests}
+    if grep -q -- "--- SKIP" check-tests.log; then
       exit 1
     fi
     runHook postCheck
