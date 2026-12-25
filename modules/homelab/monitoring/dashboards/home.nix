@@ -16,7 +16,7 @@ let
     link
     tile
     ;
-  names = (import ./factory-look.nix).workItemNames;
+  names = page.look.workItemNames;
   week = 7 * 86400;
   day = 86400;
   items = state: ''sum(factory_state_items{${job},state="${state}"})'';
