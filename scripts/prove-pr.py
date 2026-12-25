@@ -190,7 +190,8 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     for f in changed:
         hit = sorted(mapped(clone, f, owners))
         named = [h for h in hit if not h.endswith("(no check)")]
-        if named and (f not in held or named == hit):
+        if named and (f not in held or named == hit) and not (
+                f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])):
             print(f"test {f} -> {', '.join(map(shown, named))}")
             found += [h for h in named if h not in found]
         elif f in held:
