@@ -1679,8 +1679,8 @@
     {
       "id": 43,
       "type": "timeseries",
-      "title": "PRs opened, merged and closed unmerged in the last 24 h, by harness",
-      "description": "Counts the factory-outcomes PRs whose opened, merged or closed-unmerged time falls in the 24 h before each point, per harness; empty means no PR moved in that day or factory-outcomes exported nothing.",
+      "title": "PRs opened and merged in the last 24 h, by harness",
+      "description": "Counts the factory-outcomes PRs whose opened or merged time falls in the 24 h before each point, per harness; empty means no PR moved in that day or factory-outcomes exported nothing.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1705,15 +1705,6 @@
           "refId": "B",
           "expr": "count by (harness) (factory_pr_merged_timestamp_seconds{job=\"node-exporter\"} > time() - 86400)",
           "legendFormat": "merged {{harness}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "count by (harness) (factory_pr_closed_timestamp_seconds{job=\"node-exporter\"} > time() - 86400)",
-          "legendFormat": "closed {{harness}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1838,7 +1829,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 4,
+        "w": 8,
         "x": 16,
         "y": 98
       },
@@ -1856,44 +1847,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short"
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "none",
-        "graphMode": "none"
-      }
-    },
-    {
-      "id": 47,
-      "type": "stat",
-      "title": "Median hours from task opened to merge, by harness",
-      "description": "Median of the hours between a merged PR's closing issue being opened and its merge, per harness; empty means no merged PR names a closing issue.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 4,
-        "x": 20,
-        "y": 98
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "quantile by (harness) (0.5, (factory_pr_merged_timestamp_seconds{job=\"node-exporter\"} - factory_task_opened_timestamp_seconds{job=\"node-exporter\"}) / 3600)",
-          "legendFormat": "{{harness}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "h",
-          "decimals": 1
         },
         "overrides": []
       },
