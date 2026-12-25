@@ -112,9 +112,9 @@ def task_of(clone: Path, path: str) -> set[str]:
     lines = devenv.read_text().splitlines() if devenv.is_file() else []
     found = set()
     for i, ln in enumerate(lines):
-        if path in ln and (b := next((m.group(1) for ln2 in reversed(lines[:i + 1])
+        if path in ln and not ln.lstrip().startswith("#") and (b := next((m.group(1) for ln2 in reversed(lines[:i + 1])
                                       if (m := re.match(r"  ([A-Za-z0-9_]+) =", ln2))), None)):
-            found |= {f"devenv:{t}" for t in re.findall(
+            found |= {f"devenv:{shlex.quote(t)}" for t in re.findall(
                 rf'"([^"]+)" =\s*task\s+"(?:[^"\\]|\\.)*"\s+{b}\s*;', "\n".join(lines))}
     return found
 
@@ -132,7 +132,7 @@ def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
     if path == "flake-modules/live-checks.nix":
         return {LIVE}
     names = {n for own in owners.values() for n in own}
-    found = {n for n in MONITORING if n in names} if RULES.fullmatch(path) else set()
+    found = {n if n in names else f"{n} (no check)" for n in MONITORING} if RULES.fullmatch(path) else set()
     stem, refs = re.fullmatch(r"scripts/test-(.+)\.py", path), named_by(path)
     for module in sorted((clone / "flake-modules").glob("*.nix")):
         rel = str(module.relative_to(clone))
@@ -166,15 +166,14 @@ def shown(label: str) -> str:
 
 
 def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, list[str]]:
-    changed = git(clone, "diff", "--name-only", "origin/main", "HEAD").stdout.split()
-    held = {f for f in changed if TEST_FILE.fullmatch(f) or re.fullmatch(r"flake-modules/[^/]+\.nix", f)
-            and (clone / f).is_file() and "checks" in (clone / f).read_text()}
-    unknown = [f for f in changed if f in held and not (clone / f).is_file()]
+    changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    held = {f for f in changed if TEST_FILE.fullmatch(f) or RULES.fullmatch(f) or re.fullmatch(
+        r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file() and "checks" in (clone / f).read_text()}
+    unknown = [f for f in changed if f in held and not RULES.fullmatch(f) and not (clone / f).is_file()]
     for f in unknown:
         print(f"unmapped: {f} (deleted)")
     texts = [m.read_text() for m in (clone / "flake-modules").glob("*.nix")]
-    changed = [f for f in changed if (clone / f).is_file() and (f in held or RULES.fullmatch(f) or any(
-        named_by(f).search(t) for t in texts))]
+    changed = [f for f in changed if f not in unknown and (f in held or any(named_by(f).search(t) for t in texts))]
     if not changed:
         return [], 0, unknown
     p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)

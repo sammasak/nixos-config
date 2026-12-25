@@ -30,16 +30,19 @@ def git(repo: Path, *args: str) -> str:
                           env=GIT_ENV, capture_output=True, text=True).stdout.strip()
 
 
-def commit(src: Path, files: dict[str, str], msg: str) -> str:
+def commit(src: Path, files: dict[str, str | None], msg: str) -> str:
     for name, text in files.items():
         (src / name).parent.mkdir(parents=True, exist_ok=True)
-        (src / name).write_text(text)
+        if text is None:
+            (src / name).unlink()
+        else:
+            (src / name).write_text(text)
     git(src, "add", "-A")
     git(src, "commit", "-q", "-m", msg)
     return git(src, "rev-parse", "HEAD")
 
 
-def remote(tmp: Path, name: str, base: dict[str, str], prs: dict[int, dict[str, str]]) -> tuple[Path, dict[int, str]]:
+def remote(tmp: Path, name: str, base: dict[str, str], prs: dict[int, dict[str, str | None]]) -> tuple[Path, dict[int, str]]:
     """A bare repo with main holding base and refs/pull/N/head for each PR, each one commit on main."""
     src, bare = tmp / f"{name}-src", tmp / f"{name}.git"
     git(tmp, "init", "-q", "-b", "main", str(src))
@@ -169,12 +172,17 @@ with tempfile.TemporaryDirectory() as t:
 
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
-              "tool-check": ["tool"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],
+              "tool-check": ["tool", "kit"], "fx-check": ["fx", "fy"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],
               "grafana-dashboards-check": ["grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]}
-    defs.write_text(json.dumps([{"file": f"/nix/store/x-source/flake-modules/{k}.nix, via option perSystem", "names": v}
-                                for k, v in owners.items()]))
+
+    def defs_of(owned: dict[str, list[str]]) -> str:
+        return json.dumps([{"file": f"/nix/store/x-source/flake-modules/{k}.nix, via option perSystem", "names": v}
+                           for k, v in owned.items()])
+
+    defs.write_text(defs_of(owners))
+    live_empty = tmp / "live-empty"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
-                                     "*liveChecks*) echo '.#liveChecks.h.n';;\n"
+                                     f"*liveChecks*) [ -e {live_empty} ] || echo '.#liveChecks.h.n';;\n"
                                      f"eval*) cat {defs};;\npath-info*) exit 1;;\nesac\n")
     (tmp / "bin" / "nix").chmod(0o755)
     module = ("{ ... }:\n{\n  checks = {\n    foo = run \"foo\" ''\n      python3 ${../scripts/test-foo.py}\n    '';\n"
@@ -235,21 +243,32 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [52], [])
     check("a test referenced outside any named check is unmapped",
           (p.returncode, "unmapped: scripts/test-gen.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
-    devenv = ("{\n  qaTest =\n    gate \"qa-test\" [ ] ''\n      python scripts/test-qa.py\n    '';\n  tasks = {\n"
+    devenv = ("{\n  qaTest =\n    gate \"qa-test\" [ ] ''\n      python scripts/test-qa.py\n    '';\n"
+              "  otherTest =\n    gate \"other-test\" [ ] ''\n      # scripts/test-qa.py\n      python pkgs/lone/main.py\n"
+              "    '';\n  tasks = {\n    \"nixos:other-test\" =\n      task \"the other test\" otherTest;\n"
               "    \"nixos:qa-test\" =\n      task \"the qa test\" qaTest;\n  };\n}\n")
     bare, _ = remote(tmp, "selects", {
-        "scripts/lint_ratchet.py": "print('glue')\n", "pkgs/tool/main.py": "1\n", "pkgs/toolkit/main.py": "1\n",
-        "flake-modules/tool-check.nix": "{\n  checks = {\n    tool = run ''\n      ${../pkgs/tool/package.nix}\n    '';\n  };\n}\n",
+        "scripts/lint_ratchet.py": "print('glue')\n", "pkgs/tool/main.py": "1\n", "pkgs/tool/old.py": "1\n",
+        "pkgs/toolkit/main.py": "1\n", "pkgs/lone/main.py": "1\n", "scripts/test-fx.py": "1\n",
+        "scripts/test-mix.py": "1\n", "modules/homelab/monitoring/dashboards/d2.json": "{}\n",
+        "modules/homelab/monitoring/grafana.nix": "{ }\n",
+        "flake-modules/tool-check.nix": "{\n  checks = {\n    tool = run ''\n      ${../pkgs/tool/package.nix}\n"
+                                        "      ${../scripts/test-mix.py}\n    '';\n    kit = run ''\n"
+                                        "      ${../pkgs/toolkit/package.nix}\n    '';\n  };\n}\n",
+        "flake-modules/fx-check.nix": "{\n  checks = {\n    fx = test \"fx\" { };\n    fy = 1;\n  };\n}\n",
         "flake-modules/tokens-check.nix": "let\n  t = ../pkgs/tool/package.nix;\nin\n{\n  checks = {\n    tokens = 1;\n"
                                           "    other = 2;\n  };\n}\n",
-        "flake-modules/pkgs.nix": "{\n  x = ../pkgs/toolkit/package.nix;\n}\n",
+        "flake-modules/pkgs.nix": "{\n  x = ../pkgs/lone/package.nix;\n  y = ../scripts/test-mix.py;\n}\n",
         "modules/homelab/monitoring/rules/a.yaml": "1\n", "modules/homelab/monitoring/dashboards/d.json": "{}\n",
         "devenv.nix": devenv, "scripts/test-qa.py": "1\n", "flake-modules/live-checks.nix": "{ flake.liveChecks = { }; }\n",
         "modules/x.nix": "{ }\n"},
         {81: {"pkgs/tool/main.py": "2\n"}, 82: {"modules/homelab/monitoring/rules/a.yaml": "2\n"},
          83: {"modules/homelab/monitoring/dashboards/d.json": "{ }\n"}, 84: {"scripts/test-qa.py": "2\n"},
          85: {"flake-modules/live-checks.nix": "{ flake.liveChecks.h.n = 1; }\n"},
-         86: {"modules/x.nix": "{ x = 1; }\n", "pkgs/toolkit/main.py": "2\n"}})
+         86: {"modules/x.nix": "{ x = 1; }\n", "pkgs/lone/main.py": "2\n",
+              "modules/homelab/monitoring/grafana.nix": "{ x = 1; }\n"},
+         87: {"pkgs/tool/old.py": None, "modules/homelab/monitoring/dashboards/d2.json": None},
+         88: {"scripts/test-fx.py": "2\n"}, 89: {"scripts/test-mix.py": "2\n"}})
 
     def built(out: str) -> list[str]:
         return sorted(set(re.findall(r"nix path-info \.#checks\.x86_64-linux\.([a-z-]+) ", out)))
@@ -265,11 +284,11 @@ with tempfile.TemporaryDirectory() as t:
               (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, monitoring, ["verdict: PASS"]))
     (tmp / "devenv-runs").unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [84], [])
-    check("a scripts/test-* file only a devenv task runs runs that task and passes",
-          (p.returncode, "test scripts/test-qa.py -> devenv tasks run nixos:qa-test" in p.stdout,
+    check("a scripts/test-* file only a devenv task runs runs that task, not one naming it in a comment, and passes",
+          (p.returncode, "nixos:other-test" in p.stdout, "test scripts/test-qa.py -> devenv tasks run nixos:qa-test" in p.stdout,
            re.search(r"^\[timeout -k 30 1500 devenv tasks run nixos:qa-test\] rc=0$", p.stdout, re.M) is not None,
            "tasks run nixos:qa-test" in (tmp / "devenv-runs").read_text(), p.stdout.splitlines()[-3:-2]),
-          (0, True, True, True, ["verdict: PASS"]))
+          (0, False, True, True, True, ["verdict: PASS"]))
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [85], [])
     check("flake-modules/live-checks.nix builds the liveChecks packages and passes",
@@ -278,8 +297,30 @@ with tempfile.TemporaryDirectory() as t:
           (0, True, True, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [86], [])
     check("a source file no check names, or named only outside any check, selects nothing and is no UNKNOWN",
-          (p.returncode, built(p.stdout), "unmapped" in p.stdout, p.stdout.splitlines()[-3:-2]),
-          (0, [], False, ["verdict: PASS"]))
+          (p.returncode, built(p.stdout), "unmapped" in p.stdout, "-test" in p.stdout,
+           p.stdout.splitlines()[-3:-2]), (0, [], False, False, ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", bare, [87], [])
+    check("a deleted pkgs source and a deleted dashboard still rebuild what reads them",
+          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (0, sorted(["other", "tokens", "tool", *monitoring]), ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", bare, [88], [])
+    check("a scripts/test-NAME.py rebuilds the check written test \"NAME\", not its module's others",
+          (p.returncode, built(p.stdout)), (0, ["fx"]))
+    p = prove(tmp, "nixos-config", bare, [89], [])
+    check("a test named inside a check and also outside any check is unmapped",
+          (p.returncode, "unmapped: scripts/test-mix.py" in p.stdout, built(p.stdout)), (0, True, []))
+    defs.write_text(defs_of({**owners, "grafana-dashboards-check": ["grafana-dashboards", "grafana-dashboard-removal"]}))
+    p = prove(tmp, "nixos-config", bare, [82], [])
+    defs.write_text(defs_of(owners))
+    check("a rules file whose monitoring check no longer exists is unmapped, never a smaller PASS",
+          (p.returncode, "grafana-workers (no check)" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith(
+              "verdict: UNKNOWN")), (0, True, True))
+    live_empty.touch()
+    nix_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [85], [])
+    live_empty.unlink()
+    check("an empty liveChecks builds nothing, never the default package",
+          (p.returncode, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]), (0, []))
     nix_runs.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\n"
                                      f"[ \"$1\" = eval ] && cat {defs}\nexit 0\n")
