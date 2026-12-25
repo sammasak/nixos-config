@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from typing import Callable, Iterable
+from typing import Callable
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 STAGED = "LINT_RATCHET_STAGED"
@@ -123,7 +123,8 @@ NIX_EXEC = re.compile(r"\bExec\w+ = ")
 INLINE_SHELL = re.compile(r"\b(?:ba)?sh -[a-z]*c[a-z]*\b")
 SHEBANG = re.compile(r"#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(sh|bash|python[0-9.]*)(?:\s|$)")
 LANGS = {".nix": "nix", ".py": "python", ".sh": "shell"}
-ALLOW = "scripts/glue-ratchet.allow"
+ALLOW = "scripts/glue-ratchet"
+LEGACY = "scripts/glue-ratchet.allow"
 
 
 def present(path: str) -> bool:
@@ -131,22 +132,32 @@ def present(path: str) -> bool:
             if staged() else (ROOT / path).is_file())
 
 
-def allowed() -> dict[tuple[str, str], int]:
-    return allow_rows(head_text(ALLOW), ordered=True) if present(ALLOW) else {}
+def allowed(ref: str | None = None) -> dict[tuple[str, str], int]:
+    if ref and verified(f"{ref}:{LEGACY}") and not verified(f"{ref}:{ALLOW}"):
+        return {(f[0], f[1]): int(f[2]) for f in (line.split("\t") for line in blob(ref, LEGACY).splitlines())}
+    files = (sorted(str(f.relative_to(ROOT)) for f in (ROOT / ALLOW).rglob("*") if f.is_file())
+             if ref is None and not staged() else
+             git_lines(["ls-tree", "-r", "-z", "--name-only", ref, "--", ALLOW] if ref
+                       else ["ls-files", "-z", "--", ALLOW]))
+    return {k: n for name in files for k, n in allow_rows(name, blob(ref, name) if ref else head_text(name)).items()}
 
 
-def allow_rows(text: str, ordered: bool = False) -> dict[tuple[str, str], int]:
+def allow_rows(name: str, text: str) -> dict[tuple[str, str], int]:
+    if not name.endswith(".allow") or not text.strip():
+        raise Unreadable(f"{name}: want {ALLOW}/<path>.allow with one row or more")
+    path = name.removeprefix(f"{ALLOW}/").removesuffix(".allow")
     out: dict[tuple[str, str], int] = {}
-    adr = (ROOT / "docs" / "adr").resolve()
     for n, line in enumerate(text.splitlines(), 1):
         fields = line.split("\t")
-        if len(fields) != 5 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[2]) or not (
-                re.fullmatch(r"#[0-9]+", fields[3])
-                or (ROOT / fields[3]).resolve().parent == adr and (ROOT / fields[3]).is_file()):
-            raise Unreadable(f"{ALLOW}:{n}: want path, category, count, #issue or docs/adr/ file, retire condition")
-        if (fields[0], fields[1]) in out or ordered and out and (fields[0], fields[1]) < max(out):
-            raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice or out of LC_ALL=C sort order")
-        out[(fields[0], fields[1])] = int(fields[2])
+        if len(fields) != 4 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[1]) or not (
+                re.fullmatch(r"(python|shell)(-test)?|writeShell(Script|Application)|exec-inline-shell", fields[0])
+        ) or not (
+                re.fullmatch(r"#[0-9]+", fields[2]) or (ROOT / fields[2]).resolve().parent == (ROOT / "docs" / "adr")
+                .resolve() and (ROOT / fields[2]).is_file()):
+            raise Unreadable(f"{name}:{n}: want category, count, #issue or docs/adr/ file, retire condition")
+        if (path, fields[0]) in out or out and (path, fields[0]) < max(out):
+            raise Unreadable(f"{name}:{n}: {fields[0]} listed twice or out of LC_ALL=C sort order")
+        out[(path, fields[0])] = int(fields[1])
     return out
 
 
@@ -227,27 +238,21 @@ def glue(path: str, text: str) -> Counter:
     return Counter({f"shell{test}": shell_commands(text)}) if lang == "shell" else Counter()
 
 
-def stale_allowances(allow: dict[tuple[str, str], int], base: str, changed: Iterable[str] = ()) -> list[str]:
-    """An allow line whose path is gone, whose ceiling is above the file's count, below its count at base or, for a
-    file this diff changes, equal to it; unless base is HEAD and the count unchanged (a gate on main). A ceiling equal
-    to the base count on an unchanged file grants nothing but is not wrong when base's allow file lists it: the commit
-    after a raise lands passes; one base does not list, such as a line main dropped that a merge brought back, fails."""
+def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
+    """A row whose path is gone, or one this diff adds or edits at or below the file's count at base: it grants
+    nothing. A row as base has it stands, above a fallen count too; a row main dropped that a merge brings back is
+    one this diff adds."""
     problems = []
-    listed = allow_rows(blob(base, ALLOW)) if verified(f"{base}:{ALLOW}") else {}
+    listed = allowed(base)
     for (path, cat), ceiling in sorted(allow.items()):
         if not present(path):
-            problems.append(f"{ALLOW}: {path} is gone, drop its line")
+            problems.append(f"{ALLOW}/{path}.allow: {path} is gone, drop its row file")
             continue
-        now = glue(path, head_text(path))[cat]
-        then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
-        if ceiling > now:
-            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
-        if (ceiling < then or ceiling == then and path in changed) and not (
-                then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
-            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
-        elif ceiling <= then and (path, cat) not in listed:
-            problems.append(f"{ALLOW}: {path} {cat} is not in {base[:12]}'s allow file and grants nothing, "
-                            "drop its line")
+        if listed.get((path, cat)) != ceiling and ceiling <= (
+                then := glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0):
+            problems.append(f"{ALLOW}/{path}.allow: {cat} ceiling {ceiling} at or below {then} at {base[:12]}, "
+                            f"{'edited' if (path, cat) in listed else 'not in its rows there'}, grants nothing: "
+                            "drop its row")
     return problems
 
 
@@ -256,7 +261,7 @@ def glue_check(files: list[str]) -> int:
     changed, gone = changes(base, glue_covers, follow=True)
     scope = [p for p in changed if p not in gone and (not files or p in files)]
     allow = allowed()
-    problems = stale_allowances(allow, base, changed)
+    problems = stale_allowances(allow, base)
     counts: dict[str, tuple[Counter, Counter]] = {}
     for path, old in changed.items():
         if path not in gone and not glue_covers(path, None):
@@ -293,8 +298,8 @@ def glue_check(files: list[str]) -> int:
     for line in problems:
         print(line, file=sys.stderr)
     if problems:
-        print(f"lint-ratchet glue: {len(problems)} problem(s); reduce the file, or add a {ALLOW} line with its "
-              "count, issue or ADR and retirement", file=sys.stderr)
+        print(f"lint-ratchet glue: {len(problems)} problem(s); reduce the file, or add a {ALLOW}/<path>.allow row with "
+              "its category, count, issue or ADR and retirement", file=sys.stderr)
         return 1
     print(f"lint-ratchet glue: {len(scope)} changed file(s) checked against {base[:12]}")
     return 0
