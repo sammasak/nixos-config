@@ -140,6 +140,7 @@ print(fixtures[sys.argv[2]])
     check("the timestamp is the UTC epoch", epoch("2026-11-30T23:59:59Z"), 1796083199)
     check("HELP and TYPE for each metric", [line for line in text.splitlines() if line.startswith("# TYPE")], HEADER)
     check("no temp file left behind", sorted(p.name for p in tmp.iterdir()), ["fork.prom", "forks.json", "gh"])
+    check("the textfile is world-readable for node-exporter", oct((tmp / "fork.prom").stat().st_mode & 0o777), "0o644")
 
     bad = ["baddate", "boolish", "emptycommits", "garbled", "gone", "moved", "nocommits", "nozone", "short"]
     code, text, err = run(tmp, {"paddock": PADDOCK, **{name: fork(name) for name in bad}}, gh)
@@ -171,6 +172,10 @@ print(fixtures[sys.argv[2]])
     code, text, err = run(tmp, [PADDOCK], gh)
     check("a --forks file that is not an object: exit 2, no textfile", (code, text, err[-1]),
           (2, "", f"fork-metrics.py: error: --forks {tmp / 'forks.json'}: not an object"))
+
+    code, text, err = run(tmp, {"paddock": {"parent": "truespar/paddock", "patchBranch": None}}, gh)
+    check("a fork with no patch branch string: exit 2, no textfile", (code, text, err[-1]),
+          (2, "", f"fork-metrics.py: error: --forks {tmp / 'forks.json'}: paddock has no parent and patchBranch strings"))
 
     listed = subprocess.run([sys.executable, "-I", SCRIPT, "--list"], capture_output=True, text=True, check=False)
     check("--list: the three names, exit 0", (listed.returncode, listed.stdout),

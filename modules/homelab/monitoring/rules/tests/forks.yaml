@@ -27,7 +27,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, notify: improvements, job: node-exporter, node: lenovo-21CB001PMX, fork: ARTEX, parent: BaaRai/ARTEX, branch: homelab}
             exp_annotations:
               summary: "The fork ARTEX is 5 commits behind BaaRai/ARTEX for over 14 days"
-              description: "Branch homelab of sammasak/ARTEX, a fork we run, lacks 5 commits of BaaRai/ARTEX's default branch, and the newest upstream commit it has is over 14 days old, for an hour. Run gh api repos/sammasak/ARTEX --jq .parent.default_branch, then merge that upstream branch into homelab by a PR on the fork."
+              description: "Branch homelab of sammasak/ARTEX, a fork we run, lacks 5 commits of BaaRai/ARTEX's default branch, and its last known sync with upstream is over 14 days old, for an hour. Run gh api repos/sammasak/ARTEX --jq .parent.default_branch, then merge that upstream branch into homelab by a PR on the fork."
               query: 'fork_behind_commits{job="node-exporter",fork="ARTEX"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#forkbehindupstream"
 

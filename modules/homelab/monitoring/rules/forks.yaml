@@ -10,6 +10,6 @@ groups:
           notify: improvements
         annotations:
           summary: "The fork {{ $labels.fork }} is {{ $value }} commits behind {{ $labels.parent }} for over 14 days"
-          description: "Branch {{ $labels.branch }} of sammasak/{{ $labels.fork }}, a fork we run, lacks {{ $value }} commits of {{ $labels.parent }}'s default branch, and the newest upstream commit it has is over 14 days old, for an hour. Run gh api repos/sammasak/{{ $labels.fork }} --jq .parent.default_branch, then merge that upstream branch into {{ $labels.branch }} by a PR on the fork."
+          description: "Branch {{ $labels.branch }} of sammasak/{{ $labels.fork }}, a fork we run, lacks {{ $value }} commits of {{ $labels.parent }}'s default branch, and its last known sync with upstream is over 14 days old, for an hour. Run gh api repos/sammasak/{{ $labels.fork }} --jq .parent.default_branch, then merge that upstream branch into {{ $labels.branch }} by a PR on the fork."
           query: 'fork_behind_commits{job="node-exporter",fork="{{ $labels.fork }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#forkbehindupstream"

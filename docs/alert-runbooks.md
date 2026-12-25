@@ -139,10 +139,11 @@ Fires: a fork we run (`run = true` in `lib/forks.nix`) has `fork_behind_commits`
 its parent's default branch, and `fork_last_sync_timestamp_seconds`, the last time the branch is known to have held all
 of upstream, is over 14 days old, for an hour. Lenovo's `fork-metrics.service` (`modules/homelab/fork-metrics.nix`,
 hourly) reads both from GitHub's compare API: while behind, the sync time is the later of the merge base's committer
-time and that of the oldest upstream commit the branch lacks (commit dates are not topological); when not behind, the
+time and that of the oldest upstream commit the branch lacks (commit dates are not topological, so this can be older than the true sync and fire early, never late); when not behind, the
 run's own time. A fork the collector could not read has no series and fails the unit (NodeSystemdUnitFailed, also on a
 timeout), so it does not fire this.
-First: `gh api 'repos/sammasak/<fork>/compare/<parent owner>:<default branch>...<patch branch>' --jq '{ahead_by,behind_by}'`,
+First: `gh api 'repos/sammasak/<fork>/compare/<patch branch>...<parent owner>:<default branch>' --jq '{behind: .ahead_by, ahead: .behind_by}'`
+(the collector's own compare),
 then merge the parent's default branch into the patch branch by a PR on the fork (a merge, never a rebase); a conflict
 gets a ticket naming the patch it hit.
 
