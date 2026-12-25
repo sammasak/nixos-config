@@ -21,5 +21,5 @@ forces. Restore is a `git clone` (`docs/new-host.md`).
 
 ## Consequences
 
-One shell writer, admitted through `scripts/glue-ratchet.allow` in #1465 and now held by the glue ratchet at its
+One shell writer, admitted through the glue ratchet's allow rows in #1465 and now held by the glue ratchet at its
 merge-base count; it retires when the sync moves into a typed tool or the memory stops being a git repo.

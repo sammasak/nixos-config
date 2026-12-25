@@ -1,0 +1,1 @@
+python	607	#1704	the coordinator-cost section (turns, API calls and cache reads per role from the transcripts), the transcript side of the 10 % reconciliation with the OTLP export and the only source of turns per live outcome; retire when Claude Code exports a turn count per session and the OTLP cache reads match the transcript for 14 days
