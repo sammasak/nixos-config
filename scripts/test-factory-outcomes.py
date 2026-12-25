@@ -71,6 +71,9 @@ selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{([^{}]*)\}", query)
 if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submittedAt"):
     print("gh: a review's own createdAt is when its draft was started; the query must select exactly { body createdAt: submittedAt } so reviews sort with comments by submission", file=sys.stderr)
     sys.exit(1)
+if "issues(" not in query and not re.search(r"files\(first: 100\) \{ pageInfo \{ hasNextPage \} nodes \{ path \} \}", query):
+    print("gh: a merge awaits live only when a file it changed can reach a host; the query must select its files and whether they were cut", file=sys.stderr)
+    sys.exit(1)
 if "issues(" not in query and not re.search(r"\bheadRefOid isDraft mergeable\b", query):
     print("gh: GitHub reports a PR's mergeable only when the query selects it", file=sys.stderr)
     sys.exit(1)
@@ -1069,6 +1072,29 @@ def check_pins(fo, tmp):
           f" flake.lock ({none}, {got})")
 
 
+def check_hostless(fo, tmp):
+    """emit() on scripts/fixtures/factory-outcomes/hostless-prs.json, recent nixos-config merges with no Live: line:
+    one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
+    files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script a module
+    reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
+    hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it."""
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True},
+               "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}
+    got, want = {}, {}
+    for case in json.loads((FIXTURES / "hostless-prs.json").read_text()):
+        out = fo.Out()
+        st = fo.emit(out, "nixos-config", case["pr"], {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
+                     fo.Loop(targets, {}))
+        hosts = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
+        live = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_verified_live_timestamp_seconds", []))
+        got[case["case"]] = (hosts, live, st and st[0])
+        want[case["case"]] = (["acer-swift", "black-pi"] if case["want"] == "awaiting" else [], case.get("verified", []),
+                              "merged_not_live" if case["want"] == "awaiting" else None)
+    check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
+          f"live; any other awaits live on each scheduled host ({got})")
+
+
 def check_markers(fo, tmp):
     """emit(): a Live: FAIL or a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host makes
     it live there, at the line's time, and a pass of its own Live-check in the host's .live record at the entry's time;
@@ -1288,6 +1314,7 @@ def main():
         check_deadline(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
+        check_hostless(fo, tmp)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
         check_host_git_config(exe, tmp, src)

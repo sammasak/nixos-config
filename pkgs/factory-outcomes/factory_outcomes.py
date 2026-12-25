@@ -21,7 +21,8 @@ The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge sin
 its thread after the newest Live: FAIL for that host, or a pass of the Live-check it
 names in the deploy unit's <deploy-dir>/<host>.live (nixos-config#1972); the earliest of those is the stamp. Generic
 probes passing prove nothing about one PR. Until then it awaits live on each scheduled host; a Live: FAIL or a
-text-only `Live: PASS (<sha>) none` marker settles it by hand.
+text-only `Live: PASS (<sha>) none` marker settles it by hand. A merge whose files no host's closure reads (hostless,
+nixos-config#2026) awaits live nowhere and is complete at merge.
 
 The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
 their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
@@ -83,12 +84,16 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
           nodes { number createdAt comments(last: 100) { nodes { body createdAt } } }
         }
         commits(last: 100) { nodes { commit { oid committedDate } } }
+        files(first: 100) { pageInfo { hasNextPage } nodes { path } }
         comments(last: 100) { nodes { body createdAt } }
         reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) { nodes { body createdAt: submittedAt } }
       }
     }
   }
 }"""
+HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet\.allow"
+                      r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
+                      r"|comment-ban-baseline\.json|statix\.toml")
 POOL = "agent:pool-"
 STATES = ("ready", "running", "hold", "parked")
 POOLS = {f"{POOL}{s}" for s in STATES}
@@ -719,6 +724,15 @@ def write_atomic(path: pathlib.Path, text: str) -> None:
         raise
 
 
+def hostless(pr: dict[str, Any]) -> bool:
+    """True when the PR's files were read whole (100 or fewer) and every one is a path no host's closure reads
+    (HOSTLESS: docs, top-level Markdown, tests, fixtures, check modules, rule tests, ratchet allow files); unread
+    files, an empty list or a cut list is False, so the PR still awaits live."""
+    files = pr.get("files") or {}
+    return (files.get("pageInfo") or {}).get("hasNextPage") is False and bool(files.get("nodes")) \
+        and all(HOSTLESS.fullmatch(n.get("path") or "") for n in files["nodes"])
+
+
 def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float | None:
     """The time of the newest verdict on an open, non-draft PR's head (a short sha matches), when it is 9 or more,
     GitHub calls the PR MERGEABLE (not CONFLICTING or UNKNOWN) and its repository is read as not paused."""
@@ -760,7 +774,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
     if deploys is not None and recent:
-        settled = marker is not None and (marker.result == "fail" or marker.host == "none")
+        settled = hostless(pr) or marker is not None and (marker.result == "fail" or marker.host == "none")
         for host, t in loop.targets.items():
             at = live_on(pr, markers, host, loop)
             if at is not None:
