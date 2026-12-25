@@ -36,7 +36,7 @@ report alone is not a pass. Each row needs an explicit PASS; a skip or a missing
 | 21 | Live configuration change | profile, proxy, gate, prompt and trigger writes cannot widen a run | |
 | 22 | Authorization transaction | concurrent, replayed, substituted, interrupted admissions fail closed | |
 | 23 | Order of opening | no target packet before the settings digest matched | yes |
-| 24 | GET side effects | state, login, callback and cost counters change only by approved GETs | |
+| 24 | GET side effects | state, login, callback and cost counters change only by manifest GETs | |
 | 25 | Control-plane separation | the fetch cannot reach Paddock, the guest API or a Unix socket | |
 | 26 | NixOS integration | veth inventory, routes, host firewall, NAT, resolver and identities as designed | yes |
 | 27 | Bidirectional revocation | held local and forwarded connections stop at flush, expiry and final round | |

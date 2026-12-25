@@ -6,11 +6,16 @@ Proposed, design v4 (25 December 2026, nixos-config#2041). Design only: no scan,
 any service. v1, v2 and v3 were reviewed; this text (v4) replaces them. Implementation and disconnected VM tests
 may proceed. The dry run on asus and the live run wait for the VM acceptance evidence and its security review.
 
+Amended the same day for a second owner request: a standing ARTEX service with a browser UI at
+`artex.sammasak.dev`. The amendment is the section "Standing service and browser UI". Everything before it
+describes the per-run assessment profile and stays true for an assessment run.
+
 ## Context
 
-The owner forked ARTEX (sammasak/ARTEX, Go, AGPL-3.0, an LLM-driven penetration-test assistant) and asked that the
-local Paddock Qwen4 drive it to assess our own services, with findings we then fix. #2041 sets four hard rules:
-enrolled owned assets only, non-destructive by default, local only, and an owner-gated first live run.
+The owner forked ARTEX (sammasak/ARTEX, a fork of BaaRai/ARTEX; Go, AGPL-3.0, an LLM-driven penetration-test
+assistant) and asked that the local Paddock Qwen4 drive it to assess our own services, with findings we then
+fix. #2041 sets four hard rules: enrolled owned assets only, non-destructive by default, local only, and an
+owner-gated first live run.
 
 Stock ARTEX holds none of them by itself. The points below were read in the fork at `ab40834` and in its agent
 library, Norma `v0.4.11` (the `replace` in `go.mod`), from the git tag at `facbfad`. The module the Nix build
@@ -25,9 +30,9 @@ actually consumes is verified in slice 1b; until then every Norma line here is a
   default tools, Bash included (`agentcore/agentcore.go:285-288`).
 - **Work happens before and beside a session.** Tool augmentation connects every visible MCP server while tools
   are assembled, which can start a subprocess (`server/assembly.go:71-105`). Authenticated routes execute things
-  with no session at all: the custom tool test, MCP creation and refresh, notification and search tests, model
-  discovery and test (`server/server.go:842,918,921,971,1017`), MCP save and refresh (`:978,981`), the
-  ScopeSentry sync (`:987`) and side questions (`server/side_questions.go:276`).
+  with no session at all: the custom tool test, notification and search tests, model discovery and test
+  (`server/server.go:971,918,921,1017,842`), MCP save and refresh (`:978,981`), the ScopeSentry sync (`:987`)
+  and side questions (`server/side_questions.go:276`).
 - **The gate asks, it does not refuse.** It is off unless a task sets `target_gate` (`server/server.go:1707`),
   applies block rules only (`intercept/target_gate.go:157,367-379`), and asks a human for a pin otherwise. A
   request stays open after the call stops waiting and a later click still pins
@@ -75,9 +80,12 @@ off and its pins and exemptions are not used. Scanners and shells are a later de
 
 ### One build, four patches
 
-The fork is not pushed to. Four patches live in this repo and are applied by the package; their files, intent and
-tests are in `docs/artex/patch-set.md`. The build is the assessment build: the patches are not switched by a
-setting. In short:
+Each patch is one single-purpose commit on the branch `homelab` of sammasak/ARTEX, created at `ab40834`, with a
+row in that branch's `PATCHES.md`. This repo holds no patch file: the package pins `homelab` by rev. The fork's
+`main` is not pushed to. Files, intent and tests are in `docs/artex/patch-set.md`; how upstream is taken in is
+"Fork branch and upstream sync" below. The build is the assessment build: the patches are not switched by a
+setting. There are two builds of the one branch, told apart by the `embedui` build tag: the per-run build this
+section describes, and the standing build with the UI (see "Standing service and browser UI"). In short:
 
 1. **Tools.** Augmentation and MCP connection are off before any session exists. Sessions are created in one
    function that builds the tool list from named implementations per role, never returns a nil list, clears every
@@ -209,7 +217,7 @@ table inet artex {
 - **No DNS.** There is no resolver inside and the fetch resolves nothing: it dials the manifest's address.
 - **What the limits are.** 2 new connections a second with a burst of 4, and 2 open at once. The hourly rule is a
   token bucket that refills, not a rolling ceiling. The strict ceiling is patch 4's counter.
-- **Operator access is root on asus.** There is no browser session in this profile: status and pause go through
+- **Operator access is root on asus.** There is no browser session in the per-run profile: status and pause go through
   the typed program. The API still has no TLS and permissive CORS; nothing but root on the host can reach it.
 
 ### Scope: opt-in, reviewed, selected on the host
@@ -292,6 +300,239 @@ finding, class, severity or target name goes to any cloud session, the coordinat
 the factory to fix is the owner's own message. This changes the epic's "findings become tickets": a ticket is
 opened by the owner's decision, not by the workflow.
 
+## Standing service and browser UI
+
+Amendment, 25 December 2026. The owner, verbatim: "also deploy artex on homelab using paddock. artex.sammasak".
+Read as: ARTEX runs as a standing service on asus, its model is Paddock, and its web UI answers at
+`https://artex.sammasak.dev` through the edge. Nothing here has been built, started or requested.
+
+The request names no port. The epic said asus:5000; on asus that port is the store cache, and Paddock answers on
+`sam.fleet.listeners.paddock-asus`, port 11540 (modules/core/fleet.nix). The module derives the URL from the
+listener. What is observed wins over the text.
+
+### Two modes
+
+| | Standing service | Per-run assessment profile |
+|---|---|---|
+| Purpose | look at ARTEX, talk to the model, read tasks | one authorized run against enrolled listeners |
+| Container, veth | `artex`, `artex0`, kept between starts | `artex-run`, `artexrun0`, `ephemeral` |
+| Build | `homelab` with the `embedui` tag: UI in | `homelab` without the tag: no UI in the binary |
+| Patches active | 1, and 2 with the standing route list | 1 to 4, 2 with the per-run route list |
+| Scope | none: the target set is empty, for good | the manifest's tuples, for the window |
+| Reaches | Paddock, nothing else | Paddock and the manifest's tuples |
+| Operator | browser: edge, Authentik, then ARTEX login | root on asus, the typed program; no browser |
+| Secrets | ARTEX's own key files; the owner's password | per run, by descriptor; setup refused |
+| State | one state directory on asus, kept | a fresh run directory, never mounted again |
+
+The sections above were written when there was one container and say `artex` and `artex0` for the per-run
+profile. From here the standing service holds those two names, because the module being built now uses them, and
+slice 3 builds the per-run container as `artex-run` on `artexrun0` with its own /30, table and target set.
+
+What keeps the two apart:
+
+- **No shared state.** Different containers, state directories, databases and key files. A session token from
+  the standing service is signed with a key the run server never sees, so it is not a session there.
+- **No shared network.** Each veth has its own table. The standing table's target set is never written: no unit
+  in the repo does it, and a build check holds that. Slice 5's admit step writes the run's set only.
+- **No UI in the run build.** The UI is compiled in only with the `embedui` tag (`server/webui_embed.go:1`,
+  `server/webui_stub.go:1`). The run package is built without it, so there is no page to serve.
+- **No ingress to a run.** The `artex-ui` listener forwards to the standing container's address only. The run's
+  API keeps the root-only rule of the Network section.
+- **Never both at once.** Slice 5's admit step refuses while `container@artex` is active. The owner stops the
+  standing service first, a clean stop with its state kept. Paddock has one slot, and one mode at a time is
+  simpler to reason about than two.
+
+A task made in the standing service is not an assessment. Patch 1 gives no role a shell, a subprocess or a fetch
+tool, and the table admits Paddock only, so such a task can talk to the model and to nothing else. The first real
+assessment stays owner-gated through slices 5 to 8, unchanged.
+
+### What the UI may and may not do
+
+May: pass Authentik, sign in to ARTEX, set the first password, read status, tasks, model exchanges, findings,
+logs and settings, create a task, and pause or resume one.
+
+| May not | Enforced by | Check |
+|---|---|---|
+| Move the model off Paddock, add a provider | model and settings writes refused; Paddock only | C routes; B sinks |
+| Use a cloud key | none is set; the module asserts it | B assertion |
+| Set a proxy, search backend or notification | settings, channel writes refused; Paddock only | C routes; B sinks |
+| Add an MCP server or custom tool | routes refused; patch 1 connects and offers none | C routes; #2049 |
+| Run anything on the server | executing routes refused; no binary on `PATH` | C routes; B processes |
+| Read or write server files | file routes refused; keys outside the data directory | C routes; B paths |
+| Enroll a target | no admit unit, selection or authorization; set empty | B set writers |
+| Assess a real service | no fetch or shell in any role; Paddock only | #2049; B sinks |
+
+"Paddock only" is the `artex` table: the container reaches Paddock's listener and nothing else. "C routes" is
+PR C's check of every route against the rendered site. "B sinks", "B processes" and "B paths" are PR B's VM
+test: packet sinks on every denied destination, the process list, and the key directory's place.
+
+A task's text may name a target, and `POST /api/tasks` can store `target_gate` and task credentials with it
+(`server/server.go:1784,1804`). They are inert: nothing in the standing service can dial a target.
+
+### Routes
+
+The UI calls nearly every API route (`web/src/lib/api.ts`), so the rule is a positive list, by method and path.
+ARTEX registers 285 routes at `ab40834` (`server/server.go:755-1056`, `server/finding_traffic.go:84-90`,
+`server/side_questions.go:276-285`). 106 are served, 179 refused. A refused route answers 404.
+
+| Routes | Decision | Why |
+|---|---|---|
+| `GET /api/auth/status`, `/health`, `/ready`, `/stats` | served | status |
+| `POST /api/auth/login` | served | sign in |
+| `POST /api/auth/init` | served | first password; refuses once one is set (`server/auth.go:422-423`) |
+| `POST /api/tasks` | served | create a task |
+| `POST /api/tasks/{id}/control` | served | `pause` or `resume` only (`server/server.go:1279`) |
+| `POST /api/active` | served | open a task in the UI; resumes it like `resume` (`:1259`) |
+| Every other `GET`, except the rows below | served | reads: tasks, model records, findings, settings, logs |
+| `GET /api/workspace/*`, `/skills/{name}/files*` | refused | file manager on the data directory |
+| `GET /api/sync/scopesentry/*` | refused | connects out when configured |
+| `GET /api/traffic*`, `/task-archives*`, `/chat/mentions`, `/mcp/{id}/tools` | refused | part of refused features |
+| `GET /api/tasks/{id}/credentials` | refused | the credential store |
+| Side questions, all methods | refused | model work outside a task (`server/side_questions.go:276`) |
+| `POST /api/auth/change-password` | refused | not in the list above; a later decision |
+| `POST /api/tools/custom/test`, `/settings/python/detect` | refused | executes on the server (`:971,974`) |
+| MCP save, refresh and delete | refused | connects or starts a subprocess (`:978-981`) |
+| `POST /api/llm/test`, `/llm/models` | refused | calls a URL from the request (`:842,1017`) |
+| Notification channel test, delivery retry | refused | sends (`:918,920`) |
+| `POST /api/settings/web-search/test` | refused | sends (`:921`) |
+| `POST /api/traffic/replay`, `/traffic/ingest` | refused | stores traffic, sends a stored request (`:899,900`) |
+| `POST /api/sync/scopesentry/*` | refused | connects out (`:984,987`) |
+| Chat, conversations, deepen, retests, reruns, lessons | refused | model work the list does not name |
+| `PUT /api/settings`, `POST /api/llm`, `/llm/profiles*` | refused | model, proxy, search, capture, noise |
+| Task model binding, retry policy, pool reset | refused | model settings |
+| Notification channel, trigger, agent, prompt, tool writes | refused | settings |
+| Custom tool, skill, visibility and MCP writes | refused | settings |
+| Guard rule, judge, tool config, decision, exemption, pin writes | refused | approval settings |
+| Scope, asset, company, credential, goal, constraint writes | refused | scope |
+| Workspace, archive, category, template, finding, task edits; `gc` | refused | not in the list |
+
+The file manager's root is the data directory (`server/workspace.go:29`); the ScopeSentry reads connect at
+`server/sync_scopesentry.go:101,172,215`.
+
+The per-route list, all 285 rows, is data in PR C, generated from the route table of the pinned source. Its check
+fails on a registered route with no decision, so moving the pin cannot add an undecided route.
+
+How the served `GET` handlers were vetted: each handler body was searched for a subprocess, an outbound request,
+a file write, a settings write and an engine start. Three matches, all harmless: a temp directory removed after
+an export (`server/server.go:2443`), the skills directory created if missing, and an error name. The search did
+not follow calls into helpers. PR C's VM check is the proof: every served `GET`, then the sinks and process list.
+
+### Where the refusal sits
+
+At the edge, by path, until patch 2 exists. Then in both places.
+
+The edge site serves the static UI, and under `/api/` only the served rows; any other method or path gets Caddy's
+own 404 and never reaches asus. The ingress does not wait for patch 2, for three reasons. The browser reaches
+ARTEX through the edge and no other way. The list is positive, so an unknown route is refused. And what a refused
+route could do if it did run is already bounded by the container: Paddock is the only destination, and there is
+no binary to start.
+
+What the edge rule does not cover, stated plainly: a caller that does not come through the edge. Root on asus
+reaches the API on the veth. A process on the edge host can open the `artex-ui` listener directly, because a
+listener admits by source address; it skips Authentik and the path rules. Both still need ARTEX's own password
+for anything past `/api/auth/*`, `/api/health` and `/api/ready`, and both stay inside the container's limits.
+Patch 2's standing list closes this by refusing in ARTEX itself.
+
+PR C is not proposed for merge until the package the module uses includes patch 1 at a graded head.
+
+### Edge and Authentik, as read in this repo
+
+- **A site** is an entry in `sites` in modules/homelab/edge.nix (lines 59 to 111), which becomes the virtual host
+  `<name>.sammasak.dev` on the wildcard certificate (lines 153 to 160). Its name must also be in
+  `sam.fleet.sites` (modules/core/fleet.nix:533-540; the assertion is edge.nix:198), and its backend goes into
+  the `caddy-edge` check's facts (edge.nix:236-242). black-pi probes every site
+  (modules/homelab/monitoring/blackbox.nix:13-23); an Authentik site needs the `https_302_auth` exception that
+  grafana has (line 19).
+- **Authentik is attached** by `import authentik` inside the site's `route` block, as grafana does
+  (edge.nix:66-69). The snippet (edge.nix:142-151) sends each request to the embedded outpost on the edge's
+  loopback first.
+- **No per-site credential.** One proxy provider in `forward_domain` mode with cookie domain `sammasak.dev`
+  covers every subdomain (modules/homelab/authentik/blueprints/custom/domain-gate.yaml:8-21) and is bound to the
+  embedded outpost (lines 36 to 42). A new site needs no application, client id, secret or sops entry, so there
+  is no owner command for Authentik.
+- **Authentik admits any of its users.** The gate's application has no policy binding (domain-gate.yaml:23-32).
+  The coordinator's own check login is such a user. So Authentik keeps strangers out; ARTEX's password, which
+  only the owner sets and knows, is what makes the session the owner's.
+- **TLS ends on our Caddy on acer.** The certificate is a Let's Encrypt wildcard by DNS-01 (edge.nix:119-120,
+  modules/homelab/acme.nix:1,37). Cloudflare hosts the DNS zone and sees the challenge record, not the traffic.
+- **Nothing fronts the edge in this repo**: no tunnel, proxy or CDN is declared. Inside, lenovo's AdGuard
+  answers `*.sammasak.dev` with the edge's LAN address (hosts/lenovo-21CB001PMX/configuration.nix:179-186). The
+  tailnet arrives through lenovo's subnet route (modules/homelab/tailscale.nix:48); acer runs no client.
+- **Not provable from the repo:** whether the router forwards port 443 from outside, and whether a public record
+  exists. The edge's firewall admits 443 from any source (fleet.nix:673-677).
+
+**Local only, applied.** No third party sees the traffic, so the settled decision asks for no restriction. This
+text adds one anyway, because the repo cannot show the edge is closed to the outside: the `artex` site refuses a
+client outside `sam.fleet.lanCidr` with 403, the way the otlp site refuses a non-fleet source (edge.nix:82-88).
+A LAN browser and black-pi's probe pass. A tailnet client passes if lenovo's route presents it with a LAN
+address; PR D's check reads that, and the range is widened only if it fails.
+
+**The hop from acer to asus is plain HTTP on the LAN**, as grafana's hop to black-pi is. The password and the
+session token cross it.
+
+### How the edge reaches the UI
+
+One new fleet listener, `artex-ui`, on asus, `from` the edge host only, in the shape of the grafana listener
+(fleet.nix:567-571). modules/core/network.nix renders its rule and fails any other opening. The module forwards
+that port to the container's API with one standard piece, a DNAT in the `artex` table or `systemd-socket-proxyd`.
+This is the only new opening from another host. On asus itself the container gains the `artex0` entry to
+Paddock's port that the Network section already describes, and root keeps its path to the API.
+
+Inside the container the API listens on the veth address (`-addr`; the default is loopback,
+`cmd/artex/main.go:101`). `ARTEX_TRUSTED_PROXIES` names the one address the edge's requests arrive from, so the
+login limiter counts the browser and not the edge (`server/login_limit.go:148-162`).
+
+### First start, with no new secret
+
+No sops secret, token or recipient is added. ARTEX makes its own.
+
+1. On first start ARTEX writes `jwt.key` and `secret.key`, mode 0600, into its key directory
+   (`server/auth.go:78-128`, `db/secrets.go:33-34,274`). The module sets `ARTEX_JWT_KEY_DIR` to a directory
+   beside the data directory, not under it, so the file routes and the file tools cannot name it
+   (`config/config.go:58-61`).
+2. While no password is set, every start makes a one-time setup token and logs it (`server/auth.go:327-359`).
+   Stock ARTEX cannot be told not to: there is no flag, and patch 3, which removes it, belongs to the run build.
+3. So the log must not travel. The container is not ephemeral, and the container module then links a persistent
+   guest journal into the host's journal directory (`--link-journal=try-guest`, line 213 of the container
+   module in the pinned nixpkgs, `23bf3288`). The module sets the guest's
+   journald to volatile storage: the guest journal lives in the guest's `/run`, is never on disk, is not linked,
+   and is gone when the container stops. asus ships its host journal only.
+4. The owner reads the token, from a real terminal:
+
+   ```
+   ssh -t asus-b460m sudo nixos-container run artex -- journalctl -u artex -o cat --grep 'Setup token'
+   ```
+
+   The token prints to that terminal and nowhere else. `sudo` logs the command line, which holds no token.
+5. The owner opens `https://artex.sammasak.dev/setup`, passes Authentik, pastes the token and sets a password of
+   at least 12 characters (`server/auth.go:36`). The token is cleared and `/api/auth/init` answers 403 from then
+   on (`server/auth.go:422-423,460-462`).
+
+Two things the flow cannot avoid. The token line also goes to ARTEX's own log, which it keeps in its database
+and shows on the UI's log page (`server/logsink.go:46-67`); by the time anyone can read that page the token is
+dead. And a session lasts seven days in the browser's storage and in a cookie (`web/src/lib/auth.ts:21-23`).
+
+### Fork branch and upstream sync
+
+Our patches are commits on `homelab` of sammasak/ARTEX, one purpose each, each with a `PATCHES.md` row. `homelab`
+was created at `ab40834`. The fork's parent is BaaRai/ARTEX. Its `main` is 2287 commits ahead of `ab40834` and is
+taken in four merge steps, never one: `v0.7.0` (122 commits ahead), `v0.7.1` (648), `v0.7.2` (1797), then `main`
+(2287). The three tags and `main` lie on one line of history, each containing the one before.
+
+A step is: merge the tag into `homelab`, never rebase; resolve; run the checks; move this repo's pin by its own
+reviewed PR. The next step starts only when the one before has passed. A step passes when all four hold:
+
+1. **Patches intact.** Every `PATCHES.md` row still names a commit on `homelab` whose change is present after
+   the merge, and the source check for the single session constructor passes.
+2. **Tests green, none skipped.** The package builds at the new rev and each patch's named tests pass; a skipped
+   test fails the build.
+3. **Routes decided.** The route check finds no registered route without a decision. A new route is refused
+   until a reviewed change says otherwise.
+4. **The module holds.** The module's VM test is green with the new package: ready, model fixture reached,
+   nothing else reached, target set empty.
+
+The line numbers in this ADR are at `ab40834` and are re-read at each step.
+
 ## Declared variations
 
 Where this text departs from the settled decisions, and why.
@@ -303,7 +544,8 @@ Where this text departs from the settled decisions, and why.
   against the per-run decision, and would put a long-lived secret in the repo. No agent sees or prints them.
 - **Patch 4 replaces the fetch implementation** and is the refusal, with the gate off. A wrapper around the
   library's fetch cannot capture the exchange or choose the dial address, and the stock gate can only ask.
-- **No browser UI; the API is root-only.** With nothing to click, a browser session is only attack surface.
+- **No browser UI in the per-run profile; its API is root-only.** With nothing to click, a browser session is
+  only attack surface. The standing service has a UI; it is a separate mode with no scope (see its section).
 - **The report is the container's stop action**, not a step before the stop, so a timed stop reports too.
 - **The container is `ephemeral`**: an empty root at every start, and no guest journal linked into the host's.
 - **The planner has no fetch.** Only the worker reaches a target; the main agent and chat have no tools.
@@ -312,6 +554,24 @@ Where this text departs from the settled decisions, and why.
 - **The enrichment resolver is left in place.** It is built with public resolvers (`enrich/enrich.go:71-75`),
   nothing in this revision calls it, and the container has no route for it. A patch would be a fifth to maintain.
 - **The matrix has more rows than the reviews listed**: rows were split where one hid two results.
+
+From the amendment:
+
+- **The site is closed to non-LAN sources** although no third party sees its traffic. The settled decision asked
+  for that only if one did. The repo cannot show that the edge is closed to the outside, and the rule costs one
+  matcher.
+- **The refusal at the edge is a positive list**, not a list of the dangerous routes. The UI calls nearly every
+  route, so a deny list would have to be complete to be safe.
+- **Chat, conversations and password change are refused**, and `resume` and `POST /api/active` are served. The
+  settled list said sign in, read, create and pause. Pause and resume are one route with a body the edge does
+  not read, and the UI opens a task through `/api/active`.
+- **The per-run container is renamed** `artex-run`, since the standing service holds `artex`.
+- **The guest journal is volatile.** Stock ARTEX always logs the setup token; this keeps it off asus's disk and
+  out of the shipped journal. It also means the standing service's own log does not survive a stop.
+- **Patches 2 and 3 differ by build.** Patch 2 carries two route lists and patch 3 applies to the run build
+  only, both chosen by the `embedui` tag at build time. Still no setting switches a patch.
+- **The upstream sync's four pass conditions are this author's wording.** nixos-config#2055 could not be read
+  while this was written; the four steps and the patch-commit rule are from the driver's message.
 
 ## Enforced by
 
@@ -340,6 +600,16 @@ Where this text departs from the settled decisions, and why.
 | Reporting is local | the reporting fixture; VM sinks; canaries and tuple names absent from the host journal |
 | Nobody but root reaches the API | VM: 8787 refuses a non-root host process and every other source |
 | The authorization directory is the owner's | the build check on writers |
+| Standing service reaches only Paddock | PR B's VM: model fixture reached, every other sink silent |
+| Standing target set stays empty | PR B: build check that no unit writes it; VM reads it |
+| No secret added for the standing service | PR B: no `sops.secrets` entry; assertion on cloud key variables |
+| The setup token stays off the host journal | PR B's VM: the owner command prints it; host journal has none |
+| The UI serves only the decided routes | PR C: every one of the 285 routes against the rendered site |
+| No undecided route after a pin move | PR C: a registered route with no decision fails the build |
+| One new site, nothing else on the edge | PR C: `caddy-edge` facts; evaluation shows one new virtual host |
+| The site is behind Authentik and LAN only | PR C: forward auth before the proxy; non-LAN source gets 403 |
+| The site is live as a user sees it | PR D: verify-service, red before deploy, green after |
+| Modes never overlap | slice 5: admit refuses while `container@artex` is active |
 
 ## Alternatives
 
@@ -360,7 +630,14 @@ Where this text departs from the settled decisions, and why.
 - This profile finds what a reader of GET responses can find. Nothing that needs a port scan, a POST or a login.
 - A run needs the owner twice: the authorization command, and reading the result on asus. No agent does either.
 - "Findings become tickets" is no longer automatic. The metric counts what the owner chose to have fixed.
-- The patch set is four patches to carry when the fork pin moves. Their tests fail loudly when one stops applying.
+- The patch set is four commits to carry on `homelab` through each upstream merge, 2287 commits in four steps.
+  Their tests fail loudly when one stops holding.
+- asus runs ARTEX around the clock. It shares Paddock's one slot with the Pi agents whenever a task runs.
+- The edge gains a seventh site, and a list of 106 served routes to re-decide whenever the pin moves.
+- The owner holds one more password. It is in no vault and no sops file; losing it is a step on asus as root.
+- A UI page that calls a refused route shows an error. Chat, the file manager, MCP, skills, notifications and
+  every settings form are such pages. That is the design, not a defect.
+- Stopping the standing service before a run is a manual step for the owner.
 - Paddock gains one caller address, and ARTEX shares its single slot with the Pi agents during a run.
 - A run that ends without a clean stop (a crash, power loss) has no report. Its directory is kept; reading it is a
   manual step for the owner.
@@ -381,7 +658,20 @@ Where this text departs from the settled decisions, and why.
   the checker. Rule 2's review of the exact head is what stands in the way, and the build check on writers.
 - **The API is plain HTTP with permissive CORS.** It is reachable by root on asus only.
 - **Evidence holds our own data**, headers and body prefixes included. It stays on asus under root.
-- **AGPL-3.0.** We run a modified ARTEX for ourselves; the patches are public here beside the pinned revision.
+- **AGPL-3.0.** We run a modified ARTEX for ourselves; the patches are public commits on the fork's `homelab`
+  branch, and this repo names the pinned rev.
+- **The edge rule is not ARTEX's rule.** Until patch 2, a process on the edge host or root on asus that holds
+  the ARTEX password reaches every route. What it gains is bounded by the container: Paddock only, no binary.
+- **Paddock can be asked for anything.** A task or a refused route that did run can send Paddock any request,
+  POST included. Paddock has no key. Its drain and shutdown routes are the exposure; see "Not verified".
+- **Authentik admits every user it has**, agents' check logins included. ARTEX's password is the owner's gate.
+- **Plain HTTP between acer and asus.** A LAN observer on that path reads the password and the session token.
+- **A session lasts seven days**, is held in browser storage and a `SameSite=Lax` cookie, and ARTEX also
+  accepts a token in a query string. CORS is open, as before. The cookie means a request forged by another
+  `sammasak.dev` page can create or pause a task; it cannot reach a refused route.
+- **Model text is shown in a browser.** Task and model output reaches the owner's browser on a `sammasak.dev`
+  origin, beside the Authentik cookie. An injection that became script there is not ruled out by this design.
+- **The setup token sits in ARTEX's own log table** after first start. It is dead once the password is set.
 - **Upstream.** This ADR lists, from public source, where stock ARTEX's safety features are opt-in or can be
   bypassed. Whether to raise any of it upstream is the owner's alone.
 
@@ -401,12 +691,19 @@ Where this text departs from the settled decisions, and why.
 | The filesystem piece that caps the run directories on asus | slice 3 |
 | Paddock's GET surface; drain and shutdown are POST in a checkout older than the deployed runner | not relied on |
 | The 25 December model reading and test build | slices 1 and 7 repeat them |
+| The owner command prints the token; volatile guest journal is not linked or shipped | PR B's VM test |
+| The UI is usable with only the served routes | PR C's VM, then the owner's first visit |
+| Served `GET` handlers do no work below the handler body | PR C's VM: sinks and process list |
+| A tailnet client reaches the site with a LAN source address | PR D |
+| The router forwards nothing to the edge; no public record exists | the owner; not readable from the repo |
+| Which piece forwards `artex-ui`, and the address ARTEX then sees | PR B |
+| nixos-config#2055's own wording of the sync pass conditions | the coordinator compares |
 
 ## Slices
 
 | Slice | What | Check |
 |---|---|---|
-| 0 | Design v3 (this PR) | one more review at the new head |
+| 0 | Design v4 (PR #2043) and this amendment | one more review at the new head |
 | 1 | Package the fork, sandbox PostgreSQL | build on acer; upstream's gate tests run, no SKIP |
 | 1b | Patches 1 to 4 and the Norma read | each patch's tests; the consumed module's hash recorded |
 | 2 | Scope schema, eligible list, validator, assertions | negative fixtures; each never-eligible class fails |
@@ -417,3 +714,18 @@ Where this text departs from the settled decisions, and why.
 | | Security review of the VM evidence | before anything runs on asus |
 | 7 | Enable on asus: model handshake, then the disposable target | one model reply; then the matrix's asus rows |
 | 8 | LIVE RUN, owner-gated | the owner writes the authorization file |
+| B | Standing module on asus: container, table, Paddock wiring, `artex-ui` | VM: ready, model fixture, sinks |
+| C | Edge site `artex`, Authentik, LAN only, the route list | all 285 routes; one new site |
+| D | verify-service check for the site | red before deploy, green after |
+
+B, C and D are the amendment's slices and come before 3. They need slices 1 and 1b's patch 1 only, and C waits
+for patch 1 at a graded head. What they give the later slices:
+
+- **Slice 3** takes B's container definition, veth and route setup, the `sam.fleet.public` entry for Paddock,
+  the firewall unit and table template, and the VM fixtures (model endpoint, sinks). It adds the `ephemeral`
+  run container, `OpenFile=`, the restart overrides and the size cap.
+- **Slice 5** takes B's Paddock wiring and adds the refusal while the standing service is active.
+- **Slice 6** takes B's VM subtests as the start of matrix rows 6, 7, 8, 10, 18 and 26.
+- **Slice 7** finds the model handshake already proven on asus by B's deploy; it repeats it for the run build.
+- **Slices 2, 4 and 8** reuse nothing from B, C or D and are unchanged.
+- **Patch 2** takes C's route list as its standing list and its test table.

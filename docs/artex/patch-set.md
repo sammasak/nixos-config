@@ -1,8 +1,11 @@
 # ARTEX assessment patch set
 
-For nixos-config#2041, ADR 0100, slice 1b. Nothing here is written yet. The four patches are kept in this repo
-beside the package and applied by its `patches`. Line numbers are in sammasak/ARTEX at `ab40834`; Norma lines are
-from the git tag of `v0.4.11` and are re-read in the module the build vendors before any test is trusted.
+For nixos-config#2041, ADR 0100, slice 1b. Patch 1 is written (PR #2049); patches 2 to 4 are not. Each patch is
+one single-purpose commit on the branch `homelab` of sammasak/ARTEX (a fork of BaaRai/ARTEX), created at
+`ab40834`, with a row in that branch's `PATCHES.md`. This repo holds no patch file: the package pins `homelab` by
+rev. Line numbers are in sammasak/ARTEX at `ab40834`; Norma lines are from the git tag of `v0.4.11` and are
+re-read in the module the build vendors before any test is trusted. Taking upstream in is the ADR's "Fork branch
+and upstream sync".
 
 The build is the assessment build. No patch is switched by a setting, a flag or a database row.
 
@@ -83,6 +86,9 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
   exemption, decides a pin request or changes a task's `target_gate` is served. The embedded web UI is not
   served.
 - One task per server lifetime: a second `POST /api/tasks` answers 404.
+- The table above is the per-run list, compiled into the build without the `embedui` tag. The standing build
+  (with the tag, so with the UI) compiles in the standing list instead: the ADR's route decision table, the same
+  routes its edge site serves. The tag picks the list at build time; no setting, flag or row does.
 
 **Tests.**
 
@@ -90,14 +96,16 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
   process follows.
 - A database seeded with running, queued and timed-out tasks, a trigger and an enabled MCP row: after start, no
   model call, no subprocess, all tasks paused.
-- After the task exists, each settings, profile, prompt and exemption write answers 404.
+- After the task exists, each settings, profile and prompt write answers 404. An exemption write answers 404 in
+  every phase.
 - A second `POST /api/tasks` in the same server lifetime answers 404 and creates no row.
 
 ## Patch 3: no setup token
 
 **Files.** `server/auth.go:324-359,412-461`.
 
-**Intent.** No setup token is generated or logged. The password hash, the JWT key and the secret key are read
+**Intent.** Per-run build only; the standing build keeps stock first-time setup, which the ADR's first-start flow
+uses. No setup token is generated or logged. The password hash, the JWT key and the secret key are read
 once at start from a descriptor systemd passes (`OpenFile=` on a root-only file), and the descriptor is closed.
 None of the three is read from the environment or from a path the server's user can open. Without the
 descriptor the server does not start. `POST /api/auth/init` is not served.
