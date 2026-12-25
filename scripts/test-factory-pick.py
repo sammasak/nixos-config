@@ -887,7 +887,9 @@ def check_factory(tmp):
         check(r.rc == 0 and not r.claims() and not r.mutations() and len(logged) == 1 and key in logged[0],
               f"a factory issue with no {key} line gets no job and one log line naming it ({r.claims()}, {logged})")
     for key, line in [("Metric:", "Metric:"), ("Metric:", "Metric:   "), ("Before:", "Before: 10 of 19"),
-                      ("Before:", "Before: `gh issue list`"), ("Before: ", "Before: none, `gh issue list`"),
+                      ("Before:", "Before: `gh issue list`"), ("Before:", "Before: none, `gh issue list`"),
+                      ("Metric:", "Metric:share"), ("Check:", "Check: test-factory-pick.py"),
+                      ("Check:", "Check: scripts/test-factory-pick"), ("Check:", "Check: pkgs/factory-pick.py, tested later"),
                       ("Before:", "Before: 10 of 19 ``"), ("Check:", "Check: none"),
                       ("Check:", "Check: scripts/factory-pick.py"), ("Check:", "Check: a test of the picker"),
                       ("Check:", "check: scripts/test-factory-pick.py")]:
@@ -898,6 +900,13 @@ def check_factory(tmp):
         r, logged = one("\n".join(line if k == "Check:" else v for k, v in MEASURED.items()), "factory")
         check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "implement")] and not logged,
               f"{line!r} names a check file ({r.claims()}, {r.err[-300:]})")
+    for labels in [("agent:pool-running",), ("agent:pool-ready", "agent:pool-hold"), ("agent:pool-parked",)]:
+        r = run(tmp, {"issues": {"o/r": [issue(7, 3, "factory", *labels)]},
+                      "comments": {"o/r#7": [claim(1, "dev1", "implement")]},
+                      "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}}, slots=[slot("dev1"), slot("dev2")])
+        check(r.rc == 0 and not r.claims() and "o/r#7 is labelled factory" not in r.err,
+              f"a factory issue labelled {labels} is not an implement candidate, so its lines are not logged "
+              f"({r.claims()}, {r.err[-300:]})")
     r, logged = one("", "size:s")
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "implement")] and not logged,
           f"an issue without the factory label is picked as before, with no metric lines ({r.claims()}, {r.err[-300:]})")

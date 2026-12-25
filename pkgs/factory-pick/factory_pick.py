@@ -212,10 +212,10 @@ def wip(path: str, now: datetime) -> int | None:
 
 def unmeasured(body: str) -> list[str]:
     lines = [line.strip() for line in body.splitlines()]
-    tests: list[tuple[str, Any]] = [("Metric:", bool), ("Before:", BEFORE.fullmatch),
+    tests: list[tuple[str, Any]] = [("Metric:", lambda v: True), ("Before:", BEFORE.fullmatch),
                                     ("Check:", lambda v: any(re.search("test|check", f) for f in FILE.findall(v)))]
     return [key for key, ok in tests
-            if not any(line.startswith(key + " ") and ok(line[len(key) + 1:].strip()) for line in lines)]
+            if not any(line.startswith(key + " ") and ok(line[len(key) + 1:]) for line in lines)]
 
 
 def is_night(now: datetime, night: str) -> bool:
