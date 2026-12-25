@@ -1001,7 +1001,7 @@ def check_free(tmp):
             ("the machine is not running", {"machines": {"acer-swift/dev1": "closing"}}),
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
-            ("the slot is stuck", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x")]}}),
+            ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
             ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
                 **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
@@ -1027,11 +1027,13 @@ def check_free(tmp):
           f"Freed: (#1933) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     for what, w in [("triage, full work dir", triage), ("implement, empty work dir", empty),
                     ("triage, empty work dir, live pane", alive)]:
-        for mark in ("Freed: acer-swift-dev1", "Stuck: acer-swift-dev1\nUnit: x"):
-            r = run(tmp, {**w, "comments": {"o/r#20": [*w["comments"]["o/r#20"], comment(8, mark)]}}, slots=[slot("dev1")],
+        for mark, marks in [("Freed", [comment(8, "Freed: acer-swift-dev1")]),
+                            ("Stuck twice", [comment(8, "Stuck: acer-swift-dev1\nUnit: x"),
+                                             comment(9, "Stuck: acer-swift-dev1\nUnit: x")])]:
+            r = run(tmp, {**w, "comments": {"o/r#20": [*w["comments"]["o/r#20"], *marks]}}, slots=[slot("dev1")],
                     args=APPLY)
             check(r.rc == 0 and not r.units() and not [x for x in r.ghwrites() if x[1] == "repos/o/r/issues/20/comments"],
-                  f"{what}, already marked {mark.split(':')[0]}: no unit, no comment on #20 ({r.rc}, {r.mutations()}, "
+                  f"{what}, already marked {mark}: no unit, no comment on #20 ({r.rc}, {r.mutations()}, "
                   f"{r.err[-300:]})")
     r = run(tmp, empty, slots=[slot("dev1")])
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "emptied", "comment"] and not r.mutations(),
@@ -1043,6 +1045,30 @@ def check_free(tmp):
                   ("POST", "repos/o/r/issues/20/comments", "body=Stuck: acer-swift-dev1\nUnit: container-idle-restart-dev1.service")],
               f"a refused idle-restart in the short chain ({fail}) posts Stuck: once, no Freed:, and the slot takes no job "
               f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    stuck = ("POST", "repos/o/r/issues/20/comments", "body=Stuck: acer-swift-dev1\nUnit: container-idle-restart-dev1.service")
+    once = {**empty, "comments": {"o/r#20": [*done, comment(8, stuck[2][5:])]}}
+    r = run(tmp, once, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"the tick after a refused short chain, still reading 0: the idle-restart again, Freed:, and #30 waits for the "
+          f"next tick, so no job starts in the unwiped home (#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**once, "emptied": "ConditionResult=yes\nResult=exec-condition"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [stuck] and not r.claims(),
+          f"a guest still stopping refuses the retry too: a second Stuck:, no Freed:, no job (#2008) "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    twice = {**empty, "comments": {"o/r#20": [*done, comment(8, stuck[2][5:]), comment(9, stuck[2][5:])]}}
+    for tick in ("next", "one after"):
+        r = run(tmp, twice, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.units() and not r.ghwrites() and not r.claims(),
+              f"{tick} tick after two refusals, reading 0: no unit, no comment, and the slot stays held until a Freed: "
+              f"(#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**once, "work": {"acer-swift/dev1": 3}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a stale 0 whose short chain was refused, read as 3 on the next tick: the full chain with its snapshot, then "
+          f"Freed:, no hand reset (#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "work": {"acer-swift/dev1": 1}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a closed claim reading 1, one task dir as a finished job leaves it: the full chain, snapshot first, not the "
+          f"short one (#2008) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     for unit, n, fail in [("worker-snapshot-dev1@", 1, {"fail": {"ssh": ["worker-snapshot-dev1@"]}}),
                           ("worker-reset@", 2, {"fail": {"ssh": ["worker-reset@"]}}),
                           ("worker-reset-keep@", 3, {"fail": {"ssh": ["worker-reset-keep@"]}}),
