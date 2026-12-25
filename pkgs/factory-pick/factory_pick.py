@@ -220,10 +220,10 @@ def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> b
     return any(i > c.id and b.split("\n", 1)[0] in {f"{k}: {c.slot}" for k in kinds} for i, b in it.comments)
 
 
-def free(ctx: Step, slot: str, task: str) -> list[Step]:
+def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
     idle = f"container-idle-restart-{slot}.service"
     units = ((f"worker-snapshot-{slot}@{task}.service", 360), (f"worker-reset@{slot}.service", 660),
-             (f"worker-reset-keep@{slot}.service", 60), (idle, 90))
+             (f"worker-reset-keep@{slot}.service", 60), (idle, 90))[0 if full else 3:]
     return [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
             {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
@@ -351,14 +351,14 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
 
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
         s = named.get(c.slot)
-        h = hosts.get(s["host"]) if s else None
+        h, entries = (hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))) if s else (None, None)
         if not (s and h and max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c
-                and (reaped or c.slot not in busy) and c.job != "triage" and h.machines.get(s["slot"]) == "running"
-                and (work or {}).get((s["host"], s["slot"]), 0) > 0 and not marked(it, c)):
+                and (reaped or c.slot not in busy) and h.machines.get(s["slot"]) == "running"
+                and entries is not None and not marked(it, c)):
             return []
         name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
         if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
-            return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
+            return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}", entries > 0)
         log(f"{c.slot}: {it.key}'s host, slot or task {name}-{n} is no plain name, not freed")
         return []
 
@@ -437,10 +437,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
-    taken: set[str] = set()
+    taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"}
     for s in sorted(slots, key=lambda s: (len(s["kinds"]), s["slot"])):
         sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
-        if h is None or sid in busy or work is None:
+        if h is None or sid in busy or sid in freeing or work is None:
             continue
         if (state := h.machines.get(s["slot"])) != "running":
             log(f"{sid}: machine {s['slot']} is not running ({state}), skipped")
