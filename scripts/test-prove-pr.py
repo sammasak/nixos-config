@@ -90,12 +90,19 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin").mkdir()
     (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\n")
     (tmp / "bin" / "devenv").chmod(0o755)
+    gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && exit 1\nexit 0\n")
+    (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
     runs = tmp / "runs"
     p = prove(tmp, "stack", bare, [11, 12, 13], [f"cat a b c base >> {runs}", "exit 3"])
     out = p.stdout
     check("three PRs stack: a failing check exits 1", p.returncode, 1)
+    main12 = re.search(r"^main=([0-9a-f]{12})", out, re.M)
+    check("a stack posts no status", (gh_runs.exists(), "status: none posted" in out), (False, True))
+    check("the last line names rc, main and seconds", re.fullmatch(
+        rf"prove-pr: rc=1 main={main12 and main12.group(1)} seconds=\d+", out.splitlines()[-1]) is not None, True)
     check("main printed", re.search(r"^main=([0-9a-f]{40})$", out, re.M) is not None, True)
     for n, h in heads.items():
         check(f"#{n} head printed", re.search(rf"^#{n} head={h} merge=[0-9a-f]{{40}} tree=[0-9a-f]{{40}}$", out,
@@ -122,8 +129,30 @@ with tempfile.TemporaryDirectory() as t:
           ("[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
            (tmp / "devenv-runs").read_text() if (tmp / "devenv-runs").exists() else None),
           (True, "tasks run nixos:push-eval\n"))
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
+    tree12 = re.findall(r"tree=([0-9a-f]{12})", p.stdout)
+    check("one PR's status names main, its tree and seconds", [re.sub(r" \d+s$", " Ns", r) for r in
+          gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
+          f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
+    gh_fail.touch()
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    gh_fail.unlink()
+    check("a failed status post exits 9", (p.returncode, p.stdout.splitlines()[-1].startswith("prove-pr: rc=9 ")),
+          (9, True))
+    red, _ = remote(tmp, "red", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n"},
+                    {32: {"g": "1\n"}})
+    gh_runs.unlink()
+    p = prove(tmp, "nixos-config", red, [32], [])
+    check("a red ratchet exits 1 and posts failure",
+          (p.returncode, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout,
+           "-f state=failure -f context=prove/pr-plus-main" in gh_runs.read_text()), (1, True, True, True))
+    gh_runs.unlink()
+    bare_c, _ = remote(tmp, "clash2", {"f": "x\n"}, {23: {"f": "a\n"}, 24: {"f": "b\n"}})
+    p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
+    check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
 
     nix_runs = tmp / "nix-test-runs"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$1\" in\n"
@@ -143,19 +172,22 @@ with tempfile.TemporaryDirectory() as t:
            re.search(rf"^\[{re.escape(foo)}[^\n]*--rebuild[^\n]*\] rc=0$", p.stdout, re.M) is not None,
            nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
           (0, True, True, "build --no-link .#checks.x86_64-linux.foo"))
-    check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-1:], ["verdict: PASS"])
+    check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-3:-2], ["verdict: PASS"])
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [36], [])
     check("a PR that edits no test gets no extra check and no eval",
           (p.returncode, "checks.x86_64-linux" in p.stdout, nix_runs.exists()), (0, False, False))
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [37], [])
     check("an unmapped test file is named, not skipped",
           (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
-    check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-1:],
+    check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: none"])
+    check("an UNKNOWN verdict posts failure, described UNKNOWN, never success",
+          [("state=failure" in ln, "description=UNKNOWN main=" in ln) for ln in
+           (gh_runs.read_text().splitlines() if gh_runs.exists() else [])], [(True, True)])
     p = prove(tmp, "nixos-config", bare, [37], ["true", "echo hi"])
-    check("an UNKNOWN verdict names the --check commands that ran, not push-eval",
-          p.stdout.splitlines()[-1:],
+    check("an UNKNOWN verdict names the --check commands that ran, not push-eval", p.stdout.splitlines()[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: [true] [echo hi]"])
     p = prove(tmp, "nixos-config", bare, [38], [])
     check("an edited VM check module appends the check it defines",
@@ -199,7 +231,7 @@ with tempfile.TemporaryDirectory() as t:
             free = False
     check("a hung test check is bounded: rc 124 printed as a timeout, the proof fails",
           (p.returncode, re.search(r"--rebuild[^\n]*\] rc=124 \(timed out after 2 s\)$", p.stdout, re.M) is not None,
-           p.stdout.splitlines()[-1:], took < 25), (1, True, ["verdict: FAIL"], True))
+           p.stdout.splitlines()[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
     check("on timeout the child nix build is terminated and the heavy lock released",
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
     (tmp / "bin" / "nix").write_text("#!/bin/sh\necho boom >&2\nexit 5\n")
@@ -283,6 +315,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "gh.json").write_text(json.dumps(gh))
     (tmp / "bin" / "gh").write_text(f"#!{sys.executable}\nimport json, sys\nk = ' '.join(sys.argv[1:])\n"
                                     f"t = json.load(open({str(tmp / 'gh.json')!r}))\n"
+                                    f"'/statuses/' in k and (open({str(gh_runs)!r}, 'a').write(k + '\\n'), sys.exit(0))\n"
                                     "sys.exit(f'gh: no fixture for {k}') if k not in t else print(json.dumps(t[k]))\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'nix-runs'}\n"
                                      "echo /nix/store/x-nixos-system-acer-swift.drv\n")
@@ -332,6 +365,8 @@ with tempfile.TemporaryDirectory() as t:
     p = pin(65)
     out = p.stdout
     check("pin: a clean range exits 0", (p.returncode, p.stderr), (0, ""))
+    check("pin: posts success on the PR head", f"statuses/{cfg_heads[65]} -f state=success" in gh_runs.read_text(),
+          True)
     check("pin: the input with old and new rev", f"herman {revs[1]} -> {revs[3]}" in out, True)
     check("pin: only the input's lock node and rev moved", "only flake.lock's herman node and its rev=" in out, True)
     check("pin: the ancestry fact", (f"git merge-base --is-ancestor {revs[1]} {revs[3]}` rc=0" in out,
