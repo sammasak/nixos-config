@@ -531,6 +531,7 @@ in
     zone = "fleet.${domain}";
     otlpPort = 4318;
     sites = [
+      "artex"
       "auth"
       "grafana"
       "herman"
