@@ -148,8 +148,9 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 ## FactoryNotLiveOnHost
 
-Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
-inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
+Fires: a nixos-config merge since `--await-since` (#2042's merge, 25 Dec) awaits live on a scheduled host its files
+reach (`homelab.deployUnits.hosts` with inside-names probes: acer-swift, black-pi; a merge whose files are all hostless
+or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
