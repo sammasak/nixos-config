@@ -20,6 +20,14 @@ let
     ++ [ "workspace-routing" ];
   missingSkills = lib.subtractLists codexSkills wantedSkills;
   extraSkills = lib.subtractLists wantedSkills codexSkills;
+  routingPath = ".codex/skills/workspace-routing";
+  routing = lenovoFiles.${routingPath} or null;
+  validRoutingSkill =
+    routing != null
+    && routing.enable
+    && routing.target == routingPath
+    && !routing.recursive
+    && (builtins.readDir routing.source)."SKILL.md" or null == "regular";
   layout =
     c:
     let
@@ -41,6 +49,10 @@ in
         codex-hook-trust = pkgs.runCommand "codex-hook-trust" { nativeBuildInputs = [ pkgs.python3 ]; } ''
           ${lib.optionalString (missingSkills != [ ] || extraSkills != [ ]) ''
             echo "lenovo .codex/skills: ${toString (lib.length codexSkills)} names against ${toString (lib.length wantedSkills)}; missing: ${toString missingSkills}; extra: ${toString extraSkills}" >&2
+            exit 1
+          ''}
+          ${lib.optionalString (!validRoutingSkill) ''
+            echo "lenovo ${routingPath}: Codex needs a directory link containing a regular SKILL.md" >&2
             exit 1
           ''}
           cp ${../scripts/gate_probe.py} gate_probe.py
