@@ -27,16 +27,16 @@ let
     "ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY"
     "ARTEX_ARCHIVE_S3_SESSION_TOKEN"
     "ARTEX_UPDATE_CHECK"
+    "ARTEX_TRUSTED_PROXIES"
+    "ARTEX_SECRET_KEY"
+    "ARTEX_CONFIG"
   ];
   named = [
     "ARTEX_LLM_PROVIDER"
     "ARTEX_LLM_BASE_URL"
     "ARTEX_LLM_MODEL"
-    "ARTEX_LLM_PRIVATE_ENDPOINTS"
     "ARTEX_PG_DSN"
     "ARTEX_JWT_KEY_DIR"
-    "ARTEX_SKILL_DIR"
-    "ARTEX_TRUSTED_PROXIES"
     "ARTEX_TASK_BUDGET_TOKENS"
     "ARTEX_TASK_BUDGET_TURNS"
     "ARTEX_INTENT_BUDGET_TOKENS"
@@ -65,11 +65,12 @@ let
       }
       chain output {
         type filter hook output priority filter; policy accept;
+        tcp dport ${toString ui.port} fib daddr type local reject with tcp reset
         oifname != "${veth}" accept
         meta nfproto ipv6 drop
         ip saddr ${paddockAddress} tcp sport ${toString paddock.port} ip daddr ${guest} ct state established accept
         ip saddr . tcp sport @targets ip daddr ${guest} ct state established accept
-        ip saddr ${hostEnd} ip daddr ${guest} tcp dport ${toString api} accept
+        ip saddr ${hostEnd} ip daddr ${guest} tcp dport ${toString api} meta skuid { root, artex-ui } accept
         counter drop
       }
       chain forward {
@@ -135,15 +136,12 @@ let
         ARTEX_LLM_PROVIDER = "ollama";
         ARTEX_LLM_BASE_URL = modelUrl;
         ARTEX_LLM_MODEL = (import ./paddock-arms.nix).served.stem;
-        ARTEX_LLM_PRIVATE_ENDPOINTS = "${paddockAddress}:${toString paddock.port}";
         ARTEX_PG_DSN = "postgres:///artex?host=/run/postgresql&user=artex";
         ARTEX_JWT_KEY_DIR = "/var/lib/artex/keys";
-        ARTEX_SKILL_DIR = "${pkgs.artex.src}/skills";
-        ARTEX_TRUSTED_PROXIES = hostEnd;
-        ARTEX_TASK_BUDGET_TOKENS = "1500000";
-        ARTEX_TASK_BUDGET_TURNS = "300";
-        ARTEX_INTENT_BUDGET_TOKENS = "300000";
-        ARTEX_INTENT_BUDGET_TURNS = "60";
+        ARTEX_TASK_BUDGET_TOKENS = "400000";
+        ARTEX_TASK_BUDGET_TURNS = "80";
+        ARTEX_INTENT_BUDGET_TOKENS = "120000";
+        ARTEX_INTENT_BUDGET_TURNS = "25";
         NORMA_DISABLE_RIPGREP = "1";
         PATH = lib.mkForce "/var/empty";
       };
@@ -269,7 +267,8 @@ in
         after = [ "container@artex.service" ];
         serviceConfig = {
           ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min ${guest}:${toString api}";
-          DynamicUser = true;
+          User = "artex-ui";
+          Group = "artex-ui";
           CapabilityBoundingSet = [ "" ];
           NoNewPrivileges = true;
           PrivateTmp = true;
@@ -285,6 +284,14 @@ in
         };
       };
     };
+    users = {
+      users.artex-ui = {
+        isSystemUser = true;
+        group = "artex-ui";
+      };
+      groups.artex-ui = { };
+    };
+
     systemd.sockets.artex-ui = {
       description = "sam.fleet.listeners.artex-ui: ARTEX's UI for the edge host";
       wantedBy = [ "sockets.target" ];

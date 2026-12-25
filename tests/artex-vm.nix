@@ -12,23 +12,50 @@ let
     import json
 
     MODEL = "${stem}"
-    BODY = json.dumps(
-        {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
-    ).encode()
+    MODELS = {"object": "list", "data": [{"id": MODEL, "object": "model"}]}
+    REPLY = {
+        "id": "fixture",
+        "object": "chat.completion",
+        "created": 0,
+        "model": MODEL,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": "OK"},
+            "finish_reason": "stop",
+        }],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1,
+                  "total_tokens": 2},
+    }
 
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
+        def answer(self, body):
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def record(self):
             with open("/tmp/paddock-fixture.log", "a") as log:
-                log.write(f"{self.client_address[0]} {self.path}\n")
+                log.write(
+                    f"{self.client_address[0]} {self.command} {self.path}\n")
+
+        def do_GET(self):
+            self.record()
             if self.path != "/v1/models":
                 self.send_error(404)
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(BODY)))
-            self.end_headers()
-            self.wfile.write(BODY)
+            self.answer(MODELS)
+
+        def do_POST(self):
+            self.record()
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if self.path != "/v1/chat/completions":
+                self.send_error(404)
+                return
+            self.answer(REPLY)
 
 
     http.server.HTTPServer(("${asusAddress}", 11540), Handler).serve_forever()
@@ -238,22 +265,38 @@ pkgs.testers.runNixOSTest {
         assert on_disk.strip() == "", on_disk
         print("PASS: the setup token is in the guest journal, not the host's")
 
-    with subtest("ARTEX lists the model at the Paddock fixture"):
+    with subtest("ARTEX's connection test reaches the Paddock fixture"):
         body = json.dumps(
             {"password": "Fixture-Passw0rd-artex!", "setup_token": token})
         jwt = json.loads(asus.succeed(
             f"{CURL} --fail --max-time 10 -H 'Content-Type: application/json' "
             f"-d '{body}' http://{GUEST}:8787/api/auth/init"))["token"]
-        req = json.dumps({"provider": "ollama",
-                          "base_url": f"http://{ASUS}:11540/v1"})
-        out = asus.succeed(
-            f"{CURL} --fail --max-time 30 -H 'Content-Type: application/json' "
+        req = json.dumps({"provider": "ollama", "model": "${stem}",
+                          "base_url": f"http://{ASUS}:11540/v1",
+                          "streaming": False})
+        out = json.loads(asus.succeed(
+            f"{CURL} --fail --max-time 40 -H 'Content-Type: application/json' "
             f"-H 'Authorization: Bearer {jwt}' -d '{req}' "
-            f"http://{GUEST}:8787/api/llm/models")
-        assert "${stem}" in out, out
+            f"http://{GUEST}:8787/api/llm/test"))
+        assert out.get("ok") is True, out
         seen = asus.succeed("cat /tmp/paddock-fixture.log")
-        assert f"{GUEST} /v1/models" in seen, seen
-        print("PASS: ARTEX lists the model at the Paddock fixture")
+        assert f"{GUEST} POST /v1/chat/completions" in seen, seen
+        print("PASS: ARTEX's connection test reaches the Paddock fixture")
+
+    with subtest("on asus, no local user reaches the UI listener or the API"):
+        for user in ("nobody", "root"):
+            status, out = asus.execute(
+                f"su -s /bin/sh {user} -c '{CURL} --silent --max-time 5 "
+                f"http://{ASUS}:11541/api/ready'", timeout=T)
+            assert status == 7, (user, status, out)
+        status, out = asus.execute(
+            f"su -s /bin/sh nobody -c '{CURL} --silent --max-time 5 "
+            f"http://{GUEST}:8787/api/ready'", timeout=T)
+        assert status == 28, (status, out)
+        edge.succeed(
+            f"curl --fail --max-time 5 --interface {EDGE} "
+            f"http://{ASUS}:11541/api/ready", timeout=T)
+        print("PASS: on asus, no local user reaches the UI listener or the API")
 
     with subtest("from inside, everything but Paddock fails"):
         asus.succeed("systemctl stop firewall.service", timeout=T)
@@ -303,7 +346,7 @@ pkgs.testers.runNixOSTest {
         assert f"{ASUS}:11541" in host, host
         _, envs = inside("systemctl show artex -p Environment --value")
         assert "PATH=/var/empty" in envs and "API_KEY" not in envs, envs
-        assert "ARTEX_TASK_BUDGET_TURNS=300" in envs, envs
+        assert "ARTEX_TASK_BUDGET_TURNS=80" in envs, envs
         print("PASS: listening sockets are exactly the expected ones")
 
     with subtest("the target set is empty"):
