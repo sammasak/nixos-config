@@ -765,8 +765,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         return pr_state(pr, verdicts, False)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
-    if deploys is not None and recent and not hostless(pr):
-        settled = marker is not None and (marker.result == "fail" or marker.host == "none")
+    if deploys is not None and recent:
+        settled = hostless(pr) or marker is not None and (marker.result == "fail" or marker.host == "none")
         for host, t in loop.targets.items():
             at = live_on(pr, markers, host, loop)
             if at is not None:

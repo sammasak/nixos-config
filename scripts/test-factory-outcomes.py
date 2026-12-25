@@ -1063,7 +1063,8 @@ def check_hostless(fo, tmp):
     """emit() on scripts/fixtures/factory-outcomes/hostless-prs.json, recent nixos-config merges with no Live: line:
     one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
     files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script a module
-    reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host."""
+    reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
+    hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it."""
     targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
                "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True},
                "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}
@@ -1073,9 +1074,12 @@ def check_hostless(fo, tmp):
         st = fo.emit(out, "nixos-config", case["pr"], {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
                      fo.Loop(targets, {}))
         hosts = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
-        got[case["case"]] = (hosts, st and st[0])
-        want[case["case"]] = (["acer-swift", "black-pi"], "merged_not_live") if case["want"] == "awaiting" else ([], None)
-    check(got == want, f"a merge no host's closure reads is complete at merge, any other awaits live on each scheduled host ({got})")
+        live = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_verified_live_timestamp_seconds", []))
+        got[case["case"]] = (hosts, live, st and st[0])
+        want[case["case"]] = (["acer-swift", "black-pi"] if case["want"] == "awaiting" else [], case.get("verified", []),
+                              "merged_not_live" if case["want"] == "awaiting" else None)
+    check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
+          f"live; any other awaits live on each scheduled host ({got})")
 
 
 def check_markers(fo, tmp):

@@ -498,5 +498,56 @@
     ]
    }
   }
+ },
+ {
+  "case": "docs-only-read-live",
+  "want": "complete",
+  "pr": {
+   "number": 14,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000001000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": [
+     {
+      "body": "Live: PASS (abcdef1) acer-swift curl",
+      "createdAt": "2026-12-21T10:00:00Z"
+     }
+    ]
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "docs/factory-states.md"
+     },
+     {
+      "path": "docs/adr/0100-x.md"
+     },
+     {
+      "path": "README.md"
+     }
+    ]
+   }
+  },
+  "verified": [
+   "acer-swift"
+  ]
  }
 ]
