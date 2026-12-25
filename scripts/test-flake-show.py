@@ -1,7 +1,7 @@
 """devenv.nix flakeShow (the push eval's and the flake check's flake show, one nix process per check through
 scripts/flake-show-shard.nix) against `nix flake show --json --all-systems` itself, with the real nix, on throwaway
 flakes: their JSON must be equal, for odd check names (a space, a quote and `${`, a newline, UTF-8), a system with no
-checks beside a second system's, a check that is no derivation, more checks than a batch holds, no checks output at all. Seeded: a check that fails to evaluate fails both.
+checks beside a second system's, a check that is no derivation, more checks than a batch holds, a check shown alone, no checks output at all. Seeded: a check that fails to evaluate fails both.
 The light lane is not taken (WORK_LOCKS_HELD=1): these flakes are tiny, and scripts/test-qa-push.py tests the lane.
 
 Usage: test-flake-show.py FLAKE_SHOW_EXE"""
@@ -26,6 +26,7 @@ FLAKES = {
     "odd names, an empty system": '{ "a b" = d "space"; "q\\"\\${x}" = d "quote"; "n\\nl" = d "newline"; "é" = d "utf8"; plain = d "plain"; }',
     "a check that is no derivation": "{ bad = 3; ok = d \"ok\"; }",
     "more checks than one batch holds": "{ " + " ".join(f'c{i} = d "c{i}";' for i in range(11)) + " }",
+    "a check shown alone beside a batch": '{ rf-lab-boundary-off = d "alone"; "llm-gateway-asus" = d "alone2"; ok = d "ok"; }',
     "no checks output": None,
     "seeded: a check that throws": '{ boom = throw "boom"; ok = d "ok"; }',
 }

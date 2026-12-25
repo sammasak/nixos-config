@@ -1,1 +1,1 @@
-python	321	#1927	the per-host deploy unit condition and record, now with a result=fail record from ExecStopPost on a failed or rolled-back deploy (#1927); retire when deploy-rs or systemd writes the deploy record itself
+python	405	#1927	the per-host deploy unit condition and record, now with a result=fail record from ExecStopPost on a failed or rolled-back deploy (#1927) and the live checks of the PRs a deploy first ships (#1972); retire when deploy-rs or systemd writes the deploy record itself

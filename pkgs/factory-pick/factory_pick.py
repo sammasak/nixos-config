@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One stateless pass of the picker (#1688): read the open sammasak items of each --repo and the slot panes of each
-host, reap the slots whose claimed job is finished and free them once their pane has exited, park PRs out of rounds,
-and claim the oldest job per free slot with a Slot: comment and a fresh session in the slot's Herdr workspace. Dry
-run unless --apply."""
+host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
+closing comment is outside the grammar and free its exited slot, park PRs out of rounds, and claim the oldest job per
+free slot with a Slot: comment and a fresh session in the slot's Herdr workspace. Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
+TIMEOUT = 90 * 60
 DEADLINE = 150
 EXIT_SEC = 30
 STOP_SEC, SSH_SEC = 90, 30
@@ -38,7 +39,7 @@ GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTIL
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
-DONE_PR = re.compile(r"Done: PR #[1-9][0-9]{0,9} \(head [0-9a-f]{40}\)")
+DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+",.*\bpr="([^"]*)",repo="([^"]*)"',
                       re.MULTILINE)
@@ -68,6 +69,7 @@ class Item:
     sha: str
     body: str
     comments: list[tuple[int, str]] = field(default_factory=list)
+    times: dict[int, float] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -135,9 +137,10 @@ def read(repo: str) -> list[Item]:
                                   "pr" in r, str(head.get("ref") or ""), str(head.get("sha") or ""),
                                   str(r.get("body") or "")))
         for it in items:
-            it.comments = [(int(c["id"]), str(c.get("body") or ""))
-                           for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100")
-                           if author(c) == AUTHOR]
+            mine = [c for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100") if author(c) == AUTHOR]
+            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
+            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
+                        for c in mine}
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: an item or comment without its fields ({e})") from e
     return items
@@ -225,9 +228,14 @@ def free(ctx: Step, slot: str, task: str) -> list[Step]:
             {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
 
-def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str] | None:
+def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
     prefix = "Triage:" if c.job == "triage" else "Done:"
     body = next((b for i, b in reversed(c.item.comments) if c.id < i < until and b.startswith(prefix)), None)
+    if body is None and issue is not None and c.job == "fix":
+        body = next((b for i, b in reversed(issue.comments) if c.id < i < until
+                     and (b.split("\n", 1)[0].rstrip() == "Done: none"
+                          or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
+                          and (until < math.inf or m.group(2) == c.item.sha))), None)
     if body is None:
         return None
     lines = [line.rstrip() for line in body.split("\n")] + [""]
@@ -239,6 +247,8 @@ def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str]
         return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], [], cls
     if DONE_PR.fullmatch(lines[0]):
         return [], [RUNNING] if c.job == "implement" else [], "review"
+    if lines[0] == "Done: none":
+        return [], [RUNNING] if c.job == "implement" else [], "none"
     m = NEXT.fullmatch(lines[1])
     if lines[0] != f"Done: {c.slot}" or m is None:
         raise Failed(f"{c.item.key}: closing comment {lines[:2]} is not Done: {c.slot} with a known Next:")
@@ -247,7 +257,7 @@ def close(c: Claim, until: float = math.inf) -> tuple[list[str], list[str], str]
 
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
-         work: dict[tuple[str, str], float] | None, repos: list[str]) -> list[list[Step]]:
+         work: dict[tuple[str, str], float] | None, repos: list[str], now: float) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -264,6 +274,14 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     named = {f"{s['host']}-{s['slot']}": s for s in slots}
     busy = {f"{s['host']}-{s['slot']}" for s in slots
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])}
+
+    def expired(c: Claim) -> bool:
+        return c.job in LIMITED and c.slot in named and named[c.slot]["host"] in hosts \
+            and now - c.item.times.get(c.id, math.inf) > TIMEOUT
+
+    def emptied(c: Claim) -> bool:
+        s, last = named[c.slot], max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
+        return last is not c or marked(c.item, c, ("Freed",)) or (work or {}).get((s["host"], s["slot"])) == 0
 
     def group(it: Item) -> list[Item]:
         return [it, linked[it.key]] if it.key in linked else [it, *prs.get(it.key, [])]
@@ -291,11 +309,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         for k, c in enumerate(mine):
             last = k + 1 == len(mine)
             try:
-                got = close(c, math.inf if last else mine[k + 1].id)
+                got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             except Failed:
                 got = None
             if got is None:
-                if not (last and (c.slot in busy or c.slot not in named)):
+                if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
                     out.append(c)
             elif c.job == "implement" and (got[2] == "none" or (got[2] == "review" and it.key not in prs)):
                 out.append(c)
@@ -309,7 +327,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         c = latest(it)
         try:
             return bool(c and c.slot in busy and (c is max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
-                                                  or close(c) is None))
+                                                  or close(c, issue=linked.get(it.key)) is None))
         except Failed:
             return True
 
@@ -319,8 +337,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not it.pr:
             if it.key in prs:
                 return None
-            if RUNNING in it.labels:
-                log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, left alone")
+            if RUNNING in it.labels and ((c := latest(it)) is None or c.slot in named and emptied(c)):
+                return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
             return "implement" if READY in it.labels else None
@@ -334,18 +352,40 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             return None
         return "park" if len(graded) >= ROUNDS else "fix"
 
+    def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
+        s = named.get(c.slot)
+        h = hosts.get(s["host"]) if s else None
+        if not (s and h and max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c
+                and (reaped or c.slot not in busy) and c.job != "triage" and h.machines.get(s["slot"]) == "running"
+                and (work or {}).get((s["host"], s["slot"]), 0) > 0 and not marked(it, c)):
+            return []
+        name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
+        if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
+            return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
+        log(f"{c.slot}: {it.key}'s host, slot or task {name}-{n} is no plain name, not freed")
+        return []
+
     groups: list[list[Step]] = []
     bad: set[str] = set()
     for it in items:
         c = latest(it)
         try:
-            got = close(c) if c else None
+            got = close(c, issue=linked.get(it.key)) if c else None
         except Failed as e:
             bad.add(it.key)
-            if c and not marked(it, c, ("Unparsed",)):
-                log(f"{e}; nothing applied, not reaped")
-                groups.append([{"slot": c.slot, "job": "unparsed", "item": it.key, "do": "comment",
-                                "body": f"Unparsed: {c.slot}"}])
+            if c is None:
+                continue
+            ctx = {"slot": c.slot, "job": "unparsed", "item": it.key}
+            unparsed = {**ctx, "do": "comment", "body": f"Unparsed: {c.slot}"}
+            steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
+            if steps:
+                log(f"{e}; held, not reaped")
+            steps += [{**ctx, "do": "label", "label": HOLD}] if HOLD not in it.labels else []
+            steps += [{**ctx, "do": "unlabel", "label": RUNNING}] if RUNNING in it.labels else []
+            it.labels = (it.labels | {HOLD}) - {RUNNING}
+            steps += release(it, c, ctx)
+            if steps:
+                groups.append(steps)
             continue
         dead = fruitless(it)
         if len(dead) >= BOUND and not it.labels & STOP:
@@ -355,13 +395,21 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             groups.append([{**ctx, "do": "label", "label": HOLD},
                            {**ctx, "do": "comment", "body": f"Held: {len(dead)} claims ended with no result\n"
                                                             f"Slots: {', '.join(d.slot for d in dead)}"}])
+        timeout = bool(c and got is None and expired(c))
+        if timeout:
+            got = [] if it.labels & STOP or RUNNING not in it.labels else [READY], [RUNNING], "timeout"
         if c is None or got is None:
             continue
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
-        it.labels = (it.labels | set(adds)) - set(removes)
-        ctx = {"slot": c.slot, "job": "close", "item": it.key}
-        steps: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
-        steps += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        labels = (it.labels | set(adds)) - set(removes)
+        it.labels = it.labels if timeout else labels
+        ctx = {"slot": c.slot, "job": "timeout" if timeout else "close", "item": it.key}
+        swap: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
+        swap += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        steps = [] if timeout else swap
+        if timeout and not marked(it, c, ("Timeout",)):
+            log(f"{c.slot}: {it.key}'s {c.job} claim is over {TIMEOUT // 60} min old with no Done:, timed out")
+            steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}"})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
         reaped = False
@@ -374,18 +422,21 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             else:
                 steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC})
                 reaped = True
-        if s and h and last is c and (reaped or c.slot not in busy) and c.job != "triage" \
-                and h.machines.get(s["slot"]) == "running" and (work or {}).get((s["host"], s["slot"]), 0) > 0 \
-                and not marked(it, c):
-            name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
-            if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
-                steps += free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}")
-            else:
-                log(f"{c.slot}: {it.key} is closed, but host, slot or task {name}-{n} is no plain name, not freed")
+        freed = release(it, c, ctx, reaped)
+        steps += freed
+        if timeout and (freed or emptied(c)):
+            steps += swap
+            it.labels = labels
         if steps:
             groups.append(steps)
+            if timeout:
+                bad.add(it.key)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
                   key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
+    for _, it in (c for c in pool if c[0] == "ready"):
+        log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, back to {READY}")
+        groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY},
+                       {"do": "unlabel", "job": "ready", "item": it.key, "label": RUNNING}])
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
@@ -452,8 +503,9 @@ def apply(step: dict[str, Any]) -> None:
         try:
             if step["do"] == "unit":
                 run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
-            elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult", "--value", step["unit"]])) != "yes\n":
-                raise Failed(f"{step['unit']}: ConditionResult {got.strip()!r}, so worker-reset left the work dir full")
+            elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult,Result", step["unit"]])).split() != [
+                    "ConditionResult=yes", "Result=success"]:
+                raise Failed(f"{step['unit']}: {got.split()}, so the work dir stayed full or the home was not emptied")
         except Failed as e:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
@@ -532,11 +584,11 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, rc = None, 1
-    groups = plan(slots, hosts, items, limited, work, a.repo)
+    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp())
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
-            log(f"past the {DEADLINE} s deadline, the remaining claims skipped")
-            return 1
+            log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
+            break
         for step in steps:
             print(json.dumps(step, sort_keys=True), flush=True)
             if a.apply:

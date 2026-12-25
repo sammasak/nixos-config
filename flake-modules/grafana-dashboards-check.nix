@@ -54,6 +54,12 @@ let
   node = msi-ms7758.config.services.prometheus.exporters.node;
   exec = discard msi-ms7758.config.systemd.services.prometheus-node-exporter.serviceConfig.ExecStart;
   acer = acer-swift.config;
+  # the stamp modules/homelab/factory-pick.nix's ExecStartPost writes into lenovo's herdr-metrics textfile directory
+  pickStamp = lib.head (
+    builtins.match ''.*print "([a-z_]+)".*'' (
+      discard (lib.head lenovo.config.systemd.user.services.factory-pick.serviceConfig.ExecStartPost)
+    )
+  );
   # the static claude_auto_compact_window_info file modules/homelab/shunt-metrics.nix links in, with acer's guests
   compactionInfo = lib.last (
     lib.splitString " " (
@@ -824,9 +830,10 @@ in
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
                 node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
+                node-exporter=${pkgs.writeText "factory-pick.prom" "${pickStamp}\n"}
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
-                nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \
+                nvidia-gpu=${self'.checks.gpu-telemetry-exporter}/nvidia.prom \
                   node-exporter=${self'.checks.backup-metrics}/backup.prom
                   node-exporter=${self'.checks.journal-metrics}/journal.prom)
               # what the stack run below must export before it is read: the panels' and rules' own names
@@ -864,8 +871,8 @@ in
                   exit 1
                 }
                 echo "$s fails: $reason"
-              done > $out
-              cat $out
+              done
+              touch $out
             '';
         # a dashboard file dropped from the repo leaves /etc/grafana-dashboards at the next switch, and Grafana, as
         # black-pi configures its provider, deletes the dashboard; the seeded disableDeletion = true must keep it
@@ -893,9 +900,9 @@ in
               ];
             }
             ''
-              bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$deployedPath" gone > $out
-              bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$seededPath" kept >> $out
-              cat $out
+              bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$deployedPath" gone
+              bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$seededPath" kept
+              touch $out
             '';
       };
     };

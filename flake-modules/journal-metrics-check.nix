@@ -36,8 +36,10 @@ in
               ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../scripts/test-journal-metrics.py}
               python3 -I ${../scripts/test-journal-metrics.py} ${
                 lib.getExe (pkgs.callPackage ../pkgs/journal-metrics/package.nix { })
-              } "$out" "$unitSpecPath"
-              promtool check metrics < "$out/journal.prom"
+              } "$PWD/metrics" "$unitSpecPath"
+              promtool check metrics < metrics/journal.prom
+              mkdir "$out"
+              grep -o '^[A-Za-z_:][A-Za-z0-9_:]*' metrics/journal.prom | sort -u > "$out/journal.prom"
             '';
       };
     };

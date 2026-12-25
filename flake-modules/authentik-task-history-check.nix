@@ -43,8 +43,8 @@ in
                 ${originalPackage} "$TMPDIR/original" ${acer.services.postgresql.package}/bin > original.jsonl
               ${python} -I ${../scripts/test-authentik-task-history.py} \
                 ${package} "$TMPDIR/patched" ${acer.services.postgresql.package}/bin --expect-fixed > patched.jsonl
-              mkdir "$out"
-              cp original.jsonl patched.jsonl "$out/"
+              cat original.jsonl patched.jsonl
+              touch "$out"
             '';
       };
     };
