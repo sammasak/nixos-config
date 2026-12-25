@@ -100,6 +100,10 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   open pull requests and its alerts, each pull request number a link to GitHub. Both take their helpers from
   `page.nix` and their status colours from `factory-look.nix`; neutral numbers wear the theme's text colour, so
   both read in light and dark.
+- The blind reviewer's score (#2057) is a metric: each review is one `dashboard_review:score` recording rule in
+  `rules/dashboard-review.yaml`, its value the score out of 10, `review` its two-digit number and `counted` "yes"
+  only when every data source answered in the render. Add a rule after each review; "Start here" draws them as one
+  bar per review with the line at 9, counted in the accent colour and the rest grey.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens
   per request than off ones, compactions per request not rising. "The 300K window helps": a worker with a 300K window

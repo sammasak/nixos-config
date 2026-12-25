@@ -341,5 +341,94 @@ in
         ];
       };
     }
+    {
+      type = "barchart";
+      title = "Do these pages explain themselves: blind reviewer score, review by review";
+      description = "After each change to these pages, a reviewer who is given only screenshots answers the same ten questions and is graded out of 10. One bar per review, oldest on the left. A review counts only when every data source answered; the others are grey. The work is done at three counted reviews in a row at 9 or more (the dashed line).";
+      datasource = prom;
+      gridPos = grid 0 29 16 7;
+      targets = [
+        (page.table "A" ''dashboard_review:score{counted="yes"}'')
+        (page.table "B" ''dashboard_review:score{counted="no"}'')
+      ];
+      transformations = [
+        {
+          id = "joinByField";
+          options = {
+            byField = "review";
+            mode = "outer";
+          };
+        }
+        {
+          id = "organize";
+          options = {
+            excludeByName = {
+              "Time 1" = true;
+              "Time 2" = true;
+              "counted 1" = true;
+              "counted 2" = true;
+              Time = true;
+              counted = true;
+            };
+            renameByName = {
+              review = "Review";
+              "Value #A" = "counted";
+              "Value #B" = "not counted";
+            };
+          };
+        }
+        {
+          id = "sortBy";
+          options.sort = [ { field = "Review"; } ];
+        }
+      ];
+      fieldConfig = {
+        defaults = {
+          unit = "none";
+          decimals = 1;
+          min = 0;
+          max = 10;
+          noValue = "no review yet";
+          color = page.fixed page.ink.accent;
+          custom = {
+            fillOpacity = 90;
+            lineWidth = 0;
+            thresholdsStyle.mode = "dashed";
+          };
+          thresholds = {
+            mode = "absolute";
+            steps = [
+              (page.step page.ink.dim null)
+              (page.step page.ink.dim 9)
+            ];
+          };
+          links = [ (link "The epic on GitHub" "${page.github}/nixos-config/issues/2057") ];
+        };
+        overrides = [
+          (page.byName "not counted" [ (page.prop "color" (page.fixed page.ink.dim)) ])
+        ];
+      };
+      options = {
+        xField = "Review";
+        orientation = "vertical";
+        barWidth = 0.6;
+        groupWidth = 0.7;
+        stacking = "normal";
+        showValue = "always";
+        xTickLabelRotation = 0;
+        legend = {
+          displayMode = "list";
+          placement = "bottom";
+          showLegend = true;
+        };
+        tooltip.mode = "single";
+      };
+    }
+    (tile {
+      title = "Counted reviews at 9 or more";
+      description = "How many reviews so far both counted and scored at least 9 of 10. Three in a row finish the work; the bars on the left show the order.";
+      gridPos = grid 16 29 8 7;
+      expr = ''count(dashboard_review:score{counted="yes"} >= 9) or vector(0)'';
+    })
   ];
 }
