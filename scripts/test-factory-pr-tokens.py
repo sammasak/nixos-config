@@ -138,7 +138,8 @@ def run(exe, tmp, *extra, timeout=120, now=NOW):
                         str(tmp / "deploy"), "--clone", str(tmp / "clone.git"), "--remote", str(tmp / "none"),
                         "--owner", "sammasak", "--repos", "nixos-config", "--deploy-repo", "nixos-config",
                         "--days", "14", "--now", now, "--live-since", "2026-12-21T00:00:00Z",
-                        "--prometheus", "http://127.0.0.1:1", "--probes", str(tmp / "probes.json"), *extra],
+                        "--prometheus", "http://127.0.0.1:1", "--probes", str(tmp / "probes.json"), "--slots", str(tmp / "slots.json"),
+                        *extra],
                        capture_output=True, text=True, env=env, timeout=timeout)
     return r, series(out.read_text()) if out.exists() else {}
 
@@ -146,8 +147,8 @@ def run(exe, tmp, *extra, timeout=120, now=NOW):
 def world(tmp, page):
     for sub in ("bin", "state", "deploy", "out"):
         (tmp / sub).mkdir(parents=True)
-    (tmp / "page.json").write_text(json.dumps(page))
-    (tmp / "probes.json").write_text(json.dumps(TARGETS))
+    for name, data in (("page.json", page), ("probes.json", TARGETS), ("slots.json", [])):
+        (tmp / name).write_text(json.dumps(data))
     gh = tmp / "bin" / "gh"
     gh.write_text(f"#!{sys.executable}" + FAKE_GH)
     gh.chmod(0o755)
@@ -158,7 +159,7 @@ def check_brief(exe, loki, skills, tmp):
     work = prompt.read_text() if prompt.exists() else ""
     check(all(f"{k}:" in work for k in ("Harness", "Model", "Session")) and all(v in work for v in VARIABLES.values()),
           f"the work prompt asks for whole Harness:, Model: and Session: lines and names {sorted(VARIABLES.values())}")
-    branches = set(re.findall(r"pool/[^\s,.:;]+", work))
+    branches = set(re.findall(r"pool/[^\s,.:;&]+", work))
     check(branches == {"pool/<repo>-<N>"} and all(re.search(p, work, re.IGNORECASE) for p in STAY),
           f"the work prompt keeps the worker on pool/<repo>-<N>, the branch worker-start prepared, pushes only that "
           f"branch and never asks for a credential ({sorted(branches)})")
