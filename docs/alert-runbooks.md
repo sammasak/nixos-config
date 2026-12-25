@@ -159,12 +159,23 @@ for the PR; then take the reading and post the `Live:` line.
 
 ## FactoryStateOverLimit
 
-Fires: for 15 min, `factory_state_oldest_seconds` (pkgs/factory-outcomes on lenovo) says the oldest item of herman,
-nixos-config or skills in `review` is over 90 min (twice its 45 min limit in `LIMITS`) or in `merged_not_live` over
-180 min (twice 90 min). One alert per repo and state, not per item, to homelab-improvements and not to the owner.
-Other repositories are left out: paddock holds a review item days old that would fire for ever.
-First: for review, `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head and a reviewer on a free
-slot; for merged_not_live, the FactoryNotLiveOnHost runbook above.
+Fires: for 15 min, `factory_state_limit_ratio` (pkgs/factory-outcomes on lenovo) says an item of herman, nixos-config
+or skills has spent over twice its state's limit in `LIMITS` there: ready 15 min, running 75 min (xs 45, m 120),
+review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, a `needs-owner` hold 24 h. An
+`epic` or `tracking` hold has no limit and never fires. One alert per repo and state, not per item, to
+homelab-improvements and not to the owner. Other repositories are left out: paddock holds a review item days old
+that would fire for ever.
+First, by `state`:
+- ready: no slot took it. Read FactoryReadyUnclaimed and `factory_slots`; a stop label or rule 7's limit holds it.
+- running: the claim is past the picker's 90 min `Timeout:`, so the picker cannot read its slot's host (off, or out
+  of its power window). Read the slot, then post `Timeout: <slot>` and relabel it ready, or wait for the window.
+- review: `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head, and a reviewer on a free slot.
+- fix: the PR's newest grade on its head is under 9 and no fix landed. Read the newest graded review; start a fix job,
+  or hold it when the fix needs the owner.
+- mergeable: merge it on its green narrow check under rule 2 (FactoryPrReadyToMerge), or say on the PR why not.
+- merged_not_live: the FactoryNotLiveOnHost runbook above.
+- hold: read its reason. For `needs-owner`, decide it (relabel or `Drop:`), or record the rule 3 gate with the exact
+  command and leave the label. Any other hold: clear the reason and relabel it ready, or close it with `Drop:`.
 
 ## FactoryPinBehind
 

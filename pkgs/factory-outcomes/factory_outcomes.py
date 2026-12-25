@@ -31,14 +31,14 @@ label, since that label; a repository is paused while an open issue of it holds 
 issues are not read whole; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
 head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
 newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
-state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
-file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
-and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
-to the merge are only Slot:, Job:, Grade: and Evidence: lines or a merge comment (unattended); a malformed state file
-is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the
-picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy
-while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more, else stuck: an idle claim's
-guest with no CPU reading is stuck, as before the reading existed.
+state's time limit. Per repository read whole: items, the oldest age and the largest age over limit per state, and
+as counters kept in the state file a breach per entry into a state past its limit, the time an item spent in a state
+it left (dwell, its sum, count and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's
+comments from its implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a merge comment
+(unattended); a malformed state file is read as empty, with one line on stderr. Slots of running workers
+(worker_work_entries on Prometheus) that the picker's --slots list holds are busy with a worker_task_info naming a
+running or fix item, free when empty, busy while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT
+cores or more, else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
@@ -140,6 +140,7 @@ METRICS = {
     "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
     "factory_state_items": "Items in each state now.",
     "factory_state_oldest_seconds": "Age in its state of the oldest item in each state, 0 when none.",
+    "factory_state_limit_ratio": "Largest age in its state over its limit of an item with a limit, 0 when none.",
     "factory_state_breaches_total": "Entries into a state that passed its limit.",
     "factory_state_dwell_seconds_sum": "Seconds items spent in a state they left.",
     "factory_state_dwell_seconds_count": "Items that left the state.",
@@ -160,9 +161,9 @@ COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "
 DWELL_LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
 LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
           ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
-          ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60}
+          ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60, ("hold", "needs-owner"): 24 * 60}
 ITEM_STATES = tuple(dict.fromkeys(s for s, _ in LIMITS))
-EXEMPT = {"needs-owner", "tracking", "epic"}
+EXEMPT = {"tracking", "epic"}
 SLOT_STATES = ("busy", "free", "stuck")
 FLAT = 0.05
 MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Evidence):.*")
@@ -863,6 +864,9 @@ def main(argv: list[str] | None = None) -> int:
             ages = [now.timestamp() - it.since for it in current.values() if (it.repo, it.state) == (repo, s)]
             out.add("factory_state_items", len(ages), repo=repo, state=s)
             out.add("factory_state_oldest_seconds", max(ages, default=0.0), repo=repo, state=s)
+            out.add("factory_state_limit_ratio", max(((now.timestamp() - it.since) / it.limit for it in current.values()
+                                                      if (it.repo, it.state) == (repo, s) and it.limit), default=0.0),
+                    repo=repo, state=s)
             for name, counter in (("factory_state_breaches_total", "breaches"),
                                   ("factory_state_dwell_seconds_sum", "dwell_sum"),
                                   ("factory_state_dwell_seconds_count", "dwell_count")):

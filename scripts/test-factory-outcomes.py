@@ -141,8 +141,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
                 "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
                 "factory_issue_rework_rounds", "factory_triage_relabels", "factory_pin_behind_seconds",
-                "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
-                "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
+                "factory_state_items", "factory_state_oldest_seconds", "factory_state_limit_ratio",
+                "factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
                 "factory_repo_paused"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
@@ -260,7 +260,7 @@ def check_states(fo, exe):
     """#1860's item states, pure: an open issue is ready, running or hold from its newest pool label, since that
     label; its open, non-draft PR overrides it (review without a verdict on the head, fix under 9, mergeable at 9 or
     more, since that verdict), a merged PR awaiting live is merged_not_live since its merge. The limits come from one
-    table: running by size label (xs 45 min, m 120 min), hold 7 days unless epic, needs-owner or tracking. A breach is
+    table: running by size label (xs 45 min, m 120 min), hold 7 days, needs-owner 24 h, never epic or tracking. A breach is
     counted once per entry into a state, a left state adds its time to the dwell sum, count and buckets, all kept through the
     state file across runs, and an unread repository's items are kept as they were. A slot is busy with a live claim
     (running or fix), free with an empty work dir, else stuck. A merged PR with a closing issue is unattended when every
@@ -283,7 +283,10 @@ def check_states(fo, exe):
         3: issue((60, "size:m"), (50, "agent:pool-running")),
         4: issue((12000, "epic"), (12000, "agent:pool-hold")),
         5: issue((30, "agent:pool-ready"), (20, "agent:pool-running")),
-        6: issue((90, "agent:pool-running"))}.items()}
+        6: issue((90, "agent:pool-running")),
+        7: issue((1500, "needs-owner"), (1500, "agent:pool-hold")),
+        8: issue((12000, "tracking"), (12000, "agent:pool-hold")),
+        9: issue((12000, "needs-owner"), (12000, "epic"), (12000, "agent:pool-hold"))}.items()}
     head = "a" * 40
 
     def pr(n, issue=None, merged=None, draft=False, created=30, comments=(), on_issue=()):
@@ -311,10 +314,10 @@ def check_states(fo, exe):
           f"breach and no dwell; crossing 9 starts it anew ({again.counters})")
     current = fo.items("r", tl, [(p, s) for (p, _), s in zip(prs, got)])
     by = {s: sorted(k for k, it in current.items() if it.state == s) for s in fo.ITEM_STATES}
-    check(by == {"ready": ["r#1"], "running": ["r#2", "r#3", "r#5"], "hold": ["r#4"], "review": ["r#6"],
+    check(by == {"ready": ["r#1"], "running": ["r#2", "r#3", "r#5"], "hold": ["r#4", "r#7", "r#8", "r#9"], "review": ["r#6"],
                  "fix": ["r!21"], "mergeable": ["r!22"], "merged_not_live": ["r!23"]}
-          and current["r#5"].since == now - 1200 and [current[k].limit for k in ("r#2", "r#3", "r#4", "r#1")]
-          == [45 * 60, 120 * 60, None, 15 * 60],
+          and current["r#5"].since == now - 1200 and [current[k].limit for k in ("r#2", "r#3", "r#4", "r#1", "r#7", "r#8", "r#9")]
+          == [45 * 60, 120 * 60, None, 15 * 60, 24 * 3600, None, None],
           f"each item in exactly one state, an issue's open PR winning, since its newest pool label, limits by size "
           f"and hold's exempt classes ({by}, {[(k, it.since, it.limit) for k, it in sorted(current.items())]})")
 
@@ -322,8 +325,9 @@ def check_states(fo, exe):
     fo.settle(state, current, {"r"}, now)
     fo.settle(state, current, {"r"}, now)
     breaches = {k: v for k, v in state.counters.items() if k.startswith("breaches") and v}
-    check(breaches == {"breaches\tr\trunning": 1}, f"one breach, the xs item 50 min running, counted once over two "
-          f"runs ({state.counters})")
+    check(breaches == {"breaches\tr\trunning": 1, "breaches\tr\thold": 1}, f"one breach each, the xs item 50 min "
+          f"running and the needs-owner hold 25 h old, counted once over two runs; no epic or tracking hold "
+          f"({state.counters})")
     path = pathlib.Path(tempfile.mkdtemp()) / "deployed.json"
     fo.write_atomic(path, fo.dump(state))
     kept = fo.load_state(path)
@@ -634,8 +638,8 @@ def check_run(exe, tmp, src, shas):
     check(not any(k.startswith("factory_pr_verified_live_timestamp_seconds") for k in rows),
           f"a deployed merge with no Live: line and no Live-check pass is verified nowhere ({[k for k in rows if 'verified' in k]})")
     check_issues(rows)
-    names = ("factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
-             "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count")
+    names = ("factory_state_items", "factory_state_oldest_seconds", "factory_state_limit_ratio",
+             "factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count")
     states = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
     want = {key(n, repo="skills", state=s) for n in names for s in states} | {key("factory_unattended_merges_total", repo="skills")}
     want |= {key("factory_state_dwell_seconds_bucket", le=b, repo="skills", state=s) for b in LE for s in states}

@@ -352,18 +352,38 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
-        values: '5460x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
-        values: '5340x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="review"}'
-        values: '628320x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="merged_not_live"}'
-        values: '10860x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="merged_not_live"}'
-        values: '10740x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
-        values: '628320x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '2.5x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '1.9x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '2.2x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '1.8x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '2.1x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '1.9x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '3x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '1.5x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '2.4x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '2x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="merged_not_live"}'
+        values: '2.3x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="merged_not_live"}'
+        values: '1x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '2.1x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '1.9x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x30'
+      - series: 'factory_state_limit_ratio{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="review"}'
+        values: '97x30'
     alert_rule_test:
       - eval_time: 14m
         alertname: FactoryStateOverLimit
@@ -371,17 +391,47 @@ tests:
       - eval_time: 16m
         alertname: FactoryStateOverLimit
         exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: review}
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: ready}
             exp_annotations:
-              summary: "nixos-config has an item in review for 1h 31m 0s"
-              description: "The oldest nixos-config item in review has waited 1h 31m 0s, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
-              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
+              summary: 'nixos-config has an item in ready at 2.5 times its limit'
+              description: 'The nixos-config item in ready furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.5 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: running}
+            exp_annotations:
+              summary: 'nixos-config has an item in running at 2.2 times its limit'
+              description: 'The nixos-config item in running furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.2 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: review}
+            exp_annotations:
+              summary: 'herman has an item in review at 2.1 times its limit'
+              description: 'The herman item in review furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.1 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: fix}
+            exp_annotations:
+              summary: 'nixos-config has an item in fix at 3.0 times its limit'
+              description: 'The nixos-config item in fix furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 3.0 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: mergeable}
+            exp_annotations:
+              summary: 'skills has an item in mergeable at 2.4 times its limit'
+              description: 'The skills item in mergeable furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.4 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: merged_not_live}
             exp_annotations:
-              summary: "skills has an item in merged_not_live for 3h 1m 0s"
-              description: "The oldest skills item in merged_not_live has waited 3h 1m 0s, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
-              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
+              summary: 'skills has an item in merged_not_live at 2.3 times its limit'
+              description: 'The skills item in merged_not_live furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.3 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: hold}
+            exp_annotations:
+              summary: 'nixos-config has an item in hold at 2.1 times its limit'
+              description: 'The nixos-config item in hold furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.1 times it, over twice for 15 min. The runbook names the action for each state.'
+              query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
 
   - interval: 10m
