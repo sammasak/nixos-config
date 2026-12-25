@@ -339,7 +339,21 @@ let
         (pkgs.callPackage ../../pkgs/worker-start/package.nix {
           prompts = "${skillsSrc}/skills/factory-loop/prompts";
         })
+        (pkgs.callPackage ../../pkgs/guest-probe/package.nix { })
       ];
+      environment.etc."guest-probe.json".text = builtins.toJSON {
+        host = devEnvironment.hostAddress;
+        github_port = dev.egress.github.port;
+        inherit (cfg) repos;
+        gateway = [ config.sam.fleet.gateway ];
+        lan = lib.mapAttrsToList (_: h: h.address) (
+          lib.filterAttrs (_: h: h.power == null && !h.sleeps) config.sam.fleet.hosts
+        );
+        public = [
+          "1.1.1.1"
+          "140.82.121.4"
+        ];
+      };
       networking.firewall.enable = false;
       programs = {
         ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";

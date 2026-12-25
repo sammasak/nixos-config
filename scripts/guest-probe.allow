@@ -1,0 +1,20 @@
+C2	#2022	slice 6/7: guest writes sign with the bot token, then an App token per job
+C3	#2022	slice 7: an App installation token for the job's one repository
+C4	#2022	slice 2: a GET allow-list on the github site
+C6	#2022	slice 8: the model site answers only while a job is claimed
+I3	#2022	slice 5: untrusted slots lose the daemon socket
+I6	#2022	slices 3 and 5: no guest root on gcroots, the home on a capped filesystem
+I9	#2022	slice 5: the forward chain drops everything from ve-*
+I14	#2022	slice 5: the forward chain drops everything from ve-*
+I15	#2022	slice 5: DNS held to the named resolver
+I17	#2022	slice 3: guest user out of wheel, sudo off
+I18	#2022	slice 3: nspawn --drop-capability
+I19	#2022	slice 3: --no-new-privileges, no setuid wrappers
+I21	#2022	slice 3: a system call filter refusing unshare and setns
+I22	#2022	slice 3: no tun device
+I23	#2022	slice 3: MemoryMax, TasksMax and CPUQuota per container@
+N3	#2022	slice 4: the fetcher caches emptied at free
+N4	#2022	slice 4: the eval cache emptied at free
+N5	#2022	slice 4: ~/.claude/projects emptied at free
+N6	#2022	slice 4: the hook state emptied at free
+N7	#2022	slice 3: gcroots and profiles not writable without guest root
