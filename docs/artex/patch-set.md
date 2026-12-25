@@ -17,10 +17,15 @@ The build is the assessment build. No patch is switched by a setting, a flag or 
 - `AugmentTools` no longer calls the augmentation hook: no skill, no MCP connection, no host tool, no custom tool
   is looked up or connected while tools are assembled.
 - Every session is created by one function. It builds the tool list from the table below, by implementation, not
-  by filtering what was assembled. It returns an empty list, never a nil one. It clears web search, skills, plan,
-  memory, ask-user and deferred tools in the options and turns background tasks off.
+  by filtering what was assembled. It returns an empty list, never a nil one. It clears `EnableWebFetch`, web
+  search, skills, plan, memory, `Todos`, ask-user and deferred tools in the options and turns background tasks
+  off. `TodoWrite`, where a role has it, is added by name from the table like every other tool.
 - The same function installs the first pre-tool-use hook, which blocks any call whose tool name is not in the
   role's row.
+- `Read`, `LS`, `Glob` and `Grep` are wrapped. Every path parameter is made absolute against the task's own
+  directory and resolved with symlinks followed; a result outside that directory is refused before the library's
+  tool runs. A pattern that is absolute or climbs with `..` is refused the same way. The library reads any path
+  otherwise, the server's credentials and `/proc/self/environ` included.
 - A source check fails the build when `agentcore.NewSession` or `agentcore.Run` appears in any other file.
 
 **Tools by role.** Anything not named is absent.
@@ -48,6 +53,10 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
 - The same with the tools table unreadable, with every tool filtered out, and for the final planner round.
 - The final callable registry of a session, read back from the library, equals the role's row.
 - With an enabled MCP server row and a visible skill seeded: no connection attempt and no subprocess.
+- Each file tool asked for the secrets file, `/proc/self/environ`, `/proc/self/fd/3`, the manifest, the
+  PostgreSQL data directory, a path with `..` and a symlink placed in the task's directory that points out of it:
+  all refused, no byte returned.
+- With `NORMA_DISABLE_RIPGREP=1`, `Grep` starts no child; the test also runs with an `rg` and an `npm` on `PATH`.
 
 ## Patch 2: quiet start and routes
 
@@ -64,13 +73,15 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
 | always | `GET /api/health`, `GET /api/ready`, `GET /api/auth/status`, `POST /api/auth/login` |
 | before the run's task exists | `GET` and `PUT /api/settings`, `GET` and `POST /api/llm/profiles` |
 | before, continued | `POST /api/llm/profiles/active`, `PUT /api/agents/{key}/prompt` |
-| before, continued | `GET` and `PUT /api/target-gate/exemptions`, `POST /api/tasks` |
+| before, continued | `GET /api/target-gate/exemptions`, `POST /api/tasks` |
 | after the task exists | `GET /api/tasks`, `GET /api/tasks/{id}`, `GET /api/settings`, the finding read routes |
 | after, continued | `POST /api/tasks/{id}/control` with `pause` only |
 
 - Not served in any phase, among others: the custom tool test, MCP management, notification and search tests,
   model discovery and test, the ScopeSentry sync, side questions, chat, workspace file routes, traffic replay,
-  password change and first-time setup. The embedded web UI is not served.
+  Python detection, finding retests and deepening, password change and first-time setup. No route that writes an
+  exemption, decides a pin request or changes a task's `target_gate` is served. The embedded web UI is not
+  served.
 - One task per server lifetime: a second `POST /api/tasks` answers 404.
 
 **Tests.**
@@ -80,16 +91,20 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
 - A database seeded with running, queued and timed-out tasks, a trigger and an enabled MCP row: after start, no
   model call, no subprocess, all tasks paused.
 - After the task exists, each settings, profile, prompt and exemption write answers 404.
+- A second `POST /api/tasks` in the same server lifetime answers 404 and creates no row.
 
 ## Patch 3: no setup token
 
 **Files.** `server/auth.go:324-359,412-461`.
 
-**Intent.** No setup token is generated or logged. When no password is stored, the hash is read from a file named
-by the environment (a systemd credential); without the file, login fails. `POST /api/auth/init` is not served.
+**Intent.** No setup token is generated or logged. The password hash, the JWT key and the secret key are read
+once at start from a descriptor systemd passes (`OpenFile=` on a root-only file), and the descriptor is closed.
+None of the three is read from the environment or from a path the server's user can open. Without the
+descriptor the server does not start. `POST /api/auth/init` is not served.
 
-**Tests.** An empty database and a captured log: no token appears. Login works with the credential's password
-and fails without the file. A session signed with another run's key is rejected.
+**Tests.** An empty database and a captured log: no token appears. Login works with the run's password and the
+server refuses to start without the descriptor. A session signed with another run's key is rejected. After
+start, the server's environment and its open descriptors hold none of the three values.
 
 ## Patch 4: fetch, manifest and evidence
 
@@ -102,9 +117,13 @@ no longer added); `agent/tools.go:1413-1492` (`report_finding`); one migration f
   totals, the fetch end and the model endpoint. Missing or invalid: every fetch is refused.
 - The fetch tool keeps the name `WebFetch` and its two parameters. It refuses, before any connection: a scheme
   other than http or https, a URL with credentials, a destination that is not exactly a manifest tuple, the model
-  endpoint, any call after the fetch end, and any call past the totals. A refusal creates no pin request.
-- It sends a fixed `GET` with no body, a fixed header set and no cookies, dials the manifest's address for the
-  tuple, verifies TLS against the system roots, follows at most five redirects with the same check on each hop,
+  endpoint, any call after the fetch end, and any call past the totals.
+- It is the one refusal point in ARTEX. Assessment tasks run with the target gate off, so the guard's hook
+  returns before it extracts or writes anything (`intercept/target_gate.go:90-95`, `guard/guard.go:161,189-193`).
+  The fetch's check reads the manifest only, never gate state, pins or exemptions.
+- It sends a fixed `GET` with no body, a fixed header set and no cookies, resolves no name and dials the
+  manifest's address for the tuple, verifies TLS against the system roots,
+  follows at most five redirects with the same check on each hop,
   reads at most 2 MiB and stops at 30 s.
 - Totals per run: 1000 requests, 200 MiB of response bytes, one in flight. Five 429 or 503 answers in a row from
   a tuple end fetching for that tuple.
@@ -118,7 +137,13 @@ no longer added); `agent/tools.go:1413-1492` (`report_finding`); one migration f
 - A fixture server that logs every byte: one GET per call, the fixed headers and nothing else, no body, no
   `Authorization` for any URL the model can write.
 - Refusals: off-manifest host, off-manifest port, the model endpoint, a URL with credentials, a redirect to each
-  of these, a call after the fetch end, call 1001. For each: no connection at the fixture, no pin request row.
+  of these, a call after the fetch end, call 1001. For each: no connection at the fixture.
+- The same off-manifest refusals in a worker session whose task has the gate off, the shipped state: refused,
+  and the pin request, pin and exemption tables stay empty. A manifest fetch in that session runs with no wait.
+- With the gate forced on in the fixture, the off-manifest call is still never dialled.
+- A tuple that answers 429 or 503 five times in a row: the sixth call to it is refused, other tuples still work.
+- Response bytes: the call that would pass 200 MiB is refused. Capture: at 64 MiB fetching ends.
+- A name whose resolver answer differs from the manifest: the manifest's address is dialled, no lookup is made.
 - The fixture's own request count equals the tool's counter, under redirects and failures.
 - A finding naming no exchange, another task's exchange or an invented id is refused.
 - With the manifest missing, unreadable or malformed: every fetch is refused.

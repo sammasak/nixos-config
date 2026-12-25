@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed, design v3 (25 December 2026, nixos-config#2041). Design only: no scan, probe or task has run against
-any service. v1 and v2 were each reviewed twice; this text replaces both. Implementation and disconnected VM tests
+Proposed, design v4 (25 December 2026, nixos-config#2041). Design only: no scan, probe or task has run against
+any service. v1, v2 and v3 were reviewed; this text (v4) replaces them. Implementation and disconnected VM tests
 may proceed. The dry run on asus and the live run wait for the VM acceptance evidence and its security review.
 
 ## Context
@@ -26,13 +26,17 @@ actually consumes is verified in slice 1b; until then every Norma line here is a
 - **Work happens before and beside a session.** Tool augmentation connects every visible MCP server while tools
   are assembled, which can start a subprocess (`server/assembly.go:71-105`). Authenticated routes execute things
   with no session at all: the custom tool test, MCP creation and refresh, notification and search tests, model
-  discovery and test, the ScopeSentry sync, side questions (`server/server.go:842,918,921,971,1017`).
+  discovery and test (`server/server.go:842,918,921,971,1017`), MCP save and refresh (`:978,981`), the
+  ScopeSentry sync (`:987`) and side questions (`server/side_questions.go:276`).
 - **The gate asks, it does not refuse.** It is off unless a task sets `target_gate` (`server/server.go:1707`),
   applies block rules only (`intercept/target_gate.go:157,367-379`), and asks a human for a pin otherwise. A
   request stays open after the call stops waiting and a later click still pins
   (`intercept/target_request.go:93-100`). A stored exemption on a private IP literal holds; only a name that
   resolves to a private address voids one (`intercept/target_exempt.go:20-57`, `intercept/target_gate.go:382-399`).
-  The model endpoint is exempt by configuration and never voided (`server/manager.go:985-1000`).
+  The model endpoint is exempt by configuration and never voided (`server/manager.go:985-1000`). With the gate on,
+  the guard's hook runs before the tool: a target no exemption or pin covers gets a request row and a wait
+  (`guard/guard.go:189-215`). With it off the check returns at once and writes nothing
+  (`intercept/target_gate.go:90-95`).
 - **Start resumes work.** Admitted tasks are restored and run, and the scheduler, the notifier, MCP discovery and
   archive recovery start (`server/server.go:283-286,314-360`, `server/task_archives.go:36-50`). A task timeout
   ends in a final planner round on a context a pause cannot cancel (`server/engine_timeout.go:236-253,306-312`).
@@ -44,6 +48,9 @@ actually consumes is verified in slice 1b; until then every Norma line here is a
   password version 0 (`server/auth.go:180-200`); it is accepted in a query string (`server/auth.go:273-283`).
 - **Evidence.** With the recording proxy off there is no traffic store (`traffic/evidence.go:29-32`), and a finding
   can be saved with no bound traffic (`agent/tools.go:1486-1492`).
+- **File tools read anything.** `Read`, `LS`, `Glob` and `Grep` open any path the server's user can
+  (Norma `tool/files.go:36-58`, `tool/helpers.go:117-122`); `Grep` runs `rg` if present and otherwise tries an
+  `npm install` (Norma `tool/ripgrep.go:50-70`).
 - **Prompts.** Asset records, which hold target-derived text, are appended to the worker's system prompt
   (`agent/worker.go:533-538`); a stored prompt that fails to render falls back to the built-in one
   (`agent/prompt.go:48-72`).
@@ -62,8 +69,9 @@ modules/roles/runtime-host.nix). asus is on around the clock for now, so its pow
 ## Decision
 
 The model chooses what to fetch. It can only GET, only through one fetch implementation we patch in, only to the
-exact tuples of an owner-authorized manifest, under totals ARTEX counts and limits the kernel holds. ARTEX itself
-refuses everything else; the nft table is the independent second boundary. Scanners and shells are a later design.
+exact tuples of an owner-authorized manifest, under totals ARTEX counts and limits the kernel holds. That patched
+fetch is ARTEX's one refusal point; the nft table is the independent second boundary. ARTEX's own target gate is
+off and its pins and exemptions are not used. Scanners and shells are a later design.
 
 ### One build, four patches
 
@@ -73,10 +81,12 @@ setting. In short:
 
 1. **Tools.** Augmentation and MCP connection are off before any session exists. Sessions are created in one
    function that builds the tool list from named implementations per role, never returns a nil list, clears every
-   library option that adds tools, and blocks any other tool name at dispatch.
+   library option that adds tools, and blocks any other tool name at dispatch. The file tools are wrapped so they
+   open nothing outside the task's own directory.
 2. **Quiet start and routes.** Nothing resumes or starts at boot. The API serves a positive list of routes and
    answers 404 on every other; once the run's task exists, only read routes and pause remain.
-3. **No setup token.** The password hash comes from a credential file; first-time setup is refused.
+3. **No setup token, no secret on disk for the server.** The password hash and both keys are read once from a
+   descriptor systemd hands over, then it is closed; first-time setup is refused.
 4. **Fetch, manifest and evidence.** See the next section.
 
 ### Fetch: ARTEX refuses, counts and captures
@@ -85,8 +95,8 @@ Patch 4 replaces the library's fetch with one in ARTEX, registered under the sam
 only. It reads the manifest file once at start and, with no valid manifest, refuses every call.
 
 - **Destination.** The URL's scheme, host and port must equal a manifest tuple exactly. Anything else is refused
-  at once: no pin request is created and nothing waits. A manifest tuple needs no click. The connection is dialled
-  to the manifest's address for that tuple, not to a resolver's answer.
+  at once, before any lookup or dial. Nothing waits and nobody clicks: there is no approval step in this design.
+  The connection is dialled to the manifest's address for that tuple; no name is ever resolved.
 - **Not the model.** The model endpoint is never a manifest tuple, and the fetch tool refuses it. The model client
   is a separate code path.
 - **Request.** Fixed `GET`, no body, a fixed header set, no cookies. A URL that carries credentials is refused.
@@ -99,8 +109,11 @@ only. It reads the manifest file once at start and, with no valid manifest, refu
 - **Findings.** `report_finding` must name captured exchanges of the same task. Service, host and port of a
   finding come from those exchanges, not from the model's asset ids or text.
 
-The target gate stays on for every task and the stored exemption list is empty, both verified settings. They are
-no longer what refuses: the fetch does.
+**The target gate is off for the run's task.** The stock gate covers a target only by an exemption or a person's
+pin, and this design has neither, so with the gate on every fetch would wait for a click that no route serves.
+With it off the guard's hook returns before it extracts, resolves or writes anything, and the fetch's own check
+does not read gate state. The pin machinery is out of the design: no pin request, no pin, no stored exemption.
+Enrollment verifies exactly that, gate off and none of the three present, so a stray one refuses the run.
 
 ### Process and state
 
@@ -109,15 +122,28 @@ no longer what refuses: the fetch does.
   start and the guest journal is not linked into the host's; `nix.enable = false`, so the Nix daemon socket is not
   bound in; `networking.useHostResolvConf = false` with no nameserver; IPv6 disabled inside; and `Restart=no` on
   `container@artex`, which otherwise restarts on failure.
+- **It never restarts by itself or on a deploy.** Besides `Restart=no`, `RestartForceExitStatus` is set empty
+  (the module sets 133, which restarts whatever `Restart=` says) and the container's `restartIfChanged` is false, so a
+  switch on asus during a run leaves it alone. A restart could not continue a run in any case: the authorization
+  is used once, so a second start finds none and admits nothing. No deploy to asus during a run is the operating
+  rule on top.
 - The server runs as the unprivileged user `artex`, no capabilities, no agent subprocess, no binary on `PATH`,
-  the recording proxy off (`-proxy ""`).
+  the recording proxy off (`-proxy ""`). `NORMA_DISABLE_RIPGREP=1` forces the library's own search code, so
+  `Grep` never looks for `rg` or tries an install. `ARTEX_UPDATE_CHECK` and `ARTEX_ARCHIVE_STORAGE` are unset: no
+  release lookup at GitHub and no S3 archive. A build check holds the unit's environment to a named list.
+- **The model cannot read the run's secrets.** The file tools open any path the server's user can, so the fix has
+  two halves. The secrets file is root-only and the server's user cannot open it: systemd opens it (`OpenFile=`)
+  and hands the server a descriptor, which patch 3 reads once and closes. Nothing secret is in the environment,
+  and the unit has `ProtectProc=invisible` with `ProcSubset=pid`. And patch 1 wraps `Read`, `LS`, `Glob` and
+  `Grep`: a path that resolves, symlinks followed, outside the task's own directory is refused. The password
+  itself never enters the container; only its hash does.
 - PostgreSQL runs inside the container with its own two auth lines: `local artex artex peer` for the server and
   `local artex artex_report peer` for the reporting job. `artex_report` owns nothing, is read-only, and can
   `SELECT` one schema of views that show the run's task only.
 - **Per run, all fresh:** the PostgreSQL cluster, ARTEX's data directory with transcripts and agent directories,
   temp space, the JWT key, `ARTEX_SECRET_KEY` and the password. The admit step creates the run directory and
-  generates the three secrets into it, root-only, printing nothing. A session from an earlier run fails on the
-  new key. Earlier run directories are kept and never mounted again. Archive recovery finds nothing to recover.
+  generates the three secrets into it, root-only, printing and logging nothing. A session from an earlier run fails on
+  the new key. Earlier run directories are kept and never mounted again. Archive recovery finds nothing to recover.
 - The container has CPU, memory and task limits, and the run directories sit on a size-capped filesystem.
 
 ### Network
@@ -125,6 +151,11 @@ no longer what refuses: the fetch does.
 One veth, host side `artex0`, on a /30 outside the LAN and outside the guests' 10.233.0.0/16. It is created
 through the container's `extraVeths`, so no `ve-*` interface exists and ADR 0067's table never sees it. The /30
 is added to asus's NAT sources for forwarded targets.
+
+**Routes inside, exactly.** The container module gives an extra veth one route, to the host's end of the /30, and
+no default route. The container's network setup adds one host route per address it may reach, each through that
+end: asus's LAN address, where Paddock listens, and the address of each eligible listener's host. Nothing else
+is routed, so any other destination fails inside the container before the table is asked.
 
 **Host admission, exactly.** The host firewall would refuse the container, whose address is no fleet host's. Each
 port the container may reach on asus gets a `sam.fleet.public` entry on interface `artex0` with its reason: the
@@ -175,8 +206,7 @@ table inet artex {
 - **Both directions read the set as it is now.** There is no blanket established rule for targets, so emptying the
   set stops held connections too, host-local ones included.
 - **A loaded or reloaded table has an empty set.** Losing the elements suspends the run until a new admission.
-- **No DNS.** The hosts file inside is rendered from `sam.fleet` for the eligible listeners. The fetch dials the
-  manifest's address in any case.
+- **No DNS.** There is no resolver inside and the fetch resolves nothing: it dials the manifest's address.
 - **What the limits are.** 2 new connections a second with a burst of 4, and 2 open at once. The hourly rule is a
   token bucket that refills, not a rolling ceiling. The strict ceiling is patch 4's counter.
 - **Operator access is root on asus.** There is no browser session in this profile: status and pause go through
@@ -218,27 +248,31 @@ repo writes into it besides creating it empty.
 
 ### Settings, frozen
 
-The settings digest covers the whole settings table, the stored exemption list (empty), the LLM profiles (one:
+The settings digest covers the whole settings table, the guard's rules, the stored exemption list (empty), the
+LLM profiles (one:
 `ollama` wire format, Paddock's URL from `sam.fleet`, the served model id from `homelab.paddock`,
 `context_window_k` 128), the agents' prompt bodies and tool bindings, and the trigger, MCP and notification rows
 (none enabled). Named values: `workers` 1, `task_concurrency_enabled` on with limit 1, `noise_profile` quiet,
 `llm_pool_enabled` and `llm_pool_bind_fallback` off, `web_search_enabled` off, `traffic_capture` off,
-`global_proxy` empty, `noa_compaction` at its default, `notify_enabled` off. Budgets are environment: task 400000
-tokens and 80 turns, intent 120000 and 25. No cloud key variable is set. After the task exists the routes that
+`global_proxy` empty, `noa_compaction` at its default, `notify_enabled` off. The task's `target_gate` is off, and
+no stored exemption, pin or pin request exists; enrollment reads all four back. Budgets are environment: task
+400000 tokens and 80 turns, intent 120000 and 25. No cloud key variable is set. After the task exists the routes that
 could change any of this answer 404.
 
 ### Time
 
 | Point | Value |
 |---|---|
-| fetch end | the earlier of 90 min after admit and 15 min before `not_after`; refused if under 10 min away |
+| fetch end | the earlier of 90 min after admit and 20 min before `not_after`; refused if under 10 min away |
 | set elements and manifest | expire at the fetch end |
 | task `timeout_seconds` | 5 minutes before the fetch end |
-| stop | a transient timer 5 min before `not_after`; `RuntimeMaxSec=6300` on `container@artex` as the ceiling |
-| reserve | at least 10 minutes between fetch end and stop, for pause and the report |
+| stop begins | a transient timer 10 min before `not_after`; `RuntimeMaxSec=6300` on `container@artex` if earlier |
+| stop may take | `TimeoutStopSec=600` on `container@artex`; 540 on the report unit inside, the default elsewhere |
+| reserve | at least 10 minutes from fetch end to stop for the pause, then up to 10 for the report |
 
 Every clean stop of the container, the timer and `RuntimeMaxSec` included, runs the reporting job: it is the stop
-action of a unit ordered so that ARTEX stops first and PostgreSQL last.
+action of a unit ordered so that ARTEX stops first and PostgreSQL last. The module's unit sets no stop timeout of
+its own, so without the two values above the host's default would cut the report short.
 
 ### Kill switch, in order
 
@@ -251,21 +285,33 @@ The first run is attended as an operating rule: a person with a hand on step 1. 
 
 ### Reporting
 
-`docs/artex/reporting-workflow.md`. Records, digest and triage stay on asus and the owner reads them there. No
+`docs/artex/reporting-workflow.md`. Records, digest and triage stay on asus and the owner reads them there. The
+admit and enroll units run on the host, whose journal is shipped: they log a run id and counts, never a tuple, a
+listener name or a selection. No
 finding, class, severity or target name goes to any cloud session, the coordinator included. What the owner asks
 the factory to fix is the owner's own message. This changes the epic's "findings become tickets": a ticket is
 opened by the owner's decision, not by the workflow.
 
 ## Declared variations
 
+Where this text departs from the settled decisions, and why.
+
+- **Per-run secrets are made by the admit step, not by sops. This touches rule 3** (secrets are the owner's). The
+  JWT key, `ARTEX_SECRET_KEY` and the password are random values made after the owner's authorization. They guard
+  only that run's API, which only root on asus can reach. They give no reach to any host, account or service, and
+  they are dead when the run ends: run state, like a session nonce. Sops values would be the same in every run,
+  against the per-run decision, and would put a long-lived secret in the repo. No agent sees or prints them.
+- **Patch 4 replaces the fetch implementation** and is the refusal, with the gate off. A wrapper around the
+  library's fetch cannot capture the exchange or choose the dial address, and the stock gate can only ask.
+- **No browser UI; the API is root-only.** With nothing to click, a browser session is only attack surface.
+- **The report is the container's stop action**, not a step before the stop, so a timed stop reports too.
+- **The container is `ephemeral`**: an empty root at every start, and no guest journal linked into the host's.
+- **The planner has no fetch.** Only the worker reaches a target; the main agent and chat have no tools.
 - **`-exec-uid -1` is passed**, where the decision said no `-exec-uid`. Leaving it unset only logs that the drop is
   unavailable; `-1` states it (`server/execpriv.go:49-53`). Both do no privileged work.
 - **The enrichment resolver is left in place.** It is built with public resolvers (`enrich/enrich.go:71-75`),
   nothing in this revision calls it, and the container has no route for it. A patch would be a fifth to maintain.
-- **Patch 4 replaces the fetch implementation** instead of wrapping the library's. A wrapper cannot capture the
-  exchange or choose the dial address, and a small implementation of our own is easier to prove than a
-  dependency's.
-- **No browser UI in this profile.** With no pins to click, status and pause need no session in a browser.
+- **The matrix has more rows than the reviews listed**: rows were split where one hid two results.
 
 ## Enforced by
 
@@ -275,16 +321,23 @@ opened by the owner's decision, not by the workflow.
 |---|---|
 | No tool beyond the named ones, any role | patch 1's registry test: nil, empty and failed-load cases included |
 | Nothing runs outside a session | patch 2's route test: every unlisted route is 404, no child process |
-| ARTEX refuses an off-manifest fetch | patch 4's test: refused, and no pin request row exists |
+| ARTEX refuses an off-manifest fetch | patch 4's test with the gate off: refused before any dial |
+| No approval machinery is in use | enrollment: gate off, no exemption, pin or request row; VM row 28 |
+| The model cannot read a secret | patch 1's path test; VM row 31 |
+| The container never restarts by itself | VM: exit 133, a failure and a switch each leave it stopped or untouched |
+| Every timed stop writes a report | VM: a timer stop and a `RuntimeMaxSec` stop each produce one |
+| No update check, no S3 archive | the build check on the unit's environment |
 | Fetch is GET, no credentials, bounded | patch 4's wire test against a fixture that logs every byte |
-| Totals hold | patch 4's counter test; the VM target counts requests independently |
+| Totals and stops hold | patch 4's tests: call 1001, 200 MiB, 64 MiB, five 429 or 503; the VM target counts too |
+| One task per server lifetime | patch 2's test: a second task creation is 404 |
+| A window too short is refused | slice 5's test: fetch end under 10 minutes away admits nothing |
 | Network holds without ARTEX | VM sinks on every denied destination; held connections stop on flush |
 | Never-eligible listeners cannot be enrolled | the evaluation check feeds each class and requires the failure |
 | No live work without authorization | VM: missing, expired, replayed, substituted, concurrent, interrupted |
 | Settings are the reviewed ones, then frozen | enrollment's digest; VM seeds a difference, then tries to change one |
 | Runs do not see each other | VM: a second run finds no rows, files, sessions or pending work |
 | Findings rest on real exchanges | patch 4's test: a forged exchange or asset id is refused |
-| Reporting is local | the reporting fixture; VM sinks; canaries absent from the host journal |
+| Reporting is local | the reporting fixture; VM sinks; canaries and tuple names absent from the host journal |
 | Nobody but root reaches the API | VM: 8787 refuses a non-root host process and every other source |
 | The authorization directory is the owner's | the build check on writers |
 
@@ -294,6 +347,8 @@ opened by the owner's decision, not by the workflow.
   model-chosen GET.
 - **Keep the gate's pins as the approval.** Rejected in v3: a click is fatigue, a late click still pins, and the
   epic asks that ARTEX refuse.
+- **Gate on, with enrollment writing a pin per tuple, or a hook ahead of the guard.** Both keep the asking
+  machinery alive beside the refusal. Gate off leaves one refusal point to prove.
 - **Block rules for everything outside scope, no patch.** They would refuse in ARTEX, but they cannot express a
   port, count a request or keep the model endpoint out of the fetch tool.
 - **Match the unit's cgroup in nft** (v1), **the shipped compose file**, **shell tools behind approval rules**,
@@ -339,7 +394,9 @@ opened by the owner's decision, not by the workflow.
 | The named tools are enough for a planner and a worker to finish a task | slice 1b: a fixture run |
 | The goal decomposer needs `set_goals` and `set_constraints` and nothing else | slice 1b |
 | The routes the enrollment step needs for prompts, bindings and triggers | slice 5 |
-| The container layout, `extraVeths`, NAT and the `sam.fleet.public` entries behave as read | slice 3: VM test |
+| The container layout, `extraVeths`, routes, NAT and the `sam.fleet.public` entries behave as read | slice 3 |
+| `OpenFile=` hands a root-only file to the server's user; a timed stop is a clean one | slice 3: VM test |
+| A task can finish with file tools confined to its directory | slice 1b: a fixture run |
 | The nft sketch, including set timeouts and both-direction matching | slice 3 |
 | The filesystem piece that caps the run directories on asus | slice 3 |
 | Paddock's GET surface; drain and shutdown are POST in a checkout older than the deployed runner | not relied on |
