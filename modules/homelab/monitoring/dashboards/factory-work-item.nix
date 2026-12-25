@@ -4,7 +4,8 @@ let
   inherit (look) ink status prom;
   names = look.allWorkItemNames;
 
-  job = ''job="node-exporter"'';
+  job = ''job="node-exporter",repo=~"$repo"'';
+  unfiltered = ''job="node-exporter"'';
   doc = "https://github.com/sammasak/nixos-config/blob/main/docs/factory-states.md";
   repoColours = {
     nixos-config = "#338ced";
@@ -361,7 +362,7 @@ let
     ]
     ++ map (
       m:
-      "| [${names.${m.state}}](/d/factory-work-item?var-state=${m.state}) | ${m.fact} | ${m.mover} | ${m.exit} | ${limitText m.state} |"
+      "| [${names.${m.state}}](/d/factory-work-item?var-state=${m.state}&\${repo:queryparam}) | ${m.fact} | ${m.mover} | ${m.exit} | ${limitText m.state} |"
     ) meaning
   );
 
@@ -502,7 +503,7 @@ in
     {
       type = "link";
       title = "State machine map";
-      url = "/d/factory-map";
+      url = "/d/factory-map?\${repo:queryparam}";
       icon = "dashboard";
       keepTime = true;
     }
@@ -515,6 +516,7 @@ in
     }
   ];
   templating.list = [
+    look.repoVariable
     {
       name = "state";
       label = "State";
@@ -586,7 +588,7 @@ in
       "Time since the exporter last read GitHub and the hosts. Numbers older than 20 min are not trusted."
       7
       "s"
-      "time() - max(factory_outcomes_last_run_timestamp_seconds{${job}})"
+      "time() - max(factory_outcomes_last_run_timestamp_seconds{${unfiltered}})"
       {
         fieldConfig.defaults.thresholds.steps = [
           (step ink.primary null)
@@ -603,7 +605,7 @@ in
       options = {
         mode = "markdown";
         content = ''
-          You are looking at **''${state:text}**. Its row is below with the other ten states; select a name to switch to it.
+          You are looking at **''${state:text}** for **''${repo:text}**. Its row is below with the other ten states; select a name to switch to it.
 
           Words: the *picker* is a timer that hands out jobs every five minutes. A *slot* is one isolated worker. The *coordinator* is the interactive session that merges and deploys. A *grade* is a reviewer's score out of 10 on the newest commit of a change.
 
@@ -872,7 +874,7 @@ in
             (prop "links" [
               {
                 title = "Open this state";
-                url = "/d/factory-work-item?var-state=\${__value.raw}&\${__url_time_range}";
+                url = "/d/factory-work-item?var-state=\${__value.raw}&\${repo:queryparam}&\${__url_time_range}";
               }
             ])
           ])

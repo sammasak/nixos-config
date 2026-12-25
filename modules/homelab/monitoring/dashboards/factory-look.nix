@@ -80,4 +80,39 @@ rec {
     unlinked = "Change with no issue";
     dropped = "Dropped";
   };
+  workItemOrder = [
+    "ready"
+    "running"
+    "review"
+    "fix"
+    "mergeable"
+    "merged_not_live"
+    "hold"
+  ];
+  workItemShort = {
+    ready = "Ready";
+    running = "Building";
+    review = "Review";
+    fix = "Fix";
+    mergeable = "Approved";
+    merged_not_live = "Not live";
+    hold = "Hold";
+  };
+  repoVariable = {
+    name = "repo";
+    label = "Project";
+    type = "query";
+    description = "The repositories whose work items this page counts.";
+    datasource = prom;
+    query = ''label_values(factory_state_items{job="node-exporter"}, repo)'';
+    multi = true;
+    includeAll = true;
+    allValue = ".*";
+    current = {
+      text = "All";
+      value = "$__all";
+    };
+    refresh = 2;
+    sort = 1;
+  };
 }
