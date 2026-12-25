@@ -95,7 +95,11 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   exporter stamp is over 20 min old reads "stale", one whose series is gone reads "no data", never 0 (#2048). The same
   check fails a panel or rule that matches a label the exporter's fixture runs never wrote on that metric
   (`checks.x86_64-linux.factory-outcomes` writes the list), and fails evaluation when the map reads a series that
-  `FactoryMapSeriesAbsent` does not watch. Canvas needs `[plugin.canvas] as_external = false` (the built-in
+  `FactoryMapSeriesAbsent` does not watch. Each card ends in who acts next and what they do; the check holds the who to
+  the document's Owner column. Every `Factory*` alert carries a `dashboard_url` to one of the two pages and a plain
+  `next_action` starting with who acts (`checks.x86_64-linux.monitoring-alert-routes`); ntfy's Click is the
+  `dashboard_url` when the alert has one, with the runbook as a line of the message, and the map's Open alerts table
+  reads `next_action` from the rule file. Canvas needs `[plugin.canvas] as_external = false` (the built-in
   panel, gone in Grafana 14) and the `canvasPanelPanZoom` toggle, both set in `grafana.nix`.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens

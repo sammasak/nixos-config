@@ -43,10 +43,11 @@ let
     gapY = 36;
     head = 62;
     line = 18;
+    next = 16;
     foot = 10;
     top = 30;
   };
-  heightOf = rows: card.head + rows * card.line + card.foot;
+  heightOf = rows: card.head + rows * card.line + card.next + card.foot;
 
   minutes =
     limit:
@@ -162,6 +163,7 @@ let
             col = 0;
             row = 0;
             title = "New, not sorted";
+            next = "Coordinator triages it";
             limit = "60 min";
             count = "untriaged items";
             rows = [
@@ -183,6 +185,7 @@ let
               col = 1;
               row = 0;
               title = "Ready for a worker";
+              next = "Picker gives it to a free slot";
               limit = "15 min";
               to = [ (main "running" right left) ];
             }
@@ -194,6 +197,7 @@ let
               col = 2;
               row = 0;
               title = "Being built";
+              next = "Slot opens its change";
               limit = "75 min";
               to = [
                 (main "review" right left)
@@ -208,6 +212,7 @@ let
               col = 3;
               row = 0;
               title = "Waiting for review";
+              next = "Picker starts a reviewer";
               limit = "45 min";
               to = [
                 (main "mergeable" right left)
@@ -222,6 +227,7 @@ let
               col = 4;
               row = 0;
               title = "Approved to merge";
+              next = "Coordinator merges it";
               limit = "30 min";
               to = [
                 (main "merged_not_live" right left)
@@ -236,6 +242,7 @@ let
               col = 5;
               row = 0;
               title = "Merged, not yet live";
+              next = "Coordinator deploys, reads live";
               limit = "90 min";
               to = [ (main "completed" right left) ];
             }
@@ -273,6 +280,7 @@ let
               col = 1;
               row = 1;
               title = "On hold";
+              next = "Coordinator releases or drops";
               limit = "7 days";
               to = [
                 (detour "ready" top bottom)
@@ -285,6 +293,7 @@ let
             col = 2;
             row = 1;
             title = "Change with no issue";
+            next = "Coordinator links an issue";
             limit = "15 min";
             to = [ (detour "review" (corner 1 1) (corner (-1) (-1))) ];
           }
@@ -295,6 +304,7 @@ let
               col = 3;
               row = 1;
               title = "Needs a fix";
+              next = "Slot pushes a fixed commit";
               limit = "60 min";
               to = [ (detour "review" (corner 0.4 1) (corner 0.4 (-1))) ];
             }
@@ -329,6 +339,7 @@ let
           col = 1;
           row = 0;
           title = "Free";
+          next = "Picker gives it the next job";
           limit = "15 min";
           to = [
             (main "working" right left)
@@ -348,6 +359,7 @@ let
           col = 2;
           row = 0;
           title = "Working";
+          next = "Slot finishes its job";
           limit = "90 min";
           to = [
             (main "exiting" bottom top)
@@ -367,6 +379,7 @@ let
           col = 2;
           row = 1;
           title = "Finishing";
+          next = "Picker closes the session";
           limit = "15 min";
           to = [
             (main "closing" left right)
@@ -377,6 +390,7 @@ let
           col = 0;
           row = 0;
           title = "Host off";
+          next = "Coordinator checks the host";
           limit = "15 min";
           to = [
             (detour "free" (corner 1 (-0.4)) (corner (-1) (-0.4)))
@@ -387,6 +401,7 @@ let
           col = 3;
           row = 0;
           title = "Lost its session";
+          next = "Picker times it out at 90 min";
           limit = "90 min";
         }
         {
@@ -394,6 +409,7 @@ let
           col = 1;
           row = 1;
           title = "Cleaning up";
+          next = "Picker resets the slot";
           limit = "33 min";
           to = [
             (main "free" top bottom)
@@ -405,6 +421,7 @@ let
           col = 0;
           row = 1;
           title = "Stuck";
+          next = "Coordinator runs worker-reset";
           limit = "30 min";
           count = "stuck slots";
           status = "stuck alarm";
@@ -465,6 +482,7 @@ let
           col = 0;
           row = 0;
           title = "Waiting for deploy";
+          next = "Coordinator starts the deploy";
           limit = "90 min";
           count = "merged items";
           status = "merged load";
@@ -486,6 +504,7 @@ let
           col = 1;
           row = 0;
           title = "Deployed, not checked";
+          next = "Coordinator reads it live";
           limit = "90 min";
           count = "deployed items";
           status = "deployed load";
@@ -522,6 +541,7 @@ let
           col = 0;
           row = 1;
           title = "Deploy failed";
+          next = "Timer retries the deploy";
           limit = "none";
           to = [ (detour "staged" right left) ];
         }
@@ -530,6 +550,7 @@ let
           col = 1;
           row = 1;
           title = "Waiting for a reboot";
+          next = "Coordinator reboots the host";
           limit = "2 h";
           to = [ (detour "deployed" top bottom) ];
         }
@@ -538,6 +559,7 @@ let
           col = 2;
           row = 1;
           title = "Failed its live check";
+          next = "Coordinator reverts or fixes";
           limit = "60 min";
           to = [
             (detour "live" top bottom)
@@ -567,6 +589,7 @@ let
           col = 0;
           row = 0;
           title = "Proposed";
+          next = "Coordinator releases or drops";
           limit = "24 h";
           to = [
             (main "released" right left)
@@ -579,6 +602,7 @@ let
           col = 1;
           row = 0;
           title = "In work";
+          next = "Picker hands it to a slot";
           limit = "none";
           to = [
             (main "delivered" right left)
@@ -590,6 +614,7 @@ let
           col = 2;
           row = 0;
           title = "Awaiting its reading";
+          next = "Coordinator reads it again";
           limit = "24 h";
           to = [
             (main "kept" right left)
@@ -615,6 +640,7 @@ let
           col = 1;
           row = 1;
           title = "On hold";
+          next = "Coordinator releases it";
           limit = "none";
           to = [
             (detour "released" (corner 0.4 1) (corner 0.4 (-1)))
@@ -626,6 +652,7 @@ let
           col = 2;
           row = 1;
           title = "Being reverted";
+          next = "Coordinator merges the revert";
           limit = "24 h";
           to = [ (detour "reverted" right left) ];
         }
@@ -797,6 +824,11 @@ let
           ) "right" value)
         ]
       ) rows
+    )
+    ++ lib.optional (n ? next) (
+      text "${id} next" (place (x + 14) (
+        y + card.head + m.rows * card.line
+      ) inner card.next) 10 ink.secondary "left" (fixed n.next)
     )
     ++ [
       (
@@ -1341,12 +1373,140 @@ let
       ];
     }
   ];
+  alertActions =
+    let
+      lines = chunk: map lib.trim (lib.splitString "\n" chunk);
+      action = chunk: lib.findFirst (lib.hasPrefix "next_action: ") null (lines chunk);
+    in
+    lib.listToAttrs (
+      lib.concatMap (
+        chunk:
+        lib.optional (action chunk != null) (
+          lib.nameValuePair (lib.head (lines chunk)) (
+            lib.removeSuffix "\"" (lib.removePrefix "next_action: \"" (action chunk))
+          )
+        )
+      ) (lib.tail (lib.splitString "- alert: " (builtins.readFile ../rules/factory.yaml)))
+    );
+  firing = ''{alertname=~"Factory.+",repo=~"$repo|"}'';
+  grouped =
+    op:
+    ''label_replace(${op} by (alertname, repo, state) ((time() - ALERTS_FOR_STATE${firing}) and ignoring (alertstate) ALERTS{alertname=~"Factory.+",alertstate="firing"}), "action", "$1", "alertname", "(.+)")'';
+  openAlerts = {
+    type = "table";
+    title = "Open alerts";
+    description = "Factory alerts firing now, one row per alert, project and state: how many fire, how long the oldest has been active, and the one next action with who takes it, from the alert's own next_action. Alerts with no project stay listed whatever the Project menu says.";
+    datasource = prom;
+    gridPos = grid 0 2 24 5;
+    targets = [
+      (perRepo "A" (grouped "count"))
+      (perRepo "B" (grouped "max"))
+    ];
+    transformations = [
+      { id = "merge"; }
+      {
+        id = "organize";
+        options = {
+          excludeByName.Time = true;
+          indexByName = {
+            alertname = 0;
+            action = 1;
+            "Value #A" = 2;
+            "Value #B" = 3;
+            repo = 4;
+            state = 5;
+          };
+        };
+      }
+    ];
+    fieldConfig = {
+      defaults = {
+        unit = "none";
+        noValue = "no Factory alert is firing";
+        color.mode = "thresholds";
+        thresholds = {
+          mode = "absolute";
+          steps = [ (step ink.primary null) ];
+        };
+        custom = {
+          align = "auto";
+          cellOptions.type = "auto";
+        };
+      };
+      overrides = [
+        (byName "alertname" [
+          (prop "displayName" "Alert")
+          (prop "custom.minWidth" 210)
+          (prop "links" [
+            {
+              title = "Open the alert runbooks";
+              url = "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md";
+              targetBlank = true;
+            }
+          ])
+        ])
+        (byName "action" [
+          (prop "displayName" "Next action")
+          (prop "custom.minWidth" 620)
+          (prop "custom.cellOptions" {
+            type = "auto";
+            wrapText = true;
+          })
+          (prop "mappings" [
+            {
+              type = "value";
+              options = lib.listToAttrs (
+                lib.imap0 (
+                  i: name:
+                  lib.nameValuePair name {
+                    text = alertActions.${name};
+                    index = i;
+                  }
+                ) (lib.attrNames alertActions)
+              );
+            }
+          ])
+        ])
+        (byName "Value #A" [
+          (prop "displayName" "Firing")
+          (prop "description" "How many alerts of this kind fire for this project and state: one per change and host for a delivery alert.")
+        ])
+        (byName "Value #B" [
+          (prop "displayName" "Longest")
+          (prop "description" "How long the oldest of them has been active.")
+          (prop "unit" "s")
+          (prop "decimals" 0)
+        ])
+        (byName "repo" [ (prop "displayName" "Project") ])
+        (byName "state" [
+          (prop "displayName" "State")
+          (prop "links" [
+            {
+              title = "Open this state for this project";
+              url = "/d/factory-work-item?var-state=\${__value.raw}&var-repo=\${__data.fields.repo}";
+            }
+          ])
+        ])
+      ];
+    };
+    options = {
+      showHeader = true;
+      cellHeight = "sm";
+      footer.show = false;
+      sortBy = [
+        {
+          displayName = "Longest";
+          desc = true;
+        }
+      ];
+    };
+  };
   byProject = {
     type = "table";
     title = "By project";
     description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository. A repository the exporter could not read has no row.";
     datasource = prom;
-    gridPos = grid 0 11 24 8;
+    gridPos = grid 0 17 24 8;
     targets =
       map (
         c: perRepo (lib.removePrefix "Value #" c.field) (guard "-2 + ${everyRepo}" c.expr)
@@ -1552,21 +1712,22 @@ in
         2
       ) "none" liveCount { })
       (dataAge (grid 21 0 3 2))
-      (canvas "work-item" (grid 0 2 24 9))
+      openAlerts
+      (canvas "work-item" (grid 0 7 24 10))
       byProject
-      (canvas "slot" (grid 0 19 12 8))
-      (canvas "delivery" (grid 12 19 12 8))
-      (canvas "improvement" (grid 0 27 12 8))
+      (canvas "slot" (grid 0 25 12 9))
+      (canvas "delivery" (grid 12 25 12 9))
+      (canvas "improvement" (grid 0 34 12 9))
       {
         type = "text";
         title = "How to read this page";
-        gridPos = grid 12 27 12 8;
+        gridPos = grid 12 34 12 9;
         options = {
           mode = "markdown";
           content = ''
             The dark factory turns issues into changes that are live on the homelab, with no person in the loop for routine work. Four machines describe it. Each card on this page is one state of one machine.
 
-            A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero. Every machine, table and row of tiles says how long ago its data was written. When that is over 20 min, a number reads **stale** instead of its old value; when the series is gone it reads **no data**.
+            A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. The last line of a card names who acts next and what they do; a card with no such line is an end state. The Open alerts table at the top lists the Factory alerts firing now with the same kind of line, and a notification for one of them opens this page. A card that is only an outline has no measurement yet; it is never shown as zero. Every machine, table and row of tiles says how long ago its data was written. When that is over 20 min, a number reads **stale** instead of its old value; when the series is gone it reads **no data**.
 
             The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side.
 
@@ -1578,13 +1739,13 @@ in
         type = "row";
         title = "The last 24 hours";
         collapsed = false;
-        gridPos = grid 0 35 24 1;
+        gridPos = grid 0 43 24 1;
         panels = [ ];
       }
     ]
     ++ lib.imap0 (
       i: f:
-      tile f.title f.description (grid (i * 3) 36 3 3) "s" (orNone f.expr) {
+      tile f.title f.description (grid (i * 3) 44 3 3) "s" (orNone f.expr) {
         fieldConfig.defaults.mappings = [
           nanNone
           look.staleMapping
@@ -1594,7 +1755,7 @@ in
     ++ [
       (tile "Unattended merges"
         "Share of merges in 24 h that needed no comment from a person between the worker's claim and the merge."
-        (grid 15 36 5 3)
+        (grid 15 44 5 3)
         "percentunit"
         (orNone "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)")
         {
@@ -1604,13 +1765,13 @@ in
           ];
         }
       )
-      (dataAge (grid 20 36 4 3))
+      (dataAge (grid 20 44 4 3))
       {
         type = "state-timeline";
         title = "Was each work item state within its limit?";
         description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it. A gap: the exporter's data was over 20 min old or missing then.";
         datasource = prom;
-        gridPos = grid 0 39 24 9;
+        gridPos = grid 0 47 24 9;
         targets = [
           {
             datasource = prom;
