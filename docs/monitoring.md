@@ -93,6 +93,13 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   `grafana-dashboards` check fails when a state of that document has no card, a card is no state, an arrow is no
   transition there, or a card shows another limit. Canvas needs `[plugin.canvas] as_external = false` (the built-in
   panel, gone in Grafana 14) and the `canvasPanelPanZoom` toggle, both set in `grafana.nix`.
+- The front door (#2057) is `home.nix`, "Start here": what the system is in words, six tiles for what is wrong now,
+  the path of one change with the items at each step, one row per project, the hosts' last 24 h and the alerts
+  firing. `project.nix` is the page behind each project row, one template for every repository
+  (`var-repo`): its work by step, merges against the week before, first-review share, what waits to go live, cost,
+  open pull requests and its alerts, each pull request number a link to GitHub. Both take their helpers from
+  `page.nix` and their status colours from `factory-look.nix`; neutral numbers wear the theme's text colour, so
+  both read in light and dark.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens
   per request than off ones, compactions per request not rising. "The 300K window helps": a worker with a 300K window
