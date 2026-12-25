@@ -21,12 +21,6 @@ sample (PROBES, read from --prometheus) passing and later than both the record a
 those samples is the stamp, kept from then on. Until then it awaits live on each scheduled host; a Live: FAIL or a
 text-only `Live: PASS (<sha>) none` marker settles it by hand.
 
-The live checks (nixos-config#1972): each pass or fail entry of the deploy records' <host>.live files is posted once
-per repo#pr@host@sha as a `Live: PASS|FAIL (<sha12>) <host>` comment on that deploy-repository PR, before its PRs are
-read, the key kept in the state file, written right after the posts, only when gh exits 0; unknown, or an entry whose
-`at` is before the --days window, posts nothing; a file or entry that is unreadable or malformed (pr not digits, sha
-not 40 hex, host or check not [a-z0-9][a-z0-9-]*, at not a number) or a failed post marks live-post failed.
-
 The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
 their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
 
@@ -205,16 +199,6 @@ class Live:
     sha: str
     host: str
     at: str
-
-
-@dataclass(frozen=True)
-class Outcome:
-    host: str
-    pr: str
-    sha: str
-    check: str
-    result: str
-    at: float
 
 
 class Out:
@@ -605,7 +589,6 @@ class State:
     breached: set[str] = field(default_factory=set)
     counters: dict[str, float] = field(default_factory=dict)
     unattended: dict[str, float] = field(default_factory=dict)
-    posted: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -632,14 +615,13 @@ def load_state(path: pathlib.Path) -> State:
     return State(deployed, {str(h) for h in data.get("hosts", [])}, live, kept,
                  {str(m) for m in data.get("breached", [])},
                  {str(k): float(v) for k, v in (data.get("counters") or {}).items()},
-                 {str(k): float(v) for k, v in (data.get("unattended") or {}).items()},
-                 {str(k) for k in data.get("posted", [])})
+                 {str(k): float(v) for k, v in (data.get("unattended") or {}).items()})
 
 
 def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts), "live": state.live,
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
-                       "unattended": state.unattended, "posted": sorted(state.posted)}, sort_keys=True)
+                       "unattended": state.unattended}, sort_keys=True)
 
 
 PROBES = 'min by (name) (timestamp(probe_success{job="inside-names"}) * (probe_success{job="inside-names"} == bool 1))'
@@ -744,59 +726,6 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     return pr_state(pr, verdicts, awaiting)
 
 
-NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-FULL_SHA = re.compile(r"[0-9a-f]{40}")
-DIGITS = re.compile(r"[0-9]+")
-
-
-def outcomes(files: list[pathlib.Path]) -> tuple[list[Outcome], bool]:
-    """The pass and fail entries of the <host>.live files; False when a file or entry is unreadable or malformed."""
-    found, ok = [], True
-    for f in files:
-        host = f.name.removesuffix(".live")
-        try:
-            data = json.loads(f.read_text())
-        except (OSError, ValueError) as e:
-            data = e
-        if not NAME.fullmatch(host) or not isinstance(data, dict):
-            print(f"factory-outcomes: {f.name!r} unread or malformed: {data!r}"[:300], file=sys.stderr)
-            ok = False
-            continue
-        for pr, raw in sorted(data.items()):
-            entry = raw if isinstance(raw, dict) else {}
-            sha, check, result, at = entry.get("sha"), entry.get("check"), entry.get("result"), entry.get("at")
-            if (DIGITS.fullmatch(pr) and isinstance(sha, str) and FULL_SHA.fullmatch(sha) and isinstance(check, str)
-                    and NAME.fullmatch(check) and result in ("pass", "fail", "unknown")
-                    and isinstance(at, (int, float)) and not isinstance(at, bool)):
-                if result != "unknown":
-                    found.append(Outcome(host, pr, sha, check, result, float(at)))
-            else:
-                print(f"factory-outcomes: {f.name} entry {pr!r} malformed", file=sys.stderr)
-                ok = False
-    return found, ok
-
-
-def post(owner: str, repo: str, entries: list[Outcome], state: State, since: float) -> bool:
-    """Each entry's Live: comment at or after `since` not posted before; False when a post failed."""
-    ok = True
-    for o in entries:
-        k = f"{repo}#{o.pr}@{o.host}@{o.sha}"
-        if k in state.posted or o.at < since:
-            continue
-        body = f"Live: {o.result.upper()} ({o.sha[:12]}) {o.host}\nLive-check: {o.check} after deploy-{o.host}.service"
-        argv = ["gh", "api", f"repos/{owner}/{repo}/issues/{o.pr}/comments", "-f", f"body={body}"]
-        try:
-            r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 60))
-        except (subprocess.TimeoutExpired, OSError) as e:
-            r = subprocess.CompletedProcess(argv, -1, "", str(e))
-        if r.returncode == 0:
-            state.posted.add(k)
-        else:
-            ok = False
-            print(f"factory-outcomes: post {k}: rc {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
-    return ok
-
-
 def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import pr_tokens
@@ -843,16 +772,6 @@ def main(argv: list[str] | None = None) -> int:
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    lives = sorted(pathlib.Path(a.deploy_dir).glob("*.live"))
-    if lives:
-        entries, whole = outcomes(lives)
-        posted = post(a.owner, a.deploy_repo, entries, state, since)
-        try:
-            write_atomic(state_file, dump(state))
-        except OSError as e:
-            print(f"factory-outcomes: cannot write: {e}", file=sys.stderr)
-            posted = False
-        out.add("factory_outcomes_source_failed", 0 if whole and posted else 1, source="live-post")
     current: dict[str, Item] = {}
     read: set[str] = set()
     for repo in a.repos.split(","):

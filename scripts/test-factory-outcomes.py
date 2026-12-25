@@ -14,10 +14,6 @@ the clone goes to <clone>.part and is renamed into place only when it succeeds, 
 failed rename is a failed source; only a lower-case hex sha reaches git, never a ref (HEAD) or an option (--help).
 The deploy loop: the exporter's probe query on promtool over real samples, then a stub Prometheus answering it
 with one evaluation time, and emit() with Live: markers.
-The live checks (#1972): a <host>.live entry whose check failed posts exactly one `Live: FAIL (<sha12>) <host>` comment
-and no PASS, a passing one PASS, unknown nothing; a post gh refuses is retried by the next run and a posted one never
-again; a malformed file, or a hostile host, check, pr or sha, posts nothing and marks live-post failed, never a crash;
-an entry older than --days posts nothing, and a run failing after its posts keeps their keys.
 One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
 cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
@@ -56,12 +52,8 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
 FAKE_GH = r'''
-import json, os, pathlib, re, sys
+import os, pathlib, re, sys
 args = sys.argv[1:]
-if args[:1] == ["api"] and args[1:2] != ["graphql"]:
-    with open(os.environ["POST_LOG"], "a") as log:
-        log.write(json.dumps(args) + "\n")
-    sys.exit(int(os.environ.get("GH_POST_RC", "0")))
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
 if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
@@ -1009,59 +1001,6 @@ def check_loop(exe, fo, tmp, src, shas):
     server.shutdown()
 
 
-def check_live_posts(exe, fo, tmp, shas):
-    """Over check_run's fixtures and clone, a deploy dir of <host>.live records and the fake gh logging each POST."""
-    c4 = shas[3]
-    deploy, state, out, log = tmp / "live-deploy", tmp / "live-state", tmp / "out" / "live.prom", tmp / "posts.log"
-    deploy.mkdir()
-    state.mkdir()
-    entry = lambda check, result: {"sha": c4, "check": check, "result": result, "at": 1797850000}
-    (deploy / "acer-swift.live").write_text(json.dumps({"101": entry("ntfy-publish", "fail"), "102": entry("gateway", "pass"),
-                                                        "103": entry("gateway", "unknown")}))
-
-    def step(rc, *extra):
-        log.unlink(missing_ok=True)
-        r = run(exe, tmp, deploy, tmp / "clone.git", state, out, "nixos-config", *extra,
-                more={"POST_LOG": str(log), "GH_POST_RC": str(rc)})
-        posts = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        failed = series(out.read_text() if out.exists() else "").get(key("factory_outcomes_source_failed", source="live-post"))
-        return r, posts, failed
-
-    want = [["api", f"repos/sammasak/nixos-config/issues/{n}/comments", "-f",
-             f"body=Live: {res} ({c4[:12]}) acer-swift\nLive-check: {check} after deploy-acer-swift.service"]
-            for n, res, check in (("101", "FAIL", "ntfy-publish"), ("102", "PASS", "gateway"))]
-    r, posts, failed = step(1)
-    check(r.returncode == 0 and posts == want and failed == 1,
-          f"a post gh refuses marks live-post failed ({posts}, {failed}, {r.stderr[-300:]})")
-    r, posts, failed = step(0)
-    marker = fo.live([{"body": posts[0][-1].removeprefix("body="), "createdAt": NOW}]) if posts else None
-    check(r.returncode == 0 and posts == want and failed == 0 and marker == fo.Live("fail", c4[:12], "acer-swift", NOW),
-          f"the next run retries: the failed check posts one Live: FAIL and no PASS, the passing one PASS, unknown "
-          f"nothing ({posts}, {failed}, {r.stderr[-300:]})")
-    r, posts, failed = step(0)
-    check(r.returncode == 0 and posts == [] and failed == 0, f"a posted entry is never posted again ({posts}, {failed})")
-    (deploy / "acer-swift.live").write_text(json.dumps({"110": entry("gateway", "pass"),
-                                                        "111": {**entry("gateway", "fail"), "at": 1797850000 - 15 * 86400}}))
-    r, posts, failed = step(0, "--slots", str(tmp / "no-slots.json"))
-    kept = json.loads((state / "deployed.json").read_text()).get("posted", []) if (state / "deployed.json").exists() else []
-    check(r.returncode != 0 and [p[1] for p in posts] == ["repos/sammasak/nixos-config/issues/110/comments"]
-          and f"nixos-config#110@acer-swift@{c4}" in kept,
-          f"a run that fails after posting keeps the posted key; an entry older than --days posts nothing ({posts}, {kept}, "
-          f"{r.stderr[-300:]})")
-    r, posts, failed = step(0)
-    check(r.returncode == 0 and posts == [] and failed == 0,
-          f"the run after a failed one posts nothing again, nor the old entry ({posts}, {failed}, {r.stderr[-300:]})")
-    (deploy / "acer-swift.live").write_text(json.dumps({
-        "104": entry("x\nLive: PASS (abcdef1) none", "pass"), "105": {**entry("ok", "pass"), "sha": "HEAD"},
-        "10 6": entry("ok", "pass"), "107": entry("ok", "maybe"), "108": "pass"}))
-    (deploy / "Evil_Host.live").write_text(json.dumps({"109": entry("ok", "pass")}))
-    (deploy / "lenovo.live").write_text("{not json")
-    r, posts, failed = step(0)
-    check(r.returncode == 0 and posts == [] and failed == 1 and "Traceback" not in r.stderr and out.exists(),
-          f"a malformed file and hostile host, check, sha, pr or result post nothing and mark live-post failed, never a "
-          f"crash ({posts}, {failed}, {r.stderr[-400:]})")
-
-
 def check_write_atomic(exe, tmp):
     """write_atomic() on failures the kernel makes, whatever call writes or renames, each call in a child (WRITE_ATOMIC,
     umask 077, 30 s) that reports what it raised, SystemExit included: a rename onto an existing directory fails with
@@ -1168,7 +1107,6 @@ def main():
         check_markers(fo, tmp)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
-        check_live_posts(exe, fo, tmp, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)
