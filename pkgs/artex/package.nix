@@ -16,11 +16,13 @@ let
   ];
   agentTests = [
     "TestAssessmentRolesGetOnlyTheirTools"
+    "TestAssessmentSitesOfferTheirRows"
     "TestAssessmentToolListFailsClosed"
     "TestAugmentToolsNeverCallsTheAugmentHook"
     "TestAssessmentFileToolsStayInRunDir"
     "TestAssessmentGrepStartsNoChild"
     "TestOneSessionConstructor"
+    "TestAssessmentNoaStaysOff"
   ];
   ui = buildNpmPackage {
     pname = "artex-ui";
@@ -43,7 +45,10 @@ in
 (buildGoModule.override { go = go_1_26; }) {
   pname = "artex";
   inherit version src;
-  patches = [ ./patches/0001-tool-allowlist.patch ];
+  patches = [
+    ./patches/0001-tool-allowlist.patch
+    ./patches/0002-real-worker-source-noa-off.patch
+  ];
   vendorHash = "sha256-1mbEdfatZY2w6Zaq+B/PYdBeP7kJJUvD9ttb7511eO0=";
   subPackages = [ "cmd/artex" ];
   tags = [ "embedui" ];

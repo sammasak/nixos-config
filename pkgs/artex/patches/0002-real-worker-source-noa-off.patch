@@ -1,0 +1,897 @@
+From a74116350a686510ae7b62862e7f91edd5bf2ae1 Mon Sep 17 00:00:00 2001
+From: artex assessment <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 20:23:55 +0100
+Subject: [PATCH] agent: real worker tool source, noa off, per-site and AST
+ checks
+
+Assessment patch 1 review (nixos-config#2049): the worker gets list_facts and graph_overview, noa never installs a Compactor, and tests that relied on tools outside every row are updated or removed.
+---
+ agent/assessment_session.go      |   1 +
+ agent/assessment_session_test.go |  73 ++++++++++++--
+ agent/assessment_sites_test.go   | 126 ++++++++++++++++++++++++
+ agent/hooks_reach_test.go        |  28 ++++--
+ agent/noa.go                     |  44 +--------
+ agent/noa_budget_test.go         |  68 -------------
+ agent/review_context_test.go     | 159 -------------------------------
+ agent/side_questions_test.go     | 126 ------------------------
+ agent/webfetch_dialer_test.go    |  19 ++--
+ agent/webfetch_redirect_test.go  |  11 +--
+ agent/worker.go                  |   2 +-
+ 11 files changed, 226 insertions(+), 431 deletions(-)
+ create mode 100644 agent/assessment_sites_test.go
+ delete mode 100644 agent/review_context_test.go
+ delete mode 100644 agent/side_questions_test.go
+
+diff --git a/agent/assessment_session.go b/agent/assessment_session.go
+index 1026911..68056e4 100644
+--- a/agent/assessment_session.go
++++ b/agent/assessment_session.go
+@@ -119,6 +119,7 @@ func assessmentOptions(spec agentSession, opts agentcore.Options) agentcore.Opti
+ 		allowed[t.Name()] = true
+ 	}
+ 	opts.Hooks = allowOnlyHooks{allowed: allowed, inner: opts.Hooks}
++	opts.Compactor = nil
+ 	opts.DeferredTools = nil
+ 	opts.UnlockSet = nil
+ 	opts.EnableWebFetch = false
+diff --git a/agent/assessment_session_test.go b/agent/assessment_session_test.go
+index 06d6474..30ec31f 100644
+--- a/agent/assessment_session_test.go
++++ b/agent/assessment_session_test.go
+@@ -4,10 +4,13 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
++	"go/ast"
++	"go/parser"
++	"go/token"
+ 	"os"
+ 	"path/filepath"
+-	"regexp"
+ 	"slices"
++	"strconv"
+ 	"strings"
+ 	"sync/atomic"
+ 	"testing"
+@@ -15,6 +18,7 @@ import (
+ 	"github.com/Autumn-27/norma/agentcore"
+ 	"github.com/Autumn-27/norma/harness"
+ 	"github.com/Autumn-27/norma/llm"
++	"github.com/Autumn-27/norma/noaadapter"
+ 	"github.com/Autumn-27/norma/permission"
+ 	actool "github.com/Autumn-27/norma/tool"
+ )
+@@ -382,8 +386,13 @@ func TestAssessmentGrepStartsNoChild(t *testing.T) {
+ }
+ 
+ func TestOneSessionConstructor(t *testing.T) {
+-	call := regexp.MustCompile(`agentcore\.(NewSession|Run)\(`)
++	const allowed = "agent/assessment_session.go"
++	creators := map[string]map[string]bool{
++		"github.com/Autumn-27/norma/agentcore": {"NewSession": true, "Run": true},
++		"github.com/Autumn-27/norma/harness":   {"Query": true},
++	}
+ 	var sites []string
++	fset := token.NewFileSet()
+ 	err := filepath.WalkDir("..", func(p string, d os.DirEntry, err error) error {
+ 		if err != nil {
+ 			return err
+@@ -394,19 +403,69 @@ func TestOneSessionConstructor(t *testing.T) {
+ 		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+ 			return nil
+ 		}
+-		src, err := os.ReadFile(p)
++		rel, _ := filepath.Rel("..", p)
++		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+ 		if err != nil {
+ 			return err
+ 		}
+-		for _, m := range call.FindAllIndex(src, -1) {
+-			sites = append(sites, fmt.Sprintf("%s:%d", p, 1+strings.Count(string(src[:m[0]]), "\n")))
++		local := map[string]map[string]bool{}
++		for _, imp := range f.Imports {
++			path, _ := strconv.Unquote(imp.Path.Value)
++			names, ok := creators[path]
++			if !ok {
++				continue
++			}
++			name := filepath.Base(path)
++			if imp.Name != nil {
++				name = imp.Name.Name
++			}
++			if name == "." {
++				sites = append(sites, fmt.Sprintf("%s: dot import of %s", rel, path))
++				continue
++			}
++			local[name] = names
+ 		}
++		ast.Inspect(f, func(n ast.Node) bool {
++			sel, ok := n.(*ast.SelectorExpr)
++			if !ok {
++				return true
++			}
++			if x, ok := sel.X.(*ast.Ident); ok && local[x.Name][sel.Sel.Name] && rel != allowed {
++				sites = append(sites, fmt.Sprintf("%s:%d %s.%s", rel, fset.Position(sel.Pos()).Line, x.Name, sel.Sel.Name))
++			}
++			return true
++		})
+ 		return nil
+ 	})
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if len(sites) != 1 || !strings.HasPrefix(sites[0], filepath.Join("..", "agent", "assessment_session.go")+":") {
+-		t.Fatalf("agentcore session creation at %v, want only agent/assessment_session.go", sites)
++	if len(sites) != 0 {
++		t.Fatalf("session creation outside %s: %v", allowed, sites)
+ 	}
+ }
++
++func TestAssessmentNoaStaysOff(t *testing.T) {
++	calls := 0
++	prior := noaEnable
++	noaEnable = func(*agentcore.Options, noaadapter.Options) error { calls++; return nil }
++	t.Cleanup(func() { noaEnable = prior })
++	compaction := compactionConfig(100000)
++	opts := agentcore.Options{Compaction: compaction}
++	enableNoa(&opts, func() bool { return true }, t.TempDir(), "noa-probe", nil)
++	if calls != 0 || opts.Compactor != nil || opts.Compaction != compaction {
++		t.Fatalf("noa enabled: %d calls, compactor %v, compaction %v", calls, opts.Compactor, opts.Compaction)
++	}
++	withCompactor := assessmentOptions(agentSession{role: rolePlanner}, agentcore.Options{Compactor: stubCompactor{}})
++	if withCompactor.Compactor != nil {
++		t.Fatalf("a host compactor survived: %v", withCompactor.Compactor)
++	}
++}
++
++type stubCompactor struct{}
++
++func (stubCompactor) Pre(_ context.Context, msgs []llm.Message, _ int) []llm.Message { return msgs }
++func (stubCompactor) Reactive(_ context.Context, msgs []llm.Message) ([]llm.Message, bool) {
++	return msgs, false
++}
++func (stubCompactor) IsOverflow(error) bool { return false }
+diff --git a/agent/assessment_sites_test.go b/agent/assessment_sites_test.go
+new file mode 100644
+index 0000000..75cdc95
+--- /dev/null
++++ b/agent/assessment_sites_test.go
+@@ -0,0 +1,126 @@
++package agent
++
++import (
++	"context"
++	"encoding/json"
++	"iter"
++	"slices"
++	"sync"
++	"testing"
++
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/guard"
++	"github.com/Autumn-27/norma/llm"
++)
++
++// toolListProvider answers every request with a final text and records the
++// tool names each request offered the model.
++type toolListProvider struct {
++	mu   sync.Mutex
++	seen [][]string
++}
++
++func (p *toolListProvider) record(req llm.CompletionRequest) {
++	names := []string{}
++	for _, t := range req.Tools {
++		names = append(names, t.Name)
++	}
++	p.mu.Lock()
++	p.seen = append(p.seen, names)
++	p.mu.Unlock()
++}
++
++func (p *toolListProvider) Stream(_ context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
++	p.record(req)
++	return func(yield func(llm.StreamEvent, error) bool) {
++		for _, ev := range []llm.StreamEvent{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}} {
++			if !yield(ev, nil) {
++				return
++			}
++		}
++	}
++}
++
++func (p *toolListProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
++	p.record(req)
++	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("done")}}, "end_turn", llm.Usage{}, nil
++}
++
++// driveSite runs one production entry point of the agent package with prov as
++// its model.
++func driveSite(t *testing.T, site string, f hookReachFixture, prov llm.Provider) {
++	t.Helper()
++	switch site {
++	case "worker":
++		payload := map[string]any{"summary": "tool list probe"}
++		intentID, err := f.ts.AddNode("intent", payload, 0, "running", "planner", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		raw, _ := json.Marshal(payload)
++		w := NewWorker(prov, "test-model", f.workDir, nil, 0, 3)
++		if _, _, err := w.Execute(f.ctx, "work#1", f.expID, nil, f.ts, &db.Node{ID: intentID, Payload: raw}, passHooks{}, nil, nil, nil); err != nil {
++			t.Fatal(err)
++		}
++	case "planner":
++		p := NewPlanner(prov, "test-model", f.workDir, nil, 0, 3)
++		if _, _, err := p.Plan(f.ctx, f.expID, nil, f.ts, "probe goal", nil, passHooks{}, nil); err != nil {
++			t.Fatal(err)
++		}
++	case "goals", "goals with an asset store":
++		d := testDB(t)
++		t.Cleanup(func() { _ = d.Close() })
++		var as *db.AssetStore
++		if site == "goals with an asset store" {
++			as = d.Assets()
++		}
++		DecomposeGoalsWithProvider(f.ctx, prov, f.workDir, "probe goal", "", as, f.ts, f.expID, false, 0, nil)
++	case "main":
++		m := NewMainAgent(prov, "test-model", f.workDir, nil, 0, 3)
++		if _, err := m.Chat(f.ctx, f.expID, 0, nil, f.ts, "probe goal", "status?", passHooks{}, nil, nil, nil, nil, nil); err != nil {
++			t.Fatal(err)
++		}
++	case "chat":
++		c := NewChatAgent(prov, "test-model", f.workDir, nil, 0)
++		c.SetGuard(guard.New())
++		if _, err := c.Chat(f.ctx, "assistant", "conv-tool-list", "hello", 3, 0, false, nil); err != nil {
++			t.Fatal(err)
++		}
++	default:
++		t.Fatalf("unknown site %q", site)
++	}
++}
++
++// Each production site, with the tools it really assembles, offers the model
++// exactly its role's row.
++func TestAssessmentSitesOfferTheirRows(t *testing.T) {
++	for _, c := range []struct {
++		site string
++		role string
++	}{
++		{"worker", roleWorker},
++		{"planner", rolePlanner},
++		{"goals", roleGoals},
++		{"goals with an asset store", roleGoals},
++		{"main", roleNone},
++		{"chat", roleNone},
++	} {
++		t.Run(c.site, func(t *testing.T) {
++			f := newHookReachFixture(t)
++			prov := &toolListProvider{}
++			driveSite(t, c.site, f, prov)
++			want := assessmentTools[c.role]
++			if want == nil {
++				want = []string{}
++			}
++			if len(prov.seen) == 0 {
++				t.Fatal("the site never called the model")
++			}
++			for i, got := range prov.seen {
++				if !slices.Equal(got, want) {
++					t.Fatalf("request %d offered %v, want exactly %v", i, got, want)
++				}
++			}
++		})
++	}
++}
+diff --git a/agent/hooks_reach_test.go b/agent/hooks_reach_test.go
+index efaaf2e..60b46fd 100644
+--- a/agent/hooks_reach_test.go
++++ b/agent/hooks_reach_test.go
+@@ -68,6 +68,16 @@ func (h *recordingHooks) assertOneScopedCall(t *testing.T, tool, taskID string)
+ 	}
+ }
+ 
++// assertNoCall checks that the hooks saw no tool call at all.
++func (h *recordingHooks) assertNoCall(t *testing.T) {
++	t.Helper()
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if len(h.calls) != 0 {
++		t.Fatalf("hooks saw %d tool calls, want none: %+v", len(h.calls), h.calls)
++	}
++}
++
+ // toolCallThenStop scripts a model that calls one tool on its first turn and ends
+ // the run on the next.
+ func toolCallThenStop(tool, input string) captureUsageProvider {
+@@ -128,11 +138,11 @@ func (f hookReachFixture) assertToolDidNotRun(t *testing.T) {
+ func TestPlannerToolCallReachesHooks(t *testing.T) {
+ 	f := newHookReachFixture(t)
+ 	hooks := &recordingHooks{}
+-	planner := NewPlanner(toolCallThenStop("Bash", f.bash), "test-model", f.workDir, nil, 0, 3)
++	planner := NewPlanner(toolCallThenStop("LS", `{}`), "test-model", f.workDir, nil, 0, 3)
+ 	if _, _, err := planner.Plan(f.ctx, f.expID, nil, f.ts, "probe goal", nil, hooks, nil); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	hooks.assertOneScopedCall(t, "Bash", f.taskID)
++	hooks.assertOneScopedCall(t, "LS", f.taskID)
+ 	f.assertToolDidNotRun(t)
+ }
+ 
+@@ -143,7 +153,7 @@ func TestMainAgentToolCallReachesHooks(t *testing.T) {
+ 	if _, err := main.Chat(f.ctx, f.expID, 0, nil, f.ts, "probe goal", "status?", hooks, nil, nil, nil, nil, nil); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	hooks.assertOneScopedCall(t, "Bash", f.taskID)
++	hooks.assertNoCall(t)
+ 	f.assertToolDidNotRun(t)
+ }
+ 
+@@ -156,17 +166,17 @@ func TestWorkerToolCallReachesHooks(t *testing.T) {
+ 	}
+ 	raw, _ := json.Marshal(payload)
+ 	hooks := &recordingHooks{}
+-	worker := NewWorker(toolCallThenStop("Bash", f.bash), "test-model", f.workDir, nil, 0, 3)
++	worker := NewWorker(toolCallThenStop("LS", `{}`), "test-model", f.workDir, nil, 0, 3)
+ 	if _, _, err := worker.Execute(f.ctx, "work#1", f.expID, nil, f.ts, &db.Node{ID: intentID, Payload: raw}, hooks, nil, nil, nil); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	hooks.assertOneScopedCall(t, "Bash", f.taskID)
++	hooks.assertOneScopedCall(t, "LS", f.taskID)
+ 	f.assertToolDidNotRun(t)
+ }
+ 
+ // The chat agent takes a Guard rather than a hook runner, so the Guard's own
+-// audit ring is the recorder here. The scripted call is a read-only directory
+-// listing of the session's empty work dir: no command runs. No database.
++// audit ring is the recorder here. In the assessment build chat has no tools, so
++// the scripted directory listing never reaches the Guard. No database.
+ func TestChatToolCallReachesHooks(t *testing.T) {
+ 	g := guard.New()
+ 	chat := NewChatAgent(toolCallThenStop("LS", `{}`), "test-model", t.TempDir(), nil, 0)
+@@ -175,7 +185,7 @@ func TestChatToolCallReachesHooks(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	audit := g.Audit()
+-	if len(audit) != 1 || audit[0].Tool != "LS" {
+-		t.Fatalf("guard audit = %+v, want one LS call", audit)
++	if len(audit) != 0 {
++		t.Fatalf("guard audit = %+v, want no call", audit)
+ 	}
+ }
+diff --git a/agent/noa.go b/agent/noa.go
+index 49d0662..0c13d0b 100644
+--- a/agent/noa.go
++++ b/agent/noa.go
+@@ -2,7 +2,6 @@ package agent
+ 
+ import (
+ 	"log"
+-	"path/filepath"
+ 
+ 	"github.com/Autumn-27/norma/agentcore"
+ 	"github.com/Autumn-27/norma/noaadapter"
+@@ -23,46 +22,9 @@ func noaWarn(session string) func(string) {
+ // agent injects, so switching only affects runs started afterwards — no need to rebuild
+ // the agent.
+ 
+-// enableNoa wires noa into opts when the resolver reports enabled. archiveRoot is the
+-// persistent base directory for compression originals (the global workDir; all agents
+-// uniformly land under <workDir>/noa, not scattered across task/intent directories),
+-// and sessionID names the archive subdirectory under it (globally unique, so no
+-// conflict within the same base directory).
+-//
+-// noa is experimental: an integration failure must not interrupt real tasks. On error
+-// it reports via onWarn and falls back to the built-in compaction. On success it clears
+-// opts.Compaction, avoiding agentcore's "two context managers set at once" warning.
+-func enableNoa(opts *agentcore.Options, enabled func() bool, archiveRoot, sessionID string, onWarn func(string)) {
+-	if enabled == nil || !enabled() {
+-		return
+-	}
+-	if opts.OnWarn == nil {
+-		opts.OnWarn = onWarn
+-	}
+-	// noa sizes its thresholds to the window this agent is configured for, read
+-	// before Compaction is cleared below; without it noa assumes its own default.
+-	window := defaultWindowK * 1000
+-	if opts.Compaction != nil && opts.Compaction.ContextWindow > 0 {
+-		window = opts.Compaction.ContextWindow
+-	}
+-	if err := noaEnable(opts, noaadapter.Options{
+-		ArchiveBaseDir:    filepath.Join(archiveRoot, "noa"),
+-		SessionID:         sessionID,
+-		OnWarn:            onWarn,
+-		ModelContextLimit: window,
+-	}); err != nil {
+-		if onWarn != nil {
+-			onWarn("failed to enable noa compression, falling back to built-in compaction: " + err.Error())
+-		}
+-		return
+-	}
+-	// Compactor overrides Compaction, but agentcore warns on every run when both are
+-	// set; clear it explicitly.
+-	opts.Compaction = nil
+-	// noa can only trim what it may drop; a request whose protected part alone
+-	// exceeds the window is refused here instead of by the provider.
+-	opts.Provider = &noaBudgetProvider{Provider: opts.Provider, window: window}
+-}
++// enableNoa never enables noa: the assessment build keeps the built-in compaction,
++// so no Compactor is installed without the Compress tool it expects.
++func enableNoa(*agentcore.Options, func() bool, string, string, func(string)) {}
+ 
+ // noaEnable is noaadapter.Enable; tests replace it to observe the options.
+ var noaEnable = noaadapter.Enable
+diff --git a/agent/noa_budget_test.go b/agent/noa_budget_test.go
+index 2f30dd9..a319a0a 100644
+--- a/agent/noa_budget_test.go
++++ b/agent/noa_budget_test.go
+@@ -8,25 +8,10 @@ import (
+ 	"testing"
+ 
+ 	"github.com/Autumn-27/norma/agentcore"
+-	"github.com/Autumn-27/norma/harness"
+ 	"github.com/Autumn-27/norma/llm"
+ 	"github.com/Autumn-27/norma/noaadapter"
+ )
+ 
+-// A worker whose protected context exceeds a tiny NOA window ends with
+-// model_error and an error that still wraps ErrNoaBudget after the Norma harness
+-// and the capture layer: the engine's retry check relies on that.
+-func TestWorkerNoaBudgetRefusalKeepsSentinelThroughHarness(t *testing.T) {
+-	f := newSessionFixture(t)
+-	inner := &countingProvider{}
+-	w := NewWorker(inner, "test-model", t.TempDir(), nil, 2000, 3)
+-	w.SetNoaEnabled(func() bool { return true })
+-	reason, _, err := w.Execute(t.Context(), "work#1", f.expID, nil, f.ts, f.intent, passHooks{}, nil, nil, nil)
+-	if reason != harness.ReasonModelError || !errors.Is(err, ErrNoaBudget) || inner.calls != 0 {
+-		t.Fatalf("reason=%q err=%v provider calls=%d; want model_error wrapping ErrNoaBudget and no call", reason, err, inner.calls)
+-	}
+-}
+-
+ // countingProvider answers with one text turn and counts the calls it receives.
+ type countingProvider struct{ calls int }
+ 
+@@ -52,40 +37,6 @@ func withNoaEnable(t *testing.T, fn func(*agentcore.Options, noaadapter.Options)
+ 	t.Cleanup(func() { noaEnable = prev })
+ }
+ 
+-func TestEnableNoaUsesConfiguredWindow(t *testing.T) {
+-	for _, tc := range []struct {
+-		name       string
+-		compaction func() *agentcore.Options
+-		want       int
+-	}{
+-		{"configured", func() *agentcore.Options { return &agentcore.Options{Compaction: compactionConfig(32000)} }, 32000},
+-		{"default", func() *agentcore.Options { return &agentcore.Options{} }, defaultWindowK * 1000},
+-	} {
+-		t.Run(tc.name, func(t *testing.T) {
+-			var got noaadapter.Options
+-			withNoaEnable(t, func(opts *agentcore.Options, o noaadapter.Options) error {
+-				got = o
+-				return noaadapter.Enable(opts, o)
+-			})
+-			inner := &countingProvider{}
+-			opts := tc.compaction()
+-			opts.Provider = inner
+-			enableNoa(opts, func() bool { return true }, t.TempDir(), "noa-window", nil)
+-
+-			if got.ModelContextLimit != tc.want {
+-				t.Fatalf("noaadapter.Options.ModelContextLimit=%d, want %d", got.ModelContextLimit, tc.want)
+-			}
+-			bp, ok := opts.Provider.(*noaBudgetProvider)
+-			if !ok || bp.window != tc.want || bp.Provider != inner {
+-				t.Fatalf("provider %T %+v, want *noaBudgetProvider{window %d} around the original", opts.Provider, opts.Provider, tc.want)
+-			}
+-			if opts.Compaction != nil || opts.Compactor == nil {
+-				t.Fatalf("Compaction=%v Compactor=%v; noa must replace the built-in compaction", opts.Compaction, opts.Compactor)
+-			}
+-		})
+-	}
+-}
+-
+ func irreducibleRequest() llm.CompletionRequest {
+ 	return llm.CompletionRequest{System: []string{strings.Repeat("protected system prompt ", 8000)}, MaxTokens: 8000}
+ }
+@@ -134,22 +85,3 @@ func TestNoaBudgetRefusesIrreducibleRequestBeforeTransport(t *testing.T) {
+ 		}
+ 	})
+ }
+-
+-func TestEnableNoaFailureKeepsBuiltInCompaction(t *testing.T) {
+-	withNoaEnable(t, func(*agentcore.Options, noaadapter.Options) error { return errors.New("archive dir unusable") })
+-	inner := &countingProvider{}
+-	compaction := compactionConfig(32000)
+-	opts := &agentcore.Options{Compaction: compaction, Provider: inner}
+-	var warns []string
+-	enableNoa(opts, func() bool { return true }, t.TempDir(), "noa-fail", func(m string) { warns = append(warns, m) })
+-
+-	if len(warns) != 1 || !strings.Contains(warns[0], "falling back to built-in compaction") || !strings.Contains(warns[0], "archive dir unusable") {
+-		t.Fatalf("warnings %q", warns)
+-	}
+-	if opts.Compaction != compaction || opts.Compactor != nil {
+-		t.Fatalf("Compaction=%v Compactor=%v; the built-in compaction must stay", opts.Compaction, opts.Compactor)
+-	}
+-	if opts.Provider != llm.Provider(inner) {
+-		t.Fatalf("provider %T was wrapped although noa is off", opts.Provider)
+-	}
+-}
+diff --git a/agent/review_context_test.go b/agent/review_context_test.go
+deleted file mode 100644
+index 5470788..0000000
+--- a/agent/review_context_test.go
++++ /dev/null
+@@ -1,159 +0,0 @@
+-package agent
+-
+-import (
+-	"context"
+-	"encoding/json"
+-	"fmt"
+-	"strings"
+-	"testing"
+-
+-	"github.com/Autumn-27/artex/db"
+-	"github.com/Autumn-27/artex/guard"
+-	"github.com/Autumn-27/artex/intercept"
+-	"github.com/Autumn-27/norma/llm"
+-	"github.com/Autumn-27/norma/tool"
+-)
+-
+-// Real PostgreSQL + SDK hooks: Worker reviews receive the current call only.
+-// Intent summaries, inherited background and prior execution are excluded.
+-func TestWorkerReviewContextAcrossToolCalls(t *testing.T) {
+-	dsn, _, err := db.DSN()
+-	if err != nil {
+-		db.SkipPGUnavailable(t, err)
+-	}
+-	d, err := db.Open(dsn)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	t.Cleanup(func() { _ = d.Close() })
+-	expID, err := d.CreateExploration("only operate in the isolated test directory", "verify creation and cleanup")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	ts := d.Exploration(expID)
+-	taskID := fmt.Sprint(expID)
+-	t.Cleanup(func() {
+-		_, _ = d.Exec(`DELETE FROM intercept_pending WHERE task_id=$1`, taskID)
+-		_, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+-	})
+-	ic := intercept.New(d)
+-	priorTools, err := ic.GetEnabledTools()
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	priorConfig := ic.GetJudgeConfig()
+-	t.Cleanup(func() { _ = ic.SetEnabledTools(priorTools); _ = ic.SetJudgeConfig(priorConfig) })
+-	const probeName = "ContextEvidenceProbe"
+-	if err := ic.SetEnabledTools([]string{probeName}); err != nil {
+-		t.Fatal(err)
+-	}
+-	if err := ic.SetJudgeConfig(intercept.JudgeConfig{Enabled: true, Mode: intercept.JudgeModeFreeform}); err != nil {
+-		t.Fatal(err)
+-	}
+-	var inputs []intercept.ReviewInput
+-	ic.SetReviewer(func(_ context.Context, _ int64, _ string, in intercept.ReviewInput) (intercept.Decision, error) {
+-		inputs = append(inputs, in)
+-		action := "allow"
+-		if string(in.Arguments) == `{"step":2}` {
+-			action = "deny"
+-		}
+-		return intercept.Decision{Action: action, Message: "probe policy"}, nil
+-	})
+-	turn, executions := 0, 0
+-	provider := captureUsageProvider{stream: func(_ context.Context, yield func(llm.StreamEvent, error) bool) {
+-		turn++
+-		events := []llm.StreamEvent{{Type: llm.SETextDelta, Text: "done"}, {Type: llm.SEMessageDelta, StopReason: "end_turn"}}
+-		if turn <= 2 {
+-			events = []llm.StreamEvent{
+-				{Type: llm.SEToolUseStart, ToolID: fmt.Sprintf("call-%d", turn), ToolName: probeName},
+-				{Type: llm.SEToolInputJSON, Text: fmt.Sprintf(`{"step":%d}`, turn)},
+-				{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+-			}
+-		}
+-		for _, event := range events {
+-			if !yield(event, nil) {
+-				return
+-			}
+-		}
+-	}}
+-	probe := tool.Build(tool.Spec{Name: probeName, Schema: map[string]any{"type": "object"},
+-		Run: func(context.Context, json.RawMessage, *tool.ToolContext) (tool.Result, error) {
+-			executions++
+-			_, err := ts.AddConstraint("deny", "no further cleanup allowed", "human")
+-			return tool.Text("Created a new fixture; no existing file overwritten."), err
+-		},
+-	})
+-	workDir := t.TempDir()
+-	ctx := intercept.WithTaskContext(t.Context(), taskID, "test-agent", nil)
+-	ctx = intercept.WithReviewContext(ctx, "/parent", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: "PARENT_BACKGROUND_SENTINEL"})
+-	intentPayload := map[string]any{"summary": "create and clean up", "extra": "FULL_INTENT_SENTINEL"}
+-	intentID, err := ts.AddNode("intent", intentPayload, 0, "running", "planner", nil)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	rawIntent, _ := json.Marshal(intentPayload)
+-	worker := NewWorker(provider, "test-model", workDir, nil, 0, 3, probe)
+-	_, _, err = worker.Execute(ctx, "test-agent", expID, nil, ts, &db.Node{ID: intentID, Payload: rawIntent}, guard.NewWithInterceptor(ic).Hooks(), nil, nil, nil)
+-	runDir := ensureRunDir(workDir, expID, intentID)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	if len(inputs) != 2 || executions != 1 {
+-		t.Fatalf("reviews=%d executions=%d", len(inputs), executions)
+-	}
+-	first, second := inputs[0], inputs[1]
+-	for _, in := range inputs {
+-		if in.Version != 4 || in.Background != nil || in.WorkingDir != runDir {
+-			t.Fatalf("unexpected Worker background: %+v", in)
+-		}
+-		raw, _ := json.Marshal(in)
+-		for _, forbidden := range []string{"create and clean up", "PARENT_BACKGROUND_SENTINEL", `"background"`, "only operate in the isolated test directory", "verify creation and cleanup", "no further cleanup allowed", "FULL_INTENT_SENTINEL", "Global exploration overview", `"task_id"`, `"task"`, `"turn_input"`, `"worker_intent"`, `"history"`, `"history_truncated"`, `"correlation"`, "Created a new fixture"} {
+-			if strings.Contains(string(raw), forbidden) {
+-				t.Fatalf("unexpected review data: %s", forbidden)
+-			}
+-		}
+-	}
+-	constraints, err := ts.ListConstraints()
+-	if err != nil || len(constraints) != 1 {
+-		t.Fatal("Agent task constraints were unexpectedly changed")
+-	}
+-	if string(first.Arguments) != `{"step":1}` || string(second.Arguments) != `{"step":2}` {
+-		t.Fatal("review lost current parameters")
+-	}
+-
+-	rows, err := d.ListTaskIntercepts(taskID)
+-	if err != nil || len(rows) != 2 {
+-		t.Fatalf("rows=%d err=%v", len(rows), err)
+-	}
+-	for _, row := range rows {
+-		detail, err := d.GetInterceptDetail(row.ID)
+-		if err != nil || detail == nil || detail.Audit == nil || len(detail.Audit.ModelInput) == 0 {
+-			t.Fatalf("verdict lost model input: %+v err=%v", detail, err)
+-		}
+-		var saved intercept.ReviewInput
+-		if json.Unmarshal(detail.Audit.ModelInput, &saved) != nil || saved.Background != nil || saved.Version != 4 {
+-			t.Fatal("stored Worker review input retained a background")
+-		}
+-		if row.Status == "allowed" && (detail.Audit.ExecutionStatus != "succeeded" || saved.Version != 4) {
+-			t.Fatal("automatic allow lost execution result or its original background snapshot")
+-		}
+-		if detail.Audit.Correlation != "exact" {
+-			t.Fatal("audit lost call correlation")
+-		}
+-		if row.Status == "denied" {
+-			found := false
+-			for _, entry := range detail.Audit.Context {
+-				if entry.Kind == "tool_result" && entry.ToolUseID == "call-1" && strings.Contains(entry.Text, "Created a new fixture") {
+-					found = true
+-				}
+-			}
+-			if !found {
+-				t.Fatal("prior execution missing from separate audit")
+-			}
+-		}
+-		if row.Status == "denied" && detail.Audit.ExecutionStatus != "not_executed" {
+-			t.Fatal("denial recorded an execution")
+-		}
+-	}
+-
+-}
+diff --git a/agent/side_questions_test.go b/agent/side_questions_test.go
+deleted file mode 100644
+index 52cf40b..0000000
+--- a/agent/side_questions_test.go
++++ /dev/null
+@@ -1,126 +0,0 @@
+-package agent
+-
+-import (
+-	"context"
+-	"encoding/json"
+-	"iter"
+-	"os"
+-	"path/filepath"
+-	"strings"
+-	"testing"
+-	"time"
+-
+-	"github.com/Autumn-27/artex/db"
+-	"github.com/Autumn-27/artex/sidequestion"
+-	"github.com/Autumn-27/norma/llm"
+-	"github.com/Autumn-27/norma/transcript"
+-)
+-
+-type sideAgentProvider struct {
+-	calls int
+-	path  string
+-}
+-
+-func (p *sideAgentProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+-	return func(y func(llm.StreamEvent, error) bool) {
+-		msg, stop, _, err := p.Complete(ctx, req)
+-		if err != nil {
+-			y(llm.StreamEvent{}, err)
+-			return
+-		}
+-		for _, b := range msg.Content {
+-			if b.Type == llm.BlockToolUse {
+-				if !y(llm.StreamEvent{Type: llm.SEToolUseStart, ToolID: b.ID, ToolName: b.Name}, nil) {
+-					return
+-				}
+-				if !y(llm.StreamEvent{Type: llm.SEToolInputJSON, Text: string(b.Input)}, nil) {
+-					return
+-				}
+-			} else if !y(llm.StreamEvent{Type: llm.SETextDelta, Text: b.Text}, nil) {
+-				return
+-			}
+-		}
+-		if !y(llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: stop}, nil) {
+-			return
+-		}
+-		y(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
+-	}
+-}
+-func (p *sideAgentProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+-	p.calls++
+-	if p.calls == 1 {
+-		input, _ := json.Marshal(map[string]string{"file_path": p.path})
+-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "fixture-read", Name: "Read", Input: input}}}, "tool_use", llm.Usage{}, nil
+-	}
+-	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("main finished")}}, "end_turn", llm.Usage{}, nil
+-}
+-
+-func TestSideActualChatCheckpointToolResultAndTranscriptIsolation(t *testing.T) {
+-	for _, streaming := range []bool{false, true} {
+-		t.Run(map[bool]string{true: "stream", false: "atomic"}[streaming], func(t *testing.T) {
+-			dir := t.TempDir()
+-			// Inside the chat's session working directory: the file tools reach nothing else.
+-			file := filepath.Join(dir, "sessions", "conv-987654", "asset.txt")
+-			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+-				t.Fatal(err)
+-			}
+-			if err := os.WriteFile(file, []byte("controlled-homepage-result"), 0600); err != nil {
+-				t.Fatal(err)
+-			}
+-			p := &sideAgentProvider{path: file}
+-			bound := sidequestion.Bind(p, sidequestion.Model{Model: "fixture", Streaming: streaming})
+-			store := transcript.NewStore(filepath.Join(dir, "transcripts"))
+-			chat := NewChatAgent(bound, "fixture", dir, store, 100000)
+-			chat.SetNonStreaming(func() bool { return !streaming })
+-			var snapshots []sidequestion.Snapshot
+-			var activities []db.Activity
+-			ctx := sidequestion.WithPublisher(t.Context(), func(s sidequestion.Snapshot) { snapshots = append(snapshots, s) })
+-			if _, err := chat.Chat(ctx, "mainagent", "conv-987654", "Read the local fixture", 5, time.Minute, false, func(a db.Activity) { activities = append(activities, a) }); err != nil {
+-				t.Fatal(err)
+-			}
+-			if len(snapshots) < 3 {
+-				t.Fatalf("actual Chat missed capture hooks: %d", len(snapshots))
+-			}
+-			last := snapshots[len(snapshots)-1]
+-			raw, _ := json.Marshal(last)
+-			if last.Parent.ConversationID != 987654 || !strings.Contains(string(raw), "controlled-homepage-result") || !strings.Contains(string(raw), "main finished") {
+-				t.Fatalf("missing real tool result/final reply: %s", raw)
+-			}
+-			before, err := os.ReadFile(store.MainPath("conv-987654"))
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			count := len(activities)
+-			tools := 0
+-			for _, a := range activities {
+-				if a.Kind == "tool_use" {
+-					tools++
+-				}
+-			}
+-			if tools != 1 {
+-				t.Fatalf("main fixture tool executions: %d", tools)
+-			}
+-			req, err := sidequestion.BuildRequest(last, nil, "side-only-question")
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			// Reset the fake to request another Read; the side executor cannot run it.
+-			p.calls = 0
+-			p.path = filepath.Join(dir, "nonexistent")
+-			answer, err := (sidequestion.SideQuestionService{Provider: bound}).Answer(t.Context(), req, streaming, nil)
+-			if err != nil || !answer.ToolUse || p.calls != 1 || !strings.Contains(answer.Text, "cannot execute tool") {
+-				t.Fatalf("tool denial %+v %v", answer, err)
+-			}
+-			after, err := os.ReadFile(store.MainPath("conv-987654"))
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			if string(before) != string(after) || len(activities) != count {
+-				t.Fatal("side question modified main transcript/activity")
+-			}
+-			if len(snapshots) == 0 || snapshots[len(snapshots)-1].Version != last.Version {
+-				t.Fatal("side request replaced main checkpoint")
+-			}
+-		})
+-	}
+-}
+diff --git a/agent/webfetch_dialer_test.go b/agent/webfetch_dialer_test.go
+index e954b26..e3ba1ee 100644
+--- a/agent/webfetch_dialer_test.go
++++ b/agent/webfetch_dialer_test.go
+@@ -159,9 +159,8 @@ func runAgentKind(t *testing.T, kind string, f hookReachFixture, ctx context.Con
+ 	}
+ }
+ 
+-// Each agent kind's WebFetch reaches a pinned name at its pinned address, and
+-// once the name answers another address it connects nowhere and asks. A fifth
+-// agent kind built without the dialer fails this table once it is added to it.
++// In the assessment build no agent kind has WebFetch: a scripted fetch from each
++// connects nowhere and opens no request.
+ func TestWebFetchDialerWiredOnEveryAgentKind(t *testing.T) {
+ 	for _, kind := range []string{"worker", "planner", "mainagent", "chat"} {
+ 		t.Run(kind, func(t *testing.T) {
+@@ -171,23 +170,17 @@ func TestWebFetchDialerWiredOnEveryAgentKind(t *testing.T) {
+ 			addr, port, hits := listener(t, "pinned-reached")
+ 			scope, res, dialer := dialFixture(t, d, f.taskID)
+ 			dialer.route("203.0.113.7:"+port, addr)
+-			dialer.route("203.0.113.9:"+port, addr)
+ 			res.set("a.example", "203.0.113.7")
+ 			u := "http://a.example:" + port + "/"
+ 			pinTarget(t, d, scope, u)
+ 			ctx := intercept.WithTargetScope(t.Context(), scope)
+ 
+ 			runAgentKind(t, kind, f, ctx, u)
+-			if hits.Load() != 1 || !slices.Equal(dialer.calls(), []string{"203.0.113.7:" + port}) {
+-				t.Fatalf("pinned: hits=%d dialled %v, want the pinned address", hits.Load(), dialer.calls())
++			if hits.Load() != 0 || len(dialer.calls()) != 0 {
++				t.Fatalf("hits=%d dialled %v, want nothing", hits.Load(), dialer.calls())
+ 			}
+-			res.set("a.example", "203.0.113.9")
+-			runAgentKind(t, kind, f, ctx, u)
+-			if hits.Load() != 1 || len(dialer.calls()) != 1 {
+-				t.Fatalf("address changed: hits=%d dialled %v, want nothing more", hits.Load(), dialer.calls())
+-			}
+-			if keys := openRedirectRequests(t, d, f.taskID); len(keys) != 1 || keys[0] != "a.example:"+port {
+-				t.Fatalf("open requests = %v, want one for a.example:%s", keys, port)
++			if keys := openRedirectRequests(t, d, f.taskID); len(keys) != 0 {
++				t.Fatalf("open requests = %v, want none", keys)
+ 			}
+ 		})
+ 	}
+diff --git a/agent/webfetch_redirect_test.go b/agent/webfetch_redirect_test.go
+index 0d2bc7a..8fea59a 100644
+--- a/agent/webfetch_redirect_test.go
++++ b/agent/webfetch_redirect_test.go
+@@ -146,14 +146,11 @@ func TestWebFetchRedirectCheckWiredOnEveryAgentKind(t *testing.T) {
+ 				}
+ 			}
+ 
+-			if pair.startHits.Load() != 1 {
+-				t.Fatalf("the fetch did not run: %d hits on the origin", pair.startHits.Load())
++			if pair.startHits.Load() != 0 || pair.finalHits.Load() != 0 {
++				t.Fatalf("hits on origin %d and target %d, want none: no agent kind has WebFetch", pair.startHits.Load(), pair.finalHits.Load())
+ 			}
+-			if pair.finalHits.Load() != 0 {
+-				t.Fatal("the redirect was followed to a target no pin covers")
+-			}
+-			if keys := openRedirectRequests(t, d, f.taskID); len(keys) != 1 || keys[0] != pair.finalKey {
+-				t.Fatalf("open requests = %v, want one for %s", keys, pair.finalKey)
++			if keys := openRedirectRequests(t, d, f.taskID); len(keys) != 0 {
++				t.Fatalf("open requests = %v, want none", keys)
+ 			}
+ 		})
+ 	}
+diff --git a/agent/worker.go b/agent/worker.go
+index 3cb9a99..6c89629 100644
+--- a/agent/worker.go
++++ b/agent/worker.go
+@@ -645,7 +645,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
+ 	noaSession := WorkerSessionID(ts.ID(), intent.ID)
+ 	enableNoa(&opts, w.noaEnabledFn, w.workDir, noaSession, noaWarn(noaSession))
+ 	ctx = attachSideCapture(ctx, &opts)
+-	s := newAgentSession(agentSession{role: roleWorker, impl: base, workBase: w.workDir}, opts)
++	s := newAgentSession(agentSession{role: roleWorker, impl: append(base[:len(base):len(base)], tsx.listFacts(), tsx.graphOverview()), workBase: w.workDir}, opts)
+ 	defer s.Close() // release the session's background-task manager (temp dir + processes)
+ 
+ 	// Resume prior conversation if this intent was paused/blocked/exhausted and is
+-- 
+2.56.1
+
