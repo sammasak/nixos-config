@@ -144,13 +144,13 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
-    failed, unknown, extra, ran = 0, list[str](), list[str](), dict[str, subprocess.CompletedProcess[str]]()
+    failed, unknown, extra, given = 0, list[str](), list[str](), [f"[{c}]" for c in cmds if c != PUSH_EVAL]
     if repo == "nixos-config":
         extra, failed, unknown = test_checks(clone, lock, timeout)
         cmds = [*cmds, *extra]
     for cmd in cmds:
-        ran[cmd] = p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env,
-                                      capture_output=True, text=True)
+        p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
+                           text=True)
         lines = (p.stdout + p.stderr).splitlines()
         print(f"[{cmd}] rc={p.returncode}" + (f" (timed out after {timeout} s)" if p.returncode == 124 and cmd in extra else ""))
         if repo in SUMMARY:
@@ -163,9 +163,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
-        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: " + (", ".join(
-            f"{c} rc={r.returncode}" for c, r in ran.items() if c not in extra and c != PUSH_EVAL) or "none")
-            if unknown else "PASS"))
+        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
+                             f"{' '.join(given) or 'none'}" if unknown else "PASS"))
     return failed
 
 

@@ -156,7 +156,7 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [37], ["true", "echo hi"])
     check("an UNKNOWN verdict names the --check commands that ran, not push-eval",
           p.stdout.splitlines()[-1:],
-          ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: true rc=0, echo hi rc=0"])
+          ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: [true] [echo hi]"])
     p = prove(tmp, "nixos-config", bare, [38], [])
     check("an edited VM check module appends the check it defines",
           ("test flake-modules/baz-vm-check.nix -> checks.x86_64-linux.baz" in p.stdout,
