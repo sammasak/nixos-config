@@ -158,8 +158,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   no new job in that pass (#1933). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
-  line, and the pass goes on to the other slots and still exits 0 (#1879); either comment after the claim ends the freeing for that claim, so a refusal is logged once and the slot
-  stays held (`factory_slots{state="stuck"}`) until the coordinator resets it. The pass waits on each unit its own
+  line, and the pass goes on to the other slots and still exits 0 (#1879); a `Freed:` after the claim ends the freeing for that claim. One `Stuck:` is retried once on the next pass, with
+  the chain picked from that pass's reading (a guest still stopping, or a stale 0 that now reads above 0, #2008); a
+  second `Stuck:` ends it. A slot whose latest claim has a `Stuck:` and no `Freed:` takes no new job
+  (`factory_slots{state="stuck"}`) until the coordinator frees it by hand and comments `Freed: <host>-<slot>`. The pass waits on each unit its own
   start timeout plus systemd's 90 s stop timeout and 30 s for ssh (the `factory-pick` check reads the timeouts from
   acer's units), so a slow snapshot that systemd lets finish is never posted `Stuck:`; a 150 s deadline plus one
   whole Free step is 33 min, hence the picker unit's 1980 s start timeout. A pass that runs past five minutes skips

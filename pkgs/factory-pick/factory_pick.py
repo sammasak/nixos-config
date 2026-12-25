@@ -216,8 +216,8 @@ def is_night(now: datetime, night: str) -> bool:
 Step = dict[str, Any]
 
 
-def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> bool:
-    return any(i > c.id and b.split("\n", 1)[0] in {f"{k}: {c.slot}" for k in kinds} for i, b in it.comments)
+def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> int:
+    return sum(i > c.id and b.split("\n", 1)[0] in {f"{k}: {c.slot}" for k in kinds} for i, b in it.comments)
 
 
 def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
@@ -281,7 +281,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
 
     def emptied(c: Claim) -> bool:
         s, last = named[c.slot], max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
-        return last is not c or marked(c.item, c, ("Freed",)) or (work or {}).get((s["host"], s["slot"])) == 0
+        return last is not c or marked(c.item, c, ("Freed",)) > 0 or (work or {}).get((s["host"], s["slot"])) == 0
 
     def group(it: Item) -> list[Item]:
         return [it, linked[it.key]] if it.key in linked else [it, *prs.get(it.key, [])]
@@ -357,7 +357,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         h, entries = (hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))) if s else (None, None)
         if not (s and h and max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c
                 and (reaped or c.slot not in busy) and h.machines.get(s["slot"]) == "running"
-                and entries is not None and not marked(it, c)):
+                and entries is not None and not marked(it, c, ("Freed",)) and marked(it, c, ("Stuck",)) < 2):
             return []
         name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
         if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
@@ -440,7 +440,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
-    taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"}
+    taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
+        c.slot for c in claims if marked(c.item, c, ("Stuck",)) and not marked(c.item, c, ("Freed",))
+        and c is max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)}
     for s in sorted(slots, key=lambda s: (len(s["kinds"]), s["slot"])):
         sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
         if h is None or sid in busy or sid in freeing or work is None:
