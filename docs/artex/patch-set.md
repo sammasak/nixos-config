@@ -7,7 +7,11 @@ rev. Line numbers are in sammasak/ARTEX at `ab40834`; Norma lines are from the g
 re-read in the module the build vendors before any test is trusted. Taking upstream in is the ADR's "Fork branch
 and upstream sync".
 
-The build is the assessment build. No patch is switched by a setting, a flag or a database row.
+No patch is switched by a setting, a flag or a database row. There are two builds of the one branch, told apart
+at build time by the `embedui` tag. `pkgs.artex` has the tag: it is the standing build, with the UI. `pkgs.artex-run`
+has no tag: it is the per-run assessment build, with no UI in the binary, and a build check fails if its binary
+carries the tag. Patches 1 and 4 are the same in both. Patch 2 has parts for each, listed there. Patch 3 is in
+the run build only.
 
 ## Patch 1: tools
 
@@ -86,9 +90,20 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
   exemption, decides a pin request or changes a task's `target_gate` is served. The embedded web UI is not
   served.
 - One task per server lifetime: a second `POST /api/tasks` answers 404.
-- The table above is the per-run list, compiled into the build without the `embedui` tag. The standing build
-  (with the tag, so with the UI) compiles in the standing list instead: the ADR's route decision table, the same
-  routes its edge site serves. The tag picks the list at build time; no setting, flag or row does.
+
+**Which parts each build gets.**
+
+| Part of patch 2 | Run build | Standing build |
+|---|---|---|
+| No scheduler, notifier, MCP discovery or archive recovery at start | yes | yes |
+| Every non-terminal task paused at start | yes | yes; the owner resumes one in the UI |
+| A positive route list, 404 otherwise | the phase table above | the ADR's route decision table, no phases |
+| The embedded UI | not in the binary | served |
+| One task per server lifetime | yes | no |
+| Settings writes answer 404 after the task exists | yes | not needed: never served at all |
+| `timeout_seconds` missing or 0 becomes 3600; larger is cut to 3600 | no; enrollment sets it | yes |
+
+The tag picks the parts at build time.
 
 **Tests.**
 
@@ -99,6 +114,10 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
 - After the task exists, each settings, profile and prompt write answers 404. An exemption write answers 404 in
   every phase.
 - A second `POST /api/tasks` in the same server lifetime answers 404 and creates no row.
+- Standing build: every refused row of the ADR's table answers 404 with a valid session; a task created with no
+  timeout, with 0 and with 99999 is stored with 3600; tasks found running at start are paused and stay paused
+  until resumed; a second task can be created.
+- The run binary has no `embedui` tag and answers the stub's 404 at `/`.
 
 ## Patch 3: no setup token
 
