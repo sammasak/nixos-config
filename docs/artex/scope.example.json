@@ -1,0 +1,53 @@
+{
+  "_shape": "Placeholders only. Real entries are filled at enrollment and reviewed by the owner before the first live run (ADR 0099, slice 8). An entry names one of our own sam.fleet.sites or sam.fleet.listeners; a free host name, address or CIDR is not a valid entry and fails evaluation.",
+  "window": {
+    "days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+    "start": "HH:MM",
+    "max_runtime": "2h"
+  },
+  "profile": {
+    "mode": "read-only",
+    "noise": "quiet",
+    "workers": 1,
+    "task_timeout_seconds": 3600,
+    "task_budget_tokens": 400000,
+    "task_budget_turns": 80,
+    "intent_budget_tokens": 120000,
+    "intent_budget_turns": 25
+  },
+  "assets": [
+    {
+      "service": "<service-name>",
+      "site": "<a sam.fleet.sites name, e.g. app.example.invalid>",
+      "host": "<the fleet host that serves it>",
+      "ports": [443],
+      "owner_repo": "sammasak/<repo that owns the fix>",
+      "authenticated": false,
+      "note": "<why it is in scope, what must not be touched>"
+    },
+    {
+      "service": "<service-name>",
+      "listener": "<a sam.fleet.listeners name>",
+      "host": "<the fleet host that serves it>",
+      "ports": [0],
+      "owner_repo": "sammasak/<repo that owns the fix>",
+      "authenticated": false,
+      "note": "<ports is derived from the listener; 0 here is a placeholder>"
+    }
+  ],
+  "never": [
+    "<a site or listener that stays out even though it is ours, with the reason: e.g. the edge, backups, the deployer>"
+  ],
+  "_rendered_task_payload": {
+    "_comment": "What the enrollment step sends to POST /api/tasks for one run; derived, never hand-written.",
+    "name": "assessment-<date>",
+    "description": "Authorized read-only assessment of the listed owned services. Identify and evidence only: no denial of service, no writes, no credential guessing, no movement past the evidence of a finding.",
+    "goal": "<one bounded goal>",
+    "timeout_seconds": 3600,
+    "target_gate": true,
+    "intercept_rules": [
+      { "enabled": true, "action": "allow", "kind": "exact_domain", "pattern": "<site>", "note": "<service>" },
+      { "enabled": true, "action": "allow", "kind": "exact_ip", "pattern": "<address from sam.fleet>", "note": "<service>" }
+    ]
+  }
+}
