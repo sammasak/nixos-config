@@ -19,7 +19,10 @@ only when `herdr workspace get` still shows its recorded `retro-*` label (an id 
 dropped, never closed) and the agent in its recorded pane is idle, done or gone; one still working or blocked is
 kept. A second run on the same day labels its workspace `retro-<MMDD>-<HHMM>`. It then creates a Herdr workspace `retro-<MMDD>` in
 `$HOME` (pre-trusted), runs `claude-nightly-retro-agent` there with `herdr pane run`, and renames the detected agent
-to the label. The agent wrapper reads the long-lived token from `/run/secrets/claude_oauth_token` into
+to the label. Once the agent is registered it starts a transient user unit `claude-nightly-retro-close-<workspace>`
+(`systemd-run --no-block`, oneshot): `herdr agent wait <pane> --until done` for up to 12 hours, then, only on that
+success, `herdr workspace close <workspace>` as its `ExecStartPost` (#1977); a retro still working, blocked or seen
+(idle) is left for the next night's sweep. The agent wrapper reads the long-lived token from `/run/secrets/claude_oauth_token` into
 `CLAUDE_CODE_OAUTH_TOKEN` (the interactive login does not work headless; the token never reaches a command line or
 pane text) and execs `claude` as `claude` (Herdr detects it by argv[0]) on `claude-fable-5-1` in plan mode with
 `--allowedTools=Bash,Read,Grep,Glob,WebFetch,WebSearch,Agent`, on
