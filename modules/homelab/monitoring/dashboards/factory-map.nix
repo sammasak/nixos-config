@@ -1308,6 +1308,182 @@ let
     };
   };
 
+  verdictMappings = [
+    {
+      type = "value";
+      options."-1" = {
+        text = "Scale down";
+        color = status.over;
+        index = 0;
+      };
+    }
+    {
+      type = "value";
+      options."0" = {
+        text = "Hold";
+        color = ink.primary;
+        index = 1;
+      };
+    }
+    {
+      type = "value";
+      options."1" = {
+        text = "Scale up";
+        color = status.ok;
+        index = 2;
+      };
+    }
+  ];
+  hostInput = input: ''max by (node) (factory:host_scale_input{input="${input}"})'';
+  capacityColumns = [
+    {
+      field = "Value #CONF";
+      expr = "max by (node) (factory_host_slots_configured)";
+      properties = [
+        (prop "displayName" "Slots configured")
+        (prop "description" "Worker slots this host is set up to run.")
+        (prop "decimals" 0)
+      ];
+    }
+    {
+      field = "Value #CAP";
+      expr = "max by (node, resource) (factory_host_slot_capacity)";
+      properties = [
+        (prop "displayName" "Capacity now")
+        (prop "description" "Worker slots this host could carry now, from its free memory and CPU.")
+        (prop "decimals" 0)
+      ];
+    }
+    {
+      field = "Value #HEAD";
+      expr = "max by (node) (factory_host_slot_headroom)";
+      properties = [
+        (prop "displayName" "Headroom")
+        (prop "description" "Capacity now minus slots configured. Below zero, the host runs more slots than it can carry.")
+        (prop "decimals" 0)
+        (prop "custom.cellOptions" { type = "color-text"; })
+        (prop "thresholds" {
+          mode = "absolute";
+          steps = [
+            (step status.over null)
+            (step ink.primary 0)
+          ];
+        })
+      ];
+    }
+    {
+      field = "Value #VERDICT";
+      expr = "max by (node) (factory:host_scale_verdict)";
+      properties = [
+        (prop "displayName" "Verdict")
+        (prop "description" "What this host's readings say: add slots, keep them, or remove some.")
+        (prop "mappings" verdictMappings)
+        (prop "custom.cellOptions" { type = "color-text"; })
+      ];
+    }
+    {
+      field = "Value #PSI";
+      expr = hostInput "psi_memory_some";
+      properties = [
+        (prop "displayName" "PSI memory some")
+        (prop "description" "Share of time at least one task on this host waited for memory.")
+        (prop "unit" "percentunit")
+      ];
+    }
+    {
+      field = "Value #PSIFULL";
+      expr = hostInput "psi_memory_full_10m";
+      properties = [
+        (prop "displayName" "PSI memory full 10 min")
+        (prop "description" "Share of the last 10 minutes in which every task on this host waited for memory.")
+        (prop "unit" "percentunit")
+      ];
+    }
+    {
+      field = "Value #OOM";
+      expr = hostInput "slots_oom_kills_1h";
+      properties = [
+        (prop "displayName" "Guest OOM kills 1 h")
+        (prop "description" "Processes the kernel killed for lack of memory inside this host's worker slots in the last hour.")
+        (prop "decimals" 0)
+      ];
+    }
+    {
+      field = "Value #LOCK";
+      expr = hostInput "heavy_lock_wait_max1h";
+      properties = [
+        (prop "displayName" "Heavy-lock wait max 1 h")
+        (prop "description" "Longest wait in the last hour for the lock that lets one heavy build run at a time on this host.")
+        (prop "unit" "s")
+        (prop "decimals" 0)
+      ];
+    }
+  ];
+  byHost = {
+    type = "table";
+    title = "Capacity by host";
+    description = "One row per host: slots configured, how many it could carry now and which resource limits it, the host's verdict and the readings behind it. A missing reading shows as no data, never as zero.";
+    datasource = prom;
+    gridPos = grid 0 51 24 7;
+    targets = map (c: perRepo (lib.removePrefix "Value #" c.field) c.expr) capacityColumns;
+    transformations = [
+      { id = "merge"; }
+      {
+        id = "sortBy";
+        options.sort = [ { field = "node"; } ];
+      }
+      {
+        id = "organize";
+        options = {
+          excludeByName.Time = true;
+          indexByName = lib.listToAttrs (
+            lib.imap0 (i: f: lib.nameValuePair f i) (
+              [
+                "node"
+                "Value #CONF"
+                "Value #CAP"
+                "Value #HEAD"
+                "resource"
+              ]
+              ++ map (c: c.field) (lib.drop 3 capacityColumns)
+            )
+          );
+        };
+      }
+    ];
+    fieldConfig = {
+      defaults = {
+        unit = "none";
+        noValue = "no data";
+        color.mode = "thresholds";
+        thresholds = {
+          mode = "absolute";
+          steps = [ (step ink.primary null) ];
+        };
+        custom = {
+          align = "auto";
+          cellOptions.type = "auto";
+        };
+      };
+      overrides = [
+        (byName "node" [
+          (prop "displayName" "Host")
+          (prop "custom.minWidth" 130)
+        ])
+        (byName "resource" [
+          (prop "displayName" "Limiting resource")
+          (prop "description" "The resource that runs out first on this host: memory or cpu.")
+        ])
+      ]
+      ++ map (c: byName c.field c.properties) capacityColumns;
+    };
+    options = {
+      showHeader = true;
+      cellHeight = "sm";
+      footer.show = false;
+    };
+  };
+
   flow = [
     {
       title = "Wait for a worker";
@@ -1471,7 +1647,7 @@ in
 
             A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
 
-            The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side.
+            The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side. The Capacity row at the bottom says, per host and for the fleet, whether to add worker slots, keep them or remove some, and which reading decided it.
 
             Select a card to open the page behind it, or start at the [work item deep dive](/d/factory-work-item). The states, limits and arrows come from [docs/factory-states.md](https://github.com/sammasak/nixos-config/blob/main/docs/factory-states.md); a check fails when this page and that document disagree.
           '';
@@ -1549,6 +1725,49 @@ in
           tooltip.mode = "single";
         };
       }
+      {
+        type = "row";
+        title = "Capacity";
+        collapsed = false;
+        gridPos = grid 0 48 24 1;
+        panels = [ ];
+      }
+      (tile "Fleet verdict"
+        "Whether the fleet should add worker slots, keep them, or remove some, from every host's memory and CPU readings and the queue."
+        (grid 0 49 8 2)
+        "none"
+        "factory:scale_verdict"
+        {
+          fieldConfig.defaults.mappings = verdictMappings;
+        }
+      )
+      (tile "Demand" "Whether tickets are waiting while the worker slots are busy." (grid 8 49 8 2) "none"
+        "factory:scale_demand"
+        {
+          fieldConfig.defaults.mappings = [
+            {
+              type = "value";
+              options."0" = {
+                text = "No waiting work";
+                color = ink.primary;
+                index = 0;
+              };
+            }
+            {
+              type = "value";
+              options."1" = {
+                text = "Tickets wait";
+                color = status.near;
+                index = 1;
+              };
+            }
+          ];
+        }
+      )
+      (tile "Slots busy" "Share of the fleet's worker slots that are working now." (grid 16 49 8
+        2
+      ) "percentunit" "factory:slots_busy:ratio" { })
+      byHost
     ]
   );
 }
