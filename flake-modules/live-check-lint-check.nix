@@ -14,7 +14,8 @@
             }
             ''
               cp ${../scripts/gate_probe.py} gate_probe.py
-              PYTHONPATH=$PWD python3 ${../scripts/test-lint-live-check.py} ${../scripts/lint-live-check.py} | tee $out
+              PYTHONPATH=$PWD python3 ${../scripts/test-lint-live-check.py} ${../scripts/lint-live-check.py}
+              touch $out
             '';
       };
     };

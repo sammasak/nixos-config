@@ -1,8 +1,8 @@
 """Each nspawn worker slot on this host and the task checked out in it, as one node-exporter textfile (nixos-config#1688).
 
 Per slot, from one `systemctl show container@<slot>...`, the series METRICS names. A slot systemctl cannot read or
-has not loaded gets no series: unknown, never a 0. So does a FreezerState outside FREEZER or a MemoryCurrent or start
-time that is no plain ASCII integer, with one stderr line naming it. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
+has not loaded gets no series: unknown, never a 0. So does a FreezerState outside FREEZER or a MemoryCurrent,
+CPUUsageNSec or start time that is no plain ASCII integer, with one stderr line naming it. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
 branch pool/<repo>-<issue>; a detached HEAD, a linked worktree, another branch or a malformed name is none. A task
 counts only while it is busy: the slot is active and a process in its unit's cgroup tree has its working directory
 in the checkout or below it, so a finished task's leftover checkout counts for nothing. The guest owns its home:
@@ -32,19 +32,21 @@ import subprocess
 import sys
 from typing import Literal
 
-Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_started_timestamp_seconds",
+Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds",
                  "worker_work_entries", "worker_task_info", "worker_kept_bytes", "worker_kept_archives"]
 METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
     "worker_memory_bytes": "MemoryCurrent of the slot's container@ unit, while it runs.",
+    "worker_cpu_usage_nanoseconds": "CPUUsageNSec of the slot's container@ unit, while it runs: CPU used since it started.",
     "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
     "worker_work_entries": "The number of entries directly in the slot's home/work (0 when it has none), running or not.",
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
     "worker_kept_bytes": "The bytes of the regular files directly in the host's snapshots/kept, the reset slots' kept archives.",
     "worker_kept_archives": "The number of regular files directly in the host's snapshots/kept.",
 }
-PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "ActiveEnterTimestamp", "ControlGroup")
+PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "CPUUsageNSec", "ActiveEnterTimestamp",
+         "ControlGroup")
 FREEZER = {"running": 0, "thawing": 0, "freezing": 1, "frozen": 1, "freezing-by-parent": 1, "frozen-by-parent": 1}
 NOT_SET = ("", "[not set]")
 OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -266,6 +268,8 @@ def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_
             rows.append(("worker_frozen", frozen, {}))
     if active and (memory := integer(slot, props, "MemoryCurrent")) is not None:
         rows.append(("worker_memory_bytes", memory, {}))
+    if active and (cpu := integer(slot, props, "CPUUsageNSec")) is not None:
+        rows.append(("worker_cpu_usage_nanoseconds", cpu, {}))
     if active and (started := integer(slot, props, "ActiveEnterTimestamp", "@")) is not None:
         rows.append(("worker_started_timestamp_seconds", started, {}))
     entries = work_entries(state_dir / slot / "home")

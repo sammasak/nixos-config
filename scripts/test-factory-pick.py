@@ -704,13 +704,17 @@ def check_close(tmp):
     for job in ("review", "fix"):
         for nxt, writes in [("hold", [post(21, HOLD)]), ("parked", [post(21, "agent:pool-parked")]), ("review", []), ("none", [])]:
             r = closing(tmp, job, f"Done: acer-swift-dev1\nNext: {nxt}")
-            check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(21)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
-                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap and the free ({r.mutations()}, {r.err[-300:]})")
-    for job, target in [("implement", 20), ("fix", 21)]:
+            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
+                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap ({r.mutations()}, {r.err[-300:]})")
+    for job, target in [("implement", 20), ("review", 21), ("fix", 21)]:
         r = closing(tmp, job, f"Done: PR #21 (head {HEAD})\n-- acer-swift dev1", labels=["agent:pool-running"])
         writes = [delete(20, "agent:pool-running")] if job == "implement" else []
         check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(target)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
               f"{job}, Done: PR #21 (head <sha>) is Next: review: {writes or 'no label'}, then the reap and the free "
+              f"({r.mutations()}, {r.err[-300:]})")
+        r = closing(tmp, job, "Done: none\nlanded in #19\n-- acer-swift dev1", labels=["agent:pool-running"])
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(target)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"{job}, Done: none is Next: none: {writes or 'no label'}, then the reap and the free "
               f"({r.mutations()}, {r.err[-300:]})")
     for job, body, labels in [("triage", "Triage: Ready", ()), ("triage", "Triage: ready now", ()),
                               ("triage", "Triage: needs-decision", ()),
@@ -721,6 +725,8 @@ def check_close(tmp):
                               ("implement", f"Done: PR #2a (head {HEAD})", ["agent:pool-running"]),
                               ("implement", f"Done: PR #21 (head {HEAD}); x", ["agent:pool-running"]),
                               ("implement", f"Done: PR #21 (head {HEAD.upper()})", ["agent:pool-running"]),
+                              ("implement", "Done: none yet", ["agent:pool-running"]),
+                              ("review", "Done: None", ()),
                               ("review", "Done: acer-swift-dev1\nNext: ready", ())]:
         n = 21 if job == "review" else 20
         hold = [post(n, HOLD), *([delete(n, "agent:pool-running")] if labels else [])]
@@ -810,27 +816,67 @@ def fenced(skills):
     return out
 
 
+def protocol(skills):
+    rows = {}
+    for line in pathlib.Path(skills, "skills/factory-loop/protocol.tsv").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, writer, _, _, accepted, refused, status = line.split("\t")
+            rows[name] = (set(writer.split(",")), accepted.split(" | "), refused.split(" | "), status)
+    return rows
+
+
 def check_contract(tmp, skills):
     blocks = {b.split("\n", 1)[0]: b for b in fenced(skills)}
-    want = {"Triage: ready", "Triage: epic", "Triage: duplicate", "Triage: wontfix", "Done: acer-swift-dev1"}
-    check(want <= blocks.keys() and blocks.get("Done: acer-swift-dev1", "").split("\n")[1:2] == ["Next: review"],
-          f"the skill's closing-comment examples include {sorted(want)} with Next: review ({sorted(blocks)})")
+    want = {"Triage: ready", "Triage: epic", "Triage: duplicate", "Triage: wontfix"}
+    check(want <= blocks.keys(), f"the skill's closing-comment examples include {sorted(want)} ({sorted(blocks)})")
     for first, job, labels, writes in [("Triage: ready", "triage", (), [post(20, "agent:pool-ready")]),
                                        ("Triage: epic", "triage", (), [post(20, HOLD), post(20, "epic")]),
                                        ("Triage: duplicate", "triage", (), [post(20, "duplicate")]),
-                                       ("Triage: wontfix", "triage", (), [post(20, "wontfix")]),
-                                       ("Done: acer-swift-dev1", "implement", ["agent:pool-running"],
-                                        [delete(20, "agent:pool-running")])]:
+                                       ("Triage: wontfix", "triage", (), [post(20, "wontfix")])]:
         r = closing(tmp, job, blocks.get(first, first + " missing from the skill"), labels=labels)
         check(r.rc == 0 and r.ghwrites() == [*writes, freed_on()] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
               f"the skill's {first!r} example, verbatim, writes {writes}, reaps and frees ({r.mutations()}, {r.err[-200:]})")
-    work = pathlib.Path(skills, "skills/factory-loop/prompts/work.md").read_text()
-    done = re.findall(r'"(Done: [^"]*)"', work)
-    check(done == ["Done: PR #<n> (head <sha>)"], f"prompts/work.md names one Done line, Done: PR #<n> (head <sha>) ({done})")
-    body = (done or ["Done: missing from prompts/work.md"])[0].replace("<n>", "21").replace("<sha>", HEAD)
-    r = closing(tmp, "implement", body, labels=["agent:pool-running"])
-    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running"), freed_on()] and r.herdrwrites() == [EXIT],
-          f"prompts/work.md's Done line {body!r} closes the implement claim as Next: review ({r.mutations()}, {r.err[-200:]})")
+    skill = pathlib.Path(skills, "skills/factory-loop/SKILL.md").read_text()
+    check("`Done: PR #<n> (head <sha>)`" in skill and "`Done: none`" in skill,
+          "SKILL.md names the two closing forms, Done: PR #<n> (head <sha>) and Done: none")
+    rows = protocol(skills)
+    want = {"done-pr": "current", "done-none": "current", "done-slot": "deprecated", "next": "deprecated"}
+    check({n: rows[n][3] for n in want if n in rows} == want and all({"worker", "reviewer"} <= rows[n][0] for n in want),
+          f"protocol.tsv has Done: PR and Done: none current and Done: <host>-<slot> and Next: deprecated, each "
+          f"written by worker and reviewer ({ {n: rows.get(n) for n in want} })")
+    running = [delete(20, "agent:pool-running")]
+    slotted = [f"{d}\n{n}" for d in rows.get("done-slot", ((), ["done-slot missing"]))[1]
+               for n in rows.get("next", ((), ["next missing"]))[1]]
+    for name, bodies in [("done-pr", rows.get("done-pr", ((), ["done-pr missing"]))[1]),
+                         ("done-none", rows.get("done-none", ((), ["done-none missing"]))[1]), ("done-slot", slotted)]:
+        for body in bodies:
+            for job in ("implement", "review", "fix"):
+                writes = [*running, freed_on()] if job == "implement" else [freed_on(21)]
+                r = closing(tmp, job, body, labels=["agent:pool-running"])
+                check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                      f"protocol.tsv's accepted {name} example {body!r} closes a {job} claim: {writes}, "
+                      f"after the reap and the free ({r.mutations()}, {r.err[-200:]})")
+    refused = [b for n in ("done-pr", "done-none", "done-slot") for b in rows.get(n, ((), (), []))[2]]
+    refused += [f"{d}\n{n}" for d in rows.get("done-slot", ((), []))[1] for n in rows.get("next", ((), (), []))[2]]
+    check(len(refused) >= 6, f"protocol.tsv refuses Done: and Next: examples ({refused})")
+    for body in refused:
+        r = closing(tmp, "implement", body, labels=["agent:pool-running"], work=3)
+        check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments", "body=Unparsed: acer-swift-dev1"),
+                                             post(20, HOLD), *running] and not r.herdrwrites(),
+              f"protocol.tsv's refused example {body!r} holds the implement claim with Unparsed: and reaps nothing "
+              f"({r.mutations()}, {r.err[-200:]})")
+    for prompt, job, forms in [("work.md", "implement", ["Done: PR #<n> (head <sha>)", "Done: none"]),
+                               ("review.md", "review", ["Done: PR #<P> (head <sha>)", "Done: none"])]:
+        text = pathlib.Path(skills, "skills/factory-loop/prompts", prompt).read_text()
+        done = sorted(set(re.findall(r'"(Done: [^"]*)"', text)))
+        check(done == forms, f"prompts/{prompt} names the Done lines {forms} ({done})")
+        for form in done:
+            body = re.sub(r"<[nP]>", "21", form).replace("<sha>", HEAD)
+            writes = [*running, freed_on()] if job == "implement" else [freed_on(21)]
+            r = closing(tmp, job, body, labels=["agent:pool-running"])
+            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                  f"prompts/{prompt}'s Done line {body!r} closes the {job} claim: {writes}, after the reap and the free "
+                  f"({r.mutations()}, {r.err[-200:]})")
 
 
 def check_wip(tmp):
@@ -1147,6 +1193,11 @@ def check_fix_done(tmp):
           f"a fix claim on PR #21 and, after it, a Done: on linked issue #20 naming PR #21 and its head: dev1 alone is "
           f"reaped and freed with Freed: on the PR, and dev2's fix claim on PR #23 stays open (#1994) "
           f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    none = {**world, "comments": {**world["comments"], "o/r#20": [*first, comment(30, "Done: none\nlanded in #19")]}}
+    r = run(tmp, none, slots=slots, args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites() == [freed],
+          f"a fix claim on PR #21 and, after it, Done: none on linked issue #20 (#2009): dev1 alone is reaped and freed "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
     after = {**world, "herdr": {"acer-swift": {**herdr(), "procs": {**herdr()["procs"], "w3:p1": proc("dev2", tail=("o/r", "22"))}}},
              "comments": {**world["comments"], "o/r#21": [*fix, comment(31, "Freed: acer-swift-dev1")]}}
     for tick in ("next", "one after"):
@@ -1163,6 +1214,8 @@ def check_fix_done(tmp):
                                            f"({r.mutations()}, {r.err[-300:]})")
     for what, over in [
             ("posted before the claim", {"o/r#20": [*first, comment(15, done)]}),
+            ("none posted before the claim", {"o/r#20": [*first, comment(15, "Done: none")]}),
+            ("none by a stranger", {"o/r#20": [*first, comment(30, "Done: none", user="stranger")]}),
             ("naming another PR of the same head", {"o/r#20": [*first, comment(30, f"Done: PR #23 (head {HEAD})")]}),
             ("naming a head the PR has left", {"o/r#20": [*first, comment(30, f"Done: PR #21 (head {OLD_HEAD})")]}),
             ("in the slot form", {"o/r#20": [*first, comment(30, "Done: acer-swift-dev1\nNext: review")]}),
