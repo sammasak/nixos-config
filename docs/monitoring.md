@@ -100,7 +100,7 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   open pull requests and its alerts, each pull request number a link to GitHub. Both take their helpers from
   `page.nix` and their status colours from `factory-look.nix`; neutral numbers wear the theme's text colour, so
   both read in light and dark.
-- `project.nix` is a function. `import ./dashboards/project.nix { inherit lib; } { }` is the page with the Project
+- `project.nix` is a function. Called with `{ }` it is the page with the Project
   picker (the same `repo` variable as the factory map, one value at a time), and its links open the map and the
   work item page filtered to that project. A project that wants a page of its own calls it with
   `{ uid; title; repo; panels; }` in `dashboards.nix`: `repo` pins the page to one repository, and `panels` are that
