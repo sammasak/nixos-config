@@ -17,8 +17,9 @@ symlink; a kept directory that is missing, unreadable or holds more than MAX_SCA
 one stderr line. With `--heavy-lock FILE`, per host, the heavy-work lock from at most MAX_LOCKS lines of <proc>/locks on
 FILE's device and inode: whether a granted lock is listed, and per waiter (a slot whose ControlGroup holds the blocked
 process's cgroup v2 path, else host, an unreadable cgroup included) the blocked requests and the age in whole seconds
-of the oldest, from btime in <proc>/stat and field 22 of <proc>/<pid>/stat (a waiter whose stat is unreadable counts
-but has no age), 0 with none, one series for host and each active slot with a ControlGroup; a lock file,
+of the oldest, from btime in <proc>/stat and field 22 of <proc>/<pid>/stat, for a waiter that is a flock(1)
+process only, which starts as its wait does (any other waiter, such as a long-lived process calling flock(2), or
+one whose stat is unreadable, counts but has no age), 0 with none, one series for host and each active slot with a ControlGroup; a lock file,
 <proc>/locks or btime that cannot be read gives none of them, with one stderr line.
 
 Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] [--heavy-lock FILE]
@@ -71,7 +72,7 @@ MAX_CGROUPS = 256
 MAX_PIDS = 1024
 MAX_DEPTH = 64
 MAX_LOCKS = 4096
-LOCK = re.compile(r"\d+: (-> )?\S+ +\S+ +\S+ +(-?\d+) +([0-9a-f]+:[0-9a-f]+:\d+) ")
+LOCK = re.compile(r"\d+: +(-> +)?\S+ +\S+ +\S+ +(-?\d+) +([0-9a-f]+:[0-9a-f]+:\d+) ")
 Row = tuple[Metric, int, dict[str, str]]
 Ident = tuple[int, int]
 
@@ -267,7 +268,8 @@ def waiter(proc: str, pid: int, groups: dict[str, str]) -> str:
 def started(proc: str, pid: int, btime: int) -> float | None:
     try:
         with open(f"{proc}/{pid}/stat", "rb") as f:
-            return btime + int(f.read(4096).rpartition(b")")[2].split()[19]) / os.sysconf("SC_CLK_TCK")
+            head, _, tail = f.read(4096).partition(b" (")[2].rpartition(b")")
+        return btime + int(tail.split()[19]) / os.sysconf("SC_CLK_TCK") if head == b"flock" else None
     except (OSError, ValueError, IndexError):
         return None
 

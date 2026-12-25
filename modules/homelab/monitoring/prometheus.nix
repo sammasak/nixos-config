@@ -159,7 +159,7 @@ in
           }
           {
             source_labels = [ "id" ];
-            regex = "/environments\\.slice|/environments\\.slice/(environments-agents\\.slice/)?container@[^/]+\\.service";
+            regex = "/environments\\.slice(/environments-agents\\.slice)?|/environments\\.slice/(environments-agents\\.slice/)?container@[^/]+\\.service";
             action = "keep";
           }
           {
@@ -167,6 +167,12 @@ in
             regex = "/environments\\.slice";
             target_label = "cgroup";
             replacement = "slots";
+          }
+          {
+            source_labels = [ "id" ];
+            regex = "/environments\\.slice/environments-agents\\.slice";
+            target_label = "cgroup";
+            replacement = "agent-slots";
           }
           {
             source_labels = [ "id" ];

@@ -31,8 +31,6 @@ groups:
         expr: sum by (node, slot) (rate(container_pressure_io_waiting_seconds_total{job="cadvisor",cgroup="slot"}[5m]))
       - record: slot:pressure_io_full:ratio5m
         expr: sum by (node, slot) (rate(container_pressure_io_stalled_seconds_total{job="cadvisor",cgroup="slot"}[5m]))
-      - record: slot:oom_kills:increase1h
-        expr: sum by (node, slot) (increase(container_oom_events_total{job="cadvisor",cgroup="slot"}[1h]))
 
   - name: capacity.host
     rules:
@@ -44,24 +42,32 @@ groups:
         expr: max by (node) (container_spec_memory_limit_bytes{job="cadvisor",cgroup="slots"}) > 0
       - record: node:memory_host_services_bytes
         expr: |
-          max by (node) (node_memory_MemTotal_bytes{job="node-exporter"} - node_memory_MemAvailable_bytes{job="node-exporter"})
-            - max by (node) (container_memory_working_set_bytes{job="cadvisor",cgroup="slots"})
+          clamp_min(
+            max by (node) (node_memory_MemTotal_bytes{job="node-exporter"} - node_memory_MemAvailable_bytes{job="node-exporter"})
+              - max by (node) (container_memory_working_set_bytes{job="cadvisor",cgroup="slots"}),
+            0
+          )
       - record: node:memory_host_services_bytes:p95_24h
         expr: quantile_over_time(0.95, node:memory_host_services_bytes[24h])
       - record: node:cpu_host_services_cores:rate5m
         expr: |
-          sum by (node) (rate(node_cpu_seconds_total{job="node-exporter",mode!~"idle|iowait|steal"}[5m]))
-            - sum by (node) (rate(container_cpu_usage_seconds_total{job="cadvisor",cgroup="slots"}[5m]))
+          clamp_min(
+            sum by (node) (rate(node_cpu_seconds_total{job="node-exporter",mode!~"idle|iowait|steal"}[5m]))
+              - sum by (node) (rate(container_cpu_usage_seconds_total{job="cadvisor",cgroup="slots"}[5m])),
+            0
+          )
       - record: node:cpu_host_services_cores:p95_24h
         expr: quantile_over_time(0.95, node:cpu_host_services_cores:rate5m[24h])
       - record: node:swap_used_bytes
         expr: max by (node) (node_memory_SwapTotal_bytes{job="node-exporter"} - node_memory_SwapFree_bytes{job="node-exporter"})
+      - record: node:slots_oom_kills:increase1h
+        expr: sum by (node) (increase(container_oom_events_total{job="cadvisor",cgroup=~"slots|agent-slots"}[1h]))
       - record: node:oom_kills:increase1h
         expr: max by (node) (increase(node_vmstat_oom_kill{job="node-exporter"}[1h]))
       - record: node:nix_store_avail_bytes
         expr: max by (node) (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/nix/store"})
       - record: node:scratch_avail_bytes
-        expr: max by (node) (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/workers"})
+        expr: max by (node) (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"})
       - record: node:pressure_cpu_some:ratio5m
         expr: max by (node) (rate(node_pressure_cpu_waiting_seconds_total{job="node-exporter"}[5m]))
       - record: node:pressure_memory_some:ratio5m

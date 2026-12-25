@@ -37,8 +37,20 @@ tests:
         values: '0+30x30'
       - series: 'container_pressure_io_stalled_seconds_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
         values: '0+24x30'
-      - series: 'container_oom_events_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+      - series: 'container_oom_events_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slots"}'
         values: '0x10 1x10 2x10'
+      - series: 'container_oom_events_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="agent-slots"}'
+        values: '0x20 1x10'
+      - series: 'container_oom_events_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slot",slot="dev1"}'
+        values: '0x20 5x10'
+      - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="slots",device="/dev/sda"}'
+        values: '0+6000x30'
+      - series: 'container_memory_working_set_bytes{job="cadvisor",instance="acer-swift",node="acer-swift",cgroup="agent-slots"}'
+        values: '9000000000x30'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",device="/dev/sda1",fstype="vfat",mountpoint="/boot"}'
+        values: '900000x30'
+      - series: 'worker_heavy_lock_held{job="other",instance="192.168.10.110:9100",node="acer-swift"}'
+        values: '1x30'
       - series: 'node_memory_MemTotal_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
         values: '16000000000x30'
       - series: 'node_memory_MemAvailable_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
@@ -65,7 +77,7 @@ tests:
         values: '0x10 2x20'
       - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",device="/dev/sda2",fstype="ext4",mountpoint="/nix/store"}'
         values: '50000x30'
-      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",device="/dev/sda2",fstype="ext4",mountpoint="/var/lib/workers"}'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",device="/dev/sda2",fstype="ext4",mountpoint="/"}'
         values: '40000x30'
       - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift"}'
         values: '0+18x30'
@@ -153,11 +165,14 @@ tests:
         exp_samples:
           - labels: 'slot:pressure_io_full:ratio5m{node="acer-swift",slot="dev1"}'
             value: 0.4
-      - expr: slot:oom_kills:increase1h
+      - expr: node:slots_oom_kills:increase1h
         eval_time: 30m
         exp_samples:
-          - labels: 'slot:oom_kills:increase1h{node="acer-swift",slot="dev1"}'
-            value: 2
+          - labels: 'node:slots_oom_kills:increase1h{node="acer-swift"}'
+            value: 3
+      - expr: node:heavy_lock_held
+        eval_time: 30m
+        exp_samples: []
       - expr: node:memory_total_bytes
         eval_time: 30m
         exp_samples:
