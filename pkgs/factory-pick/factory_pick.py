@@ -25,6 +25,9 @@ POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
+FACTORY = "factory"
+BEFORE = re.compile(r"[^`]*[0-9][^`]*`[^`]*[^`\s][^`]*`.*")
+FILE = re.compile(r"[\w.-]*/[\w./-]*\.\w+")
 SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 BOUND = 3
@@ -207,6 +210,14 @@ def wip(path: str, now: datetime) -> int | None:
     return len(set(AWAITING.findall(text)))
 
 
+def unmeasured(body: str) -> list[str]:
+    lines = [line.strip() for line in body.splitlines()]
+    tests: list[tuple[str, Any]] = [("Metric:", bool), ("Before:", BEFORE.fullmatch),
+                                    ("Check:", lambda v: any(re.search("test|check", f) for f in FILE.findall(v)))]
+    return [key for key, ok in tests
+            if not any(line.startswith(key + " ") and ok(line[len(key) + 1:].strip()) for line in lines)]
+
+
 def is_night(now: datetime, night: str) -> bool:
     start, end = night.split("-")
     hm = now.astimezone().strftime("%H:%M")
@@ -341,7 +352,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
-            return "implement" if READY in it.labels else None
+            if READY not in it.labels:
+                return None
+            if FACTORY in it.labels and (missing := unmeasured(it.body)):
+                log(f"{it.key} is labelled {FACTORY} with no {', '.join(missing)} line, no implement job")
+                return None
+            return "implement"
         if it.key not in linked:
             return None
         graded = grades(it)
