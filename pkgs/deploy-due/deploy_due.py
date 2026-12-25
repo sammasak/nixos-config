@@ -62,12 +62,22 @@ deploy-due --repo URL --record HOST
     exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
-    mode=switch.
+    mode=switch, and live: fail, unknown or pass, the worst of the STATE/HOST.live entries for that rev, none
+    without one.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
     one deploy record result=fail (reason: that result, seconds, the sha of STATE/HOST.rev, "unknown" without one), so
-    a failed or rolled-back deploy shows on the dashboards; always exit 0."""
+    a failed or rolled-back deploy shows on the dashboards; always exit 0.
+deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
+    before --record: the PRs first deployed, `Merge pull request #N from` subjects in `gh api` compare from
+    STATE/HOST.sha to STATE/HOST.rev (nothing without an earlier sha or with the same), each with a whole `Live-check:
+    NAME` line in its body, NAME [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of
+    BASE?rev=REV#liveChecks.HOST names the checks there, and each named one builds and runs its mainProgram with TARGET
+    under a 300 s timeout. Into STATE/HOST.live, merged by PR: {"N": {"sha", "check", "result", "at"}}, result pass
+    (exit 0), fail (another exit or the timeout) or unknown (no build or no program); a PR without a line or whose NAME
+    is not there gets no entry, and a failed gh or evaluation records nothing for the PRs it hides. Exit 0 but on a
+    usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails a deploy."""
 
 from __future__ import annotations
 
@@ -93,6 +103,10 @@ NEXT = "/nix/var/nix/profiles/system"
 LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system.boot.loader.kernelFile}" ]'
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STORE = "/nix/store/"
+MERGE = re.compile(r"Merge pull request #([0-9]+) from ")
+LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
+LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+LIVE_TIMEOUT = 300
 
 
 def say(text: str) -> None:
@@ -377,6 +391,98 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     return rc
 
 
+def gh(*argv: str) -> str:
+    return subprocess.run(["gh", "api", *argv], capture_output=True, text=True, check=True, timeout=120).stdout
+
+
+def failure(e: Exception) -> str:
+    return e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) and e.stderr else repr(e)
+
+
+def named(github: str, old: str, new: str) -> dict[str, str]:
+    subjects = gh("--paginate", f"repos/{github}/compare/{old}...{new}", "--jq",
+                  '.commits[].commit.message | split("\\n")[0]')
+    checks: dict[str, str] = {}
+    for pr in dict.fromkeys(m[1] for m in map(MERGE.match, subjects.splitlines()) if m):
+        try:
+            body = gh(f"repos/{github}/pulls/{pr}", "--jq", ".body")
+        except (subprocess.SubprocessError, OSError) as e:
+            say(f"could not read the body of #{pr}: {failure(e)}: no live entry for it")
+            continue
+        line = LIVE_LINE.search(body)
+        if line:
+            checks[pr] = line[1]
+    return checks
+
+
+def verdict(prefix: list[str], attr: str, program: object, target: str) -> str:
+    try:
+        out = nix(prefix, "build", "--no-link", "--print-out-paths", attr).split()
+    except (subprocess.CalledProcessError, OSError) as e:
+        say(f"could not build {attr}: {failure(e)}")
+        return "unknown"
+    if not out or not isinstance(program, str) or not re.fullmatch(r"[A-Za-z0-9._+-]+", program):
+        say(f"{attr} has no program to run")
+        return "unknown"
+    try:
+        rc = subprocess.run([f"{out[0]}/bin/{program}", target], timeout=LIVE_TIMEOUT, check=False).returncode
+    except subprocess.TimeoutExpired:
+        say(f"{attr} ran past {LIVE_TIMEOUT} s: fail")
+        return "fail"
+    except OSError as e:
+        say(f"could not run {attr}: {e!r}")
+        return "unknown"
+    say(f"{attr} exited {rc}")
+    return "pass" if rc == 0 else "fail"
+
+
+def entries(state: pathlib.Path, host: str) -> dict[str, object]:
+    f = state / f"{host}.live"
+    try:
+        got = json.loads(f.read_text()) if f.exists() else {}
+    except ValueError:
+        got = {}
+    return got if isinstance(got, dict) else {}
+
+
+def live(a: argparse.Namespace, prefix: list[str]) -> int:
+    host, shaf = a.live, a.state / f"{a.live}.sha"
+    new = deployed(a.state, host)
+    old = shaf.read_text().strip() if shaf.exists() else ""
+    if new is None or not re.fullmatch(r"[0-9a-f]{40}", old) or old == new:
+        say(f"no earlier good deploy of {host} before this rev: no live checks")
+        return 0
+    try:
+        checks = named(a.github, old, new)
+    except (subprocess.SubprocessError, OSError) as e:
+        say(f"could not list the PRs from {old[:12]} to {new[:12]}: {failure(e)}: no live checks recorded")
+        return 0
+    flake = f"{a.flake}?rev={new}"
+    try:
+        programs = json.loads(nix(prefix, "eval", "--json", f"{flake}#liveChecks", "--apply",
+                                  f"l: builtins.mapAttrs (_: d: d.meta.mainProgram or null) "
+                                  f"(l.{json.dumps(host)} or {{ }})")) if checks else {}
+    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        say(f"could not evaluate liveChecks.{host} at {new[:12]}: {failure(e)}: no live checks recorded")
+        return 0
+    results: dict[str, object] = {}
+    for pr, name in checks.items():
+        if not LIVE_NAME.fullmatch(name) or not isinstance(programs, dict) or name not in programs:
+            say(f"#{pr} names Live-check {name}, not in liveChecks.{host} at {new[:12]}: no entry")
+            continue
+        results[pr] = {"sha": new, "check": name, "at": int(time.time()),
+                       "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)}
+    say(f"{len(results)} live checks of {len(checks)} named for {host} at {new[:12]}")
+    if results:
+        write(a.state, f"{host}.live", json.dumps({**entries(a.state, host), **results}, sort_keys=True))
+    return 0
+
+
+def worst(state: pathlib.Path, host: str, head: str) -> str:
+    got = {e.get("result") for e in entries(state, host).values() if isinstance(e, dict) and e.get("sha") == head}
+    return next((r for r in ("fail", "unknown", "pass") if r in got), "none")
+
+
 def record(a: argparse.Namespace) -> int:
     head = deployed(a.state, a.record)
     if head is None:
@@ -386,7 +492,8 @@ def record(a: argparse.Namespace) -> int:
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
                           f"heavy_builds={heavy}",
-                          f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}"],
+                          f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}",
+                          f"live={worst(a.state, a.record, head)}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
@@ -426,10 +533,12 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--record-failure", metavar="HOST")
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
+    mode.add_argument("--live", metavar="HOST")
     mode.add_argument("host", nargs="?")
     p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating")
-    p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
-    p.add_argument("--target", help="with --run or --pending: the host deploy-rs logs in to")
+    p.add_argument("--flake", help="with --run or --live: the flake URL without ?ref or ?rev")
+    p.add_argument("--target", help="with --run, --live or --pending: the host deploy-rs logs in to")
+    p.add_argument("--github", help="with --live: the OWNER/NAME whose PRs gh reads")
     p.add_argument("--build-on", choices=["target", "local"], default="target",
                    help="with --run: where deploy-rs builds (remoteBuild, or this host), whose store the count asks")
     p.add_argument("--refuse-heavy", action="store_true", help="with --run: no deploy above 0 heavy builds or unknown")
@@ -452,6 +561,10 @@ def main(argv: list[str]) -> int:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")
         return run(a, prefix)
+    if a.live:
+        if not a.flake or not a.target or not a.github or not prefix:
+            p.error("--live needs --flake BASE, --target TARGET, --github OWNER/NAME and nix after --")
+        return live(a, prefix)
     if a.first_failure:
         return first_failure(a)
     if a.record_failure:
