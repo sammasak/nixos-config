@@ -127,6 +127,7 @@
           },
           {
             "number": 103,
+            "mergeable": "MERGEABLE",
             "body": "Harness: gpt\nModel: local qwen\n",
             "createdAt": "2026-12-21T09:00:00Z",
             "updatedAt": "2026-12-21T09:30:00Z",
@@ -178,6 +179,7 @@
           },
           {
             "number": 105,
+            "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
             "headRefOid": "abcdef1222222222222222222222222222222222",
@@ -219,6 +221,7 @@
           },
           {
             "number": 112,
+            "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "createdAt": "2026-12-21T09:45:00Z",
             "updatedAt": "2026-12-21T10:30:00Z",
@@ -267,6 +270,7 @@
           },
           {
             "number": 106,
+            "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
             "headRefOid": "abcdef1222222222222222222222222222222222",
@@ -303,6 +307,7 @@
           },
           {
             "number": 107,
+            "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": true,
             "headRefOid": "abcdef1222222222222222222222222222222222",
@@ -335,6 +340,7 @@
           },
           {
             "number": 108,
+            "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
             "headRefOid": "abcdef1222222222222222222222222222222222",
@@ -411,6 +417,7 @@
           },
           {
             "number": 111,
+            "mergeable": "MERGEABLE",
             "body": "Harness: codex\n",
             "isDraft": false,
             "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
