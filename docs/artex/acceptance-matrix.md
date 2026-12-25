@@ -1,6 +1,6 @@
 # ARTEX acceptance matrix
 
-For nixos-config#2041, ADR 0099. This is the definition of slice 6. Nothing here has run.
+For nixos-config#2041, ADR 0100. This is the definition of slice 6. Nothing here has run.
 
 **Where.** A NixOS VM test with no outside network, built from the real module: the container, the firewall unit,
 the host firewall, the admit and enroll units and the patched package. Every denied destination is a fixture sink

@@ -1,6 +1,6 @@
 # ARTEX assessment patch set
 
-For nixos-config#2041, ADR 0099, slice 1b. Nothing here is written yet. The four patches are kept in this repo
+For nixos-config#2041, ADR 0100, slice 1b. Nothing here is written yet. The four patches are kept in this repo
 beside the package and applied by its `patches`. Line numbers are in sammasak/ARTEX at `ab40834`; Norma lines are
 from the git tag of `v0.4.11` and are re-read in the module the build vendors before any test is trusted.
 

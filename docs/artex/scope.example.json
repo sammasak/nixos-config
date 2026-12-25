@@ -1,5 +1,5 @@
 {
-  "_shape": "Placeholders only (ADR 0099). Three shapes: the eligible list and the never-eligible classes kept in this repo, the selection file that exists only on asus, and the manifest derived from them. The validator refuses unknown fields, duplicates, and a selected name that is not on the eligible list.",
+  "_shape": "Placeholders only (ADR 0100). Three shapes: the eligible list and the never-eligible classes kept in this repo, the selection file that exists only on asus, and the manifest derived from them. The validator refuses unknown fields, duplicates, and a selected name that is not on the eligible list.",
 
   "eligible": {
     "_where": "In this repo. Opt-in: a listener is eligible only with an entry here, added by one reviewed PR per listener. Host, address and port are not written here; they come from sam.fleet.",

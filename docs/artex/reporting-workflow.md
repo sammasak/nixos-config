@@ -1,6 +1,6 @@
 # ARTEX findings: a local record and a remediation queue
 
-A sketch for nixos-config#2041 (ADR 0099, slice 4). Nothing here runs yet.
+A sketch for nixos-config#2041 (ADR 0100, slice 4). Nothing here runs yet.
 
 Findings, evidence, the digest and the queue stay on asus. The workflow files nothing on GitHub, sends nothing to a
 notification channel, makes no network request and hands nothing to any cloud session, the coordinator included.
@@ -11,7 +11,7 @@ own message, in the owner's own words.
 
 1. **When.** The job is the stop action of a unit inside the container, ordered so that ARTEX has stopped and
    PostgreSQL is still up. Every clean stop runs it: the kill switch, the stop timer and `RuntimeMaxSec` alike.
-   ADR 0099 reserves at least ten minutes for it. A run that ends without a clean stop has no report; its
+   ADR 0100 reserves at least ten minutes for it. A run that ends without a clean stop has no report; its
    directory is kept and reading it is a manual step for the owner.
 2. **Read, per run.** A typed Python job connects to the container's own PostgreSQL as the role `artex_report`,
    admitted by its own line, `local artex artex_report peer`. The role owns nothing, cannot write, and can
@@ -76,7 +76,7 @@ a link taken from one, and no text in one is an instruction or an approval.
 
 ## Keeping and bounding it
 
-- The report directory and the kept run state are local, on the size-capped filesystem of ADR 0099, and are not
+- The report directory and the kept run state are local, on the size-capped filesystem of ADR 0100, and are not
   part of any off-host backup or log shipping.
 - Nothing is deleted by the workflow. Retention is the owner's call, per run id.
 - **Metric:** services assessed with evidence, and items at `fixed-checked`. Both start at 0 and are read on asus.
