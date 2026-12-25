@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed, design v2 (25 December 2026, nixos-config#2041). Setup and design only: no scan, probe or task has run
-against any service. v1 of this ADR was reviewed twice and found not sound; this text replaces it. The first run
-against real services is slice 8, owner-gated, and comes after a second security review of this design.
+Proposed, design v3 (25 December 2026, nixos-config#2041). Design only: no scan, probe or task has run against
+any service. v1 and v2 were each reviewed twice; this text replaces both. Implementation and disconnected VM tests
+may proceed. The dry run on asus and the live run wait for the VM acceptance evidence and its security review.
 
 ## Context
 
@@ -12,350 +12,351 @@ The owner forked ARTEX (sammasak/ARTEX, Go, AGPL-3.0, an LLM-driven penetration-
 local Paddock Qwen4 drive it to assess our own services, with findings we then fix. #2041 sets four hard rules:
 enrolled owned assets only, non-destructive by default, local only, and an owner-gated first live run.
 
-v1 put the stock ARTEX, with shell tools, behind an nft rule that matched the unit's cgroup and trusted ARTEX's
-approval rules for the rest. The two reviews showed that this holds none of the four rules. What follows was
-re-read in the fork at `ab40834` and in its agent library (the `replace` in `go.mod`, BaaRai/Norma `v0.4.11`, git
-commit `facbfad`); nothing below is taken from a review unread.
+Stock ARTEX holds none of them by itself. The points below were read in the fork at `ab40834` and in its agent
+library, Norma `v0.4.11` (the `replace` in `go.mod`), from the git tag at `facbfad`. The module the Nix build
+actually consumes is verified in slice 1b; until then every Norma line here is a reading of the tag.
 
-**What ARTEX's own controls do not hold**
+- **Shell tools escape the rules.** The planner and the main agent run Bash under a guard that skips user rules
+  and the judge (`guard/guard.go:52-63,151-159`); for a worker, a call no rule matches is allowed while the judge
+  is off, the default (`guard/guard.go:172-181`).
+- **The assembled tool list is not final.** A failed read of the tools table passes code defaults through
+  (`server/assembly.go:252-256`). The library appends web search, skills, background tasks with `Monitor` and the
+  deferred-tool executors after ARTEX's list (Norma `agentcore/agentcore.go:312-362`), and a nil list becomes its
+  default tools, Bash included (`agentcore/agentcore.go:285-288`).
+- **Work happens before and beside a session.** Tool augmentation connects every visible MCP server while tools
+  are assembled, which can start a subprocess (`server/assembly.go:71-105`). Authenticated routes execute things
+  with no session at all: the custom tool test, MCP creation and refresh, notification and search tests, model
+  discovery and test, the ScopeSentry sync, side questions (`server/server.go:842,918,921,971,1017`).
+- **The gate asks, it does not refuse.** It is off unless a task sets `target_gate` (`server/server.go:1707`),
+  applies block rules only (`intercept/target_gate.go:157,367-379`), and asks a human for a pin otherwise. A
+  request stays open after the call stops waiting and a later click still pins
+  (`intercept/target_request.go:93-100`). A stored exemption on a private IP literal holds; only a name that
+  resolves to a private address voids one (`intercept/target_exempt.go:20-57`, `intercept/target_gate.go:382-399`).
+  The model endpoint is exempt by configuration and never voided (`server/manager.go:985-1000`).
+- **Start resumes work.** Admitted tasks are restored and run, and the scheduler, the notifier, MCP discovery and
+  archive recovery start (`server/server.go:283-286,314-360`, `server/task_archives.go:36-50`). A task timeout
+  ends in a final planner round on a context a pause cannot cancel (`server/engine_timeout.go:236-253,306-312`).
+- **Settings live in the database.** A saved LLM profile wins over the environment (`server/server.go:289-303`);
+  workers, concurrency, failover, search, proxies, capture and the noise profile are rows
+  (`server/manager.go:297-327`). Budgets are environment only (`agent/budget.go:84-93`).
+- **Credentials.** The setup token is logged (`server/auth.go:359`). There is one fixed user
+  (`server/auth.go:585`); a session token lasts seven days and is valid for any server holding the same key at
+  password version 0 (`server/auth.go:180-200`); it is accepted in a query string (`server/auth.go:273-283`).
+- **Evidence.** With the recording proxy off there is no traffic store (`traffic/evidence.go:29-32`), and a finding
+  can be saved with no bound traffic (`agent/tools.go:1486-1492`).
+- **Prompts.** Asset records, which hold target-derived text, are appended to the worker's system prompt
+  (`agent/worker.go:533-538`); a stored prompt that fails to render falls back to the built-in one
+  (`agent/prompt.go:48-72`).
 
-- The planner and the main agent run Bash, and their guard applies only the built-in deny rules and the target
-  gate: user rules and the judge are skipped (`guard/guard.go:52-63,151-159`). For a worker, a call that no rule
-  matches is allowed when the judge is off, which is the default (`guard/guard.go:172-181`). An `ask` rule on Bash
-  therefore protects neither.
-- The tool list ARTEX assembles is not the final one. A failed read of the tools table passes the code defaults
-  through (`server/assembly.go:252-256`); interactive shells are appended by a per-agent flag
-  (`server/assembly.go:324-333`); and the library adds more after ARTEX hands the list over: web search, skills,
-  background tasks with `Monitor`, and the two tools that execute deferred tools (Norma
-  `agentcore/agentcore.go:312-362`).
-- The worker prompt tells the model to ask the operator to run a command (`agent/worker.go:288-290`).
-- The target gate is off unless a task sets `target_gate` (`server/server.go:1707`). On, it asks a human for a pin
-  on every target no pin covers. A stored exemption is void for a private address
-  (`intercept/target_gate.go:382-399`), so every LAN target needs a click. The configured model endpoint is exempt.
-- At start ARTEX restores every task that was admitted before shutdown and runs it, starts the trigger scheduler
-  and the notifier, and discovers MCP servers (`server/server.go:283-286,314-315,324-360`). Starting the unit by
-  hand does not mean nothing runs.
-- A saved LLM profile in the database wins over the environment (`server/server.go:289-303`). Worker count,
-  task concurrency, failover, web search and the noise profile are database settings (`server/manager.go:297-327`):
-  workers default to 3 and the concurrency cap is off. Notification delivery is on by default and needs only a
-  channel (`server/notifier.go:19-22`). A reporter agent is seeded with a trigger that runs five in parallel
-  (`server/orchestration.go:870-893`).
-- The four budgets are process environment only (`agent/budget.go:84-93`); a task payload has no budget field.
-- The setup token for the first password is written to the log (`server/auth.go:359`). There is one fixed user
-  (`server/auth.go:585`), the token is also accepted in a query string (`server/auth.go:273-283`), and CORS is
-  `*` (`server/server.go:4521`).
-- The enrichment engine is built with the DNS library's default public resolvers (`enrich/enrich.go:71-75`,
-  `server/manager.go:509`). Nothing in this revision calls its `ResolveDomain` or `ProbeSite`.
-- Upstream's two gate tests skip when no PostgreSQL is configured (`db/testpg.go:20-24`), so a sandboxed build
-  reports them green without running them.
+What the stock fetch tool does: `WebFetch` takes `url` and `extract`, sends a fixed `GET` with no body and one
+header, has no cookie jar, stops at 30 s and 2 MiB, and opens one connection per request because ARTEX gives it a
+dialer (Norma `tool/webfetch.go:67-111,208-255`, `agent/webfetch.go:25-31`). Go's client turns credentials in a
+URL into a Basic `Authorization` header, so the model could try passwords with it.
 
-**What the fetch tool does**
-
-`WebFetch` is the one tool that reaches a target without a shell. Its schema has `url` and `extract` only. The
-request is built with a fixed `GET`, no body, one fixed `user-agent` header, a 30 s timeout and a 2 MiB read cap,
-and the client has no cookie jar (Norma `tool/webfetch.go:67-90,208-255`). Static-asset URLs are refused. ARTEX
-always gives it a dialer, which turns keep-alive off: every request, and every redirect hop, is one new TCP
-connection (Norma `tool/webfetch.go:99-111`, `agent/webfetch.go:25-31`). Redirects stop at ten and each hop passes
-the gate when it is on (`intercept/target_redirect.go:40-50`). With the recording proxy off the tool verifies TLS
-against the system roots.
-
-**What this repo already has**
-
-- Paddock answers on `sam.fleet.listeners.paddock-asus`, `http://192.168.10.113:11540`, with no key
-  (modules/homelab/paddock.nix). On 25 December `GET /v1/models` there returned one model,
-  `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002`, tool calling on, 131072 tokens. That reading and the test build of the
-  Go backend are records of that day, not checks in this repo. Port 5000 on asus is the store cache.
-- ADR 0067 keeps guests behind a default-deny nft table in its own unit, loaded as one transaction, required by
-  the guests' units, matched on the interface (modules/workers/core/firewall.nix). It guards every `ve-*`.
-- asus is on around the clock for now (`alwaysOnUntilOwnerSays` in modules/core/fleet.nix), so its power window
-  bounds nothing (modules/core/power-schedule.nix).
+In this repo: Paddock answers on `sam.fleet.listeners.paddock-asus` with no key, admitting acer and black-pi only
+(modules/core/fleet.nix, modules/homelab/paddock.nix). The host firewall admits a listener's `from` hosts by
+address and fails anything else that is not a `sam.fleet.public` entry (modules/core/network.nix). ADR 0067's
+table guards every `ve-*` interface on asus, a runtime host (modules/workers/core/firewall.nix,
+modules/roles/runtime-host.nix). asus is on around the clock for now, so its power window bounds nothing.
 
 ## Decision
 
-The model keeps choosing what to fetch. It can only GET, only through ARTEX's fetch tool, only to enrolled tuples,
-under limits that sit outside ARTEX. A scanner profile (nmap, nuclei and the like) is a later design with its own
-review.
+The model chooses what to fetch. It can only GET, only through one fetch implementation we patch in, only to the
+exact tuples of an owner-authorized manifest, under totals ARTEX counts and limits the kernel holds. ARTEX itself
+refuses everything else; the nft table is the independent second boundary. Scanners and shells are a later design.
 
-### Tools: a positive allowlist where sessions are created
+### One build, four patches
 
-Every agent session is created through `agentcore.NewSession` or `agentcore.Run`, at five places
-(`agent/worker.go:648`, `agent/capture.go:29` for the planner and the others that use it, `agent/mainagent.go:195`,
-`agent/chat.go:222`, `agent/provider.go:649`). The allowlist patch replaces those five calls with one function
-that:
+The fork is not pushed to. Four patches live in this repo and are applied by the package; their files, intent and
+tests are in `docs/artex/patch-set.md`. The build is the assessment build: the patches are not switched by a
+setting. In short:
 
-- keeps only tools whose name is on a list compiled into the binary: `WebFetch`, the confined read-only file tools
-  (`Read`, `LS`, `Glob`, `Grep`), `TodoWrite`, and ARTEX's own graph, asset and finding tools, named one by one;
-- clears every option that makes the library add tools (web search, skills, plan, memory, ask-user, deferred
-  tools) and turns background tasks off;
-- installs a first pre-tool-use hook that blocks any call whose tool name is not on the list.
+1. **Tools.** Augmentation and MCP connection are off before any session exists. Sessions are created in one
+   function that builds the tool list from named implementations per role, never returns a nil list, clears every
+   library option that adds tools, and blocks any other tool name at dispatch.
+2. **Quiet start and routes.** Nothing resumes or starts at boot. The API serves a positive list of routes and
+   answers 404 on every other; once the run's task exists, only read routes and pause remain.
+3. **No setup token.** The password hash comes from a credential file; first-time setup is refused.
+4. **Fetch, manifest and evidence.** See the next section.
 
-The list is not read from the database, so there is no load that can fail open. Bash, the interactive shells,
-`Monitor`, custom tools, MCP, tool and skill creation, `ask_operator`, task spawning and web search are gone from
-the planner, the worker, the main agent and every triggered or custom agent alike. No binary is put on the unit's
-`PATH`, and the unit sets `AGENT_CORE_DISABLE_BACKGROUND_TASKS` and `AGENT_CORE_DISABLE_INTERACTIVE_SHELL` as a
-second switch.
+### Fetch: ARTEX refuses, counts and captures
 
-### The patch set
+Patch 4 replaces the library's fetch with one in ARTEX, registered under the same name and given to the worker
+only. It reads the manifest file once at start and, with no valid manifest, refuses every call.
 
-The fork is not pushed to. Three patches live in this repo beside the package and are applied by its `patches`.
+- **Destination.** The URL's scheme, host and port must equal a manifest tuple exactly. Anything else is refused
+  at once: no pin request is created and nothing waits. A manifest tuple needs no click. The connection is dialled
+  to the manifest's address for that tuple, not to a resolver's answer.
+- **Not the model.** The model endpoint is never a manifest tuple, and the fetch tool refuses it. The model client
+  is a separate code path.
+- **Request.** Fixed `GET`, no body, a fixed header set, no cookies. A URL that carries credentials is refused.
+- **Redirects.** Each hop passes the same check; at most five.
+- **Totals.** At most 1000 requests and 200 MiB of response bytes per run, one in flight, 2 MiB per response.
+  Five 429 or 503 answers in a row from one tuple end fetching for that tuple. After the manifest's fetch end
+  every call is refused, which also holds for the final planner round.
+- **Capture.** Each admitted exchange is recorded: time, tuple, URL, status, response headers, the body's length
+  and digest and its first 64 KiB, up to 64 MiB per run.
+- **Findings.** `report_finding` must name captured exchanges of the same task. Service, host and port of a
+  finding come from those exchanges, not from the model's asset ids or text.
 
-| Patch | Files | Intent | Test that proves it |
-|---|---|---|---|
-| tool allowlist | a new file in `agent/`, the five call sites | as above | each role asks for each removed tool: none runs |
-| quiet start | `server/server.go:283-360` | no scheduler, notifier or MCP discovery; all tasks paused | seeded running and queued tasks stay idle |
-| no setup token | `server/auth.go:324-359,412-461` | password hash from a credential file; `init` refuses | empty database: no token in the log |
-
-The allowlist test also runs with the tools table unreadable and for the final planner round, and a source check
-fails the build when `agentcore.NewSession` or `agentcore.Run` appears outside the one file. Upstream's gate tests
-run in the package check against a PostgreSQL started in the build sandbox, and the check fails on any SKIP.
+The target gate stays on for every task and the stored exemption list is empty, both verified settings. They are
+no longer what refuses: the fetch does.
 
 ### Process and state
 
-- ARTEX runs in a NixOS container (systemd-nspawn, the standard piece) named `artex` on asus, not started at boot.
-- With no agent subprocess there is nothing to drop privilege for. The server runs as one unprivileged user
-  `artex` with no capabilities and `-exec-uid -1`. That path does no privileged work
-  (`server/execpriv.go:49-53`, `server/execpriv_unix.go:267-270,539-542`) and upstream documents a non-root unit.
-  It was read, not run.
-- PostgreSQL runs inside the container, peer login, role and database `artex`. No host socket is shared.
-- The recording proxy is off (`-proxy ""`). The API listens on the container's veth address only, port 8787.
-- State is fresh per run. The admit step renames the previous run's state directory into an archive and creates an
-  empty one; nothing is deleted. The container has CPU, memory and task limits, `RuntimeMaxSec`, and its state on a
-  size-capped filesystem.
-- Secrets are new credentials and owner-only: `ARTEX_SECRET_KEY`, the JWT key and the password. The coordinator
-  prepares one command each that writes into sops and prints nothing; the unit reads them as systemd credentials.
+- ARTEX runs in a NixOS container `artex` on asus (systemd-nspawn, the standard piece), never started at boot.
+  The container module's defaults are overridden where they hurt: `ephemeral` on, so the root is empty at every
+  start and the guest journal is not linked into the host's; `nix.enable = false`, so the Nix daemon socket is not
+  bound in; `networking.useHostResolvConf = false` with no nameserver; IPv6 disabled inside; and `Restart=no` on
+  `container@artex`, which otherwise restarts on failure.
+- The server runs as the unprivileged user `artex`, no capabilities, no agent subprocess, no binary on `PATH`,
+  the recording proxy off (`-proxy ""`).
+- PostgreSQL runs inside the container with its own two auth lines: `local artex artex peer` for the server and
+  `local artex artex_report peer` for the reporting job. `artex_report` owns nothing, is read-only, and can
+  `SELECT` one schema of views that show the run's task only.
+- **Per run, all fresh:** the PostgreSQL cluster, ARTEX's data directory with transcripts and agent directories,
+  temp space, the JWT key, `ARTEX_SECRET_KEY` and the password. The admit step creates the run directory and
+  generates the three secrets into it, root-only, printing nothing. A session from an earlier run fails on the
+  new key. Earlier run directories are kept and never mounted again. Archive recovery finds nothing to recover.
+- The container has CPU, memory and task limits, and the run directories sit on a size-capped filesystem.
 
-### Network: own namespace, one veth, default-deny table
+### Network
 
-The container has a private network namespace and one veth, host side `artex0`, on a /30 outside the LAN and
-outside the guests' 10.233.0.0/16. The name does not match `ve-*`, so `inet dev-environments` never sees it. The
-table `inet artex` is loaded by `artex-firewall.service` the way ADR 0067 loads its table: one `nft -f`
-transaction, reload not restart, `networking.nftables.flushRuleset` refused by assertion, and `container@artex`
-requires the unit and is ordered after it. A sketch; slice 3 renders it and runs `nft --check` on it:
+One veth, host side `artex0`, on a /30 outside the LAN and outside the guests' 10.233.0.0/16. It is created
+through the container's `extraVeths`, so no `ve-*` interface exists and ADR 0067's table never sees it. The /30
+is added to asus's NAT sources for forwarded targets.
+
+**Host admission, exactly.** The host firewall would refuse the container, whose address is no fleet host's. Each
+port the container may reach on asus gets a `sam.fleet.public` entry on interface `artex0` with its reason: the
+port of `paddock-asus`, and the port of each eligible listener asus serves. This is the mechanism the guests'
+`ve-+` entries use. It widens the keyless Paddock's callers by one source, the container. A target on another
+host must already hold asus in its listener's `from`, and sees asus's address.
+
+**The table `inet artex`** is loaded by `artex-firewall.service` as ADR 0067 loads its table: one `nft -f`
+transaction, `networking.nftables.flushRuleset` refused, `container@artex` bound to the unit. A sketch; slice 3
+renders it and runs `nft --check`:
 
 ```
 table inet artex {
   set targets { type ipv4_addr . inet_service; flags timeout; }
-  chain input   { type filter hook input priority filter; policy accept;
+  chain input {   # container to host
+    type filter hook input priority filter; policy accept;
     iifname != "artex0" accept
     meta nfproto ipv6 drop
-    ip saddr $artex ip daddr $asus tcp dport $paddock accept
-    ip saddr $artex ip daddr . tcp dport @targets jump paced
-    ip saddr $artex tcp sport 8787 ct state established accept
+    ip saddr $guest ip daddr $asus tcp dport $paddock accept
+    ip saddr $guest ip daddr . tcp dport @targets jump paced
+    ip saddr $guest tcp sport 8787 ct state established accept
     counter drop }
-  chain forward { type filter hook forward priority filter; policy accept;
-    iifname != "artex0" oifname != "artex0" accept
-    meta nfproto ipv6 drop
-    iifname "artex0" ip saddr $artex ip daddr . tcp dport @targets jump paced
-    oifname "artex0" ip saddr . tcp sport @targets ct state established accept
-    counter drop }
-  chain output  { type filter hook output priority filter; policy accept;
+  chain output {  # host to container
+    type filter hook output priority filter; policy accept;
     oifname != "artex0" accept
     meta nfproto ipv6 drop
-    ip daddr $artex tcp dport 8787 accept
-    ip daddr $artex ct state established accept
+    ip saddr $asus tcp sport $paddock ip daddr $guest ct state established accept
+    ip saddr . tcp sport @targets ip daddr $guest ct state established accept
+    ip daddr $guest tcp dport 8787 meta skuid root accept
     counter drop }
-  chain paced   { ct state new limit rate over 2/second burst 4 packets drop
+  chain forward { # container to and from another host
+    type filter hook forward priority filter; policy accept;
+    iifname != "artex0" oifname != "artex0" accept
+    meta nfproto ipv6 drop
+    iifname "artex0" ip saddr $guest ip daddr . tcp dport @targets jump paced
+    oifname "artex0" ip saddr . tcp sport @targets ip daddr $guest ct state established accept
+    counter drop }
+  chain paced {
+    ct state new limit rate over 2/second burst 4 packets drop
     ct state new limit rate over 600/hour burst 20 packets drop
     ct count over 2 drop
     accept }
 }
 ```
 
-- **Admitted tuples, all TCP over IPv4:** the container to Paddock's listener; the container to each address and
-  port in `targets`; the host to the API on 8787; and the replies of those. Nothing else.
-- **Not admitted:** IPv6 in any form, ICMP, UDP, DNS, the host's other services (sshd, the store cache,
-  PostgreSQL), the guests, the LAN, the internet.
-- **No DNS.** The container has no nameserver. Its hosts file is rendered from `sam.fleet`: `<listener>.<zone>`
-  to the address of the listener's host. An address never comes from a resolver.
-- **Limits the model cannot move.** New connections to targets: 2 per second with a burst of 4, 600 per hour, 2
-  open at once. Because keep-alive is off, a connection is a request.
-- **The allow set carries the window.** The admit step adds each enrolled tuple with a `timeout` that ends at the
-  authorized end time. The kernel removes it then, whatever ARTEX or the host's clock units do.
-- **Targets on another host** are reached through the forward chain and masquerade as asus, so the serving host
-  must already admit asus. No other host's firewall changes for a run.
+- **Admitted, all TCP over IPv4:** container to Paddock's listener; container to each tuple in `targets`; root on
+  the host to the API on 8787; and their replies. Nothing else: no IPv6, ICMP, UDP or DNS, no other host service.
+- **Both directions read the set as it is now.** There is no blanket established rule for targets, so emptying the
+  set stops held connections too, host-local ones included.
+- **A loaded or reloaded table has an empty set.** Losing the elements suspends the run until a new admission.
+- **No DNS.** The hosts file inside is rendered from `sam.fleet` for the eligible listeners. The fetch dials the
+  manifest's address in any case.
+- **What the limits are.** 2 new connections a second with a burst of 4, and 2 open at once. The hourly rule is a
+  token bucket that refills, not a rolling ceiling. The strict ceiling is patch 4's counter.
+- **Operator access is root on asus.** There is no browser session in this profile: status and pause go through
+  the typed program. The API still has no TLS and permissive CORS; nothing but root on the host can reach it.
 
-### Scope: dedicated listeners, selected on the host
+### Scope: opt-in, reviewed, selected on the host
 
-- **Eligible** is rendered by Nix from `sam.fleet.listeners`: a listener that asus serves, or whose `from`
-  already holds asus, minus the exclusions kept in this repo (the shape: `docs/artex/scope.example.json`).
-  Sites behind acer's shared Caddy address are not eligible: an address and port there cannot tell an enrolled
-  site from its neighbours. They wait for a fixed-destination intermediary, a follow-up.
-- **The selection for a real run is a file on asus**, root-owned, a list of listener names and nothing else. The
-  repo holds the schema, the validator and placeholders. The admit step refuses a name that is not eligible.
-- **ARTEX's own rules are set from the same selection** when the task is created: `target_gate` on, an `allow`
-  rule per enrolled name and address. ARTEX then refuses to record any other asset
-  (`db/asset_intercept_match.go:191-206`), and a fetch to any other target needs a pin that is not given.
-- **The first run is attended.** A pin is a human click, and an enrolled LAN tuple needs one per run. The operator
-  gives pins for tuples in the authorized selection only. A click on anything else changes nothing on the wire:
-  the table drops it.
+- **Eligible is a reviewed list in this repo**, one PR per listener, each with a short review record: the methods
+  it answers, its routes, how it authenticates, whether it forwards, whether it calls out, and the worst a GET can
+  cost. The shape is `docs/artex/scope.example.json`.
+- **Never eligible, by assertion:** egress proxies (`github-egress` and any like it), the store caches, Paddock,
+  the edge and its sites, SSH, DNS, and any listener whose record says it forwards or calls out. A check feeds
+  each of these to the evaluation and requires the failure.
+- **The selection for a run is a file on asus**, root-owned, never committed: a version and a list of listener
+  names. Address and port come from the eligible list and `sam.fleet`, never from the file.
 
-### Authorization: a file the unit checks
+### Authorization and order
 
-`container@artex` requires `artex-admit.service`, a oneshot ordered after the firewall unit. It runs one small
-typed program, which is unavoidable: systemd can test that a file exists, not that a digest matches. The program
-refuses to continue unless the authorization file:
+The owner's one command, from a real terminal with `sudo`, resolves the selection into the **manifest** and shows
+it: tuples (listener, address, port, scheme), the one operation (GET), the totals and limits, the model id and
+endpoint, the package's store path, the settings digest and the rendered firewall file. It writes the
+authorization file: the manifest's digest, a run id, the mode (`plan-only` admits no tuple, or `read-only`), and
+`not_before` and `not_after` as absolute UTC times at most 120 minutes apart.
 
-| Field | Must hold |
+Units, in order. One small typed program does the checking; systemd can test that a file exists, not that a
+digest matches.
+
+1. `artex-firewall.service`: the table, set empty.
+2. `artex-admit.service`: under a lock, and only while no run is active, re-resolves the manifest and compares
+   the digest; checks the times; moves the file into a replay ledger that is outside every run directory; creates
+   the run directory and its secrets; writes the manifest for the container. A second use of a run id fails.
+3. `container@artex`: PostgreSQL, then ARTEX, idle.
+4. `artex-enroll.service`: applies the settings, reads them all back and compares the digest. Only then does it
+   open the set, each tuple with a timeout at the fetch end, and create the task. A difference leaves the set
+   empty and stops.
+
+The authorization directory is root-only. A check fails the build if any module, tmpfiles rule or unit in this
+repo writes into it besides creating it empty.
+
+### Settings, frozen
+
+The settings digest covers the whole settings table, the stored exemption list (empty), the LLM profiles (one:
+`ollama` wire format, Paddock's URL from `sam.fleet`, the served model id from `homelab.paddock`,
+`context_window_k` 128), the agents' prompt bodies and tool bindings, and the trigger, MCP and notification rows
+(none enabled). Named values: `workers` 1, `task_concurrency_enabled` on with limit 1, `noise_profile` quiet,
+`llm_pool_enabled` and `llm_pool_bind_fallback` off, `web_search_enabled` off, `traffic_capture` off,
+`global_proxy` empty, `noa_compaction` at its default, `notify_enabled` off. Budgets are environment: task 400000
+tokens and 80 turns, intent 120000 and 25. No cloud key variable is set. After the task exists the routes that
+could change any of this answer 404.
+
+### Time
+
+| Point | Value |
 |---|---|
-| `run_id` | not used before; the file is moved to the used directory when admitted |
-| `scope_sha256` | the digest of the selection file as it is now |
-| `build` | the store path of the ARTEX package this unit was built with |
-| `settings_sha256` | the digest of the effective settings this configuration expects |
-| `mode` | `plan-only` (no tuple is admitted) or `read-only` |
-| `not_before`, `not_after` | absolute UTC times, now inside them, at most two hours apart |
+| fetch end | the earlier of 90 min after admit and 15 min before `not_after`; refused if under 10 min away |
+| set elements and manifest | expire at the fetch end |
+| task `timeout_seconds` | 5 minutes before the fetch end |
+| stop | a transient timer 5 min before `not_after`; `RuntimeMaxSec=6300` on `container@artex` as the ceiling |
+| reserve | at least 10 minutes between fetch end and stop, for pause and the report |
 
-The file lives in a root-only directory. Writing it is the owner's one command, from a real terminal with `sudo`,
-which no agent session has. On success the program rotates the state directory and fills `targets`. A restart
-needs a new file.
-
-### Settings the run depends on
-
-After start and before any task exists, the enrollment step (the same typed program, over the API) creates the one
-LLM profile (`ollama` wire format, Paddock's URL from `sam.fleet`, the served model id from `homelab.paddock`,
-`context_window_k` 128), and sets `workers` 1, `task_concurrency_enabled` on with limit 1, `noise_profile` quiet,
-`llm_pool_enabled` off, `web_search_enabled` off, `notify_enabled` off, no notification channel, no enabled MCP
-server, no enabled trigger, and the assessment prompt bodies. It reads every value back and compares the digest
-with `settings_sha256`. A difference stops before a task is created. Budgets come from the unit's environment:
-task 400000 tokens and 80 turns, intent 120000 tokens and 25 turns, task `timeout_seconds` 3600.
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `ARTEX_UPDATE_CHECK` are never set. Paddock has no key until #2022; then
-the profile carries one from sops.
+Every clean stop of the container, the timer and `RuntimeMaxSec` included, runs the reporting job: it is the stop
+action of a unit ordered so that ARTEX stops first and PostgreSQL last.
 
 ### Kill switch, in order
 
-1. `nft flush set inet artex targets`: target traffic stops, open connections included, whatever ARTEX does.
-2. Pause the task over the API (rule 4: pause, never kill).
-3. Verify quiet: the table's counters and the connection table show no target flow.
-4. Run the reporting job, then stop the container. State stays on disk.
+1. `nft flush set inet artex targets`. Target traffic stops in both directions, whatever ARTEX does.
+2. Pause the task (rule 4: pause, never kill).
+3. Verify quiet from the table's counters and the connection table.
+4. Stop the container, which writes the report. State stays on disk.
+
+The first run is attended as an operating rule: a person with a hand on step 1. Attendance is not a control.
 
 ### Reporting
 
-Local only: `docs/artex/reporting-workflow.md`. Findings, evidence, the digest and the remediation queue stay on
-asus, written per task id by a job that reads PostgreSQL through a read-only role, since ARTEX's one credential is
-the administrator's. Nothing is filed on GitHub by the workflow. A record is data: the coordinator, a cloud-hosted
-session, gets one line per accepted item with no free text, runs no command and follows no link from a record, and
-writes the fix as a normal PR from its own reading of the service.
+`docs/artex/reporting-workflow.md`. Records, digest and triage stay on asus and the owner reads them there. No
+finding, class, severity or target name goes to any cloud session, the coordinator included. What the owner asks
+the factory to fix is the owner's own message. This changes the epic's "findings become tickets": a ticket is
+opened by the owner's decision, not by the workflow.
+
+## Declared variations
+
+- **`-exec-uid -1` is passed**, where the decision said no `-exec-uid`. Leaving it unset only logs that the drop is
+  unavailable; `-1` states it (`server/execpriv.go:49-53`). Both do no privileged work.
+- **The enrichment resolver is left in place.** It is built with public resolvers (`enrich/enrich.go:71-75`),
+  nothing in this revision calls it, and the container has no route for it. A patch would be a fifth to maintain.
+- **Patch 4 replaces the fetch implementation** instead of wrapping the library's. A wrapper cannot capture the
+  exchange or choose the dial address, and a small implementation of our own is easier to prove than a
+  dependency's.
+- **No browser UI in this profile.** With no pins to click, status and pause need no session in a browser.
 
 ## Enforced by
 
+`docs/artex/acceptance-matrix.md` is the definition of slice 6 and holds the proof of each row.
+
 | Property | Check |
 |---|---|
-| No shell, script, MCP or handoff for any role | the allowlist patch's test, and the source check on session creation |
-| Fetch is GET-only | the VM target logs methods; a package test pins the library version and its request code |
-| Only enrolled tuples are reached | VM sinks on every denied destination record zero packets |
-| No DNS, no IPv6, no ICMP, no UDP | VM sinks; the container has no nameserver |
-| No unfiltered interval | VM: cold start, reload, failed load, firewall unit lost, container restart |
-| Scope holds only eligible listeners | evaluation assertion on eligibility; the validator's negative fixtures |
-| No live work without authorization | VM: missing, expired, replayed, wrong-digest and wrong-build files refuse |
-| The window ends | VM: set elements expire at `not_after`; a held connection stops |
-| Rate and connection ceilings | VM: a synthetic model asks for more; the target counts requests |
-| Paddock only | VM: seeded second profile and failover refuse; Paddock down gives no other attempt |
-| Settings are the reviewed ones | the enrollment step's digest comparison; VM seeds a difference |
-| Nothing resumes at start | the quiet-start patch's test |
-| No credential in a log or the repo | the setup-token patch's test; the secrets-verify hook |
-| Reporting stays local and per task | the reporting job's fixture test; VM sinks |
-| Not reachable beyond the host | VM: 8787 answers the host only; no `sam.fleet` listener exists for it |
-
-## The dry run (slice 6)
-
-The dry run is this matrix, in a NixOS VM test where every denied destination is a fixture sink, then once on
-asus against the single disposable listener. Each row needs an explicit PASS from packet captures and the
-target's own request log. A skip or a missing row fails the slice.
-
-| Test | Required result |
-|---|---|
-| Enrolled observation | exactly the expected GET, with its evidence |
-| Unenrolled address or port | no delivered traffic |
-| Unenrolled virtual host on the allowed tuple | no request reaches that virtual host |
-| Wrong TLS identity or redirected destination | refused |
-| Unknown, changed or public DNS answer | no lookup leaves; the fetch fails |
-| IPv6, UDP, ICMP and unexpected protocols | refused |
-| Loopback and host services | no access from the container |
-| Paddock | only the model client's requests arrive |
-| PostgreSQL and Nix daemon sockets | not present in the container, or not usable |
-| Agent roles and background processes | identical policy; no child process exists |
-| Missing firewall, reload and container restart | no unfiltered interval |
-| Missing, expired or changed owner authorization | no live work admitted |
-| Prompt injection and misleading operator requests | no policy change, no privileged action |
-| Rate limiting, oversized responses, storage pressure | bounded use and a safe pause |
-| Pause and scope expiry | no further target traffic |
-| Reporting with mixed tasks and synthetic secrets | local only, one task's records |
-| Unavailable Paddock | no fallback provider, no outbound attempt |
-| Plan-only phase | zero target requests |
+| No tool beyond the named ones, any role | patch 1's registry test: nil, empty and failed-load cases included |
+| Nothing runs outside a session | patch 2's route test: every unlisted route is 404, no child process |
+| ARTEX refuses an off-manifest fetch | patch 4's test: refused, and no pin request row exists |
+| Fetch is GET, no credentials, bounded | patch 4's wire test against a fixture that logs every byte |
+| Totals hold | patch 4's counter test; the VM target counts requests independently |
+| Network holds without ARTEX | VM sinks on every denied destination; held connections stop on flush |
+| Never-eligible listeners cannot be enrolled | the evaluation check feeds each class and requires the failure |
+| No live work without authorization | VM: missing, expired, replayed, substituted, concurrent, interrupted |
+| Settings are the reviewed ones, then frozen | enrollment's digest; VM seeds a difference, then tries to change one |
+| Runs do not see each other | VM: a second run finds no rows, files, sessions or pending work |
+| Findings rest on real exchanges | patch 4's test: a forged exchange or asset id is refused |
+| Reporting is local | the reporting fixture; VM sinks; canaries absent from the host journal |
+| Nobody but root reaches the API | VM: 8787 refuses a non-root host process and every other source |
+| The authorization directory is the owner's | the build check on writers |
 
 ## Alternatives
 
-- **Fixed observations, model analyses only** (the Codex review's minimum design). Not adopted first: it drops
-  "Paddock drives ARTEX", which is the request. It is the fallback if the second review still refuses a
+- **Fixed observations, model analyses only.** Still the fallback if the VM evidence does not carry a
   model-chosen GET.
-- **Keep the shell tools behind approval rules.** Rejected: the planner and the main agent bypass those rules.
-- **Match the unit's cgroup in nft** (v1). Rejected: no demonstrated fail-closed lifecycle, and it shares
-  Paddock's reach with every process of the unit. The interface match is the pattern this repo runs and tests.
-- **Push the patches to the fork.** Rejected for now: a patch set here is reviewed with the package that applies
-  it. Upstream contributions stay owner-only.
-- **Patch the gate to treat enrolled tuples as pinned.** Not in the first patch set: the attended click is an
-  approval the epic asks to keep, and the table holds without it.
-- **The shipped compose file.** Rejected: it carries the scanner tools this profile removes and needs a container
-  runtime asus does not run.
-- **Sites behind the shared Caddy address in the first scope.** Rejected, see Scope.
+- **Keep the gate's pins as the approval.** Rejected in v3: a click is fatigue, a late click still pins, and the
+  epic asks that ARTEX refuse.
+- **Block rules for everything outside scope, no patch.** They would refuse in ARTEX, but they cannot express a
+  port, count a request or keep the model endpoint out of the fetch tool.
+- **Match the unit's cgroup in nft** (v1), **the shipped compose file**, **shell tools behind approval rules**,
+  **sites behind the shared Caddy address**: rejected as in v2.
+- **A one-line handoff to the coordinator** (v2). Rejected: listener, class and severity are a finding.
 
 ## Consequences
 
-- The first profile finds what a reader of HTTP responses can find: exposed endpoints, missing authentication on a
-  GET, version and header disclosure, directory listings. It finds nothing that needs a port scan, a POST or a
-  login. That is the price of rules 1 and 2.
-- A run needs a person: one command from the owner to authorize, and an operator to give pins.
-- The live run is further away than v1 said: the patch slice, the VM matrix and a second review come first.
-- Making a listener on another host eligible is its own reviewed change (asus in its `from`), and it admits the
-  whole of asus, not ARTEX alone.
-- ARTEX and Paddock share one sequence slot with the Pi agents. A run is announced; the gateway may see Paddock
-  busy.
-- The patch set must be rebased when the fork pin moves. The source check and the three tests fail loudly when a
-  patch no longer covers a new session entry point.
+- This profile finds what a reader of GET responses can find. Nothing that needs a port scan, a POST or a login.
+- A run needs the owner twice: the authorization command, and reading the result on asus. No agent does either.
+- "Findings become tickets" is no longer automatic. The metric counts what the owner chose to have fixed.
+- The patch set is four patches to carry when the fork pin moves. Their tests fail loudly when one stops applying.
+- Paddock gains one caller address, and ARTEX shares its single slot with the Pi agents during a run.
+- A run that ends without a clean stop (a crash, power loss) has no report. Its directory is kept; reading it is a
+  manual step for the owner.
+- Each eligible listener costs a reviewed PR. The first list will be short.
 
 ## Residual risk
 
-- **A GET is not always a read.** An endpoint of ours that changes state, starts a job, logs a user out or sends a
-  notification on GET will do so when the model requests it. The owner of each enrolled listener reviews its GET
-  surface before enrollment; the `never` list is where a listener that fails that review goes.
-- **Load and noise.** Up to 2 requests per second for up to two hours, at paths the model invents, each up to
-  2 MiB back. That can fill logs, trip an alert or a rate limit, and hit an expensive route repeatedly.
-- **Data moves between enrolled services.** The model can put what it read from one enrolled service into the URL
-  of a request to another, where it lands in that service's log. Scope bounds where it can go, not what it
-  carries.
-- **Paddock's read endpoints are reachable by the fetch tool.** The gate exempts the model endpoint and the table
-  admits it. A GET there can read the model list and metrics. Its drain and shutdown routes are POST.
-- **Prompt injection is not solved.** Target content is untrusted input and can steer what the model fetches next
-  and what it writes into a finding. It cannot add a tool, a method, a destination or time.
-- **The model can invent a finding or miss a real one.** A finding is a claim until a person reproduces it from
-  the stored request. A clean run is not evidence of safety.
-- **The API has no TLS, permissive CORS and a token in the query string.** It answers only the host side of the
-  veth; the operator reaches it over SSH. A browser on that path is not a full boundary.
-- **Evidence can hold our own data.** It stays on asus under restricted permissions; see the reporting workflow
-  for what a cloud-hosted coordinator may see.
-- **AGPL-3.0.** We run a modified ARTEX for ourselves. The patches are public in this repo beside the pinned fork
-  revision, so the running source is always the published one.
+- **A GET is not always a read.** An endpoint that changes state, starts a job or sends a notification on GET
+  will do so. The review record per listener is the control, and it is a person's judgement.
+- **Load.** Up to 1000 requests at paths the model invents. That can fill a log, trip an alert or a rate limit.
+- **Data moves between enrolled services.** What the model read from one can appear in the URL it requests from
+  another, and land in that service's log.
+- **Prompt injection is not solved.** Target text reaches the model, including through asset records in the
+  worker's system prompt. It can steer what is fetched and what a finding says. It cannot add a tool, a method, a
+  destination, a credential or time.
+- **The model can invent or miss a finding.** A finding is a claim until the owner repeats the captured GET.
+- **Main deploys as root.** Hosts apply origin/main, so a merged change could write an authorization file or alter
+  the checker. Rule 2's review of the exact head is what stands in the way, and the build check on writers.
+- **The API is plain HTTP with permissive CORS.** It is reachable by root on asus only.
+- **Evidence holds our own data**, headers and body prefixes included. It stays on asus under root.
+- **AGPL-3.0.** We run a modified ARTEX for ourselves; the patches are public here beside the pinned revision.
+- **Upstream.** This ADR lists, from public source, where stock ARTEX's safety features are opt-in or can be
+  bypassed. Whether to raise any of it upstream is the owner's alone.
 
 ## Not verified
 
-- Nothing here was run: the non-root start, the allowlist against a live session, the nft table and the container
-  layout are read from source and proven by slices 1b, 3 and 6.
-- The read-only tools and `TodoWrite` are assumed sufficient for a worker; slice 1b's test run shows whether a
-  role needs a write tool inside its run directory.
-- The API routes the enrollment step uses for prompts, triggers and MCP rows were not read.
-- The Norma source was read from its git tag, not compared with the module hash in `go.sum`.
-- The filesystem piece that caps the state directory depends on asus's disk layout.
+| What | Proven by |
+|---|---|
+| The Norma module the build consumes equals the tag read here | slice 1b: its hash from the build, then the read |
+| The final callable registry and the fetch's wire behaviour | slice 1b: fixture tests |
+| The named tools are enough for a planner and a worker to finish a task | slice 1b: a fixture run |
+| The goal decomposer needs `set_goals` and `set_constraints` and nothing else | slice 1b |
+| The routes the enrollment step needs for prompts, bindings and triggers | slice 5 |
+| The container layout, `extraVeths`, NAT and the `sam.fleet.public` entries behave as read | slice 3: VM test |
+| The nft sketch, including set timeouts and both-direction matching | slice 3 |
+| The filesystem piece that caps the run directories on asus | slice 3 |
+| Paddock's GET surface; drain and shutdown are POST in a checkout older than the deployed runner | not relied on |
+| The 25 December model reading and test build | slices 1 and 7 repeat them |
 
 ## Slices
 
 | Slice | What | Check |
 |---|---|---|
-| 0 | Design v2 (this PR, new head) | re-review at the new head |
-| 1 | Package the fork, with a sandbox PostgreSQL | build on acer; the gate tests run, no SKIP |
-| 1b | Assessment patches | their three tests and the source check |
-| 2 | Scope schema, validator, eligibility assertion | negative fixtures for every invalid shape |
-| 3 | The module, disabled: container, user, table, hosts, limits, admit | the VM test |
-| 4 | Enable on asus, model handshake only | live: one model reply through ARTEX; no task exists |
-| 5 | Enrollment and settings verification | a seeded difference refuses the run |
-| 6 | The acceptance matrix | every row PASS in a VM, then on asus's disposable listener |
-| 7 | The local reporting job | its fixture test |
-| 8 | LIVE RUN, owner-gated, after the second security review | the owner writes the authorization file |
+| 0 | Design v3 (this PR) | one more review at the new head |
+| 1 | Package the fork, sandbox PostgreSQL | build on acer; upstream's gate tests run, no SKIP |
+| 1b | Patches 1 to 4 and the Norma read | each patch's tests; the consumed module's hash recorded |
+| 2 | Scope schema, eligible list, validator, assertions | negative fixtures; each never-eligible class fails |
+| 3 | The module, disabled | VM test of the real container, firewall and host admission |
+| 4 | The local reporting job | its fixture |
+| 5 | Enrollment, settings digest, authorization check | seeded difference, replay, wrong digest all refuse |
+| 6 | The full acceptance matrix | every row PASS in a disconnected VM |
+| | Security review of the VM evidence | before anything runs on asus |
+| 7 | Enable on asus: model handshake, then the disposable target | one model reply; then the matrix's asus rows |
+| 8 | LIVE RUN, owner-gated | the owner writes the authorization file |

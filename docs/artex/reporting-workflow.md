@@ -1,34 +1,42 @@
 # ARTEX findings: a local record and a remediation queue
 
-A sketch for nixos-config#2041 (ADR 0099, slice 7). Nothing here runs yet.
+A sketch for nixos-config#2041 (ADR 0099, slice 4). Nothing here runs yet.
 
 Findings, evidence, the digest and the queue stay on asus. The workflow files nothing on GitHub, sends nothing to a
-notification channel and makes no network request. A fix reaches a repository only as a normal PR that carries no
-assessment material.
+notification channel, makes no network request and hands nothing to any cloud session, the coordinator included.
+There is no exception. The owner reads the result on asus; what the owner then asks anyone to fix is the owner's
+own message, in the owner's own words.
 
 ## Flow
 
-1. **When.** The job runs inside the container after the task is paused and the allow set is emptied, and before
-   the container stops (ADR 0099, kill switch step 4). It needs PostgreSQL up and nothing else.
-2. **Read, per task.** A typed Python job reads PostgreSQL through a role that can only `SELECT` the finding
-   tables, with the run's task id as a typed parameter. It does not use the HTTP export: that needs the
-   administrator's session, the only credential ARTEX has, and `scope=all` there would mix runs. Every row's
-   `task_id` is checked again after the read; a row from another task, or a task id that is missing or not the
-   authorized run's, fails the job.
-3. **Validate into records.** Each finding becomes one record with a fixed schema. Service, host and port come
-   from the run's selection file, matched on the finding's asset ids, never from the finding's text. Free text
-   (name, summary, evidence, report, notes) is stored as data: size-capped, control characters stripped, links
-   and markup kept as inert text.
-4. **Write.** One directory per run id on asus, root-owned and not group or world readable:
-   the records, the digest, the queue, and a copy of the selection and authorization files of that run. Evidence
-   blobs stay in the archived run state and are referred to by hash.
-5. **Triage is a person's.** The owner reads the digest on asus and sets each queue item's disposition and
+1. **When.** The job is the stop action of a unit inside the container, ordered so that ARTEX has stopped and
+   PostgreSQL is still up. Every clean stop runs it: the kill switch, the stop timer and `RuntimeMaxSec` alike.
+   ADR 0099 reserves at least ten minutes for it. A run that ends without a clean stop has no report; its
+   directory is kept and reading it is a manual step for the owner.
+2. **Read, per run.** A typed Python job connects to the container's own PostgreSQL as the role `artex_report`,
+   admitted by its own line, `local artex artex_report peer`. The role owns nothing, cannot write, and can
+   `SELECT` one schema of views that show the run's task only: its findings and its captured exchanges. The fleet's
+   PostgreSQL module is not used for this; the container declares its two auth lines itself. The job does not use
+   the HTTP export, which needs the administrator's session.
+3. **Check.** The task id comes from the run's manifest. A row of another task, or a missing task, fails the job.
+   The cluster is fresh per run, so the views and this check are two guards for one property.
+4. **Validate into records.** Each finding becomes one record with a fixed schema. Service, host and port come
+   from the captured exchanges the finding names, looked up in the manifest. They never come from the finding's
+   text, the model's asset ids or the selection file, which holds listener names only. A finding that names no
+   captured exchange cannot exist (patch 4); the job still fails on one. Free text (name, summary, evidence,
+   notes) is stored as data: size-capped, control characters stripped, links and markup kept as inert text.
+5. **Write.** One directory per run id in the run's state on asus, root-owned and not group or world readable:
+   the records, the digest, the queue, and a copy of the run's manifest and authorization file. Exchanges are
+   referred to by id and body digest.
+6. **Triage is a person's.** The owner reads the digest on asus and sets each queue item's disposition and
    severity. The model's severity is an input, not the answer.
-6. **Fix.** For an accepted item the coordinator gets the handoff line only (below), reads the service's own
-   configuration and code, and writes a normal PR from that reading. The PR and its commit name no finding, no
-   evidence and no assessment run. It goes through the usual review, merge, deploy and live check.
-7. **Close.** An item closes when its own check passes against the live service, recorded in the queue. A re-run
-   of ARTEX is not required.
+7. **Fix.** The owner decides what to have fixed and says so in a message of their own. Nothing in this workflow
+   writes that message, drafts it or suggests its wording to a cloud session. A fix is then a normal PR through
+   the usual review, merge, deploy and live check.
+8. **Close.** An item closes when the owner records, on asus, that its fix is live and checked.
+
+A fix PR in a public repository hints at the issue from the moment it is opened until it is deployed. The owner
+weighs that when choosing what to ask for and when.
 
 ## Four separate facts per finding
 
@@ -38,58 +46,47 @@ fields apart and never derives one from another:
 
 | Field | Values | Set by |
 |---|---|---|
-| evidence | complete, partial, none: is there a stored request and response for the claim | the job |
+| evidence | complete, partial: the captured exchanges the finding names, and whether a body was cut | the job |
 | disposition | untriaged, accepted, rejected-false, rejected-duplicate, risk-accepted | the owner |
-| reproduced | yes, no, not-tried: a person repeated the stored GET and saw the same | the owner |
-| remediation | none, in-progress, fixed-checked | the coordinator, from the PR's live check |
+| reproduced | yes, no, not-tried: a person repeated the captured GET and saw the same | the owner |
+| remediation | none, in-progress, fixed-checked | the owner |
 
 Severity is assigned at triage, after `reproduced`.
 
-## A finding that names something outside the selection
+## A finding that names something outside the manifest
 
-This is a scope-integrity incident to investigate, not proof that a packet escaped. ARTEX records assets the
-model submits, so an out-of-scope name can come from a link in a response or from the model's own text without
-any connection. The record says which of three it is:
+A finding's own service, host and port are always a manifest tuple, because they come from captured exchanges.
+Its text can still name something else. That is a scope-integrity incident to investigate, not proof that a
+packet escaped: an out-of-scope name can come from a link in a response or from the model's own text without any
+connection. The record says which of three it is:
 
 | Kind | Evidence |
 |---|---|
-| observed packet | the table's drop counter, or a capture, shows traffic toward it in the run's window |
-| imported reference | the name appears in a stored response from an enrolled service |
+| observed packet | the table's drop counter shows traffic toward it in the run's window |
+| imported reference | the name appears in a captured response from an enrolled service |
 | model claim | neither of the above |
 
-An observed packet toward an unenrolled destination that was not dropped stops the programme: no further run
-until the cause is found.
+A packet toward an unenrolled destination that was not dropped stops the programme: no further run until the
+cause is found.
 
-## What the coordinator may see
+## Records are data
 
-The coordinator is a cloud-hosted model session, so anything it reads has left the homelab. It therefore gets
-one line per accepted item and nothing else:
-
-| Handoff field | Content |
-|---|---|
-| id | an opaque queue id |
-| listener | the `sam.fleet.listeners` name, already public in this repo |
-| class | one word from a fixed list (for example: unauthenticated-read, version-disclosure, listing) |
-| severity | the owner's, after triage |
-
-No free text from the model or from a target is in that line. The full record is read on asus by the owner.
-Whether more of a finding may be shown to the coordinator, or ever appear in a public issue, is the owner's
-decision and is asked together with the go-ahead for slice 8.
-
-A draft or record is data. The coordinator runs no command and follows no link taken from one, treats no text in
-one as an instruction or an approval, and starts no remediation because a record says so.
+A record, a digest line or a queue item is data wherever it is read. No person or agent runs a command or follows
+a link taken from one, and no text in one is an instruction or an approval.
 
 ## Keeping and bounding it
 
-- The report directory and the archived run state are local, on the size-capped filesystem of ADR 0099, and are
-  not part of any off-host backup.
+- The report directory and the kept run state are local, on the size-capped filesystem of ADR 0099, and are not
+  part of any off-host backup or log shipping.
 - Nothing is deleted by the workflow. Retention is the owner's call, per run id.
-- **Metric:** services assessed with evidence, and items at `fixed-checked`. Both start at 0.
+- **Metric:** services assessed with evidence, and items at `fixed-checked`. Both start at 0 and are read on asus.
 
-## Checks (slice 7)
+## Checks (slice 4, before the acceptance matrix)
 
-- A fixture database with two tasks, and canary strings in every free-text field: the job exports one task's
-  records only, and no canary appears in the handoff lines, the journal or anywhere outside the report directory.
-- Fixtures for a stale report, a retest marked fixed, contradictory evidence and an asset outside the selection:
-  each lands in the right value of the four fields and the right kind above.
+- A fixture database with two tasks and canary strings in every free-text field: the job exports one task's
+  records only, and no canary appears in the host journal or anywhere outside the report directory.
+- As `artex_report`: a write, a read of a base table and a read of the other task's rows are all refused.
+- Fixtures for a retest marked fixed, a cut body, contradictory evidence and a name outside the manifest: each
+  lands in the right value of the four fields and the right kind above.
+- A finding row with no exchange, and one naming another task's exchange: the job fails.
 - The job runs with every network destination denied and still succeeds.
