@@ -415,7 +415,7 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
         at, subject = commits[at]
         subjects.append(subject)
     checks: dict[str, str | None] = {}
-    for pr in dict.fromkeys(m[1] or m[2] for m in map(MERGE.match, reversed(subjects)) if m):
+    for pr in dict.fromkeys(m[1] or m[2] for m in map(MERGE.match, subjects) if m):
         try:
             body = gh(f"repos/{github}/pulls/{pr}", "--jq", ".body")
         except (subprocess.SubprocessError, OSError) as e:
