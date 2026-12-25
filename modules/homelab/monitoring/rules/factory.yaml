@@ -57,6 +57,27 @@ groups:
           description: "The factory-outcomes exporter on {{ $labels.node }} last wrote its textfile {{ $value | humanizeDuration }} ago (every 5 min when well): FactoryPrReadyToMerge and FactoryNotLiveOnHost read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
           query: 'time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesstale"
+      - alert: FactoryMapSeriesAbsent
+        expr: |
+          count(
+            label_replace(absent(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}), "series", "factory_outcomes_last_run_timestamp_seconds", "", "")
+            or label_replace(absent(factory_state_items{job="node-exporter"}), "series", "factory_state_items", "", "")
+            or label_replace(absent(factory_state_oldest_seconds{job="node-exporter"}), "series", "factory_state_oldest_seconds", "", "")
+            or label_replace(absent(factory_state_dwell_seconds_bucket{job="node-exporter"}), "series", "factory_state_dwell_seconds_bucket", "", "")
+            or label_replace(absent(factory_state_dwell_seconds_count{job="node-exporter"}), "series", "factory_state_dwell_seconds_count", "", "")
+            or label_replace(absent(factory_issues{job="node-exporter"}), "series", "factory_issues", "", "")
+            or label_replace(absent(factory_slots{job="node-exporter"}), "series", "factory_slots", "", "")
+            or label_replace(absent(factory_unattended_merges_total{job="node-exporter"}), "series", "factory_unattended_merges_total", "", "")
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $value }} of the series the factory map reads are absent"
+          description: "For 15 min {{ $value }} of the 8 series the factory map always reads have had no sample at all: the map shows no data there, and FactoryOutcomesStale is silent because it has nothing to compare. The query lists the series that are present; a name missing from it is absent. Next action, coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
+          query: 'count by (__name__) ({__name__=~"factory_(outcomes_last_run_timestamp_seconds|state_items|state_oldest_seconds|state_dwell_seconds_bucket|state_dwell_seconds_count|issues|slots|unattended_merges_total)",job="node-exporter"})'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymapseriesabsent"
       - alert: FactoryPickStale
         expr: time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"} > 15 * 60
         labels:

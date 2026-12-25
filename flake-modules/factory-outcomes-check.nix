@@ -19,8 +19,9 @@
               cp -r ${../scripts/fixtures/factory-outcomes} scripts/fixtures/factory-outcomes
               python3 scripts/test-factory-outcomes.py ${
                 lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })
-              } ${lib.getExe' pkgs.prometheus.cli "promtool"}
-              touch $out
+              } ${lib.getExe' pkgs.prometheus.cli "promtool"} "$PWD/labels"
+              mkdir $out
+              cp labels $out/labels
             '';
       };
     };

@@ -1,6 +1,6 @@
 { lib }:
 let
-  look = import ./factory-look.nix;
+  look = import ./factory-look.nix { inherit lib; };
   inherit (look) ink status prom;
 
   job = ''job="node-exporter"'';
@@ -17,8 +17,25 @@ let
     ''histogram_quantile(0.5, sum by (le) (increase(factory_state_dwell_seconds_bucket{${mine},state="${state}"}[24h])))'';
   undeployed = "(${awaiting} unless on (repo, pr, host) ${deployed})";
   unread = "(${awaiting} and on (repo, pr, host) ${deployed})";
-  fresh = "(time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200)";
-  zeroWhenFresh = expr: "((${expr}) or vector(0)) and on () ${fresh}";
+  inherit (look) fresh guard;
+  orZero = expr: "(${expr}) or on () vector(0)";
+  orNone = expr: "(${expr}) or on () vector(NaN)";
+  present = "count(factory_state_items{${mine}})";
+  nanNone = {
+    type = "special";
+    options = {
+      match = "nan";
+      result = {
+        text = "none";
+        index = 1;
+      };
+    };
+  };
+  slotStates = [
+    "busy"
+    "free"
+    "stuck"
+  ];
 
   card = {
     width = 200;
@@ -91,25 +108,30 @@ let
         {
           expr = "sum by (state) (factory_state_items{${mine}})";
           legend = "{{state}} items";
+          states = look.workItemOrder;
         }
         {
           expr = "max by (state) (factory_state_oldest_seconds{${mine}})";
           legend = "{{state}} oldest";
+          states = look.workItemOrder;
         }
         {
           expr = "max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})";
           legend = "{{state}} load";
+          states = look.workItemOrder;
         }
         {
           expr = "round(sum by (state) (increase(factory_state_dwell_seconds_count{${mine}}[24h])))";
           legend = "{{state}} left";
+          states = look.workItemOrder;
         }
         {
           expr = "histogram_quantile(0.5, sum by (state, le) (increase(factory_state_dwell_seconds_bucket{${mine}}[24h])))";
           legend = "{{state}} median";
+          states = look.workItemOrder;
         }
         {
-          expr = ''sum(factory_issues{${mine},state="unlabelled"})'';
+          expr = orZero ''sum(factory_issues{${mine},state="unlabelled"})'';
           legend = "untriaged items";
         }
         {
@@ -294,6 +316,7 @@ let
         {
           expr = "sum by (state) (factory_slots{${job}})";
           legend = "{{state}} slots";
+          states = slotStates;
         }
         {
           expr = ''sum(factory_slots{${job},state="stuck"})'';
@@ -404,27 +427,27 @@ let
       dive = _: "/d/dark-factory";
       targets = [
         {
-          expr = zeroWhenFresh "count(${undeployed})";
+          expr = orZero "count(${undeployed})";
           legend = "merged items";
         }
         {
-          expr = "time() - min(${undeployed})";
+          expr = orNone "time() - min(${undeployed})";
           legend = "merged oldest";
         }
         {
-          expr = "((time() - min(${undeployed})) / ${toString (90 * 60)}) or on () (vector(0) and on () ${fresh})";
+          expr = orZero "(time() - min(${undeployed})) / ${toString (90 * 60)}";
           legend = "merged load";
         }
         {
-          expr = zeroWhenFresh "count(${unread})";
+          expr = orZero "count(${unread})";
           legend = "deployed items";
         }
         {
-          expr = "time() - min(${unread})";
+          expr = orNone "time() - min(${unread})";
           legend = "deployed oldest";
         }
         {
-          expr = "((time() - min(${unread})) / ${toString (90 * 60)}) or on () (vector(0) and on () ${fresh})";
+          expr = orZero "(time() - min(${unread})) / ${toString (90 * 60)}";
           legend = "deployed load";
         }
         {
@@ -432,7 +455,7 @@ let
           legend = "live items";
         }
         {
-          expr = mergeToLive;
+          expr = orNone mergeToLive;
           legend = "live median";
         }
       ];
@@ -755,7 +778,7 @@ let
             if r.limit or false then
               fixed n.limit
             else if r ? field then
-              bound r.field "none"
+              bound r.field "no data"
             else
               fixed r.fixed;
           quiet = !(r ? field) && !(r.limit or false);
@@ -863,6 +886,7 @@ let
     let
       m = machines.${key};
       width = m.columns * card.width + (m.columns - 1) * card.gapX;
+      written = if m.targets != [ ] then 180 else 0;
     in
     {
       type = "canvas";
@@ -870,17 +894,32 @@ let
       description = m.line;
       datasource = prom;
       gridPos = grid;
-      targets = lib.imap0 (i: t: {
-        datasource = prom;
-        refId = "Q${toString i}";
-        inherit (t) expr;
-        legendFormat = t.legend;
-        instant = true;
-        range = false;
-      }) m.targets;
+      targets =
+        lib.imap0
+          (i: t: {
+            datasource = prom;
+            refId = "Q${toString i}";
+            expr =
+              if t.raw or false then
+                t.expr
+              else
+                guard (if t ? states then look.marksBy "state" t.states else look.staleMark) t.expr;
+            legendFormat = t.legend;
+            instant = true;
+            range = false;
+          })
+          (
+            m.targets
+            ++ lib.optional (m.targets != [ ]) {
+              expr = look.age;
+              legend = "data age";
+              raw = true;
+            }
+          );
       fieldConfig = {
         defaults = {
           color.mode = "thresholds";
+          mappings = [ look.staleMapping ];
           thresholds = {
             mode = "absolute";
             steps = [
@@ -892,6 +931,29 @@ let
           };
         };
         overrides = [
+          {
+            matcher = {
+              id = "byName";
+              options = "data age";
+            };
+            properties = [
+              {
+                id = "unit";
+                value = "s";
+              }
+              {
+                id = "decimals";
+                value = 0;
+              }
+              {
+                id = "thresholds";
+                value = {
+                  mode = "absolute";
+                  steps = look.ageSteps;
+                };
+              }
+            ];
+          }
           {
             matcher = {
               id = "byRegexp";
@@ -938,6 +1000,7 @@ let
                       };
                     };
                   }
+                  look.staleMapping
                 ];
               }
             ];
@@ -983,6 +1046,7 @@ let
                       };
                     };
                   }
+                  look.staleMapping
                 ];
               }
             ];
@@ -1015,7 +1079,16 @@ let
           };
           elements = [
             (text "${key} name" (place 0 0 130 22) 15 ink.primary "left" (fixed m.title))
-            (text "${key} line" (place 130 1 (width - 130) 22) 12 ink.secondary "left" (fixed m.line))
+            (text "${key} line" (place 130 1 (width - 130 - written) 22) 12 ink.secondary "left" (fixed m.line))
+          ]
+          ++ lib.optionals (m.targets != [ ]) [
+            (text "${key} written label" (place (width - 176) 1 96 22) 11 ink.dim "right" (
+              fixed "Data written"
+            ))
+            (lib.recursiveUpdate (text "${key} written" (place (width - 74) 1 74 22) 11 ink.secondary "left" (
+              bound "data age" "no data"
+            )) { config.color.field = "data age"; })
+            (text "${key} written ago" (place (width - 30) 1 30 22) 11 ink.dim "left" (fixed "ago"))
           ]
           ++ lib.concatMap (nodeElements key m) m.nodes
           ++ lib.optionals (m ? legend) (legendElements key m);
@@ -1023,8 +1096,10 @@ let
       };
     };
 
-  tile =
-    title: description: grid: unit: expr: extra:
+  tile = tileWith (guard look.staleMark);
+  rawTile = tileWith (expr: expr);
+  tileWith =
+    wrap: title: description: grid: unit: expr: extra:
     lib.recursiveUpdate {
       type = "stat";
       title = "";
@@ -1035,7 +1110,7 @@ let
         {
           datasource = prom;
           refId = "A";
-          inherit expr;
+          expr = wrap expr;
           instant = true;
           range = false;
         }
@@ -1045,6 +1120,7 @@ let
           inherit unit;
           displayName = title;
           noValue = "no data";
+          mappings = [ look.staleMapping ];
           color.mode = "thresholds";
           thresholds = {
             mode = "absolute";
@@ -1085,6 +1161,18 @@ let
       ;
   };
   alarm = steps: { fieldConfig.defaults.thresholds.steps = steps; };
+  dataAge =
+    at:
+    rawTile "Data age"
+      "Time since the exporter last read GitHub and the hosts. Past 20 min every number on this page reads stale instead of its old value."
+      at
+      "s"
+      look.age
+      (
+        lib.recursiveUpdate (alarm look.ageSteps) {
+          fieldConfig.defaults.decimals = 0;
+        }
+      );
   step = color: value: { inherit color value; };
 
   overLimit = lib.concatStringsSep " or " [
@@ -1164,17 +1252,18 @@ let
               (step status.over seconds)
             ];
           })
-          (prop "mappings" [
-            {
-              type = "value";
-              options."0" = {
-                text = "none";
-                color = status.empty;
-                index = 0;
-              };
-            }
-          ])
+
           (prop "links" [ (projectLink n) ])
+        ];
+        mappings = [
+          {
+            type = "value";
+            options."0" = {
+              text = "none";
+              color = status.empty;
+              index = 0;
+            };
+          }
         ];
       }
     ]
@@ -1194,19 +1283,20 @@ let
       properties = [
         (prop "displayName" "Live, 24 h")
         (prop "description" "Merged changes that passed a check on a host in the last 24 hours. Only the repository the hosts deploy from is followed to live; the others are done at merge.")
-        (prop "mappings" [
-          {
-            type = "special";
-            options = {
-              match = "null";
-              result = {
-                text = "not followed";
-                color = ink.dim;
-                index = 0;
-              };
+
+      ];
+      mappings = [
+        {
+          type = "special";
+          options = {
+            match = "null";
+            result = {
+              text = "not followed";
+              color = ink.dim;
+              index = 0;
             };
-          }
-        ])
+          };
+        }
       ];
     }
     {
@@ -1226,37 +1316,42 @@ let
             (step status.over (3 * 86400))
           ];
         })
-        (prop "mappings" [
-          {
-            type = "value";
-            options."0" = {
-              text = "pinned";
-              color = status.empty;
-              index = 0;
+
+      ];
+      mappings = [
+        {
+          type = "value";
+          options."0" = {
+            text = "pinned";
+            color = status.empty;
+            index = 0;
+          };
+        }
+        {
+          type = "special";
+          options = {
+            match = "null";
+            result = {
+              text = "deploys itself";
+              color = ink.dim;
+              index = 1;
             };
-          }
-          {
-            type = "special";
-            options = {
-              match = "null";
-              result = {
-                text = "deploys itself";
-                color = ink.dim;
-                index = 1;
-              };
-            };
-          }
-        ])
+          };
+        }
       ];
     }
   ];
   byProject = {
     type = "table";
     title = "By project";
-    description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository.";
+    description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository. A repository the exporter could not read has no row.";
     datasource = prom;
     gridPos = grid 0 11 24 8;
-    targets = map (c: perRepo (lib.removePrefix "Value #" c.field) c.expr) projectColumns;
+    targets =
+      map (
+        c: perRepo (lib.removePrefix "Value #" c.field) (guard "-2 + ${everyRepo}" c.expr)
+      ) projectColumns
+      ++ [ (perRepo "AGE" "(${everyRepo}) + on () group_left () ${look.age}") ];
     transformations = [
       { id = "merge"; }
       {
@@ -1268,7 +1363,9 @@ let
         options = {
           excludeByName.Time = true;
           indexByName = lib.listToAttrs (
-            lib.imap0 (i: f: lib.nameValuePair f i) ([ "repo" ] ++ map (c: c.field) projectColumns)
+            lib.imap0 (i: f: lib.nameValuePair f i) (
+              [ "repo" ] ++ map (c: c.field) projectColumns ++ [ "Value #AGE" ]
+            )
           );
         };
       }
@@ -1299,7 +1396,23 @@ let
           ])
         ])
       ]
-      ++ map (c: byName c.field c.properties) projectColumns;
+      ++ map (
+        c:
+        byName c.field (c.properties ++ [ (prop "mappings" (c.mappings or [ ] ++ [ look.staleMapping ])) ])
+      ) projectColumns
+      ++ [
+        (byName "Value #AGE" [
+          (prop "displayName" "Data age")
+          (prop "description" "Time since the exporter last wrote this repository's numbers. Past 20 min the row reads stale.")
+          (prop "unit" "s")
+          (prop "decimals" 0)
+          (prop "custom.cellOptions" { type = "color-text"; })
+          (prop "thresholds" {
+            mode = "absolute";
+            steps = look.ageSteps;
+          })
+        ])
+      ];
     };
     options = {
       showHeader = true;
@@ -1359,17 +1472,17 @@ in
   panels = lib.imap1 (i: p: p // { id = i; }) (
     [
       (tile "Factory health"
-        "Healthy when the exporter is fresh, no work item state is over its limit and no worker slot is stuck."
+        "Healthy when no work item state is over its limit and no worker slot is stuck. Stale when the exporter last wrote over 20 min ago; no data when its series are gone."
         (grid 0 0 6 2)
         "none"
-        "((${problems}) and on () ${fresh}) or on () vector(-1)"
+        "(${problems}) and on () ${present}"
         {
           options.colorMode = "background_solid";
           fieldConfig.defaults.mappings = [
             {
               type = "value";
-              options."-1" = {
-                text = "No fresh data";
+              options."-2" = {
+                text = "Stale data";
                 color = status.empty;
                 index = 0;
               };
@@ -1401,7 +1514,7 @@ in
         "Work item states whose oldest item has waited longer than the state's limit."
         (grid 6 0 3 2)
         "none"
-        (zeroWhenFresh "count(${overLimit})")
+        "(${orZero "count(${overLimit})"}) and on () ${present}"
         (alarm [
           (step ink.primary null)
           (step status.over 1)
@@ -1438,23 +1551,7 @@ in
         3
         2
       ) "none" liveCount { })
-      (tile "Data age"
-        "Time since the exporter last read GitHub and the hosts. Numbers older than 20 min are not trusted."
-        (grid 21 0 3 2)
-        "s"
-        "time() - max(factory_outcomes_last_run_timestamp_seconds{${job}})"
-        (
-          lib.recursiveUpdate
-            (alarm [
-              (step ink.primary null)
-              (step status.near 600)
-              (step status.over 1200)
-            ])
-            {
-              fieldConfig.defaults.decimals = 0;
-            }
-        )
-      )
+      (dataAge (grid 21 0 3 2))
       (canvas "work-item" (grid 0 2 24 9))
       byProject
       (canvas "slot" (grid 0 19 12 8))
@@ -1469,7 +1566,7 @@ in
           content = ''
             The dark factory turns issues into changes that are live on the homelab, with no person in the loop for routine work. Four machines describe it. Each card on this page is one state of one machine.
 
-            A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
+            A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero. Every machine, table and row of tiles says how long ago its data was written. When that is over 20 min, a number reads **stale** instead of its old value; when the series is gone it reads **no data**.
 
             The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side.
 
@@ -1485,26 +1582,40 @@ in
         panels = [ ];
       }
     ]
-    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 36 4 3) "s" f.expr { }) flow
+    ++ lib.imap0 (
+      i: f:
+      tile f.title f.description (grid (i * 3) 36 3 3) "s" (orNone f.expr) {
+        fieldConfig.defaults.mappings = [
+          nanNone
+          look.staleMapping
+        ];
+      }
+    ) flow
     ++ [
       (tile "Unattended merges"
         "Share of merges in 24 h that needed no comment from a person between the worker's claim and the merge."
-        (grid 20 36 4 3)
+        (grid 15 36 5 3)
         "percentunit"
-        "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)"
-        { }
+        (orNone "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)")
+        {
+          fieldConfig.defaults.mappings = [
+            nanNone
+            look.staleMapping
+          ];
+        }
       )
+      (dataAge (grid 20 36 4 3))
       {
         type = "state-timeline";
         title = "Was each work item state within its limit?";
-        description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it.";
+        description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it. A gap: the exporter's data was over 20 min old or missing then.";
         datasource = prom;
         gridPos = grid 0 39 24 9;
         targets = [
           {
             datasource = prom;
             refId = "A";
-            expr = "max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})";
+            expr = "(max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})) and on () ${fresh}";
             legendFormat = "{{state}}";
             range = true;
             instant = false;

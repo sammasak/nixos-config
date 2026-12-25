@@ -201,6 +201,50 @@ let
         ) d.panels;
       };
     };
+  mapTargets =
+    from: to:
+    let
+      d = dashboards."factory-map.json";
+    in
+    {
+      file = "factory-map.json";
+      dashboard = d // {
+        panels = map (
+          p:
+          p
+          // lib.optionalAttrs (p ? targets) {
+            targets = map (t: t // { expr = lib.replaceStrings [ from ] [ to ] t.expr; }) p.targets;
+          }
+        ) d.panels;
+      };
+    };
+  mapMayBeEmpty = [
+    "factory_pin_behind_seconds"
+    "factory_pr_awaiting_live_timestamp_seconds"
+    "factory_pr_deployed_timestamp_seconds"
+    "factory_pr_merged_timestamp_seconds"
+    "factory_pr_opened_timestamp_seconds"
+    "factory_pr_verified_live_timestamp_seconds"
+    "factory_review_first_grade_timestamp_seconds"
+  ];
+  mapUnwatched =
+    d:
+    lib.filter
+      (
+        n:
+        !lib.elem n mapMayBeEmpty
+        && !lib.hasInfix "absent(${n}{" (builtins.readFile ../modules/homelab/monitoring/rules/factory.yaml)
+      )
+      (
+        lib.unique (
+          lib.concatMap (
+            p:
+            lib.concatMap (
+              t: map lib.head (lib.filter lib.isList (builtins.split "(factory_[a-z_]+)" t.expr))
+            ) (p.targets or [ ])
+          ) d.panels
+        )
+      );
   seeds = {
     unknown-metric = {
       dashboard = seed "rate(node_no_such_metric_total[5m])" "prometheus";
@@ -398,6 +442,17 @@ let
       };
       reason = "duplicate uid";
     };
+    map-metric-not-exported = mapTargets "factory_state_items" "factory_state_item_count" // {
+      reason = "unknown metric factory_state_item_count: no exporter, record or scraped service provides it";
+    };
+    map-record-not-recorded = mapTargets "factory_state_items" "factory:state_items:sum" // {
+      reason = "unknown metric factory:state_items:sum: no exporter, record or scraped service provides it";
+    };
+    map-label-not-exported =
+      mapTargets "factory_outcomes_last_run_timestamp_seconds{" "factory_outcomes_last_run_timestamp_seconds{repo=~\"$repo\","
+      // {
+        reason = "label repo is not on factory_outcomes_last_run_timestamp_seconds in its exporter's fixture runs";
+      };
     map-state-missing = factoryMap (lib.filter (e: e.name != "work-item/fix")) // {
       reason = "state work-item/fix of docs/factory-states.md has no node on the map";
     };
@@ -700,6 +755,14 @@ in
           assert lib.assertMsg
             (lib.hasInfix "^(${lib.concatStringsSep "|" otlpHosts})$" acer.homelab.alloy.fragments.otlp)
             "grafana-dashboards: acer's OTLP pipeline no longer admits exactly the lower-cased fleet hosts as host.name, which the host label values here assume";
+          assert lib.assertMsg (mapUnwatched dashboards."factory-map.json" == [ ])
+            "grafana-dashboards: the factory map reads ${
+              toString (mapUnwatched dashboards."factory-map.json")
+            }, which FactoryMapSeriesAbsent does not watch and mapMayBeEmpty does not excuse";
+          assert lib.assertMsg (
+            mapUnwatched (mapTargets "factory_slots" "factory_repo_paused").dashboard
+            == [ "factory_repo_paused" ]
+          ) "grafana-dashboards: a map reading a series FactoryMapSeriesAbsent does not watch evaluated";
           assert lib.assertMsg plainContext
             "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
           pkgs.runCommand "grafana-dashboards"
@@ -716,6 +779,7 @@ in
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
                 factory_states = builtins.readFile ../docs/factory-states.md;
+                series_labels = "${self'.checks.factory-outcomes}/labels";
                 label_values =
                   let
                     otlp = {

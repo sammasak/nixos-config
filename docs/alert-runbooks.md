@@ -183,6 +183,16 @@ fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
+## FactoryMapSeriesAbsent
+
+Fires: for 15 min at least one of the series the factory map always reads has had no sample at all (`absent()`), so
+its cards and tables say "no data". FactoryOutcomesStale does not cover this: it compares a stamp that exists. All
+eight absent: node-exporter on lenovo is not scraped, or the textfile is gone. Only the `factory_state_*` ones: no
+repository was read whole in the last run. Only `factory_slots`: the slots file or the Prometheus query failed.
+First, coordinator: the alert's query lists the series that are present. Then `systemctl status factory-outcomes
+prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The list of series is held to the map by
+`checks.x86_64-linux.grafana-dashboards`.
+
 ## FactoryPickStale
 
 Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
