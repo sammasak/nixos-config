@@ -75,8 +75,9 @@ in
               && idle.unitConfig.ConditionDirectoryNotEmpty == "!${workers.stateDir}/dev1/home/work"
             )
             "worker-reassign: worker-reset@dev1 freezes the slot and its checker reads the guest's work dir against the snapshot worker-snapshot-dev1@ freezes the slot for and worker-snapshot-tar-dev1@ writes, on the lock and cgroup.events the tar's gate reads";
-          assert lib.assertMsg (!(services."container-idle-restart-pi1".serviceConfig ? ExecStartPre))
-            "worker-reassign: acer's pi1 keeps its home, only a claude slot's idle restart empties it";
+          assert lib.assertMsg (
+            !(services."container-idle-restart-pi1".serviceConfig ? ExecStartPre)
+          ) "worker-reassign: acer's pi1 keeps its home, only a claude slot's idle restart empties it";
           assert lib.assertMsg (lib.all plain lines)
             "worker-reassign: the replayed lines (${toString lines}) hold only plain words, %i and an optional leading -, which is all the replay models";
           pkgs.runCommand "worker-reassign"
