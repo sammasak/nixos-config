@@ -212,6 +212,15 @@ Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{
 worker-reset empties it. It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
+## FactoryNoDelivery
+
+Fires: for 4 h, a picker slot is busy (`factory_slots{state="busy"}`) while `factory:verified_deliveries:count24h`
+(the `factory.measures` group: repo and pr pairs with a `factory_pr_verified_live_timestamp_seconds` in 24 h, 0 when
+none) has not risen. A delivery ageing out of the window lowers the count and does not restart the 4 h; a new one does.
+The shipping night mute holds it, so it pages by day only.
+First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
+FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
+
 ## LocalLaneRescueHigh
 
 Fires: for 30 min, one served model's share is under 30 % with at least 10 tasks in 7 days (#807). The served model is
