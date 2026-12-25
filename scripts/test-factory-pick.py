@@ -704,8 +704,8 @@ def check_close(tmp):
     for job in ("review", "fix"):
         for nxt, writes in [("hold", [post(21, HOLD)]), ("parked", [post(21, "agent:pool-parked")]), ("review", []), ("none", [])]:
             r = closing(tmp, job, f"Done: acer-swift-dev1\nNext: {nxt}")
-            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT],
-                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap ({r.mutations()}, {r.err[-300:]})")
+            check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(21)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                  f"{job}, Next: {nxt}: {writes or 'no label'}, then the reap and the free ({r.mutations()}, {r.err[-300:]})")
     for job, target in [("implement", 20), ("review", 21), ("fix", 21)]:
         r = closing(tmp, job, f"Done: PR #21 (head {HEAD})\n-- acer-swift dev1", labels=["agent:pool-running"])
         writes = [delete(20, "agent:pool-running")] if job == "implement" else []
