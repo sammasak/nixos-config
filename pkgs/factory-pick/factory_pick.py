@@ -233,8 +233,9 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
     body = next((b for i, b in reversed(c.item.comments) if c.id < i < until and b.startswith(prefix)), None)
     if body is None and issue is not None and c.job == "fix":
         body = next((b for i, b in reversed(issue.comments) if c.id < i < until
-                     and (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
-                     and (until < math.inf or m.group(2) == c.item.sha)), None)
+                     and (b.split("\n", 1)[0].rstrip() == "Done: none"
+                          or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
+                          and (until < math.inf or m.group(2) == c.item.sha))), None)
     if body is None:
         return None
     lines = [line.rstrip() for line in body.split("\n")] + [""]
@@ -246,6 +247,8 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
         return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], [], cls
     if DONE_PR.fullmatch(lines[0]):
         return [], [RUNNING] if c.job == "implement" else [], "review"
+    if lines[0] == "Done: none":
+        return [], [RUNNING] if c.job == "implement" else [], "none"
     m = NEXT.fullmatch(lines[1])
     if lines[0] != f"Done: {c.slot}" or m is None:
         raise Failed(f"{c.item.key}: closing comment {lines[:2]} is not Done: {c.slot} with a known Next:")
