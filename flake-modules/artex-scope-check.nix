@@ -14,6 +14,10 @@ let
         host = "asus-b460m";
         port = 18080;
       };
+      artex-fixture-pi = {
+        host = "black-pi";
+        port = 18090;
+      };
       ssh-fixture = {
         host = "asus-b460m";
         port = 22;
@@ -95,6 +99,9 @@ let
   one = {
     artex-fixture = review;
   };
+  two = one // {
+    artex-fixture-pi = review;
+  };
   select = listeners: {
     version = 1;
     inherit listeners;
@@ -109,11 +116,14 @@ in
           assert expect "the eligible list as written fails ${toString (failing { } { })}" (
             failing { } { } == [ ]
           );
-          assert expect "the fixture listener fails ${toString (failing fixture one)}" (
-            failing fixture one == [ ]
+          assert expect "the fixture listeners fail ${toString (failing fixture two)}" (
+            failing fixture two == [ ]
           );
-          assert expect "the fixture selection does not resolve to its one derived tuple" (
-            resolves one (select [ "artex-fixture" ]) == {
+          assert expect "two fixtures on two hosts do not resolve to their derived tuples in name order" (
+            resolves two (select [
+              "artex-fixture-pi"
+              "artex-fixture"
+            ]) == {
               success = true;
               value = [
                 {
@@ -122,6 +132,14 @@ in
                   name = "artex-fixture.fleet.sammasak.dev";
                   address = "192.168.10.113";
                   port = 18080;
+                  protocol = "tcp";
+                }
+                {
+                  listener = "artex-fixture-pi";
+                  scheme = "http";
+                  name = "artex-fixture-pi.fleet.sammasak.dev";
+                  address = "192.168.10.137";
+                  port = 18090;
                   protocol = "tcp";
                 }
               ];
