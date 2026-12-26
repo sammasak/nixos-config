@@ -8,7 +8,9 @@ included), and of every check whose module names the file, its pkgs/<name>/ dire
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
 monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/test-* file; a build of the liveChecks
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
-or lib/, the files it scans (#2025). A test file (a flake-modules check or test module, a tests/*.nix, a
+or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
+legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067); for flake.nix, the check that
+reads it and, when its diff only adds inputs, what each file naming a new input selects, else every check. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
 ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
@@ -62,6 +64,10 @@ LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concat
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
 MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]
 SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
+PKG_FILE = re.compile(r"flake-modules/pkgs-dir\.nix|pkgs/[^/]+/.+")
+PKGS = "legacyPackages.x86_64-linux.pkgsDir"
+PKG_DRVS = "nix eval --json {ref}#" + PKGS + " --apply 'builtins.mapAttrs (_: p: p.drvPath)'"
+GENERIC = re.compile(r"\binputs\s*//|\b(?:attrValues|attrNames|mapAttrs|filterAttrs|concatMapAttrs)\b[^;\n]*\binputs\b(?![.'\w-])")
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
@@ -98,8 +104,8 @@ def stack(clone: Path, prs: list[int]) -> int:
     return git(clone, "checkout", "-q", running).returncode and 9
 
 
-def rebuild(name: str, timeout: int) -> str:
-    c = f".#checks.x86_64-linux.{name}"
+def rebuild(name: str, timeout: int, attr: str = "checks.x86_64-linux") -> str:
+    c = f".#{attr}.{name}"
     return f"timeout -k 30 {timeout} bash -c " + shlex.quote(
         f"if nix path-info {c} >/dev/null 2>&1; then nix build --no-link --rebuild {c}; else nix build --no-link {c}; fi")
 
@@ -124,7 +130,7 @@ def task_of(clone: Path, path: str) -> set[str]:
 def named_by(path: str) -> re.Pattern[str]:
     stem = re.fullmatch(r"scripts/test-(.+)\.py", path)
     pkg = re.fullmatch(r"(pkgs/[^/]+)/.+", path)
-    return re.compile("|".join([re.escape(path), *([rf'\btest "{re.escape(stem.group(1))}"'] if stem else []),
+    return re.compile("|".join([rf"(?<![\w.-]){re.escape(path)}(?![\w-]|\.\w)", *([rf'\btest "{re.escape(stem.group(1))}"'] if stem else []),
                                 *([re.escape(pkg.group(1)) + r"(?![\w.-])"] if pkg else [])]))
 
 
@@ -146,6 +152,47 @@ def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
     return found | scan | (task_of(clone, path) if stem else set())
 
 
+def input_names(text: str) -> set[str]:
+    block = re.search(r"^  inputs = \{\n(.*?)^  \};", text, re.M | re.S)
+    return set(re.findall(r"^    ([A-Za-z0-9_-]+)(?=[.\s=])", block.group(1), re.M)) if block else set()
+
+
+def added_inputs(old: str, new: str) -> list[str] | None:
+    added, kept, skip = input_names(new) - input_names(old), list[str](), False
+    for ln in new.splitlines():
+        if skip:
+            skip = ln != "    };"
+        elif (m := re.match(r"    ([A-Za-z0-9_-]+)(?=[.\s=])", ln)) and m.group(1) in added:
+            skip = ln.rstrip().endswith("{")
+        else:
+            kept.append(ln)
+    same = [[ln for ln in t if ln.strip() and not ln.lstrip().startswith("#")] for t in (kept, old.splitlines())]
+    return sorted(added) if added and same[0] == same[1] else None
+
+
+def flake_reach(clone: Path, owners: dict[str, list[str]]) -> set[str]:
+    nix = [f for f in git(clone, "ls-files", "*.nix").stdout.split() if f != "flake.nix"]
+    added = added_inputs(git(clone, "show", "origin/main:flake.nix").stdout, (clone / "flake.nix").read_text())
+    if added is None or any(GENERIC.search((clone / f).read_text()) for f in nix if (clone / f).is_file()):
+        return {n for own in owners.values() for n in own}
+    uses = re.compile(rf"\binputs'?\.\"?(?:{'|'.join(map(re.escape, added))})\"?(?![\w-])")
+    return {h for f in nix if (clone / f).is_file() and uses.search((clone / f).read_text())
+            for h in mapped(clone, f, owners) if not h.endswith("(no check)")}
+
+
+def package_drvs(clone: Path, lock: str, timeout: int) -> set[str] | None:
+    main = git(clone, "rev-parse", "origin/main").stdout.strip()
+    sides: list[dict[str, str]] = []
+    for ref in (f"git+file://{clone}?rev={main}", "."):
+        cmd = f"timeout -k 30 {timeout} " + PKG_DRVS.format(ref=shlex.quote(ref))
+        p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, capture_output=True, text=True)
+        if p.returncode or not p.stdout.lstrip().startswith("{"):
+            print(f"[{cmd}] rc={p.returncode}\n" + "\n".join(p.stderr.splitlines()[-8:]))
+            return None
+        sides.append(json.loads(p.stdout))
+    return {f"pkg:{n}" for n, d in sides[1].items() if sides[0].get(n) != d}
+
+
 def inside(lines: list[str], start: int, at: int) -> bool:
     indent = len(lines[start]) - len(lines[start].lstrip())
     return all(len(ln) - len(ln.lstrip()) > indent or len(ln) - len(ln.lstrip()) == indent and ln.lstrip()[0] in "]})'"
@@ -158,12 +205,15 @@ def command(label: str, timeout: int) -> str:
             f"a=$({LIVE_ATTRS}) && {{ [ -z \"$a\" ] || nix build --no-link $a; }}")
     if label.startswith("devenv:"):
         return f"timeout -k 30 {timeout} devenv tasks run {label[7:]}"
+    if label.startswith("pkg:"):
+        return rebuild(label[4:], timeout, PKGS)
     return rebuild(label, timeout)
 
 
 def shown(label: str) -> str:
     return "the liveChecks packages" if label == LIVE else f"devenv tasks run {label[7:]}" \
-        if label.startswith("devenv:") else f"checks.x86_64-linux.{label}"
+        if label.startswith("devenv:") else f"{PKGS}.{label[4:]}" if label.startswith("pkg:") \
+        else f"checks.x86_64-linux.{label}"
 
 
 def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, list[str]]:
@@ -175,6 +225,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
         print(f"unmapped: {f} (deleted)")
     texts = [m.read_text() for m in (clone / "flake-modules").glob("*.nix")]
     changed = [f for f in changed if f not in unknown and (f in held or SCANNED.fullmatch(f) and (clone / f).is_file()
+                                                           or f == "flake.nix" or PKG_FILE.fullmatch(f)
                                                            or any(named_by(f).search(t) for t in texts))]
     if not changed:
         return [], 0, unknown
@@ -187,11 +238,18 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     for d in json.loads(p.stdout):
         owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
     found: list[str] = []
+    pkgs = package_drvs(clone, lock, timeout) if any(PKG_FILE.fullmatch(f) for f in changed) else set()
     for f in changed:
-        hit = sorted(mapped(clone, f, owners))
+        if PKG_FILE.fullmatch(f) and pkgs is None:
+            print(f"unmapped: {f} (the pkgsDir drvPaths did not evaluate)")
+            unknown.append(f)
+            continue
+        hit = sorted(mapped(clone, f, owners) | (pkgs or set() if PKG_FILE.fullmatch(f) else set())
+                     | (flake_reach(clone, owners) if f == "flake.nix" else set()))
         named = [h for h in hit if not h.endswith("(no check)")]
         if named and (f not in held or named == hit) and not (
-                f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])):
+                f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])
+                and not PKG_FILE.fullmatch(f)):
             print(f"test {f} -> {', '.join(map(shown, named))}")
             found += [h for h in named if h not in found]
         elif f in held:

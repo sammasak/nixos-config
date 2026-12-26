@@ -1,0 +1,1 @@
+python	374	#2067	the PR-plus-main proof: merges each PR onto main, selects the checks and pkgsDir packages each changed file reaches and builds them under the heavy-work lock; retire when a flake output (nix-fast-build or the flake-check runner) selects checks by changed path
