@@ -35,6 +35,8 @@ An item's exit from a state adds one to each cumulative dwell bucket (le 300 s t
 scripts/fixtures/factory-outcomes/dwell-buckets.json and through a run's textfile; an item still in its state adds
 none. A malformed state file (a part or a stamp of the wrong type, not JSON) loads empty with one `malformed, read as
 empty` line on stderr; a well-formed one, the old flat form included, and a missing one load as before, silently.
+Unmatched (#2098): each kind of factory_unmatched_total counts once across runs on the same input and keeps its
+first example; a run reading nothing unmatched writes every kind at 0; a Live: marker's host ends at a word boundary.
 With LABELS it writes, per metric the runs here wrote to a textfile, the labels it carried (`name label ...`); the
 dashboards check holds every matcher of a panel or rule on such a metric to them.
 Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL [LABELS]"""
@@ -165,7 +167,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_issue_rework_rounds", "factory_triage_relabels", "factory_pin_behind_seconds",
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
-                "factory_repo_paused", "factory_slot_host_deployed_info"}
+                "factory_repo_paused", "factory_slot_host_deployed_info", "factory_unmatched_total"}
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
@@ -515,6 +517,12 @@ def check_branches(exe, tmp):
           f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
           f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
           f"failed query writes no series and marks it failed ({got}, {r.stderr[-300:]})")
+    zero = {k: v for k, v in rows.items() if k.startswith("factory_unmatched_total")}
+    kinds = {key("factory_unmatched_total", machine=m, kind=k): 0 for m, k in
+             (("delivery", "live_unparsed"), ("delivery", "live_host_unknown"), ("delivery", "live_check_unknown"),
+              ("work_item", "grade_unparsed"))}
+    check(zero == kinds and json.loads((state / "unmatched.json").read_text()) == {},
+          f"every known unmatched kind is written at 0 on a run that read nothing unmatched ({zero})")
 
 
 def check_state_file(fo, tmp):
@@ -1201,6 +1209,7 @@ def check_markers(fo, tmp):
             ("none", "", {}), ("fail", "Live: FAIL (abcdef1) acer-swift curl", {}),
             ("text-only", "Live: PASS (abcdef1) none text-only", {}), ("host", "Live: PASS (abcdef1) acer-swift curl", {}),
             ("quoted", "> Live: PASS (abcdef1) acer-swift curl", {}),
+            ("comma", "Live: PASS (abcdef1) black-pi, as a no-change reading", {}),
             ("both", "Live: PASS (abcdef1) acer-swift curl\nLive: PASS (abcdef1) black-pi curl", {}),
             ("record", "", {"black-pi": {"1": entry("pass")}}),
             ("record-earlier", "Live: PASS (abcdef1) black-pi curl", {"black-pi": {"1": entry("pass", 1797829000)}}),
@@ -1226,6 +1235,7 @@ def check_markers(fo, tmp):
     a, b, at = "acer-swift@1797843600", "black-pi@1797843600", "@1797847200"
     want = {"none": ([a, b], [], "merged_not_live"), "fail": ([], [], None), "text-only": ([], [], None),
             "host": ([b], ["acer-swift" + at], "merged_not_live"), "quoted": ([a, b], [], "merged_not_live"),
+            "comma": ([a], ["black-pi" + at], "merged_not_live"),
             "both": ([], ["acer-swift" + at, "black-pi" + at], None),
             "record": ([a], ["black-pi@1797830000"], "merged_not_live"),
             "record-earlier": ([a], ["black-pi@1797829000"], "merged_not_live"),
@@ -1235,7 +1245,35 @@ def check_markers(fo, tmp):
     check(got == want, f"a recent merge awaits live on each scheduled host without its own reading there; a FAIL or a "
           f"`none` PASS settles it, a PASS line or a Live-check pass makes it live on that host only, the earlier of "
           f"the two its stamp; a quoted line, a fail, another PR's entry or an odd entry do not, nor a PASS a later FAIL on "
-          f"that host overrides; the first PASS after it is the stamp ({got})")
+          f"that host overrides; the first PASS after it is the stamp; a host ends at a word boundary, so `black-pi,` is "
+          f"black-pi ({got})")
+
+
+def check_unmatched(fo, tmp):
+    """#2098: each unmatched kind from a PR's thread or a .live entry counts once across two runs on the same input,
+    the first example kept after a second, different one; a whole marker, a quoted line and a verdict count nothing."""
+    targets = {"black-pi": {"node": "black-pi", "probes": [], "scheduled": True}}
+    body = ("Live: PASS (abcdef1) black-pi, ok\nLive: PASS (abcdef1) none text\n> Live: maybe\n> Grade: 9/10 soon\n"
+            "Grade: 9/10 (head abcdef1)\nLive: PASS abcdef1 black-pi\nLive: FAIL (abcdef1) blackpi curl\n"
+            "Grade: 9/10 without a head")
+    pr = {"number": 7, "comments": {"nodes": [{"body": body, "createdAt": "2026-12-21T10:00:00Z"}]}}
+    seen = [*fo.unmatched("r", pr, targets), ("delivery/live_check_unknown", "black-pi 7 abc", "black-pi #7 abc result=unknown")]
+    path = tmp / "unmatched.json"
+    path.write_text(json.dumps(fo.tally(path, seen, 1.0)))
+    path.write_text(json.dumps(fo.tally(path, seen, 2.0)))
+    later = [("delivery/live_unparsed", "r#8 x Live: no", "r#8: Live: no")]
+    got = {k: (v["count"], v["first"], v["at"]) for k, v in fo.tally(path, later, 3.0).items()}
+    want = {"delivery/live_unparsed": (2, "r#7: Live: PASS abcdef1 black-pi", 1.0),
+            "delivery/live_host_unknown": (1, "r#7: Live: FAIL (abcdef1) blackpi curl", 1.0),
+            "delivery/live_check_unknown": (1, "black-pi #7 abc result=unknown", 1.0),
+            "work_item/grade_unparsed": (1, "r#7: Grade: 9/10 without a head", 1.0)}
+    check(got == want, f"each unmatched kind counted once over two runs, its first example kept after a later one ({got})")
+    path.write_text("[1]")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        empty = fo.tally(path, [], 1.0)
+    check(empty == {} and "malformed, read as empty" in err.getvalue(),
+          f"a malformed unmatched store reads as empty with one stderr line ({empty}, {err.getvalue()!r})")
 
 
 def check_loop(exe, fo, tmp, src, shas):
@@ -1480,9 +1518,9 @@ def check_write_atomic(exe, tmp):
         os.umask(mask)
     got = {"state": [(n, m) for n, m, _ in left(state)], "out": left(out.parent)}
     check(r.returncode == 1 and "factory-outcomes: cannot write: [Errno 21] Is a directory" in r.stderr
-          and "Traceback" not in r.stderr and got["state"] == [("deployed.json", "0o644")]
+          and "Traceback" not in r.stderr and got["state"] == [("deployed.json", "0o644"), ("unmatched.json", "0o644")]
           and [(n, c) for n, _, c in got["out"]] == [("factory.prom", [])],
-          f"a run under umask 077 whose --out is a directory writes its state file alone, mode 0644, reports `cannot"
+          f"a run under umask 077 whose --out is a directory writes its state and unmatched files alone, mode 0644, reports `cannot"
           f" write: [Errno 21] Is a directory` and exits 1, leaving no temp file beside the state file or the textfile"
           f" (rc {r.returncode}, {r.stderr[-300:]!r}, left {got})")
 
@@ -1520,6 +1558,7 @@ def main():
         check_branches(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
+        check_unmatched(fo, tmp)
         check_hostless(fo, tmp)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)

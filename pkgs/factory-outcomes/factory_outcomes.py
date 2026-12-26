@@ -54,6 +54,14 @@ default branch lacks (behindBy of Ref.compare, the branch as base and the defaul
 of no pull request (any state) at their tip commit, their count and the age of the oldest head commit; source
 <repo>-branches.
 
+Unmatched (nixos-config#2098): what a run reads that fits no state or transition counts once per observation, across
+runs, as factory_unmatched_total{machine,kind}, every kind written, 0 when unseen, the first example of each kept
+with its time in <--state>/unmatched.json (UNMATCHED), only from repositories read: delivery live_unparsed, a line of
+a PR's comments or reviews that starts with Live: (after blanks) that is no whole marker, live_host_unknown, a marker
+naming a host neither none nor a --probes target, live_check_unknown, a <host>.live entry with a result neither pass
+nor fail, and work_item grade_unparsed, an unquoted line holding Grade: with no verdict in it. A marker's host ends
+at the first character neither a word character nor -, so `black-pi,` names black-pi.
+
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --await-since ISO8601 --prometheus URL --probes FILE --slots FILE
        [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
@@ -82,7 +90,7 @@ from typing import Any
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
-LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+(\S+)", re.MULTILINE)
+LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+([\w-]+)", re.MULTILINE)
 HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
 MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
 QUERY = """query($owner: String!, $name: String!, $after: String) {
@@ -192,6 +200,8 @@ METRICS = {
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
     "lines or merge comments from its implement claim to the merge.",
+    "factory_unmatched_total": "Observations that fit no state or transition of docs/factory-states.md, by machine and "
+    "kind; the first example of each is kept in the writer's unmatched file.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -200,7 +210,9 @@ METRICS = {
 }
 
 COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count",
-            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total"}
+            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total", "factory_unmatched_total"}
+UNMATCHED = ("delivery/live_unparsed", "delivery/live_host_unknown", "delivery/live_check_unknown",
+             "work_item/grade_unparsed")
 DWELL_LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
 LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
           ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
@@ -671,6 +683,37 @@ def unattended(pr: dict[str, Any]) -> bool:
         MACHINE.fullmatch(line) for line in c["body"].splitlines() if line.strip()) for c in said[claim:])
 
 
+def unmatched(repo: str, pr: dict[str, Any], targets: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """(kind, dedupe key, example) of each comment or review line of the PR that fits no marker or verdict."""
+    found, tag = [], f"{repo}#{pr['number']}"
+    for c in thread(pr):
+        for line in (c.get("body") or "").splitlines():
+            s, m = line.strip(), LIVE.match(line)
+            kind = "delivery/live_unparsed" if s.startswith("Live:") and not m \
+                else "delivery/live_host_unknown" if m and m[3] != "none" and m[3] not in targets \
+                else "work_item/grade_unparsed" if "Grade:" in s and s[0] != ">" and not GRADE.search(s) else ""
+            found += [(kind, f"{tag} {c.get('createdAt')} {line}", f"{tag}: {line[:150]}")] if kind else []
+    return found
+
+
+def tally(path: pathlib.Path, seen: list[tuple[str, str, str]], now: float) -> dict[str, dict[str, Any]]:
+    """The unmatched store with this run's observations added, each key once; empty when missing, and empty with one
+    line on stderr when malformed."""
+    try:
+        store = {typed(k, str): {"count": typed(v["count"], int), "first": typed(v["first"], str),
+                                 "at": float(typed(v["at"], NUM)),
+                                 "seen": [typed(x, str) for x in typed(v["seen"], list)]}
+                 for k, v in typed(json.loads(path.read_text()), dict).items()} if path.exists() else {}
+    except (OSError, TypeError, ValueError, KeyError):
+        print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
+        store = {}
+    for kind, key, example in seen:
+        e = store.setdefault(kind, {"count": 0, "first": example[:200], "at": now, "seen": []})
+        if key not in e["seen"]:
+            e["count"], e["seen"] = e["count"] + 1, [*e["seen"], key][-1000:]
+    return store
+
+
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
     found = {}
     for f in sorted(deploy_dir.glob("*.sha")):
@@ -943,6 +986,9 @@ def main(argv: list[str] | None = None) -> int:
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
+    entries = [(h, n, (e if isinstance(e, dict) else {}).get) for h, got in loop.checks.items() for n, e in got.items()]
+    seen = [("delivery/live_check_unknown", f"{h} {n} {e('sha')}", f"{h} #{n} {e('sha')} result={e('result')}")
+            for h, n, e in entries if e("result") not in ("pass", "fail")]
     for repo in a.repos.split(","):
         timelines: dict[int, Timeline] | None = None
         cut = False
@@ -972,6 +1018,7 @@ def main(argv: list[str] | None = None) -> int:
                               for n in nodes if n.get("mergedAt")]
         prs = []
         for pr in nodes:
+            seen += unmatched(repo, pr, hosts)
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
                                  epoch(a.live_since), loop, held, kept=kept)))
             k = f"{repo}#{pr['number']}"
@@ -1036,9 +1083,14 @@ def main(argv: list[str] | None = None) -> int:
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
+    store = tally(pathlib.Path(a.state) / "unmatched.json", seen, now.timestamp())
+    for kind in UNMATCHED:
+        out.add("factory_unmatched_total", store.get(kind, {}).get("count", 0), machine=kind.split("/")[0],
+                kind=kind.split("/")[1])
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, dump(state))
+        write_atomic(pathlib.Path(a.state) / "unmatched.json", json.dumps(store, sort_keys=True))
         write_atomic(pathlib.Path(a.out), out.text())
     except OSError as e:
         print(f"factory-outcomes: cannot write: {e}", file=sys.stderr)

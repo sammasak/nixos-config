@@ -31,6 +31,39 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
           query: 'herdr_pane_idle_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}"}'
           description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been {{ $labels.status }} for {{ $value | humanizeDuration }}{{ if eq $labels.role \"viewer\" }}, a viewer nobody closed. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; close it.{{ else }} while ready issues wait in the queue. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; give it the next brief or close it.{{ end }}"
+      - alert: HerdrOutboxPending
+        expr: max by (node, outbox) (herdr_outbox_oldest_seconds{job="node-exporter"}) > 15 * 60
+        for: 1m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "The outbox {{ $labels.outbox }} on {{ $labels.node }} has a file unposted for {{ $value | humanizeDuration }}"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdroutboxpending"
+          query: 'herdr_outbox_oldest_seconds{node="{{ $labels.node }}"} or herdr_outbox_pending_files{node="{{ $labels.node }}"}'
+          description: "~/rev/{{ $labels.outbox }}-outbox on {{ $labels.node }} has held a file outside posted/ for {{ $value | humanizeDuration }} (over 15 minutes): a review or report a driver pane wrote and nobody posted. Post it where it belongs, then move it to posted/."
+      - alert: HerdrDriverPaneIdle
+        expr: max by (node, pane, name, harness, state) (herdr_driver_pane_state_seconds{job="node-exporter",role="worker",state=~"idle|done_outbox"}) > 30 * 60
+        for: 1m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "A Herdr driver pane on {{ $labels.node }} has sat {{ $labels.state }} for {{ $value | humanizeDuration }}"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrdriverpaneidle"
+          query: 'herdr_driver_pane_state_seconds{node="{{ $labels.node }}"} or herdr_driver_pane_outbox_pending{node="{{ $labels.node }}"}'
+          description: "The {{ $labels.harness }} driver pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }}, outside any slot, has been {{ $labels.state }} for {{ $value | humanizeDuration }} (over 30 minutes). On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; post its outbox, give it the next step, or close it."
+      - alert: HerdrDriverPaneTyped
+        expr: max by (node, pane, name, harness, role) (herdr_driver_pane_state_seconds{job="node-exporter",state="typed"}) > 5 * 60
+        for: 1m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "A line typed into the Herdr pane {{ $labels.pane }} on {{ $labels.node }} has not run for {{ $value | humanizeDuration }}"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrdriverpanetyped"
+          query: 'herdr_driver_pane_state_seconds{node="{{ $labels.node }}",state="typed"}'
+          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} is working with text in its input box for {{ $value | humanizeDuration }} (over 5 minutes): a herdr pane run line queued behind a running command, which runs only when that command ends. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; wait for the command or run the line elsewhere."
       - alert: HerdrMetricsStale
         expr: time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/herdr[.]prom"} > 300
         for: 10m

@@ -248,8 +248,13 @@ else:
     check("end to end: a pane in the coordinator workspace (w2, from herdr workspace list) is not a worker",
           [line.split("role=")[1][:14] for line in out.read_text().splitlines()
            if line.startswith("herdr_pane_blocked_seconds{pane=\"w2:p1\"")], ['"coordinator"}'])
-    check("end to end: the state file holds the six blocked and two idle or done panes",
-          len(json.loads(state.read_text())), 8)
+    check("end to end: the state file holds the six blocked and two idle or done panes, and the driver pane w2:p1",
+          sorted(k for k in json.loads(state.read_text()) if k.startswith("driver:")), ["driver:w2:p1"])
+    check("end to end: eight slot clocks beside it", len(json.loads(state.read_text())), 9)
+    check("end to end: the coordinator pane is a blocked driver pane",
+          'herdr_driver_pane_state{pane="w2:p1",name="dev2",harness="claude",role="coordinator",state="blocked"} 1'
+          in out.read_text().splitlines(), True)
+    check("end to end: no --unmatched, no unmatched series", "factory_unmatched_total" in out.read_text(), False)
     down = Path(tmp) / "down"
     down.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
     down.chmod(0o755)
@@ -268,8 +273,192 @@ elif sys.argv[1:3] == ["workspace", "list"]:
 """)
     busy.chmod(0o755)
     subprocess.run([*run[:-1], busy], check=True)
-    check("a run with every pane working never lists workspaces, and the one with waiting panes lists them once",
-          ((Path(tmp) / "busy.workspace-calls").exists(), (Path(tmp) / "herdr.workspace-calls").read_text()), (False, "1"))
-    for extra in ("busy", "herdr.workspace-calls"):
+    check("a run that lists agents lists workspaces once, also when every pane works (a working driver pane is judged)",
+          ((Path(tmp) / "busy.workspace-calls").read_text(), (Path(tmp) / "herdr.workspace-calls").read_text()),
+          ("1", "1"))
+    empty = Path(tmp) / "empty"
+    empty.write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1:3] == ["agent", "list"]:
+    print(json.dumps({{"result": {{"agents": []}}}}))
+elif sys.argv[1:3] == ["workspace", "list"]:
+    open(sys.argv[0] + ".workspace-calls", "a").write("1")
+""")
+    empty.chmod(0o755)
+    subprocess.run([*run[:-1], empty], check=True)
+    check("a run whose agent list is empty lists no workspaces", (Path(tmp) / "empty.workspace-calls").exists(), False)
+    for extra in ("busy", "empty", "busy.workspace-calls", "herdr.workspace-calls"):
         os.remove(Path(tmp) / extra)
     check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "state.json"])
+
+CLAUDE_TYPED = """\
+✻ Running nix build .#checks.x86_64-linux.herdr-metrics
+────────────────────
+❯ gh pr view 2098 --json state
+────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+"""
+CLAUDE_PROMPT_IN_HISTORY = """\
+> earlier brief, already sent
+✻ Running nix build
+────────────────────
+❯\u00a0
+────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+"""
+DRIVER_SPACES = {"wc": "coordinator", "wd": "drivers", "ws": "dev1", "wp": "pi2"}
+DRIVER_AGENTS = [
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "wc:p1", "workspace_id": "wc", "state_change_seq": 1},
+    {"agent": "claude", "agent_status": "working", "pane_id": "wd:p1", "workspace_id": "wd", "state_change_seq": 2,
+     "name": "typer"},
+    {"agent": "claude", "agent_status": "working", "pane_id": "wd:p2", "workspace_id": "wd", "state_change_seq": 3},
+    {"agent": "claude", "agent_status": "done", "pane_id": "wd:p3", "workspace_id": "wd", "state_change_seq": 4,
+     "name": "rev1"},
+    {"agent": "claude", "agent_status": "done", "pane_id": "wd:p4", "workspace_id": "wd", "state_change_seq": 5,
+     "name": "rev1"},
+    {"agent": "codex", "agent_status": "idle", "pane_id": "wd:p5", "workspace_id": "wd", "state_change_seq": 6,
+     "name": "rev2"},
+    {"agent": "pi", "agent_status": "unknown", "pane_id": "wd:p6", "workspace_id": "wd", "state_change_seq": 7},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "ws:p1", "workspace_id": "ws", "state_change_seq": 1,
+     "name": "dev1"},
+    {"agent": "pi", "agent_status": "working", "pane_id": "wp:p1", "workspace_id": "wp", "state_change_seq": 1},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "wx:p1", "workspace_id": "wx", "state_change_seq": 1},
+]
+DRIVER_TEXTS = {"wc:p1": CLAUDE_PERMISSION, "wd:p1": CLAUDE_TYPED, "wd:p2": CLAUDE_PROMPT_IN_HISTORY,
+                "wd:p3": CLAUDE_SHELLS, "wd:p4": CLAUDE_SHELLS_OVER, "wd:p5": "› \n", "wd:p6": "",
+                "ws:p1": CLAUDE_TYPED, "wp:p1": CLAUDE_TYPED, "wx:p1": ""}
+reads: list[str] = []
+
+
+def driver_read(pane: str) -> str:
+    reads.append(pane)
+    return DRIVER_TEXTS[pane]
+
+
+dpanes = hm.panes_of(DRIVER_AGENTS, driver_read, DRIVER_SPACES)
+check("a working driver pane's tail is read, a working slot pane's is not",
+      ("wd:p1" in reads, "wd:p2" in reads, "wp:p1" in reads), (True, True, False))
+check("only panes in a listed workspace that is not a slot's are driver panes",
+      [p.pane for p in dpanes if p.driver], ["wc:p1", "wd:p1", "wd:p2", "wd:p3", "wd:p4", "wd:p5", "wd:p6"])
+check("a working driver pane keeps the old series: a usage-limit line in a working tail does not block it",
+      [p.reason for p in hm.panes_of([{**DRIVER_AGENTS[1]}], {"wd:p1": CLAUDE_WEEKLY}.__getitem__, DRIVER_SPACES)],
+      [""])
+with tempfile.TemporaryDirectory() as rev:
+    box = Path(rev) / "rev1-outbox"
+    (box / "posted" / "old").mkdir(parents=True)
+    (box / "drafts").mkdir()
+    (box / "posted" / "a.md").write_text("x")
+    (box / "posted" / "old" / "b.md").write_text("x")
+    (box / "c.md").write_text("x")
+    (box / "drafts" / "d.md").write_text("x")
+    (box / "drafts" / "posted").mkdir()
+    (box / "drafts" / "posted" / "e.md").write_text("x")
+    os.utime(box / "c.md", (1000, 1000))
+    os.utime(box / "drafts" / "d.md", (1500, 1500))
+    os.utime(box / "drafts" / "posted" / "e.md", (1800, 1800))
+    (Path(rev) / "rev2-outbox" / "posted").mkdir(parents=True)
+    (Path(rev) / "rev2-outbox" / "posted" / "f.md").write_text("x")
+    (Path(rev) / "notes").mkdir()
+    (Path(rev) / "notes" / "g.md").write_text("x")
+    (Path(rev) / "loose-outbox").write_text("x")
+    boxes = hm.outboxes(rev, 2000)
+check("outbox counting skips the posted/ subtree, counts nested files, ages from the oldest pending file",
+      boxes, {"rev1": (3, 1000), "rev2": (0, 0)})
+check("a missing rev directory is no outboxes", hm.outboxes("/nonexistent/rev", 0), {})
+old = {"wg:p1": {"state": "idle", "since": 100, "name": "gone1", "harness": "codex", "role": "worker",
+                 "workspace": "drivers"},
+       "wh:p1": {"state": "gone", "since": 1000 - hm.GONE_FOR, "name": "", "harness": "pi", "role": "worker",
+                 "workspace": "drivers"},
+       "wd:p5": {"state": "idle", "since": 400, "name": "rev2", "harness": "codex", "role": "worker",
+                 "workspace": "drivers"},
+       "wd:p1": {"state": "working", "since": 400, "name": "typer", "harness": "claude", "role": "worker",
+                 "workspace": "drivers"},
+       "ws:p1": {"state": "idle", "since": 400}}
+records, rows = hm.drivers(dpanes, old, boxes, 1000)
+check("one driver state per fixture, first that fits wins",
+      [(d.pane, d.state) for d in rows],
+      [("wc:p1", "blocked"), ("wd:p1", "typed"), ("wd:p2", "working"), ("wd:p3", "waiting_shell"),
+       ("wd:p4", "done_outbox"), ("wd:p5", "idle"), ("wd:p6", "unmatched"), ("wg:p1", "gone")])
+check("a gone pane is kept from the first run that missed it; one gone an hour is dropped; a slot pane is dropped",
+      (records["wg:p1"]["since"], "wh:p1" in records, "ws:p1" in records), (1000, False, False))
+check("a pane that keeps its state keeps its clock, a state change restarts it",
+      {d.pane: d.seconds for d in rows if d.pane in ("wd:p5", "wd:p1", "wc:p1")},
+      {"wc:p1": 0, "wd:p1": 0, "wd:p5": 600})
+later, rows2 = hm.drivers(dpanes, records, boxes, 1300)
+check("seconds in state run on across runs", {d.pane: d.seconds for d in rows2 if d.pane in ("wd:p1", "wg:p1")},
+      {"wd:p1": 300, "wg:p1": 300})
+unlisted = hm.panes_of(DRIVER_AGENTS, DRIVER_TEXTS.__getitem__, {})
+kept, none = hm.drivers(unlisted, records, boxes, 1300)
+check("with no workspace list a listed pane's record is kept as it was and only the gone pane is reported",
+      (kept["wd:p1"], [d.pane for d in none]), (records["wd:p1"], ["wg:p1"]))
+dtext = hm.render(True, dpanes, hm.since(dpanes, {}, 1000), 1000, rows, boxes, {})
+for line in [
+    'herdr_driver_pane_state{pane="wc:p1",name="",harness="claude",role="coordinator",state="blocked"} 1',
+    'herdr_driver_pane_state{pane="wd:p1",name="typer",harness="claude",role="worker",state="typed"} 1',
+    'herdr_driver_pane_state_seconds{pane="wd:p5",name="rev2",harness="codex",role="worker",state="idle"} 600',
+    'herdr_driver_pane_state{pane="wg:p1",name="gone1",harness="codex",role="worker",state="gone"} 1',
+    'herdr_driver_pane_outbox_pending{pane="wd:p4",name="rev1",harness="claude",role="worker"} 3',
+    'herdr_driver_pane_outbox_pending{pane="wd:p5",name="rev2",harness="codex",role="worker"} 0',
+    'herdr_outbox_pending_files{outbox="rev1"} 3',
+    'herdr_outbox_oldest_seconds{outbox="rev1"} 1000',
+    'herdr_outbox_oldest_seconds{outbox="rev2"} 0',
+    "# TYPE factory_unmatched_total counter",
+    'factory_unmatched_total{machine="driver_pane",kind="pane_state"} 0',
+]:
+    check(f"textfile has {line}", line in dtext.splitlines(), True)
+check("slot panes have no driver series",
+      [line for line in dtext.splitlines() if line.startswith("herdr_driver_pane") and ('"ws:p1"' in line or '"wp:p1"' in line)], [])
+check("no pane text in the driver series", any(w in dtext for w in ("gh pr", "proceed", "nix build")), False)
+once = hm.count_unmatched({}, dpanes, rows, 50.0)
+twice = hm.count_unmatched(once, dpanes, rows2, 60.0)
+check("one pane in no state counts once across two runs and keeps the first example",
+      (twice[hm.UNMATCHED_KEY]["count"], twice[hm.UNMATCHED_KEY]["first"], twice[hm.UNMATCHED_KEY]["at"],
+       twice[hm.UNMATCHED_KEY]["seen"]), (1, "wd:p6 status=unknown harness=pi", 50.0, ["wd:p6#7"]))
+moved_seq = [hm.Pane(**{**vars(p), "seq": 8}) if p.pane == "wd:p6" else p for p in dpanes]
+thrice = hm.count_unmatched(twice, moved_seq, rows2, 70.0)
+check("a new state_change_seq is a new observation, the first example stays",
+      (thrice[hm.UNMATCHED_KEY]["count"], thrice[hm.UNMATCHED_KEY]["first"]), (2, "wd:p6 status=unknown harness=pi"))
+check("the counter renders the store's count",
+      'factory_unmatched_total{machine="driver_pane",kind="pane_state"} 2'
+      in hm.render(True, [], {}, 0, [], {}, thrice).splitlines(), True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    fake = Path(tmp) / "herdr"
+    fake.write_text(f"""#!{sys.executable}
+import json, sys
+agents, texts = json.loads({json.dumps(json.dumps(DRIVER_AGENTS))}), json.loads({json.dumps(json.dumps(DRIVER_TEXTS))})
+if sys.argv[1:3] == ["agent", "list"]:
+    print(json.dumps({{"result": {{"agents": agents}}}}))
+elif sys.argv[1:3] == ["workspace", "list"]:
+    spaces = {json.dumps(DRIVER_SPACES)}
+    print(json.dumps({{"result": {{"workspaces": [{{"workspace_id": k, "label": v}} for k, v in spaces.items()]}}}}))
+elif sys.argv[1:3] == ["pane", "read"]:
+    sys.stdout.write(texts[sys.argv[3]])
+""")
+    fake.chmod(0o755)
+    down = Path(tmp) / "down"
+    down.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
+    down.chmod(0o755)
+    out, state, store = Path(tmp) / "herdr.prom", Path(tmp) / "state.json", Path(tmp) / "unmatched.json"
+    run = [sys.executable, HERE / "herdr-metrics.py", "--out", out, "--state", state, "--unmatched", store,
+           "--rev", Path(tmp) / "rev", "--herdr"]
+    state.write_text(json.dumps({"ws:p1": {"seq": 1, "idle": 5}, "w1:p1": {"seq": 7, "idle": 5}}))
+    store.write_text("{not json")
+    bad = subprocess.run([*run, fake], check=True, capture_output=True, text=True)
+    check("end to end: a malformed unmatched store restarts with one line on stderr", len(bad.stderr.splitlines()), 1)
+    subprocess.run([*run, fake], check=True)
+    loaded = json.loads(state.read_text())
+    check("end to end: an old state file still loads and its slot clock is kept beside the driver records",
+          ("driver:wd:p1" in loaded, loaded.get("ws:p1"), "w1:p1" in loaded), (True, {"seq": 1, "idle": 5}, False))
+    check("end to end: the unmatched pane counts once over two runs",
+          'factory_unmatched_total{machine="driver_pane",kind="pane_state"} 1' in out.read_text().splitlines(), True)
+    check("end to end: the store follows the contract",
+          sorted(json.loads(store.read_text())[hm.UNMATCHED_KEY]), ["at", "count", "first", "seen"])
+    kept_state, kept_store = state.read_text(), store.read_text()
+    subprocess.run([*run, down], check=True)
+    check("end to end: server down writes no driver series, keeps the state and the counter, still emits it",
+          ("herdr_driver_pane_state{" in out.read_text(), state.read_text(), store.read_text(),
+           'factory_unmatched_total{machine="driver_pane",kind="pane_state"} 1' in out.read_text().splitlines()),
+          (False, kept_state, kept_store, True))
+    check("end to end: no temp file left behind", sorted(os.listdir(tmp)),
+          ["down", "herdr", "herdr.prom", "state.json", "unmatched.json"])

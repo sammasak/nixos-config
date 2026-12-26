@@ -39,6 +39,10 @@ in
               "${dir}/herdr.prom"
               "--state"
               "${dir}/state.json"
+              "--unmatched"
+              "${dir}/unmatched.json"
+              "--rev"
+              "/home/${user}/rev"
               "--herdr"
               (lib.getExe pkgs.herdr)
             ];

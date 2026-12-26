@@ -92,6 +92,8 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--prove"
           "acer-swift"
+          "--unmatched"
+          "${stampDir}/factory-pick-unmatched"
         ];
         ExecStartPost = [
           (lib.escapeShellArgs [

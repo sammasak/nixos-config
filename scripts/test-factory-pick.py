@@ -3,7 +3,8 @@ Every tick is derived from the open sammasak items, their sammasak comments and 
 review and fix jobs, Pi slots first, --repo order, then oldest first; links, stop labels, in-flight claims and your
 own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
 (snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
-per-write failures. --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
+per-write failures; with --unmatched, the Done: none and unparsed closes counted once each with their first example.
+--unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
@@ -854,6 +855,46 @@ def check_close(tmp):
               f"({r.mutations()}, {r.err[-200:]})")
 
 
+def check_unmatched(tmp):
+    store = tmp / "unmatched"
+
+    def counts():
+        text = pathlib.Path(f"{store}.prom").read_text()
+        return dict(re.findall(r'^factory_unmatched_total\{machine="work_item",kind="(\w+)"\} (\d+)$', text, re.M))
+
+    def world(body, extra=()):
+        return {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+                "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, body), *extra]},
+                "herdr": {"acer-swift": herdr()}, "work": {"acer-swift/dev1": 0}}
+
+    unmatched = ("--unmatched", str(store))
+    r = run(tmp, world("Done: acer-swift-dev1\nNext: review"), slots=[slot("dev1")], args=(*APPLY, *unmatched))
+    prom = pathlib.Path(f"{store}.prom").read_text()
+    check(r.rc == 0 and counts() == {"done_none": "0", "closing_unparsed": "0"}
+          and "# TYPE factory_unmatched_total counter\n" in prom
+          and "# HELP factory_unmatched_total Observations that fit no state or transition of docs/factory-states.md, "
+              "by machine and kind; the first example of each is kept in the writer's unmatched file.\n" in prom,
+          f"a world with no unmatched close writes both kinds at 0 under the shared HELP and TYPE ({r.rc}, {prom})")
+    pathlib.Path(f"{store}.json").unlink()
+    for extra in ((), (comment(7, "Freed: acer-swift-dev1"),)):
+        r = run(tmp, world("Done: none\nlanded in #19 already\n-- acer-swift dev1", extra), slots=[slot("dev1")],
+                args=(*APPLY, *unmatched))
+    got = json.loads(pathlib.Path(f"{store}.json").read_text())
+    check(r.rc == 0 and counts() == {"done_none": "1", "closing_unparsed": "0"}
+          and got["work_item/done_none"]["first"] == "o/r#20 acer-swift-dev1 Done: none landed in #19 already"
+          and got["work_item/done_none"]["seen"] == ["o/r#20 5"],
+          f"a Done: none close seen on two passes counts once and keeps its first example ({r.rc}, {got}, {r.err[-200:]})")
+    r = run(tmp, world("Done: acer-swift-dev1\nNext: merged"), slots=[slot("dev1")], args=(*APPLY, *unmatched))
+    got = json.loads(pathlib.Path(f"{store}.json").read_text())
+    check(r.rc == 0 and counts() == {"done_none": "1", "closing_unparsed": "1"}
+          and got["work_item/closing_unparsed"]["first"] == "o/r#20 acer-swift-dev1 Done: acer-swift-dev1",
+          f"an unparsed close counts under closing_unparsed, done_none kept ({r.rc}, {got}, {r.err[-200:]})")
+    for path in (f"{store}.json", f"{store}.prom"):
+        pathlib.Path(path).unlink()
+    r = run(tmp, world("Done: none\nx"), slots=[slot("dev1")], args=("--repo", "o/r", *unmatched))
+    check(r.rc == 0 and not any(tmp.glob("unmatched*")), f"a dry run writes no unmatched file ({r.rc}, {list(tmp.glob('unmatched*'))})")
+
+
 def fenced(skills):
     out = []
     for name in ("skills/factory-loop/prompts/triage.md", "skills/factory-loop/SKILL.md"):
@@ -1480,6 +1521,9 @@ def check_unit(tmp, path, github_hosts):
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
+    check(argv[argv.index("--unmatched") + 1] == "/var/lib/herdr-metrics/factory-pick-unmatched",
+          f"the unit keeps its unmatched store in the textfile directory node-exporter reads ({argv})")
+    argv[argv.index("--unmatched") + 1] = str(tmp / "unit-unmatched")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
@@ -1554,7 +1598,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_unmatched, check_wip, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove):
             test(tmp)
         if a.unit:

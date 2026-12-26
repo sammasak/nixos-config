@@ -1,7 +1,7 @@
 # Factory state machines
 
 Four machines describe the dark factory: a work item, a worker slot, a delivery, and an improvement to the factory
-itself. Nothing here is a new engine. A state is a fact you can read from GitHub or a host. No new state is stored.
+itself. Part F adds a fifth, the driver pane, and Part G counts what fits none of them (#2098). Nothing here is a new engine. A state is a fact you can read from GitHub or a host. No new state is stored.
 The one store that exists is the exporter's `deployed.json`: since-times, breach marks, dwell and breach counters.
 Losing it resets `factory_state_breaches_total` and dwell. The picker (`pkgs/factory-pick/factory_pick.py`) keeps
 nothing. The picker, the exporter (`pkgs/factory-outcomes/factory_outcomes.py`), the deploy timer
@@ -388,3 +388,60 @@ Not enforced. Each row is one future issue. The first three give the most enforc
 | 16 | A staged boot gets its live check | `deploy-due` runs the live checks of a staged deploy at the first run after the boot, when `.boot` is gone | s | deliveries left `unknown` for good goes to 0 |
 | 17 | The deployer is a delivery target | The exporter counts lenovo: a merged PR awaits live there until lenovo's running rev contains it and a reading passes | s | factory changes read live on lenovo |
 | 18 | An unlinked PR gets a review | Picker: an open PR by the owner account with no linked issue is a `review` job; fixture | xs | time a PR sits unlinked (105 min for #2004) |
+
+## F. Driver pane (a Herdr agent pane outside a slot)
+
+A driver pane is an agent of `herdr agent list` whose workspace label is not a slot's (`dev<n>`, `pi<n>`): the
+coordinator, a reviewer in `~/rev/<name>`, a proof pane. `scripts/herdr-metrics.py` reads it once a minute on each Herdr
+host (lenovo, acer, msi, asus), with `herdr workspace list`, the pane's last lines, and the files of
+`~/rev/<name>-outbox/` outside `posted/`. Its outbox is the one whose `<name>` is the pane's name or workspace label.
+
+```mermaid
+stateDiagram-v2
+  [*] --> working: agent starts
+  working --> typed: text left in the input box
+  typed --> working: the line runs
+  working --> waiting_shell: turn ends, own shells running
+  working --> done_outbox: turn ends, outbox holds a file
+  working --> idle: turn ends
+  working --> blocked: dialog or usage limit
+  blocked --> working: answered
+  waiting_shell --> working: shell ends, turn resumes
+  done_outbox --> idle: outbox posted
+  idle --> working: next prompt
+  idle --> gone: pane closed
+  gone --> [*]
+```
+
+| State | Fact that defines it | Owner | Exits (exact cause) | Limit | Measure |
+| --- | --- | --- | --- | --- | --- |
+| gone | Seen by an earlier run, absent from `herdr agent list` now; reported for 1 h, then dropped | nobody | none | none | EXISTS: `herdr_driver_pane_state{state="gone"}` |
+| blocked | Herdr says blocked, or the tail shows a usage limit | coordinator | An answer to the dialog; a usage limit clears at its reset | 10 min (as HerdrPaneBlocked) | EXISTS: `herdr_driver_pane_state_seconds{state="blocked"}`; alert HerdrPaneBlocked |
+| typed | Working, and the input box (text between the last two rule lines) holds a line not yet submitted | whoever typed it | The running command ends and the line runs, or it is cleared | 5 min | EXISTS: alert `HerdrDriverPaneTyped` |
+| working | Herdr says working | the pane | Its turn ends | none | EXISTS: `herdr_driver_pane_state{state="working"}` |
+| waiting_shell | Idle or done, its status bar still counts background shells (a build, the heavy-work lock) | the pane | The shell ends and the turn resumes | 2 h (as HerdrPaneIdle with shells) | EXISTS: `herdr_driver_pane_state_seconds{state="waiting_shell"}` |
+| done_outbox | Idle or done, and its outbox holds a file outside `posted/` | coordinator | The file is posted and moved to `posted/` | 15 min for the file, 30 min for the pane | EXISTS: `herdr_driver_pane_outbox_pending`, `herdr_outbox_oldest_seconds`; alerts `HerdrOutboxPending`, `HerdrDriverPaneIdle` |
+| idle | Idle or done, none of the above | coordinator | A next prompt, or the pane is closed | 30 min (choice) | EXISTS: alert `HerdrDriverPaneIdle` (not the coordinator's own pane) |
+
+A driver pane in none of these (a Herdr status the script does not know) is `unmatched`, and counts in Part G.
+
+## G. Unmatched observations
+
+Every writer of the factory's series counts what it reads that fits no state or transition above, as
+`factory_unmatched_total{machine,kind}`, and keeps the first example of each kind in its own file under the key
+`<machine>/<kind>` (field `first`). One observation counts once (the file keeps the keys it counted). Every known kind
+is written at 0 until seen. `FactoryUnmatched` fires on any rise, one alert per kind, and the coordinator opens one
+issue per new kind. That is how a missed failure mode is captured instead of found by the owner.
+
+| Machine | Kind | Writer | Observation |
+| --- | --- | --- | --- |
+| driver_pane | pane_state | herdr-metrics, each Herdr host | A driver pane in no state of Part F |
+| work_item | done_none | factory-pick | A claim closed `Done: none`: no PR, no state of Part A to go to |
+| work_item | closing_unparsed | factory-pick | A closing comment outside the grammar (the picker posts `Unparsed:`) |
+| work_item | grade_unparsed | factory-outcomes | A comment line with `Grade:` that is not `Grade: N/10 (head <sha>)` |
+| delivery | live_unparsed | factory-outcomes | A line starting `Live:` that is not `Live: PASS\|FAIL (<sha>) <host>` |
+| delivery | live_host_unknown | factory-outcomes | A `Live:` marker naming a host that is neither `none` nor a probed host |
+| delivery | live_check_unknown | factory-outcomes | A `Live-check:` result in `<host>.live` that is neither pass nor fail |
+
+The `Live:` host ends at a word boundary: `Live: PASS (3b7c7eb) black-pi, as a no-change reading` reads host
+`black-pi`; before #2098 it read `black-pi,` and left the PR owed for two hours.

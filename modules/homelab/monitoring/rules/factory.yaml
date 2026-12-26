@@ -180,6 +180,21 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorybranchwithoutpr"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map?var-repo={{ $labels.repo }}"
           next_action: "Coordinator: open the pull request from the pool branch with gh pr create --head <branch> and Closes #N of the issue the branch names."
+      - alert: FactoryUnmatched
+        expr: |
+          increase(factory_unmatched_total{job="node-exporter"}[15m]) > 0
+            or (factory_unmatched_total{job="node-exporter"} > 0 unless factory_unmatched_total{job="node-exporter"} offset 15m)
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $labels.node }} read a {{ $labels.machine }} observation of kind {{ $labels.kind }} that fits no factory state"
+          description: "factory_unmatched_total{machine=\"{{ $labels.machine }}\",kind=\"{{ $labels.kind }}\"} rose on {{ $labels.node }} in the last 15 min: an exporter or the picker read something that fits no state or transition of docs/factory-states.md. Open one issue for this kind, unless one is open, with the first example: the key {{ $labels.machine }}/{{ $labels.kind }} of the writer's unmatched.json (docs/alert-runbooks.md names the file)."
+          query: 'factory_unmatched_total{job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryunmatched"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: open one issue for this kind with the first example from the writer's unmatched file, unless one is open."
       - alert: FactorySlotStuck
         expr: factory_slots{job="node-exporter",state="stuck"} > 0
         for: 30m

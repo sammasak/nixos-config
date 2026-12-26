@@ -5,13 +5,20 @@ closing comment is outside the grammar and free its exited slot, park PRs out of
 free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
 head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR. A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
-so it is not reset under its build (#2073). Dry run unless --apply."""
+so it is not reset under its build (#2073). Dry run unless --apply.
+
+With --apply and --unmatched PATH it also counts what it read that fits no transition (#2098), as
+factory_unmatched_total{machine="work_item",kind}: done_none, a claim whose closing comment's first line is Done: none,
+and closing_unparsed, a closing comment held with Unparsed:, each counted once per item and claim comment across passes.
+PATH.json keeps the counts, the dedupe keys and the first example of each kind, PATH.prom the textfile; both are
+rewritten after the plan, before any step is applied, and every kind is written, 0 when never seen."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -54,6 +61,9 @@ LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$
 PROVE = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && "
          "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
          "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' {repo} {n}")
+KINDS = ("done_none", "closing_unparsed")
+HELP = ("Observations that fit no state or transition of docs/factory-states.md, by machine and kind; the first "
+        "example of each is kept in the writer's unmatched file.")
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -269,7 +279,9 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
          work: dict[tuple[str, str], float] | None, repos: list[str], now: float,
-         prove: tuple[str, ...] = (), locked: dict[tuple[str, str], float] | None = None) -> list[list[Step]]:
+         prove: tuple[str, ...] = (), locked: dict[tuple[str, str], float] | None = None,
+         odd: list[tuple[str, str, str]] | None = None) -> list[list[Step]]:
+    found = odd if odd is not None else []
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -387,12 +399,15 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     bad: set[str] = set()
     for it in items:
         c = latest(it)
+        said = (closing(c, issue=linked.get(it.key)) or "") if c else ""
+        lines = [*said.split("\n"), ""]
         try:
             got = close(c, issue=linked.get(it.key)) if c else None
         except Failed as e:
             bad.add(it.key)
             if c is None:
                 continue
+            found.append(("closing_unparsed", f"{it.key} {c.id}", f"{it.key} {c.slot} {lines[0].rstrip()[:150]}"))
             ctx = {"slot": c.slot, "job": "unparsed", "item": it.key}
             unparsed = {**ctx, "do": "comment", "body": f"Unparsed: {c.slot}"}
             steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
@@ -405,6 +420,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if steps:
                 groups.append(steps)
             continue
+        if c and got and got[2] == "none" and lines[0].rstrip() == "Done: none":
+            found.append(("done_none", f"{it.key} {c.id}", f"{it.key} {c.slot} Done: none {lines[1].strip()[:150]}"))
         dead = fruitless(it)
         if len(dead) >= BOUND and not it.labels & STOP:
             log(f"{it.key}: {len(dead)} claims ended with no result, held")
@@ -522,6 +539,32 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     return groups
 
 
+def record(path: str, found: list[tuple[str, str, str]], now: float) -> None:
+    try:
+        with open(f"{path}.json", encoding="utf-8") as f:
+            store = json.load(f)
+        if not isinstance(store, dict) or not all(isinstance(v, dict) and isinstance(v.get("count"), int)
+                                                  and isinstance(v.get("seen"), list) for v in store.values()):
+            raise ValueError("not an object of {count, first, at, seen}")
+    except FileNotFoundError:
+        store = {}
+    except (OSError, ValueError) as e:
+        log(f"{path}.json: {e}; the unmatched counts restart")
+        store = {}
+    for kind, key, example in found:
+        entry = store.setdefault(f"work_item/{kind}", {"count": 0, "first": example[:200], "at": now, "seen": []})
+        if key not in entry["seen"]:
+            entry["count"] += 1
+            entry["seen"] = [*entry["seen"], key][-1000:]
+    prom = [f"# HELP factory_unmatched_total {HELP}", "# TYPE factory_unmatched_total counter", *(
+        f'factory_unmatched_total{{machine="work_item",kind="{k}"}} {store.get(f"work_item/{k}", {}).get("count", 0)}'
+        for k in KINDS)]
+    for suffix, text in ((".json", json.dumps(store, sort_keys=True)), (".prom", "\n".join(prom) + "\n")):
+        with open(f"{path}{suffix}.tmp", "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(f"{path}{suffix}.tmp", f"{path}{suffix}")
+
+
 def session(machine: list[str], pane: str) -> bool:
     got = parse([*machine, "pane", "process-info", "--pane", pane])
     try:
@@ -593,6 +636,8 @@ def main() -> int:
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
                    help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
+    p.add_argument("--unmatched",
+                   help="with --apply, PATH: keep the unmatched store in PATH.json, the textfile in PATH.prom")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
     a = p.parse_args()
     now = a.now or datetime.now().astimezone()
@@ -630,7 +675,14 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, locked, rc = None, None, 1
-    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked)
+    odd: list[tuple[str, str, str]] = []
+    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked, odd)
+    if a.apply and a.unmatched:
+        try:
+            record(a.unmatched, odd, now.timestamp())
+        except OSError as e:
+            log(f"{a.unmatched}: {e}; unmatched counts not written")
+            rc = 1
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")

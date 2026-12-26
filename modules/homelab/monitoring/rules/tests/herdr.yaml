@@ -250,3 +250,80 @@ tests:
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrmetricsstale"
               query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="msi-ms7758",file=~".*/herdr[.]prom"}'
               description: "herdr-metrics has not rewritten its file on msi-ms7758 for 16m 0s, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there. Check systemctl --user list-timers herdr-metrics as the owner on that host."
+  - interval: 1m
+    input_series:
+      - series: 'herdr_outbox_oldest_seconds{node="lenovo-21CB001PMX",outbox="nixos-config-2073",job="node-exporter"}'
+        values: '0+60x30'
+      - series: 'herdr_outbox_oldest_seconds{node="lenovo-21CB001PMX",outbox="skills-12",job="node-exporter"}'
+        values: '0x30'
+    alert_rule_test:
+      - alertname: HerdrOutboxPending
+        eval_time: 16m
+        exp_alerts: []
+      - alertname: HerdrOutboxPending
+        eval_time: 17m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: shipping
+              node: lenovo-21CB001PMX
+              outbox: nixos-config-2073
+            exp_annotations:
+              summary: "The outbox nixos-config-2073 on lenovo-21CB001PMX has a file unposted for 17m 0s"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdroutboxpending"
+              query: 'herdr_outbox_oldest_seconds{node="lenovo-21CB001PMX"} or herdr_outbox_pending_files{node="lenovo-21CB001PMX"}'
+              description: "~/rev/nixos-config-2073-outbox on lenovo-21CB001PMX has held a file outside posted/ for 17m 0s (over 15 minutes): a review or report a driver pane wrote and nobody posted. Post it where it belongs, then move it to posted/."
+  - interval: 1m
+    input_series:
+      - series: 'herdr_driver_pane_state_seconds{node="lenovo-21CB001PMX",pane="w3:p1",name="rev-2073",harness="claude",role="worker",state="done_outbox",job="node-exporter"}'
+        values: '0+60x40'
+      - series: 'herdr_driver_pane_state_seconds{node="lenovo-21CB001PMX",pane="w0:p1",name="",harness="claude",role="coordinator",state="idle",job="node-exporter"}'
+        values: '0+60x40'
+      - series: 'herdr_driver_pane_state_seconds{node="asus-b460m",pane="w4:p2",name="proof",harness="claude",role="worker",state="working",job="node-exporter"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - alertname: HerdrDriverPaneIdle
+        eval_time: 31m
+        exp_alerts: []
+      - alertname: HerdrDriverPaneIdle
+        eval_time: 32m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: shipping
+              node: lenovo-21CB001PMX
+              pane: "w3:p1"
+              name: rev-2073
+              harness: claude
+              state: done_outbox
+            exp_annotations:
+              summary: "A Herdr driver pane on lenovo-21CB001PMX has sat done_outbox for 32m 0s"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrdriverpaneidle"
+              query: 'herdr_driver_pane_state_seconds{node="lenovo-21CB001PMX"} or herdr_driver_pane_outbox_pending{node="lenovo-21CB001PMX"}'
+              description: "The claude driver pane w3:p1 (rev-2073) on lenovo-21CB001PMX, outside any slot, has been done_outbox for 32m 0s (over 30 minutes). On that host, herdr agent read w3:p1 --source recent-unwrapped --lines 20 shows it; post its outbox, give it the next step, or close it."
+  - interval: 1m
+    input_series:
+      - series: 'herdr_driver_pane_state_seconds{node="asus-b460m",pane="w4:p2",name="proof",harness="claude",role="worker",state="typed",job="node-exporter"}'
+        values: '0+60x10'
+      - series: 'herdr_driver_pane_state_seconds{node="msi-ms7758",pane="w5:p1",name="proof",harness="claude",role="worker",state="typed",job="node-exporter"}'
+        values: '0+60x4 _x6'
+    alert_rule_test:
+      - alertname: HerdrDriverPaneTyped
+        eval_time: 6m
+        exp_alerts: []
+      - alertname: HerdrDriverPaneTyped
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: shipping
+              node: asus-b460m
+              pane: "w4:p2"
+              name: proof
+              harness: claude
+              role: worker
+            exp_annotations:
+              summary: "A line typed into the Herdr pane w4:p2 on asus-b460m has not run for 7m 0s"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrdriverpanetyped"
+              query: 'herdr_driver_pane_state_seconds{node="asus-b460m",state="typed"}'
+              description: "The claude pane w4:p2 (proof) on asus-b460m is working with text in its input box for 7m 0s (over 5 minutes): a herdr pane run line queued behind a running command, which runs only when that command ends. On that host, herdr agent read w4:p2 --source recent-unwrapped --lines 20 shows it; wait for the command or run the line elsewhere."

@@ -787,3 +787,49 @@ tests:
       - eval_time: 15m
         alertname: FactoryBranchWithoutPr
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_unmatched_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",machine="delivery",kind="live_host_unknown"}'
+        values: '0x9 1x30'
+      - series: 'factory_unmatched_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",machine="delivery",kind="live_unparsed"}'
+        values: '0x40'
+      - series: 'factory_unmatched_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",machine="work_item",kind="done_none"}'
+        values: '_x20 1x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FactoryUnmatched
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryUnmatched
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, machine: delivery, kind: live_host_unknown}
+            exp_annotations:
+              summary: "lenovo-21CB001PMX read a delivery observation of kind live_host_unknown that fits no factory state"
+              description: "factory_unmatched_total{machine=\"delivery\",kind=\"live_host_unknown\"} rose on lenovo-21CB001PMX in the last 15 min: an exporter or the picker read something that fits no state or transition of docs/factory-states.md. Open one issue for this kind, unless one is open, with the first example: the key delivery/live_host_unknown of the writer's unmatched.json (docs/alert-runbooks.md names the file)."
+              query: 'factory_unmatched_total{job="node-exporter",node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryunmatched"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: open one issue for this kind with the first example from the writer's unmatched file, unless one is open."
+      - eval_time: 22m
+        alertname: FactoryUnmatched
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, machine: delivery, kind: live_host_unknown}
+            exp_annotations:
+              summary: "lenovo-21CB001PMX read a delivery observation of kind live_host_unknown that fits no factory state"
+              description: "factory_unmatched_total{machine=\"delivery\",kind=\"live_host_unknown\"} rose on lenovo-21CB001PMX in the last 15 min: an exporter or the picker read something that fits no state or transition of docs/factory-states.md. Open one issue for this kind, unless one is open, with the first example: the key delivery/live_host_unknown of the writer's unmatched.json (docs/alert-runbooks.md names the file)."
+              query: 'factory_unmatched_total{job="node-exporter",node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryunmatched"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: open one issue for this kind with the first example from the writer's unmatched file, unless one is open."
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, machine: work_item, kind: done_none}
+            exp_annotations:
+              summary: "lenovo-21CB001PMX read a work_item observation of kind done_none that fits no factory state"
+              description: "factory_unmatched_total{machine=\"work_item\",kind=\"done_none\"} rose on lenovo-21CB001PMX in the last 15 min: an exporter or the picker read something that fits no state or transition of docs/factory-states.md. Open one issue for this kind, unless one is open, with the first example: the key work_item/done_none of the writer's unmatched.json (docs/alert-runbooks.md names the file)."
+              query: 'factory_unmatched_total{job="node-exporter",node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryunmatched"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: open one issue for this kind with the first example from the writer's unmatched file, unless one is open."
+      - eval_time: 36m
+        alertname: FactoryUnmatched
+        exp_alerts: []

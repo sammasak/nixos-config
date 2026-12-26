@@ -270,6 +270,23 @@ coordinator, by opening the PR from the branch, until the outbox relay of #2091 
 First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^pool/'`, then
 `gh pr create --repo sammasak/<repo> --head <branch>` with `Closes #N` of the issue the branch names.
 
+## FactoryUnmatched
+
+Fires: `factory_unmatched_total{machine,kind}` rose in the last 15 minutes, or a kind appeared above 0: an exporter
+or the picker read something that fits no state or transition of `docs/factory-states.md` (Part G). One alert per
+node, machine and kind, so one issue per new kind. The first example of each kind is kept in the writer's file, under
+the key `<machine>/<kind>`, field `first`:
+
+| writer | file | kinds |
+|---|---|---|
+| `scripts/herdr-metrics.py`, each Herdr host | `/var/lib/herdr-metrics/unmatched.json` | `driver_pane/pane_state` |
+| `factory-pick`, lenovo | `/var/lib/herdr-metrics/factory-pick-unmatched.json` | `work_item/done_none`, `work_item/closing_unparsed` |
+| `factory-outcomes`, lenovo | `/var/lib/factory-outcomes/unmatched.json` | `delivery/live_unparsed`, `delivery/live_host_unknown`, `delivery/live_check_unknown`, `work_item/grade_unparsed` |
+
+Who acts: the coordinator, by opening one issue for the kind (unless one is open) with that example; the fix gives the
+observation a state, a transition or a grammar, or makes the writer stop producing it. It goes to homelab-improvements.
+First: `jq '."<machine>/<kind>"' <file>` on that node.
+
 ## FactorySlotStuck
 
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
@@ -600,6 +617,31 @@ likely stale: read the pane and ask it to check its shells.
 A pi-view pane (`role="viewer"`) has two hours too, with or without ready issues, then fires as a pane left open: read it and close it.
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
+
+## HerdrOutboxPending
+
+Fires: for 1 minute, a directory `~/rev/<name>-outbox/` on a Herdr host has held a file outside `posted/` for over
+15 minutes (`herdr_outbox_oldest_seconds`, `herdr_outbox_pending_files` from `scripts/herdr-metrics.py`). A driver pane
+wrote a review or report there and nobody posted it: on 26 Dec four such files sat for hours. Machine F of
+`docs/factory-states.md`.
+First: `ls ~/rev/<name>-outbox/` on that host; post each file where it belongs, then move it into `posted/`.
+
+## HerdrDriverPaneIdle
+
+Fires: for 1 minute, a driver pane (an agent pane in no slot workspace, `role="worker"`) has been `idle` or
+`done_outbox` for over 30 minutes (`herdr_driver_pane_state_seconds`). The coordinator's own pane never fires it.
+`herdr_driver_pane_outbox_pending` on that node says whether its outbox still holds files.
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; post its outbox, give it the next
+step with `herdr agent prompt <pane>`, or close it.
+
+## HerdrDriverPaneTyped
+
+Fires: for 1 minute, a driver pane has been working with text in its input box for over 5 minutes
+(`herdr_driver_pane_state_seconds{state="typed"}`): a `herdr pane run` line queued behind a running command, which runs
+only when that command ends. On 26 Dec a proof command typed into a busy pane on asus and msi never ran. The input box
+is read from the pane's last lines, Claude's layout: text between the last two rule lines.
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; wait for the command, or run the
+line in an idle pane.
 
 ## HerdrMetricsStale
 
