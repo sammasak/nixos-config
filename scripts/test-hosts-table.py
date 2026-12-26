@@ -225,13 +225,14 @@ def port_checks():
     check(not (ROOT / "scripts/hosts-table.sh").exists(), "scripts/hosts-table.sh is deleted")
     check("scripts/hosts-table.sh" not in (ROOT / "comment-ban-baseline.json").read_text(),
           "comment-ban-baseline.json has no scripts/hosts-table.sh entry")
-    rows = [l.split("\t") for l in (ROOT / "scripts/glue-ratchet.allow").read_text().splitlines() if l.startswith("scripts/hosts-table.")]
+    rows = [l.split("\t") for l in (ROOT / "scripts/glue-ratchet/scripts/hosts-table.py.allow").read_text().splitlines()]
     try:
         count = sum(isinstance(n, ast.stmt) for n in ast.walk(ast.parse(SCRIPT.read_text())))
     except (OSError, SyntaxError):
         count = None
-    check(len(rows) == 1 and len(rows[0]) == 5 and rows[0][:4] == ["scripts/hosts-table.py", "python", str(count), "#295"] and rows[0][4].strip(),
-          f"scripts/glue-ratchet.allow has one hosts-table line: scripts/hosts-table.py, python, its {count} statements, #295, a retirement ({rows})")
+    check(len(rows) == 1 and len(rows[0]) == 4 and rows[0][0] == "python" and rows[0][1].isdigit() and count is not None
+          and int(rows[0][1]) >= count and rows[0][2] == "#295" and rows[0][3].strip(),
+          f"scripts/glue-ratchet/scripts/hosts-table.py.allow has one row: python, a ceiling at or above its {count} statements, #295, a retirement ({rows})")
 
 
 def cli_checks():
