@@ -33,7 +33,7 @@ devenv generates (`.envrc` does it on cd); without one, the main checkout's.
 
 ## The full gate
 
-`flake-check.timer` on acer (`modules/homelab/flake-check.nix`, every 4 h) gates origin/main when it has
+`flake-check.timer` on acer (`modules/homelab/flake-check.nix`, every 8 h, 05:20, 13:20 and 21:20, so a result lands before the morning deploys and the last weekday ones) gates origin/main when it has
 moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock, taken once for the whole run (#2073). asus's and
 black-pi's toplevels (`homelab.flakeCheck.inWindowHosts`) build only while msi's builder window is open; outside it one
 that would build on acer is recorded `result=deferred` (not red; `green_deferred`, the gate record's `deferred=`). FlakeCheckRed,
@@ -65,8 +65,9 @@ main's own commits never show; it is what the gate runner reports. Parity's line
 No gate while that host is deployed or switched: a deploy takes no heavy lock, and the green is keyed on
 `/run/current-system`, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 
-`gh` is not signed in on asus-b460m and msi-ms7758 (no `sam.workers.ghHostsFile` there): git pushes over SSH work,
-`gh` (PRs, comments, reviews) fails; leave the PR text in a file for a host with a login to post.
+`gh` is not signed in on asus-b460m and msi-ms7758: a pane there pushes its branch, opens its PR and comments through
+the host's own GitHub site on `127.0.0.1:4102` (`docs/nspawn-workers.md`, the host user's own GitHub site); a review, a
+label, a ready mark or a merge is not on that site and needs a host with a login.
 
 ## The deploy units
 

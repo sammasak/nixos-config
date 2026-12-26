@@ -18,6 +18,8 @@ CPU query on promtool over real samples; a slot with work and no live claim is b
 or more over 15 min, else stuck; a ready time needs GitHub's MERGEABLE and a repository read as not paused.
 Assignment (#2054): an item but a hold is unassigned while no worker_task_info names it, through the CLI too; the
 free slots per job kind and each slot host's deployed sha; a refusing Prometheus leaves the first two out, never 0.
+Pool branches (#2091): a refs/heads/pool/ branch ahead of main with no PR counts with its age, one with a PR or not
+ahead does not, and a failed query leaves the series out and marks <repo>-branches failed.
 One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
 cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
@@ -68,6 +70,18 @@ FAKE_GH = r'''
 import os, pathlib, re, sys
 args = sys.argv[1:]
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
+if "refs(" in query or "defaultBranchRef" in query:
+    name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
+    f = pathlib.Path(os.environ["FIXTURE_DIR"], name + "-branches.json")
+    shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "head=main" in args
+             and re.search(r"associatedPullRequests\(first: 20\) \{ nodes \{ headRefOid \} \}", query)
+             and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query)
+             and re.search(r"compare\(headRef: \$head\) \{ behindBy \}", query))
+    if not f.exists() or ("refs(" in query and not shape):
+        print(f"gh: no branches fixture for {args}", file=sys.stderr)
+        sys.exit(1)
+    sys.stdout.write(f.read_text())
+    sys.exit(0)
 review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
 if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
     print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
@@ -152,6 +166,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
                 "factory_repo_paused", "factory_slot_host_deployed_info"}
+BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -458,6 +473,48 @@ def check_assignment(fo):
           f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
     check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
           f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+
+
+def check_branches(exe, tmp):
+    """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR whose
+    head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its tip and
+    one not ahead do not; a repository
+    with none writes 0 and 0; one whose query fails writes neither and marks <repo>-branches failed; 100 refs with more
+    behind them are truncated."""
+    fx = tmp / "branches-fx"
+    fx.mkdir()
+
+    def ref(name, at, prs, behind):
+        return {"name": name, "target": {"oid": f"{name}-tip", "committedDate": at},
+                "associatedPullRequests": {"nodes": [{"headRefOid": h} for h in prs]}, "compare": {"behindBy": behind}}
+
+    def write(repo, nodes, more=False):
+        data = {"defaultBranchRef": {"name": "main"}, "refs": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}
+        (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}}))
+
+    write("skills", [ref("pool/skills-1", "2026-12-21T07:00:00Z", [], 2), ref("pool/skills-2", "2026-12-21T11:00:00Z", [], 1),
+                     ref("pool/skills-3", "2026-12-20T12:00:00Z", ["old", "pool/skills-3-tip"], 3),
+                     ref("pool/skills-4", "2026-12-19T12:00:00Z", [], 0),
+                     ref("pool/skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
+    write("herman", [ref("pool/herman-5", "2026-12-19T12:00:00Z", ["pool/herman-5-tip"], 1)], more=True)
+    state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
+    state.mkdir()
+    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config",
+            more={"FIXTURE_DIR": str(fx)})
+    rows = series(out.read_text() if out.exists() else "")
+    got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
+    failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
+    want = {key("factory_pool_branches_without_pr", repo="skills"): 3,
+            key("factory_pool_branch_without_pr_oldest_seconds", repo="skills"): 5 * 3600,
+            key("factory_pool_branches_without_pr", repo="herman"): 0,
+            key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
+            key(failed, source="skills-branches"): 0, key(truncated, source="skills-branches"): 0,
+            key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
+            key(failed, source="nixos-config-branches"): 1}
+    check(r.returncode == 0 and got == want,
+          f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
+          f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
+          f"failed query writes no series and marks it failed ({got}, {r.stderr[-300:]})")
 
 
 def check_state_file(fo, tmp):
@@ -953,12 +1010,13 @@ def check_deadline(exe, tmp):
         rcs.append((r.returncode, r.stderr[-200:]))
         texts.append(out.read_text() if out.exists() else None)
     rows = series(texts[0] or "")
-    written = {k.split("{")[0] for k in rows} - MAIN_METRICS
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS
     own = {k for k in rows if k.startswith("factory_outcomes_")}
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
+        | {key(failed, source=f"{s}-branches") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source="flake-lock")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
@@ -1120,6 +1178,14 @@ def check_hostless(fo, tmp):
     check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
           f"live; one under hosts/<dir>/ awaits live on that dir's scheduled host alone, one merged before the loop's "
           f"since nowhere, any other on each scheduled host ({got})")
+    pr = {"number": 2042, "createdAt": "2026-12-25T18:00:00Z", "mergedAt": "2026-12-25T18:52:31Z", "state": "MERGED",
+          "mergeCommit": {"oid": "6098793c" + "0" * 32}, "body": "", "comments": {"nodes": []},
+          "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+    out = fo.Out()
+    fo.emit(out, "nixos-config", pr, {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
+            fo.Loop(targets, {}, fo.epoch("2026-12-25T18:52:31Z")))
+    check("factory_pr_awaiting_live_timestamp_seconds" not in out.rows, f"#2042 itself, merged at GitHub's mergedAt "
+          f"18:52:31Z, the --await-since cut, awaits live nowhere ({out.rows.get('factory_pr_awaiting_live_timestamp_seconds')})")
 
 
 def check_markers(fo, tmp):
@@ -1264,7 +1330,76 @@ def check_loop(exe, fo, tmp, src, shas):
           f"record's sha ({left})")
     a["down"] = False
     a["vectors"] = {}
+    kept, kept_state, kept_out = tmp / "kept-deploy", tmp / "kept-state", tmp / "kept" / "factory.prom"
+    for d in (kept, kept_state, kept_out.parent):
+        d.mkdir()
+    top = "/nix/store/" + "d" * 32 + "-nixos-system.drv"
+    (kept / "acer-swift.sha").write_text(c4 + "\n")
+    (kept / "acer-swift.top").write_text(f"{c4} {top} {c3} {top}\n")
+    (kept_state / "deployed.json").write_text(json.dumps({"deployed": {}, "hosts": ["acer-swift"]}))
+    r = run(exe, tmp, kept, clone, kept_state, kept_out, "nixos-config", prometheus=url)
+    same = json.loads((kept_state / "deployed.json").read_text()).get("same")
+    rows = series(kept_out.read_text() if kept_out.exists() else "")
+    owed = sorted(k.split('host="')[1].split('"')[0] for k in rows
+                  if k.startswith("factory_pr_awaiting_live_") and 'pr="102"' in k)
+    check(r.returncode == 0 and same == ["nixos-config#102@acer-swift"] and owed == ["black-pi"],
+          f"through the CLI, acer's .top saying its deploy of c4 kept c3's toplevel drvPath takes 102 off acer, kept "
+          f"in the state file ({same}, {owed}, {r.stderr[-300:]})")
     server.shutdown()
+
+
+def check_closure(fo, tmp, shas):
+    """emit() on check_loop's clone, PR M merged between acer's previous deploy S0 and its deploy S1, a module file
+    reaching both scheduled hosts: when acer's .top says S1 kept the toplevel drvPath of S0, the deploy just before, M
+    awaits black-pi only, and still after a state round trip; any unknown (another drv, an unknown drv for S1 or S0, no
+    .top or an old or other-rev one, no previous sha or one the clone lacks, a first-seen host, M already in the
+    previous deploy, a file the deploy wrapper reads, files not read whole) leaves it awaiting on both."""
+    s0, m, s1, _ = shas
+    clone, deploy = tmp / "loop.git", tmp / "closure-deploy"
+    deploy.mkdir()
+    d, d2 = "/nix/store/" + "d" * 32 + "-nixos-system.drv", "/nix/store/" + "e" * 32 + "-nixos-system.drv"
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    pr = {"number": 7, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+          "mergeCommit": {"oid": m}, "body": "", "comments": {"nodes": []},
+          "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+
+    def awaits(top, hosts=("acer-swift", "black-pi"), state=None, files=None):
+        for f in deploy.iterdir():
+            f.unlink()
+        (deploy / "acer-swift.sha").write_text(s1 + "\n")
+        if top is not None:
+            (deploy / "acer-swift.top").write_text(top + "\n")
+        deploys = fo.records(deploy)
+        st = state or fo.State({}, set(hosts))
+        out = fo.Out()
+        fo.emit(out, "nixos-config", {**pr, **({"files": files} if files else {})}, deploys, clone, st,
+                fo.epoch("2026-12-21T00:00:00Z"), fo.Loop(targets, {}), kept=fo.closures(deploy, deploys))
+        return sorted(r.split('host="')[1].split('"')[0]
+                      for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", [])), st
+
+    got, st = awaits(f"{s1} {d} {s0} {d}")
+    (tmp / "closure-state.json").write_text(fo.dump(st))
+    again, _ = awaits(f"{s1} {d2} {m} unknown", state=fo.load_state(tmp / "closure-state.json"))
+    check(got == again == ["black-pi"], f"a deploy that kept the toplevel drvPath of the deploy before it leaves M owed "
+          f"on black-pi alone, and a later run keeps that from the state file ({got}, {again})")
+    cases = {"another drv": awaits(f"{s1} {d2} {s0} {d}")[0],
+             "no top": awaits(None)[0],
+             "unknown top": awaits(f"{s1} unknown {s0} {d}")[0],
+             "unknown drv before, a revert across an unknown deploy": awaits(f"{s1} {d} {s0} unknown")[0],
+             "old two-field top": awaits(f"{s1} {d}")[0],
+             "top of another rev": awaits(f"{s0} {d} {s0} {d}")[0],
+             "no previous sha": awaits(f"{s1} {d} none {d}")[0],
+             "previous sha not in the clone": awaits(f"{s1} {d} {'f' * 40} {d}")[0],
+             "first-seen host": awaits(f"{s1} {d} {s0} {d}", hosts=("black-pi",))[0],
+             "merge already in the previous deploy, a missed run": awaits(f"{s1} {d} {m} {d}")[0],
+             "a file the deploy wrapper reads": awaits(f"{s1} {d} {s0} {d}", files={
+                 "pageInfo": {"hasNextPage": False},
+                 "nodes": [{"path": "modules/core/fleet.nix"}, {"path": "flake.lock"}]})[0],
+             "files not read whole": awaits(f"{s1} {d} {s0} {d}", files={
+                 "pageInfo": {"hasNextPage": True}, "nodes": [{"path": "modules/core/fleet.nix"}]})[0]}
+    check(all(v == ["acer-swift", "black-pi"] for v in cases.values()),
+          f"every unknown leaves M owed on both hosts ({cases})")
 
 
 def check_write_atomic(exe, tmp):
@@ -1382,11 +1517,13 @@ def main():
         check_state_file(fo, tmp)
         check_run(exe, tmp, src, shas)
         check_deadline(exe, tmp)
+        check_branches(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
+        check_closure(fo, tmp, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)

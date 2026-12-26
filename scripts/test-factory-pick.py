@@ -3,9 +3,9 @@ Every tick is derived from the open sammasak items, their sammasak comments and 
 review and fix jobs, Pi slots first, --repo order, then oldest first; links, stop labels, in-flight claims and your
 own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
 (snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
-per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through,
+per-write failures. --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
-Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO] [--waits JSON]"""
+Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
 import json
@@ -198,7 +198,7 @@ class Run:
         return [c[1:] for c in self.mutations() if c[0] == "ssh"]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout")]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout", "unlinked")]
 
     def ghwrites(self):
         out = []
@@ -386,6 +386,27 @@ def check_links(tmp):
     r = run(tmp, world, slots=[slot("dev1")])
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#26", "review")],
           f"an issue with a linked open PR is no triage or implement job ({r.claims()}, {r.err[-300:]})")
+
+
+def check_unlinked(tmp):
+    note = ("POST", "repos/o/r/issues/31/comments", "body=Unlinked: no open issue\nAdd Refs #N to the PR body, or name "
+            "the branch pool/r-N, so the picker gives it a job")
+    world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(31, 1, ref="pool/x")]}}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [note] and r.plan == [{"slot": "", "job": "unlinked", "item": "o/r#31",
+                                                                "do": "comment", "body": note[2][5:]}],
+          f"a PR naming no open issue gets one Unlinked: comment ({r.plan}, {r.err[-300:]})")
+    world["comments"] = {"o/r#31": [comment(1, "Unlinked: no open issue")]}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [], f"a PR already told it is unlinked is not told again ({r.ghwrites()})")
+    for ref, body in [("pool/r-20", ""), ("feature/y", "Refs #20")]:
+        world = {"issues": {"o/r": [issue(20, 1)]},
+                 "pulls": {"o/r": [pull(31, 1, ref=ref, body=body)]}}
+        r = run(tmp, world, slots=[], args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [], f"a PR on {ref} with body {body!r} is linked, no Unlinked: ({r.ghwrites()})")
+    world = {"pulls": {"o/r": [pull(31, 1, "agent:pool-hold", ref="pool/x"), pull(32, 1, "needs-owner", ref="pool/x")]}}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [], f"a PR with a stop label gets no Unlinked: ({r.ghwrites()})")
 
 
 def check_two_ticks(tmp):
@@ -1440,7 +1461,7 @@ def check_prove(tmp):
         check(proves(r) == want, f"{what} does not count: the head is proved ({proves(r)}, {r.err[-200:]})")
 
 
-def check_unit(tmp, path):
+def check_unit(tmp, path, github_hosts):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
     check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--repo"]
@@ -1448,11 +1469,14 @@ def check_unit(tmp, path):
           f"the unit applies to herman first, then nixos-config and skills ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    want = [slot(d, ["implement", "review", "fix"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
+    check(all(s["host"] in github_hosts for s in slots),
+          f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
+          f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
+    want = [slot(d, ["implement", "review", "fix"], host="acer-swift") for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer and msi, implement, review and fix, no Pi slot and no asus slot; empty when a host "
-          f"leaves the always-on set, which fails closed ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer, implement, review and fix, no Pi slot, no msi or asus slot; empty when "
+          f"acer leaves the always-on set, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -1463,11 +1487,10 @@ def check_unit(tmp, path):
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
     got = {item: sid for sid, item, _ in r.claims()[:2]}
-    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"]
-          and [item for _, item, _ in r.claims()[2:]] == ["sammasak/nixos-config#4"]
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 2
           and {job for _, _, job in r.claims()} == {"implement"}
-          and len({sid.rsplit("-", 1)[0] for sid in got.values()}) == 2,
-          f"the unit's own command implements herman's two ready issues first, on two different hosts, then the older "
+          and len(set(got.values())) == 2,
+          f"the unit's own command implements herman's two ready issues on the two slots before the older "
           f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
              "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
@@ -1514,6 +1537,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("exe")
     p.add_argument("--unit", help="a file holding lenovo's factory-pick ExecStart")
+    p.add_argument("--github-hosts", default="", help="comma-separated hosts whose slots hold their own GitHub token")
     p.add_argument("--skills", help="the skills repository")
     p.add_argument("--waits", help="JSON: the unit's TimeoutStartSec and the Free units' start and stop timeouts")
     a = p.parse_args()
@@ -1529,12 +1553,12 @@ def main():
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
-        for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
+        for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove):
             test(tmp)
         if a.unit:
-            check_unit(tmp, a.unit)
+            check_unit(tmp, a.unit, a.github_hosts.split(","))
         if a.waits:
             check_waits(tmp, a.waits)
         if a.skills:

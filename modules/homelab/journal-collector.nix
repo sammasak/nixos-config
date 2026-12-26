@@ -15,6 +15,7 @@ let
     "authentik-backup"
     "authentik-migrate"
     "authentik-offhost"
+    "authentik-state-read"
   ];
   unlisted = lib.filter (
     u: lib.hasPrefix "authentik" u && !lib.elem u (privateAuthentik ++ shippedAuthentik)

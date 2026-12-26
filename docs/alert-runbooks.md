@@ -122,7 +122,7 @@ and `journalctl -u flake-check -n 50`.
 
 ## FlakeCheckTimerSilent
 
-Fires: `flake-check.timer` has not fired for 18 hours, four of its 4-hourly triggers (it fires whether or not main
+Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
@@ -258,6 +258,17 @@ origin/main to the host that is behind. msi's deploy timer runs on weekdays 09 t
 that skews acer and msi until a hand deploy; msi still works as a slot overnight on the older sha, which is the hazard.
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
+
+## FactoryBranchWithoutPr
+
+Fires: for 5 min, a branch under `refs/heads/pool/` of a `--repos` repository holds commits its default branch lacks,
+is the head of no pull request (any state) at its tip commit, and its head commit is over 30 min old
+(`factory_pool_branch_without_pr_oldest_seconds`, `factory_pool_branches_without_pr`). A worker pushed and opened no
+PR: one with no gh sat 5 h (#2091). Only pool branches count, so the owner's own branches never fire it. Who acts: the
+coordinator, by opening the PR from the branch, until the outbox relay of #2091 does. A failed or cut read is
+`factory_outcomes_source_failed` or `_truncated` with source `<repo>-branches`. It goes to homelab-improvements.
+First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^pool/'`, then
+`gh pr create --repo sammasak/<repo> --head <branch>` with `Closes #N` of the issue the branch names.
 
 ## FactorySlotStuck
 
