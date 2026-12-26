@@ -17,9 +17,12 @@ GATE_CLIENT_SECRET = "canary-gate-client-secret-b8c7d1"
 COOKIE_SECRET = "canary-gate-cookie-secret-0f9e8d"
 TOKEN = "canary-api-token-key-6a5b4c"
 PASSWORD = "canary-akadmin-password-3c2b1a"
+EXPRESSION = "return 'canary-policy-expression-5e4d3c' != ''"
+OUTPOST_TOKEN = "canary-outpost-token-key-2b1a0f"
 FORBIDDEN = re.compile(r"secret|key|token|password|client_id", re.IGNORECASE)
 ALLOWED = {
     "client_id_matches_configured",
+    "client_secret_matches_configured",
     "access_token_validity",
     "refresh_token_validity",
     "has_usable_password",
@@ -70,6 +73,8 @@ def seed():
     from authentik.flows.models import Flow, FlowStageBinding
     from authentik.outposts.apps import MANAGED_OUTPOST
     from authentik.outposts.models import Outpost
+    from authentik.policies.expression.models import ExpressionPolicy
+    from authentik.policies.models import PolicyBinding
     from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
     from authentik.providers.proxy.models import ProxyProvider
     from authentik.stages.authenticator_validate.models import (
@@ -130,10 +135,20 @@ def seed():
         defaults={
             "name": "authentik Embedded Outpost",
             "type": "proxy",
-            "_config": {"authentik_host": "https://auth.example/", "log_level": "info"},
+            "_config": {
+                "authentik_host": "https://auth.example/",
+                "authentik_host_insecure": False,
+                "authentik_host_browser": "",
+                "log_level": "info",
+                "refresh_interval": "minutes=5",
+                "kubernetes_namespace": "seed-unlisted",
+            },
         },
     )
     outpost.providers.set([gate])
+    outpost_token = outpost.token
+    outpost_token.key = OUTPOST_TOKEN
+    outpost_token.save()
     stages = [
         IdentificationStage.objects.create(
             name="seed-identification",
@@ -141,7 +156,9 @@ def seed():
             passwordless_flow=passwordless,
         ),
         PasswordStage.objects.create(
-            name="seed-password", backends=["authentik.core.auth.InbuiltBackend"]
+            name="seed-password",
+            backends=["authentik.core.auth.InbuiltBackend"],
+            configure_flow=flow("seed-password-change", "stage_configuration"),
         ),
         AuthenticatorValidateStage.objects.create(
             name="seed-mfa",
@@ -152,8 +169,23 @@ def seed():
             name="default-authentication-login", session_duration="hours=12"
         ),
     ]
-    for order, stage in zip((10, 20, 30, 100), stages, strict=True):
-        FlowStageBinding.objects.create(target=auth, stage=stage, order=order)
+    bindings = [
+        FlowStageBinding.objects.create(
+            target=auth, stage=stage, order=order, re_evaluate_policies=order == 20
+        )
+        for order, stage in zip((10, 20, 30, 100), stages, strict=True)
+    ]
+    PolicyBinding.objects.create(
+        target=bindings[1],
+        policy=ExpressionPolicy.objects.create(
+            name="seed-password-optional", expression=EXPRESSION
+        ),
+        order=10,
+        negate=True,
+        failure_result=True,
+        timeout=15,
+    )
+    Flow.objects.filter(pk=auth.pk).update(authentication="require_unauthenticated")
     Brand.objects.filter(default=True).update(default=False)
     Brand.objects.create(domain="seed.example", default=True, flow_authentication=auth)
     BlueprintInstance.objects.create(
@@ -176,6 +208,8 @@ def seed():
         "password": PASSWORD,
         "password_hash": User.objects.get(pk=admin.pk).password,
         "signing_key": signing.key_data,
+        "policy_expression": "canary-policy-expression-5e4d3c",
+        "outpost_token": OUTPOST_TOKEN,
     }
     for i, value in enumerate(Token.objects.values_list("key", flat=True)):
         secrets[f"token_{i}"] = value
@@ -202,12 +236,16 @@ def run(python, args, cwd, env):
     )
 
 
-def check(reader, package, env, secrets, configured):
+def check(reader, package, env, secrets, client_id, client_secret):
     result = run(
         sys.executable,
         [str(reader)],
         package,
-        env | {"GF_AUTH_GENERIC_OAUTH_CLIENT_ID": configured},
+        env
+        | {
+            "GF_AUTH_GENERIC_OAUTH_CLIENT_ID": client_id,
+            "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET": client_secret,
+        },
     )
     seen = result.stdout + result.stderr
     for name, value in secrets.items():
@@ -331,7 +369,40 @@ def main():
             connections.close_all()
             print(json.dumps({"seeded": sorted(secrets)}), flush=True)
             env = base_env | {"PGOPTIONS": args.pgoptions}
-            state = check(args.reader, package, env, secrets, CLIENT_ID)
+            state = check(args.reader, package, env, secrets, CLIENT_ID, CLIENT_SECRET)
+            assert state["grafana"]["client_secret_matches_configured"] is True
+            assert state["embedded_outpost"]["type"] == "proxy"
+            assert state["embedded_outpost"]["config"] == {
+                "authentik_host": "https://auth.example/",
+                "authentik_host_insecure": False,
+                "authentik_host_browser": "",
+                "log_level": "info",
+                "refresh_interval": "minutes=5",
+            }
+            flow_state = state["authentication_flow"]
+            assert flow_state["authentication"] == "require_unauthenticated"
+            password_binding = flow_state["bindings"][1]
+            assert password_binding["re_evaluate_policies"] is True
+            assert flow_state["bindings"][0]["re_evaluate_policies"] is False
+            assert isinstance(password_binding["evaluate_on_plan"], bool)
+            assert password_binding["policies"] == [
+                {
+                    "policy": "seed-password-optional",
+                    "policy_type": "ExpressionPolicy",
+                    "order": 10,
+                    "enabled": True,
+                    "negate": True,
+                    "failure_result": True,
+                    "timeout": 15,
+                }
+            ]
+            assert state["stages"]["credential_check"] == [
+                {
+                    "name": "seed-password",
+                    "backends": ["authentik.core.auth.InbuiltBackend"],
+                    "configure_flow": "seed-password-change",
+                }
+            ]
             assert state["grafana"]["client_id_matches_configured"] is True, state[
                 "grafana"
             ]
@@ -367,8 +438,16 @@ def main():
             assert isinstance(state["setup"], bool)
             assert state["counts"]["users"] >= 1 and state["counts"]["groups"] >= 1
             print(json.dumps({"matching": "passed", "state": state}), flush=True)
-            other = check(args.reader, package, env, secrets, "a-different-client-id")
+            other = check(
+                args.reader,
+                package,
+                env,
+                secrets,
+                "a-different-client-id",
+                "a-different-client-secret",
+            )
             assert other["grafana"]["client_id_matches_configured"] is False
+            assert other["grafana"]["client_secret_matches_configured"] is False
             print(json.dumps({"different_client_id": "passed"}), flush=True)
             writable = run(sys.executable, [str(args.reader)], package, base_env)
             assert writable.returncode != 0 and "not read-only" in writable.stderr, (
