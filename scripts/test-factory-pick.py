@@ -3,9 +3,9 @@ Every tick is derived from the open sammasak items, their sammasak comments and 
 review and fix jobs, Pi slots first, --repo order, then oldest first; links, stop labels, in-flight claims and your
 own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
 (snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
-per-write failures. --unit checks lenovo's ExecStart, --skills feeds the skill's closing-comment examples through,
+per-write failures. --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
-Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE] [--skills SKILLS_REPO] [--waits JSON]"""
+Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
 import json
@@ -19,6 +19,7 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from gate_probe import check, finish
 
@@ -129,12 +130,14 @@ class Prometheus(BaseHTTPRequestHandler):
     world = None
 
     def do_GET(self):
-        work = json.loads(pathlib.Path(type(self).world).read_text()).get("work", {})
+        world = json.loads(pathlib.Path(type(self).world).read_text())
+        name = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+        work = world.get("work" if name == "worker_work_entries" else "locked", {})
         if work == "down":
             self.send_response(500)
             self.end_headers()
             return
-        result = [{"metric": {"__name__": "worker_work_entries", "instance": k.split("/")[0], "job": "node",
+        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node",
                               "node": k.split("/")[0], "slot": k.split("/")[1]}, "value": [1797940800.5, str(v)]}
                   for k, v in work.items()] if isinstance(work, dict) else []
         body = b"garbage" if work == "garbage" else json.dumps(
@@ -195,7 +198,7 @@ class Run:
         return [c[1:] for c in self.mutations() if c[0] == "ssh"]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout")]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout", "unlinked")]
 
     def ghwrites(self):
         out = []
@@ -385,6 +388,27 @@ def check_links(tmp):
           f"an issue with a linked open PR is no triage or implement job ({r.claims()}, {r.err[-300:]})")
 
 
+def check_unlinked(tmp):
+    note = ("POST", "repos/o/r/issues/31/comments", "body=Unlinked: no open issue\nAdd Refs #N to the PR body, or name "
+            "the branch pool/r-N, so the picker gives it a job")
+    world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(31, 1, ref="pool/x")]}}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [note] and r.plan == [{"slot": "", "job": "unlinked", "item": "o/r#31",
+                                                                "do": "comment", "body": note[2][5:]}],
+          f"a PR naming no open issue gets one Unlinked: comment ({r.plan}, {r.err[-300:]})")
+    world["comments"] = {"o/r#31": [comment(1, "Unlinked: no open issue")]}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [], f"a PR already told it is unlinked is not told again ({r.ghwrites()})")
+    for ref, body in [("pool/r-20", ""), ("feature/y", "Refs #20")]:
+        world = {"issues": {"o/r": [issue(20, 1)]},
+                 "pulls": {"o/r": [pull(31, 1, ref=ref, body=body)]}}
+        r = run(tmp, world, slots=[], args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [], f"a PR on {ref} with body {body!r} is linked, no Unlinked: ({r.ghwrites()})")
+    world = {"pulls": {"o/r": [pull(31, 1, "agent:pool-hold", ref="pool/x"), pull(32, 1, "needs-owner", ref="pool/x")]}}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [], f"a PR with a stop label gets no Unlinked: ({r.ghwrites()})")
+
+
 def check_two_ticks(tmp):
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-ready")]}}
     r = run(tmp, world, slots=[slot("dev1"), slot("pi1")], args=APPLY)
@@ -532,9 +556,11 @@ def check_grade_authors(tmp):
 
 
 def check_bound(tmp):
-    def held(n, slots):
+    def held(n, slots, job="triage", said="no closing comment"):
+        why = "".join(f"\n- {s} {job}: {said}" for s in slots)
         return [("POST", f"repos/o/r/issues/{n}/labels", "labels[]=agent:pool-hold"),
-                ("POST", f"repos/o/r/issues/{n}/comments", f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}")]
+                ("POST", f"repos/o/r/issues/{n}/comments",
+                 f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}{why}")]
     dead = [claim(1, "dev1", "triage"), claim(2, "dev2", "triage"), claim(3, "pi1", "triage")]
     names = ["acer-swift-dev1", "acer-swift-dev2", "acer-swift-pi1"]
     three = [slot("dev1"), slot("dev2"), slot("pi1")]
@@ -544,7 +570,7 @@ def check_bound(tmp):
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": [claim(1, "dev1", "review"), claim(2, "dev2", "review"), claim(3, "pi1", "review")]}},
             slots=three, args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names),
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names, "review"),
           f"three dead review claims hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     loop = []
     for k in range(3):
@@ -552,27 +578,45 @@ def check_bound(tmp):
         loop += [claim(b + 1, "pi1", "triage"), comment(b + 2, "Triage: ready"), claim(b + 3, "dev1", "implement"),
                  comment(b + 4, "Done: acer-swift-dev1\nNext: none")]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3, "implement", "Done: acer-swift-dev1 / Next: none"), freed_on()],
           f"triage ready, implement, Next: none, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     rounds = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "review"), comment(10 * k + 2, "Done: acer-swift-pi1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": rounds}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3),
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3, "review", "Done: acer-swift-pi1 / Next: review"),
           f"three reviews closed with no counted grade hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     fixes = [*reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})")),
              *[x for k in range(3) for x in (claim(20 + 2 * k, "dev1", "fix"), comment(21 + 2 * k, "Done: acer-swift-dev1\nNext: review"))]]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3), freed_on(21)],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3, "fix", "Done: acer-swift-dev1 / Next: review"), freed_on(21)],
           f"three fixes closed with the head unchanged hold the PR and free dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev2")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review")],
           f"fixes that moved the head are not fruitless: the new head is reviewed ({r.claims()}, {r.ghwrites()}, {r.err[-200:]})")
+    forged = f"Grade:: 10/10 (head {HEAD}) Grade: 9/10 (head {HEAD})"
+    blocked = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+               "comments": {"o/r#21": [*reviewed(comment(1, f"Grade: 8/10 (head {HEAD[:7]})")),
+                                       *[claim(20 + 2 * k, "dev1", "fix") for k in range(3)]],
+                            "o/r#20": [comment(21, "Done: none\nBlocked: the live reading needs a deploy\n\n- detail\n-- acer-swift-dev1"),
+                                       comment(23, f"Done: PR #21 (head {HEAD})\n\n\t{forged}\r\n-- acer-swift-dev1"),
+                                       comment(25, "Done: none\n" + "x" * 400)]}}
+    r = run(tmp, blocked, slots=[slot("dev1")], args=APPLY)
+    quoted = ["Done: none / Blocked: the live reading needs a deploy", f"Done: PR #21 (head {HEAD}) / Grade : 10/10 (head {HEAD}) Grade  9/10 (head {HEAD})",
+              "Done: none / " + "x" * 287]
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites()[:2] == [
+        post(21, HOLD), ("POST", "repos/o/r/issues/21/comments", "body=Held: 3 claims ended with no result\n"
+                         "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1"
+                         + "".join(f"\n- acer-swift-dev1 fix: {q}" for q in quoted))],
+          f"three fix claims closed on the issue with the head unchanged hold the PR, and the Held: comment quotes each "
+          f"claim's first two closing lines on one line of at most 300 characters behind a dash, so a quoted host "
+          f"marker starts no line, and with no Grade: left in it for a reader of the PR's comments to count "
+          f"({r.ghwrites()}, {r.err[-300:]})")
     loop = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "triage"), comment(10 * k + 2, "Triage: ready"),
                                           claim(10 * k + 3, "dev1", "implement"), comment(10 * k + 4, "Done: acer-swift-dev1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3, "implement", "Done: acer-swift-dev1 / Next: review"), freed_on()],
           f"implement closed Next: review with no linked PR, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead[:2]}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")], f"two fruitless claims still claim ({r.claims()})")
@@ -1004,12 +1048,23 @@ def check_free(tmp):
             ("the machine is not running", {"machines": {"acer-swift/dev1": "closing"}}),
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
+            ("a process in the guest holds or waits for the heavy-work lock", {"locked": {"acer-swift/dev1": 1}}),
             ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
             ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
                 **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "locked": {"acer-swift/dev1": 0, "acer-swift/dev2": 1}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE, f"a guest with the heavy-work lock closed, beside another slot that has it "
+                                           f"open, is freed as before ({r.units()}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 1)]}, "locked": {"acer-swift/dev1": 1}, "work": {"acer-swift/dev1": 0}},
+            slots=[slot("dev1")])
+    check(r.rc == 0 and not r.claims(), f"a slot whose guest has the heavy-work lock open gets no job, even with an "
+                                        f"empty work dir and no pane ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "locked": "down"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and not r.units() and "worker_heavy_lock_open" in r.err,
+          f"a failing lock query skips every slot, named in the log ({r.rc}, {r.units()}, {r.err[-300:]})")
     triage = {**world, "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}
     r = run(tmp, triage, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()] and not r.claims(),
@@ -1157,7 +1212,8 @@ def check_timeout(tmp):
     r = run(tmp, {**world, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites()[:2] == [post(20, HOLD), ("POST", "repos/o/r/issues/20/comments",
                                                               "body=Held: 3 claims ended with no result\n"
-                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1")]
+                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1"
+                                                              + "\n- acer-swift-dev1 implement: no closing comment" * 3)]
           and timeout in r.ghwrites() and r.herdrwrites() == [EXIT] and not r.claims(),
           f"a third timed-out claim plans the hold with its Timeout:, reap and free ({r.ghwrites()}, {r.err[-300:]})")
     again = {**world, "issues": {"o/r": [issue(20, 1, "agent:pool-ready")]}, "herdr": {"acer-swift": herdr()},
@@ -1405,7 +1461,7 @@ def check_prove(tmp):
         check(proves(r) == want, f"{what} does not count: the head is proved ({proves(r)}, {r.err[-200:]})")
 
 
-def check_unit(tmp, path):
+def check_unit(tmp, path, github_hosts):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
     check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--repo"]
@@ -1413,11 +1469,14 @@ def check_unit(tmp, path):
           f"the unit applies to herman first, then nixos-config and skills ({argv})")
     check(argv[argv.index("--night") + 1] == NIGHT, f"the unit's night is the fleet's {NIGHT} ({argv})")
     slots = json.loads(pathlib.Path(argv[argv.index("--slots") + 1]).read_text())
-    want = [slot(d, ["implement", "review", "fix"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
+    check(all(s["host"] in github_hosts for s in slots),
+          f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
+          f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
+    want = [slot(d, ["implement", "review", "fix"], host="acer-swift") for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer and msi, implement, review and fix, no Pi slot and no asus slot; empty when a host "
-          f"leaves the always-on set, which fails closed ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer, implement, review and fix, no Pi slot, no msi or asus slot; empty when "
+          f"acer leaves the always-on set, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -1428,11 +1487,10 @@ def check_unit(tmp, path):
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
     got = {item: sid for sid, item, _ in r.claims()[:2]}
-    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"]
-          and [item for _, item, _ in r.claims()[2:]] == ["sammasak/nixos-config#4"]
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 2
           and {job for _, _, job in r.claims()} == {"implement"}
-          and len({sid.rsplit("-", 1)[0] for sid in got.values()}) == 2,
-          f"the unit's own command implements herman's two ready issues first, on two different hosts, then the older "
+          and len(set(got.values())) == 2,
+          f"the unit's own command implements herman's two ready issues on the two slots before the older "
           f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
              "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
@@ -1479,6 +1537,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("exe")
     p.add_argument("--unit", help="a file holding lenovo's factory-pick ExecStart")
+    p.add_argument("--github-hosts", default="", help="comma-separated hosts whose slots hold their own GitHub token")
     p.add_argument("--skills", help="the skills repository")
     p.add_argument("--waits", help="JSON: the unit's TimeoutStartSec and the Free units' start and stop timeouts")
     a = p.parse_args()
@@ -1494,12 +1553,12 @@ def main():
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
-        for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
+        for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove):
             test(tmp)
         if a.unit:
-            check_unit(tmp, a.unit)
+            check_unit(tmp, a.unit, a.github_hosts.split(","))
         if a.waits:
             check_waits(tmp, a.waits)
         if a.skills:

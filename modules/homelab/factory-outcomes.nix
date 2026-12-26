@@ -73,7 +73,7 @@ in
         "--live-since"
         "2026-12-21T16:06:46Z"
         "--await-since"
-        "2026-12-25T18:52:30Z"
+        "2026-12-25T18:52:31Z"
         "--prometheus"
         listeners.prometheus.url
         "--probes"
