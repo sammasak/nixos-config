@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -59,9 +60,8 @@ def run(*argv: str) -> int:
 
 
 def boot_time() -> float:
-    btime = next(float(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines() if line.startswith("btime"))
     start = int(Path("/proc/1/stat").read_text().rsplit(")", 1)[1].split()[19])
-    return btime + start / os.sysconf("SC_CLK_TCK")
+    return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + start / os.sysconf("SC_CLK_TCK")
 
 
 def credential_names(env: dict[str, str]) -> list[str]:
