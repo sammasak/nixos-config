@@ -28,9 +28,38 @@ let
         value = [ "$__all" ];
       };
     };
+  noData = {
+    type = "special";
+    options = {
+      match = "null+nan";
+      result.color = "text";
+    };
+  };
+  marksNoData = lib.any (
+    m: m.type or null == "special" && lib.hasPrefix "null" (m.options.match or "")
+  );
+  greyWhenEmpty =
+    p:
+    p
+    // lib.optionalAttrs (p ? panels) { panels = map greyWhenEmpty p.panels; }
+    //
+      lib.optionalAttrs
+        (
+          lib.elem (p.type or null) [
+            "stat"
+            "bargauge"
+          ]
+          && !marksNoData (p.fieldConfig.defaults.mappings or [ ])
+        )
+        {
+          fieldConfig = lib.recursiveUpdate (p.fieldConfig or { }) {
+            defaults.mappings = (p.fieldConfig.defaults.mappings or [ ]) ++ [ noData ];
+          };
+        };
   render =
     f: d:
     d
+    // lib.optionalAttrs (d ? panels) { panels = map greyWhenEmpty d.panels; }
     // lib.optionalAttrs (d ? templating) {
       templating = d.templating // {
         list = map (v: if v.name == "node" then fillHosts f v else v) d.templating.list;

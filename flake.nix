@@ -45,7 +45,7 @@
     pi-harness.url = "git+ssh://git@github.com/sammasak/pi-harness?rev=176ea6c4de2ac31627d37cc5e990533f7a4ef588";
     pi-harness.flake = false;
 
-    artex.url = "git+ssh://git@github.com/sammasak/ARTEX?ref=homelab&rev=7bbd1dc42b56cea683bd5163630fb42f29b8282e";
+    artex.url = "git+ssh://git@github.com/sammasak/ARTEX?ref=homelab&rev=cad4ee3eb622a6e568217f63a2543009e896076f";
     artex.inputs.nixpkgs.follows = "nixpkgs";
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;

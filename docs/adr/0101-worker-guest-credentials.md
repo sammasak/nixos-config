@@ -121,6 +121,6 @@ Owner-only steps. The coordinator prepares each; none prints a secret:
 - **O3** (new token): `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret claude_worker_oauth_token'`, which
   shows the `claude setup-token` link and reads the value hidden. Slice 8 adds the name, in
   `secrets/claude/oauth.yaml`, whose recipients stay as they are.
-- After slice 7 is live the owner's gh login leaves the signing path (`sam.workers.ghHostsFile` unset): no step,
+- After slice 7 is live the owner's gh login leaves the signing path (the home gh login option is deleted, #2090): no step,
   but the owner may then revoke and renew that login with `gh auth refresh`.
 

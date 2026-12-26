@@ -1,0 +1,534 @@
+{
+  "uid": "artex",
+  "title": "ARTEX: the standing assessment service on asus",
+  "tags": [
+    "artex",
+    "paddock"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "editable": false,
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Service: is ARTEX on asus answering, and can it read its database",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Scrape",
+      "description": "up = black-pi's Prometheus reads ARTEX's GET /metrics through sam.fleet.listeners.artex-metrics on asus; asleep = down while asus is off inside its power window (planned); down = unreachable outside it: the container, its metrics listener or the artex-metrics socket on asus is not answering.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((max by (node) (up{job=\"artex\"} == 0) and on (node) homelab:node:planned_off) * 0 + 2) or max by (node) (up{job=\"artex\"})",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "down",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "up",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "asleep (planned)",
+                  "color": "blue",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "noValue": "not scraped"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Database read",
+      "description": "ok = the last scrape read ARTEX's PostgreSQL (tasks, findings, the model-call ledger); failed = the read failed and the database-backed series below are left out of that scrape. Good: ok whenever the scrape is up.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(artex_metrics_database_up{job=\"artex\"})",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "failed",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "ok",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "noValue": "not scraped"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Ledger caught up",
+      "description": "yes = the model-call series include every usage-ledger row old enough to read; catching up = the first reads after a restart are still adding older rows, so the model-call counters below still rise in a step. Good: yes a few minutes after a start.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(artex_metrics_ledger_caught_up{job=\"artex\"})",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "catching up",
+                  "color": "orange",
+                  "index": 0
+                },
+                "1": {
+                  "text": "yes",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "noValue": "not scraped"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Build",
+      "description": "The ARTEX build running in the container: the fork's git rev it was built from (artex_build_info's rev label), or its build kind when it has none. A change here is a deploy of a new ARTEX pin.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (rev, build) (artex_build_info{job=\"artex\"})",
+          "instant": true,
+          "legendFormat": "{{rev}} {{build}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "noValue": "not scraped"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Runs: task runs started and ended, and the task table",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Task runs ended per hour, by outcome",
+      "description": "Task runs this ARTEX process saw start and reach a terminal status, per hour: done, failed, timeout or other. A counter since process start, so a restart drops in-flight runs from it. Bad: failed or timeout outnumbering done.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (increase(artex_task_runs_total{job=\"artex\"}[1h]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none",
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Tasks by status",
+      "description": "ARTEX's tasks not deleted, by status, from its database: running is a run started and not yet ended; created, paused, done, failed and timeout the rest. Bad: running held flat for hours (a stuck run) or failed climbing.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (artex_tasks{job=\"artex\"})",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Task run duration p50 / p95 (6 h window)",
+      "description": "How long the task runs that ended took, from the histogram of runs this process saw start and end, over a 6-hour window. Empty while no run ended in the window. Bad: p95 near the task budget's limit (runs ending on timeout).",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(artex_task_run_duration_seconds_bucket{job=\"artex\"}[6h])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(artex_task_run_duration_seconds_bucket{job=\"artex\"}[6h])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none",
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Findings by severity",
+      "description": "Findings in ARTEX's database, by severity, all statuses summed. The series carry only severity and status, never a finding's text or target. A rise is new findings from a run; review them in the ARTEX UI.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (severity) (artex_findings{job=\"artex\"})",
+          "legendFormat": "{{severity}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none",
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Model ledger: ARTEX's calls to Paddock, from its usage ledger",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Model calls per hour, by outcome",
+      "description": "Model calls recorded in ARTEX's usage ledger, per hour: ok, error or other. ARTEX's only model is Paddock on asus. Bad: error above a few percent of ok, which points at Paddock (see the LLM page).",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 23
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (increase(artex_llm_calls_total{job=\"artex\"}[1h]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none",
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Model tokens per hour, by direction",
+      "description": "Model tokens recorded in the usage ledger, per hour; input includes cache reads and writes. Shows what ARTEX's runs cost Paddock. Bad: input far above the task budgets (400k tokens a task) for the runs ended.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 23
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (increase(artex_llm_tokens_total{job=\"artex\"}[1h]))",
+          "legendFormat": "{{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Model call latency p50 / p95",
+      "description": "Latency of the model calls in the usage ledger that record one, over a 1-hour window. Bad: p95 rising toward the 300 s top bucket: Paddock is slow or queued.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 23
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(artex_llm_call_duration_seconds_bucket{job=\"artex\"}[1h])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(artex_llm_call_duration_seconds_bucket{job=\"artex\"}[1h])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none",
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "Scope: what a run may reach (filled by the fetch patch)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "panels": []
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Fetch decisions per hour",
+      "description": "Fetch decisions ARTEX's fetch patch made, per hour: admitted or refused against the run's manifest. 0 until that patch ships. Bad: refused rising, a run trying targets outside its scope.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (decision) (increase(artex_fetch_requests_total{job=\"artex\"}[1h]))",
+          "legendFormat": "{{decision}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Scope targets",
+      "description": "Manifest tuples the current run may reach, set by the fetch patch; 0 until then and while no run has a scope. Good: 0 outside a reviewed run.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(artex_scope_targets{job=\"artex\"})",
+          "legendFormat": "targets"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no data: ARTEX is not scraped or saw none"
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    }
+  ]
+}

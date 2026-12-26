@@ -24,6 +24,7 @@ entries:
       redirect_uris:
         - matching_mode: strict
           url: https://grafana.sammasak.dev/login/generic_oauth
+          redirect_uri_type: authorization
       property_mappings:
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, openid]]
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, email]]

@@ -1,0 +1,395 @@
+"""Apply the blueprint directory Authentik is given to a private fresh database: the packaged blueprints as the worker's
+discovery instantiates them, then each custom one twice, with the models it touches unchanged by the second pass."""
+
+import argparse
+from contextlib import redirect_stderr, redirect_stdout
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+
+EXPECTED_LOGIN = {
+    "name": "default-authentication-login",
+    "session_duration": "seconds=0",
+    "remember_me_offset": "days=7",
+    "remember_device": "days=30",
+    "terminate_other_sessions": False,
+    "network_binding": "no_binding",
+    "geoip_binding": "no_binding",
+}
+EXPECTED_LOGIN_BINDINGS = [
+    {
+        "target__slug": "default-authentication-flow",
+        "order": 100,
+        "evaluate_on_plan": False,
+        "re_evaluate_policies": True,
+        "invalid_response_action": "retry",
+        "policy_engine_mode": "any",
+        "policy_bindings": 0,
+    },
+    {
+        "target__slug": "initial-setup",
+        "order": 100,
+        "evaluate_on_plan": True,
+        "re_evaluate_policies": False,
+        "invalid_response_action": "retry",
+        "policy_engine_mode": "any",
+        "policy_bindings": 0,
+    },
+]
+EXPECTED_CUSTOM = [
+    "custom/domain-gate.yaml",
+    "custom/embedded-outpost.yaml",
+    "custom/grafana.yaml",
+    "custom/login-persistence.yaml",
+]
+
+
+def emit(value):
+    print(json.dumps(value, default=str, sort_keys=True), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=pathlib.Path)
+    parser.add_argument("runtime", type=pathlib.Path)
+    parser.add_argument("postgres_bin", type=pathlib.Path)
+    parser.add_argument("blueprints", type=pathlib.Path)
+    args = parser.parse_args()
+    package = args.package.resolve()
+    runtime = args.runtime.resolve()
+    pg = args.postgres_bin.resolve()
+    blueprints = args.blueprints.absolute()
+    assert runtime.is_relative_to(pathlib.Path(tempfile.gettempdir()).resolve())
+    assert runtime.is_dir() and not any(runtime.iterdir())
+    assert (blueprints / "custom").is_dir()
+    outside = sorted(
+        str(p.relative_to(blueprints))
+        for p in blueprints.rglob("*")
+        if not p.resolve().is_relative_to(blueprints.resolve())
+    )
+    if outside:
+        emit({"outside": outside})
+        raise SystemExit(1)
+    runtime.chmod(0o700)
+    os.environ.update(
+        {
+            "DJANGO_SETTINGS_MODULE": "authentik.root.settings",
+            "AUTHENTIK_SECRET_KEY": "isolated-synthetic-fixture-only",
+            "AUTHENTIK_POSTGRESQL__HOST": str(runtime / "socket"),
+            "AUTHENTIK_POSTGRESQL__NAME": "fixture",
+            "AUTHENTIK_POSTGRESQL__USER": "fixture",
+            "AUTHENTIK_ERROR_REPORTING__ENABLED": "false",
+            "AUTHENTIK_DISABLE_STARTUP_ANALYTICS": "true",
+            "AUTHENTIK_DISABLE_UPDATE_CHECK": "true",
+            "AUTHENTIK_BLUEPRINTS_DIR": str(blueprints),
+            "GF_AUTH_GENERIC_OAUTH_CLIENT_ID": "isolated-client-id",
+            "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET": "isolated-client-secret",
+        }
+    )
+    os.chdir(package)
+    import authentik
+
+    assert pathlib.Path(authentik.__file__).resolve().is_relative_to(package)
+    import django
+
+    django.setup()
+    from django.conf import settings
+    from authentik.lib.config import CONFIG
+
+    db = settings.DATABASES["default"]
+    assert db["HOST"] == str(runtime / "socket")
+    assert db["NAME"] == "fixture" and db["USER"] == "fixture"
+    assert CONFIG.get("blueprints_dir") == str(blueprints)
+    assert not os.access("/run/postgresql", os.R_OK)
+    assert not os.access("/run/secrets", os.R_OK)
+    from django.core.management import call_command
+    from django.db import connections
+
+    data = runtime / "data"
+    socket = runtime / "socket"
+    socket.mkdir(mode=0o700)
+    started = False
+    with (runtime / "bootstrap.log").open("w") as log:
+        try:
+            subprocess.run(
+                [
+                    str(pg / "initdb"),
+                    "-D",
+                    str(data),
+                    "--no-locale",
+                    "--encoding=UTF8",
+                    "--auth=trust",
+                    "--username=fixture",
+                ],
+                stdout=log,
+                stderr=log,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    str(pg / "pg_ctl"),
+                    "-D",
+                    str(data),
+                    "-l",
+                    str(runtime / "postgres.log"),
+                    "-o",
+                    f"-k {socket} -h '' -c shared_buffers=32MB -c max_connections=20",
+                    "-w",
+                    "start",
+                ],
+                stdout=log,
+                stderr=log,
+                check=True,
+            )
+            started = True
+            subprocess.run(
+                [str(pg / "createdb"), "-h", str(socket), "-U", "fixture", "fixture"],
+                stdout=log,
+                stderr=log,
+                check=True,
+            )
+            import psycopg
+            from lifecycle.system_migrations.install_id import (
+                Migration as InstallIdMigration,
+            )
+
+            with psycopg.connect(
+                host=str(socket), dbname="fixture", user="fixture", autocommit=True
+            ) as bootstrap_connection:
+                with bootstrap_connection.cursor() as cursor:
+                    InstallIdMigration(cursor, bootstrap_connection).run()
+            settings.TEST = True
+            with redirect_stdout(log), redirect_stderr(log):
+                call_command(
+                    "migrate_schemas", shared=True, interactive=False, verbosity=0
+                )
+            settings.TEST = False
+            emit({"synthetic_migrations": "passed"})
+            from dramatiq import get_broker
+            from authentik.tenants.utils import get_current_tenant
+
+            tenant = get_current_tenant()
+            tenant.activate()
+            broker = get_broker()
+            broker.middleware = [
+                m for m in broker.middleware if type(m).__name__ != "MetricsMiddleware"
+            ]
+            from authentik.root.signals import post_startup, pre_startup, startup
+
+            sender = type("WorkerStartup", (object,), {})
+            with redirect_stdout(log), redirect_stderr(log):
+                pre_startup.send(sender=sender)
+                startup.send(sender=sender)
+                post_startup.send(sender=sender)
+            run(blueprints)
+        except Exception as exc:
+            log.flush()
+            emit({"blueprints_apply": "error", "type": type(exc).__name__})
+            print((runtime / "bootstrap.log").read_text()[-6000:], flush=True)
+            raise
+        finally:
+            connections.close_all()
+            if started:
+                subprocess.run(
+                    [
+                        str(pg / "pg_ctl"),
+                        "-D",
+                        str(data),
+                        "-m",
+                        "immediate",
+                        "-w",
+                        "stop",
+                    ],
+                    stdout=log,
+                    stderr=log,
+                    check=True,
+                )
+
+
+def apply(instance):
+    from authentik.blueprints.models import BlueprintInstanceStatus
+    from authentik.blueprints.v1.importer import Importer
+    from authentik.events.logs import capture_logs
+
+    try:
+        importer = Importer.from_string(instance.retrieve(), instance.context)
+        valid, logs = importer.validate()
+        if valid:
+            with capture_logs() as logs:
+                valid = importer.apply()
+    except Exception as exc:
+        valid, logs = False, [f"{type(exc).__name__}: {exc}"]
+    instance.status = (
+        BlueprintInstanceStatus.SUCCESSFUL if valid else BlueprintInstanceStatus.ERROR
+    )
+    instance.save()
+    return valid, [
+        log if isinstance(log, str) else {"event": log.event, **log.attributes}
+        for log in logs
+    ]
+
+
+def snapshot():
+    from django.forms.models import model_to_dict
+    from authentik.core.models import Application, Group
+    from authentik.outposts.models import Outpost
+    from authentik.policies.models import PolicyBinding
+    from authentik.providers.oauth2.models import OAuth2Provider
+    from authentik.providers.proxy.models import ProxyProvider
+    from authentik.stages.user_login.models import UserLoginStage
+
+    state = {}
+    for model in (
+        UserLoginStage,
+        OAuth2Provider,
+        ProxyProvider,
+        Application,
+        Outpost,
+        Group,
+        PolicyBinding,
+    ):
+        rows = []
+        for obj in model.objects.order_by("pk"):
+            row = {}
+            for key, value in model_to_dict(obj).items():
+                if isinstance(value, list):
+                    value = sorted(str(getattr(v, "pk", v)) for v in value)
+                row[key] = value
+            rows.append(row)
+        state[model.__name__] = json.loads(json.dumps(rows, default=str))
+    return state
+
+
+def run(blueprints):
+    from authentik.blueprints.models import BlueprintInstance, BlueprintInstanceStatus
+    from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
+    from authentik.blueprints.v1.tasks import blueprints_find
+
+    emit(
+        {
+            "instances_at_startup": sorted(
+                BlueprintInstance.objects.values_list("path", "status")
+            )
+        }
+    )
+    instances = []
+    for found in sorted(blueprints_find(), key=lambda b: b.path):
+        if (
+            found.meta
+            and found.meta.labels.get(LABEL_AUTHENTIK_INSTANTIATE, "").lower()
+            == "false"
+        ):
+            continue
+        instance = BlueprintInstance.objects.filter(path=found.path).first()
+        if not instance:
+            instance = BlueprintInstance.objects.create(
+                name=found.meta.name if found.meta else found.path,
+                path=found.path,
+                context={},
+                status=BlueprintInstanceStatus.UNKNOWN,
+                enabled=True,
+                managed_models=[],
+                metadata={},
+            )
+        instances.append(instance)
+    custom = [i for i in instances if i.path.startswith("custom/")]
+    pending = [i for i in instances if i not in custom]
+    expected_custom = sorted(
+        str(p.relative_to(blueprints)) for p in (blueprints / "custom").rglob("*.yaml")
+    )
+    assert [i.path for i in custom] == expected_custom, [i.path for i in custom]
+    assert set(EXPECTED_CUSTOM) <= set(expected_custom), expected_custom
+    emit({"packaged": len(pending), "custom": [i.path for i in custom]})
+    for attempt in range(1, 4):
+        failures = {}
+        for instance in pending:
+            valid, logs = apply(instance)
+            if not valid:
+                failures[instance.path] = logs
+        emit({"packaged_pass": attempt, "unapplied": sorted(failures)})
+        pending = [i for i in pending if i.path in failures]
+        if not pending:
+            break
+    if pending:
+        for path, logs in sorted(failures.items()):
+            emit({"invalid": path, "logs": logs})
+        emit({"failed": sorted(failures)})
+        raise SystemExit(1)
+    states = []
+    for attempt in (1, 2):
+        failures = {}
+        for instance in custom:
+            valid, logs = apply(instance)
+            if valid:
+                emit({"custom_pass": attempt, "applied": instance.path})
+            else:
+                failures[instance.path] = logs
+        if failures:
+            for path, logs in sorted(failures.items()):
+                emit({"invalid": path, "pass": attempt, "logs": logs})
+            emit({"failed": sorted(failures)})
+            raise SystemExit(1)
+        states.append(snapshot())
+    changed = sorted(k for k in states[0] if states[0][k] != states[1][k])
+    if changed:
+        emit({"not_idempotent": changed, "first": states[0], "second": states[1]})
+        raise SystemExit(1)
+    assert_state()
+    emit(
+        {
+            "custom_applied": len(custom),
+            "custom_total": len(expected_custom),
+            "idempotent": True,
+            "rows": {k: len(v) for k, v in states[1].items()},
+        }
+    )
+
+
+def assert_state():
+    from django.db.models import Count
+    from authentik.flows.models import FlowStageBinding
+    from authentik.outposts.apps import MANAGED_OUTPOST
+    from authentik.outposts.models import Outpost
+    from authentik.providers.oauth2.models import OAuth2Provider
+    from authentik.providers.proxy.models import ProxyProvider
+    from authentik.stages.user_login.models import UserLoginStage
+
+    grafana = OAuth2Provider.objects.get(name="grafana")
+    mappings = list(grafana.property_mappings.all())
+    scopes = sorted(m.scopemapping.scope_name for m in mappings)
+    emit({"grafana_scopes": scopes})
+    assert len(mappings) == 3 and None not in mappings, scopes
+    assert scopes == ["email", "openid", "profile"], scopes
+    assert grafana.client_id == "isolated-client-id"
+    gate = ProxyProvider.objects.get(name="sammasak-domain-gate")
+    embedded = Outpost.objects.get(managed=MANAGED_OUTPOST)
+    emit(
+        {
+            "embedded_outpost": embedded.name,
+            "providers": sorted(p.name for p in embedded.providers.all()),
+            "authentik_host": embedded.config.authentik_host,
+        }
+    )
+    assert embedded.providers.filter(pk=gate.pk).exists()
+    assert embedded.config.authentik_host == "https://auth.sammasak.dev/"
+    assert Outpost.objects.filter(name=embedded.name).count() == 1
+    login = UserLoginStage.objects.filter(name=EXPECTED_LOGIN["name"]).values(
+        *EXPECTED_LOGIN
+    )
+    observed = login.get()
+    emit({"default_authentication_login": observed})
+    assert observed == EXPECTED_LOGIN, observed
+    bindings = list(
+        FlowStageBinding.objects.filter(stage__name=EXPECTED_LOGIN["name"])
+        .annotate(policy_bindings=Count("bindings"))
+        .order_by("target__slug")
+        .values(*EXPECTED_LOGIN_BINDINGS[0])
+    )
+    emit({"default_authentication_login_bindings": bindings})
+    assert bindings == EXPECTED_LOGIN_BINDINGS, bindings
+
+
+if __name__ == "__main__":
+    main()
