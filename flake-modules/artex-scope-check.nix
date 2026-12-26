@@ -464,7 +464,7 @@ in
                 }
                 {
                   patch = { };
-                  name = "gateway-api";
+                  name = "alloy-http";
                   class = "edge";
                 }
                 {
