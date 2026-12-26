@@ -460,7 +460,12 @@ let
       what = "msi without a GitHub token dropped from github-egress's callers";
       found = caught [ "does not call sam.fleet.listeners.github-egress" ] (
         failing (
-          extend "msi-ms7758" [ { sam.fleet.listeners.github-egress.from = lib.mkForce [ "asus-b460m" ]; } ]
+          extend "msi-ms7758" [
+            {
+              sam.workers.ghTokenFile = null;
+              sam.fleet.listeners.github-egress.from = lib.mkForce [ "asus-b460m" ];
+            }
+          ]
         )
       );
     };

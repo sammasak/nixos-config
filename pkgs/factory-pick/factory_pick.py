@@ -3,7 +3,9 @@
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per
 free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
-head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR. Dry run unless --apply. With
+head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR. A slot whose guest has the
+heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
+so it is not reset under its build (#2073). Dry run unless --apply. With
 --metrics-file, each slot's claim history (#2065): its trailing claims that ended with no closing comment, the time of
 its newest closing comment, and from the third such claim the claim time of the oldest of the last three; no slot's
 series when a --repo was not read. --list prints those series' names."""
@@ -38,7 +40,7 @@ FRESH = 20 * 60
 TIMEOUT = 90 * 60
 DEADLINE = 150
 EXIT_SEC = 30
-STOP_SEC, SSH_SEC = 90, 30
+STOP_SEC, SSH_SEC, QUOTE = 90, 30, 300
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
@@ -197,8 +199,8 @@ def read_host(host: str, slots: list[str]) -> Host:
     return out
 
 
-def work_entries(url: str) -> dict[tuple[str, str], float]:
-    query = urllib.parse.urlencode({"query": "worker_work_entries"})
+def work_entries(url: str, name: str = "worker_work_entries") -> dict[tuple[str, str], float]:
+    query = urllib.parse.urlencode({"query": name})
     out: dict[tuple[str, str], float] = {}
     try:
         with urllib.request.urlopen(f"{url}/api/v1/query?{query}", timeout=20) as r:
@@ -206,7 +208,7 @@ def work_entries(url: str) -> dict[tuple[str, str], float]:
                 key, value = (str(sample["metric"]["node"]), str(sample["metric"]["slot"])), float(sample["value"][1])
                 out[key] = max(out[key], value) if key in out else value
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
-        raise Failed(f"prometheus {url}: worker_work_entries ({e!r})") from e
+        raise Failed(f"prometheus {url}: {name} ({e!r})") from e
     return out
 
 
@@ -287,7 +289,8 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
          work: dict[tuple[str, str], float] | None, repos: list[str], now: float,
-         prove: tuple[str, ...] = ()) -> tuple[list[list[Step]], dict[tuple[str, str], Health]]:
+         prove: tuple[str, ...] = (), locked: dict[tuple[str, str], float] | None = None
+         ) -> tuple[list[list[Step]], dict[tuple[str, str], Health]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -303,7 +306,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
               if (m := CLAIM.fullmatch(body))]
     named = {f"{s['host']}-{s['slot']}": s for s in slots}
     busy = {f"{s['host']}-{s['slot']}" for s in slots
-            if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])}
+            if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])
+            or (locked or {}).get((s["host"], s["slot"]))}
 
     def expired(c: Claim) -> bool:
         return c.job in LIMITED and c.slot in named and named[c.slot]["host"] in hosts \
@@ -332,25 +336,27 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     def grades(pr: Item, before: float = math.inf) -> list[tuple[int, str]]:
         return [g for c in claims if c.item is pr and c.id < before for g in graded(c)]
 
-    def fruitless(it: Item) -> list[Claim]:
+    def fruitless(it: Item) -> list[tuple[Claim, str | None]]:
         held = max((i for i, b in it.comments if b.startswith("Held: ")), default=0)
         mine = [c for c in claims if c.item is it and c.id > held]
         out = []
         for k, c in enumerate(mine):
             last = k + 1 == len(mine)
+            hit = closing(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
+            said = hit[1] if hit is not None else None
             try:
                 got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             except Failed:
                 got = None
             if got is None:
                 if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
-                    out.append(c)
+                    out.append((c, said))
             elif c.job == "implement" and (got[2] == "none" or (got[2] == "review" and it.key not in prs)):
-                out.append(c)
+                out.append((c, said))
             elif c.job == "review" and not graded(c):
-                out.append(c)
+                out.append((c, said))
             elif c.job == "fix" and (before := grades(it, c.id)) and it.sha.startswith(before[-1][1]):
-                out.append(c)
+                out.append((c, said))
         return out
 
     def running(it: Item) -> bool:
@@ -444,7 +450,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             ctx = {"slot": "", "job": "hold", "item": it.key}
             groups.append([{**ctx, "do": "label", "label": HOLD},
                            {**ctx, "do": "comment", "body": f"Held: {len(dead)} claims ended with no result\n"
-                                                            f"Slots: {', '.join(d.slot for d in dead)}"}])
+                                                            f"Slots: {', '.join(d.slot for d, _ in dead)}" + "".join(
+                               f"\n- {d.slot} {d.job}: " + (" / ".join(
+                                   [" ".join(x.split()) for x in said.split("\n") if x.strip()][:2]
+                               )[:QUOTE].replace("Grade:", "Grade ") if said else "no closing comment")
+                               for d, said in dead)}])
         timeout = bool(c and got is None and expired(c))
         if timeout:
             got = [] if it.labels & STOP or RUNNING not in it.labels else [READY], [RUNNING], "timeout"
@@ -464,7 +474,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         h = hosts.get(s["host"]) if s else None
         reaped = False
         if s and h and c.slot in busy and last is c:
-            on = h.runs[s["slot"]]
+            on = h.runs.get(s["slot"], [])
             if len(on) != 1:
                 log(f"{c.slot}: {it.key} is closed, but {len(on)} panes run it, not reaped")
             elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)]:
@@ -667,10 +677,11 @@ def main() -> int:
         log(f"WIP {'unknown' if count is None else count} of {limit}: implement and fix skipped this tick")
     try:
         work: dict[tuple[str, str], float] | None = work_entries(a.prometheus)
+        locked: dict[tuple[str, str], float] | None = work_entries(a.prometheus, "worker_heavy_lock_open")
     except Failed as e:
         log(f"{e}; every slot skipped")
-        work, rc = None, 1
-    groups, health = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove))
+        work, locked, rc = None, None, 1
+    groups, health = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked)
     if len(got) < len(a.repo):
         log("a --repo was not read: no slot's claim history written this tick")
     if a.metrics_file:

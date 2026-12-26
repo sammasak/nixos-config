@@ -1,0 +1,343 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.homelab.artex;
+  inherit (config.sam.fleet) hosts listeners;
+  host = config.networking.hostName;
+  paddock = listeners.paddock-asus;
+  ui = listeners.artex-ui;
+  paddockAddress = hosts.${paddock.host}.address;
+  address = hosts.${host}.address;
+  veth = "artex0";
+  hostEnd = "10.234.0.1";
+  guest = "10.234.0.2";
+  api = 8787;
+  nft = lib.getExe pkgs.nftables;
+  modelUrl = "${paddock.url}/v1";
+  execStart = "${lib.getExe pkgs.artex} -addr ${guest}:${toString api} -data /var/lib/artex/data -proxy= -exec-uid -1";
+  systemEnv = [
+    "LOCALE_ARCHIVE"
+    "TZDIR"
+  ];
+  cloudKeys = [
+    "ANTHROPIC_API_KEY"
+    "OPENAI_API_KEY"
+    "ARTEX_LLM_PROXY"
+    "ARTEX_ARCHIVE_STORAGE"
+    "ARTEX_ARCHIVE_S3_ACCESS_KEY_ID"
+    "ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY"
+    "ARTEX_ARCHIVE_S3_SESSION_TOKEN"
+    "ARTEX_UPDATE_CHECK"
+    "ARTEX_TRUSTED_PROXIES"
+    "ARTEX_SECRET_KEY"
+    "ARTEX_CONFIG"
+  ];
+  named = [
+    "ARTEX_LLM_PROVIDER"
+    "ARTEX_LLM_BASE_URL"
+    "ARTEX_LLM_MODEL"
+    "ARTEX_PG_DSN"
+    "ARTEX_JWT_KEY_DIR"
+    "ARTEX_TASK_BUDGET_TOKENS"
+    "ARTEX_TASK_BUDGET_TURNS"
+    "ARTEX_INTENT_BUDGET_TOKENS"
+    "ARTEX_INTENT_BUDGET_TURNS"
+    "NORMA_DISABLE_RIPGREP"
+    "PATH"
+    "LOCALE_ARCHIVE"
+    "TZDIR"
+  ];
+  table = pkgs.writeText "artex.nft" ''
+    table inet artex
+    delete table inet artex
+    table inet artex {
+      chain input {
+        type filter hook input priority filter; policy accept;
+        iifname != "${veth}" ip saddr ${guest} counter drop
+        iifname != "${veth}" accept
+        meta nfproto ipv6 drop
+        ip saddr ${guest} ip daddr ${paddockAddress} tcp dport ${toString paddock.port} accept
+        ip saddr ${guest} ip daddr ${hostEnd} tcp sport ${toString api} ct state established accept
+        counter drop
+      }
+      chain output {
+        type filter hook output priority filter; policy accept;
+        tcp dport ${toString ui.port} fib daddr type local reject with tcp reset
+        oifname != "${veth}" ip daddr ${guest} counter drop
+        oifname != "${veth}" accept
+        meta nfproto ipv6 drop
+        ip saddr ${paddockAddress} tcp sport ${toString paddock.port} ip daddr ${guest} ct state established accept
+        ip saddr ${hostEnd} ip daddr ${guest} tcp dport ${toString api} meta skuid { root, artex-ui } accept
+        counter drop
+      }
+      chain forward {
+        type filter hook forward priority filter; policy accept;
+        ip saddr ${guest} counter drop
+        ip daddr ${guest} counter drop
+        iifname != "${veth}" oifname != "${veth}" accept
+        counter drop
+      }
+    }
+  '';
+  guestConfig = {
+    system.stateVersion = config.system.stateVersion;
+    nix.enable = false;
+    documentation.enable = false;
+    services.journald.storage = "volatile";
+    networking = {
+      useHostResolvConf = false;
+      nameservers = [ ];
+      enableIPv6 = false;
+      firewall.enable = false;
+      interfaces.${veth}.ipv4.routes = [
+        {
+          address = paddockAddress;
+          prefixLength = 32;
+          via = hostEnd;
+        }
+      ];
+    };
+    services.postgresql = {
+      enable = true;
+      package = pkgs.postgresql_18;
+      settings.listen_addresses = lib.mkForce "";
+      authentication = lib.mkForce ''
+        local all postgres peer
+        local artex artex peer
+      '';
+      ensureDatabases = [ "artex" ];
+      ensureUsers = [
+        {
+          name = "artex";
+          ensureDBOwnership = true;
+        }
+      ];
+    };
+    users = {
+      users.artex = {
+        isSystemUser = true;
+        group = "artex";
+      };
+      groups.artex = { };
+    };
+    systemd.services.artex = {
+      description = "ARTEX on Paddock: the standing service, scope-less (ADR 0100)";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "postgresql.target" ];
+      after = [
+        "postgresql.target"
+        "network.target"
+      ];
+      environment = {
+        ARTEX_LLM_PROVIDER = "ollama";
+        ARTEX_LLM_BASE_URL = modelUrl;
+        ARTEX_LLM_MODEL = (import ./paddock-arms.nix).served.stem;
+        ARTEX_PG_DSN = "postgres:///artex?host=/run/postgresql&user=artex";
+        ARTEX_JWT_KEY_DIR = "/var/lib/artex/keys";
+        ARTEX_TASK_BUDGET_TOKENS = "400000";
+        ARTEX_TASK_BUDGET_TURNS = "80";
+        ARTEX_INTENT_BUDGET_TOKENS = "120000";
+        ARTEX_INTENT_BUDGET_TURNS = "25";
+        NORMA_DISABLE_RIPGREP = "1";
+        PATH = lib.mkForce "/var/empty";
+      };
+      serviceConfig = {
+        ExecStart = execStart;
+        User = "artex";
+        Group = "artex";
+        StateDirectory = [
+          "artex"
+          "artex/keys"
+          "artex/data"
+        ];
+        StateDirectoryMode = "0700";
+        WorkingDirectory = "/var/lib/artex";
+        Restart = "on-failure";
+        RestartSec = "10s";
+        UMask = "0077";
+        CapabilityBoundingSet = [ "" ];
+        AmbientCapabilities = [ "" ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectProc = "invisible";
+        ProcSubset = "pid";
+        ProtectClock = true;
+        ProtectControlGroups = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        RemoveIPC = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_UNIX"
+        ];
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged @resources"
+        ];
+      };
+    };
+  };
+  artexUnit = config.containers.artex.config.systemd.services.artex;
+  env = artexUnit.environment;
+  guestSystemd = config.containers.artex.config.systemd;
+in
+{
+  options.homelab.artex.enable = lib.mkEnableOption "ARTEX on Paddock in the container `artex`, its UI for the edge on sam.fleet.listeners.artex-ui";
+
+  config = lib.mkIf cfg.enable {
+    containers.artex = {
+      autoStart = true;
+      ephemeral = false;
+      privateNetwork = true;
+      privateUsers = "pick";
+      restartIfChanged = true;
+      extraFlags = [
+        "--inaccessible=/nix/var/nix/daemon-socket"
+        "--inaccessible=/nix/var/nix/db"
+        "--private-users-ownership=chown"
+      ];
+      extraVeths.${veth} = {
+        hostAddress = hostEnd;
+        localAddress = guest;
+      };
+      config = guestConfig;
+    };
+
+    networking.firewall.interfaces.${veth}.allowedTCPPorts = [ paddock.port ];
+
+    system.checks = [ ((import ./artex-rendered.nix { inherit lib pkgs; }).check config) ];
+
+    systemd.services = {
+      artex-firewall = {
+        description = "Load the table inet artex: the container reaches Paddock's listener and nothing else (ADR 0100)";
+        before = [ "container@artex.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${nft} -f ${table}";
+          ExecReload = "${nft} -f ${table}";
+          ExecStop = "${nft} destroy table inet artex";
+        };
+        reloadIfChanged = true;
+      };
+      "container@artex" = {
+        requires = [ "artex-firewall.service" ];
+        after = [ "artex-firewall.service" ];
+        unitConfig = {
+          StartLimitIntervalSec = 600;
+          StartLimitBurst = 3;
+        };
+        serviceConfig = {
+          Restart = lib.mkForce "on-failure";
+          RestartSec = "30s";
+          MemoryMax = "1G";
+          MemorySwapMax = 0;
+          TasksMax = 512;
+          CPUQuota = "200%";
+        };
+      };
+      artex-ui = {
+        description = "The edge's path to ARTEX's UI: sam.fleet.listeners.artex-ui to the container's API";
+        requires = [ "container@artex.service" ];
+        after = [ "container@artex.service" ];
+        serviceConfig = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min ${guest}:${toString api}";
+          User = "artex-ui";
+          Group = "artex-ui";
+          CapabilityBoundingSet = [ "" ];
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          PrivateDevices = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectControlGroups = true;
+          RestrictAddressFamilies = [ "AF_INET" ];
+          SystemCallArchitectures = "native";
+          SystemCallFilter = [ "@system-service" ];
+        };
+      };
+    };
+    users = {
+      users.artex-ui = {
+        isSystemUser = true;
+        group = "artex-ui";
+      };
+      groups.artex-ui = { };
+    };
+
+    systemd.sockets.artex-ui = {
+      description = "sam.fleet.listeners.artex-ui: ARTEX's UI for the edge host";
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "${address}:${toString ui.port}" ];
+      socketConfig.FreeBind = true;
+    };
+
+    assertions = [
+      {
+        assertion = paddock.host == host && ui.host == host;
+        message = "modules/homelab/artex.nix: ARTEX runs on ${host}, but sam.fleet.listeners.paddock-asus serves ${paddock.host} and artex-ui ${ui.host}; the container reaches only its own host's Paddock.";
+      }
+      {
+        assertion =
+          env.ARTEX_LLM_PROVIDER or null == "ollama" && env.ARTEX_LLM_BASE_URL or null == modelUrl;
+        message = "modules/homelab/artex.nix: ARTEX's model must be provider ollama at ${modelUrl} (sam.fleet.listeners.paddock-asus), not ${
+          env.ARTEX_LLM_PROVIDER or "unset"
+        } at ${env.ARTEX_LLM_BASE_URL or "unset"}.";
+      }
+      {
+        assertion =
+          lib.intersectLists cloudKeys (lib.attrNames env) == [ ]
+          && !(artexUnit.serviceConfig ? EnvironmentFile)
+          && !(artexUnit.serviceConfig ? Environment);
+        message = "modules/homelab/artex.nix: ARTEX's unit sets ${toString (lib.intersectLists cloudKeys (lib.attrNames env))}${
+          lib.optionalString (
+            artexUnit.serviceConfig ? EnvironmentFile || artexUnit.serviceConfig ? Environment
+          ) " Environment or EnvironmentFile"
+        }; no cloud key, proxy, archive or update check reaches it.";
+      }
+      {
+        assertion = lib.subtractLists named (lib.attrNames env) == [ ];
+        message = "modules/homelab/artex.nix: ARTEX's environment holds ${toString (lib.subtractLists named (lib.attrNames env))}, outside its named list.";
+      }
+      {
+        assertion =
+          !config.containers.artex.config.nix.enable
+          && config.containers.artex.config.networking.firewall.enable == false;
+        message = "modules/homelab/artex.nix: the container must keep nix.enable = false (no daemon socket inside); the host table is its firewall.";
+      }
+      {
+        assertion = lib.attrNames guestSystemd.globalEnvironment == systemEnv;
+        message = "modules/homelab/artex.nix: the container's systemd.globalEnvironment holds ${toString (lib.attrNames guestSystemd.globalEnvironment)}, not only ${toString systemEnv}; every unit in it, ARTEX included, would inherit the rest.";
+      }
+      {
+        assertion = !(guestSystemd.settings.Manager ? DefaultEnvironment);
+        message = "modules/homelab/artex.nix: the container's systemd.settings.Manager sets DefaultEnvironment, which every unit in it, ARTEX included, inherits.";
+      }
+      {
+        assertion = !(artexUnit.serviceConfig ? PassEnvironment);
+        message = "modules/homelab/artex.nix: ARTEX's unit sets PassEnvironment, which hands it the container manager's variables.";
+      }
+      {
+        assertion = artexUnit.serviceConfig.ExecStart == execStart;
+        message = "modules/homelab/artex.nix: ARTEX's ExecStart is not the module's own (${execStart}); a changed command line can set variables or flags past the named list.";
+      }
+    ];
+  };
+}
