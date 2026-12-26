@@ -630,14 +630,14 @@ def apply(step: dict[str, Any]) -> None:
         pr = parse(["gh", "api", f"repos/{repo}/pulls/{number}"])
         linked = parse(["gh", "api", f"repos/{repo}/issues/{step['issue']}"])
         try:
-            got = [pr["head"]["sha"], pr["state"], pr["mergeable"], pr["draft"],
+            seen = [pr["head"]["sha"], pr["state"], pr["mergeable"], pr["draft"],
                    sorted(lb["name"] for lb in pr["labels"]), linked["state"],
                    sorted(lb["name"] for lb in linked["labels"]), main_sha(repo)]
         except (KeyError, TypeError) as e:
             raise Failed(f"{step['item']}: a merge re-read without its fields ({e!r})") from e
         want = [step["sha"], "open", True, False, step["labels"], "open", step["issue_labels"], step["main"]]
-        if got != want:
-            raise Failed(f"{step['item']} moved since the tick's read ({got} against {want}), not merged")
+        if seen != want:
+            raise Failed(f"{step['item']} moved since the tick's read ({seen} against {want}), not merged")
         run(["gh", "pr", "merge", number, "-R", repo, "--merge", "--match-head-commit", step["sha"]], 60)
     elif step["do"] == "unlabel":
         run(["gh", "api", "-X", "DELETE", f"{issue}/labels/" + urllib.parse.quote(step["label"], safe="")])
