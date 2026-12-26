@@ -88,6 +88,11 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - A stat or bar-gauge panel whose query returns nothing prints its "no data" in the theme's text colour, never in
   the first threshold colour (green on most panels): `dashboards.nix` adds that value mapping to each one that has
   none of its own (#2057).
+- Every panel carries a description, a sentence on what it shows and what a good or bad reading is; rows and text
+  panels are exempt. `modules/homelab/monitoring/dashboard-descriptions.nix` fails black-pi's evaluation, and with
+  it `grafana-dashboards`, when a panel without one is not in
+  `modules/homelab/monitoring/panels-without-description.txt` or a listed panel has gained one. The list only
+  shrinks (#2057): 172 panels when it was written.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - The factory's front page (#2018) is generated in Nix: `modules/homelab/monitoring/dashboards/factory-map.nix` draws one Canvas panel per
