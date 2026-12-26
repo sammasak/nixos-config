@@ -614,6 +614,11 @@ in
           "black-pi"
         ];
       };
+      artex-ui = {
+        host = "asus-b460m";
+        port = 11541;
+        from = [ edge ];
+      };
     }
     // scraped "node-exporter" 9100 (_: true)
     // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null)
@@ -641,6 +646,11 @@ in
           4117
         ]
     ++ [
+      {
+        inherit (config.sam.fleet.listeners.paddock-asus) host port;
+        interface = "artex0";
+        why = "Paddock for ARTEX's container on its veth (modules/homelab/artex.nix); the table inet artex admits the container to this port alone (ADR 0100).";
+      }
       {
         port = 67;
         proto = "udp";
