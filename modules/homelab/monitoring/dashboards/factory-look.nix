@@ -1,3 +1,4 @@
+{ lib }:
 rec {
   prom = {
     type = "prometheus";
@@ -64,6 +65,7 @@ rec {
         };
       };
     }
+    staleMapping
   ];
   workItemNames = {
     ready = "Ready for a worker";
@@ -80,6 +82,39 @@ rec {
     unlinked = "Change with no issue";
     dropped = "Dropped";
   };
+  stamp = ''factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'';
+  age = "(time() - max(${stamp}))";
+  fresh = "(${age} < 1200)";
+  stale = "(${age} >= 1200)";
+  staleMark = "vector(-2)";
+  guard = marks: expr: "((${expr}) and on () ${fresh}) or ((${marks}) and on () ${stale})";
+  marksBy =
+    label: values:
+    lib.concatMapStringsSep " or " (
+      v: ''label_replace(${staleMark}, "${label}", "${v}", "", "")''
+    ) values;
+  staleMapping = {
+    type = "value";
+    options."-2" = {
+      text = "stale";
+      color = status.empty;
+      index = 20;
+    };
+  };
+  ageSteps = [
+    {
+      color = ink.primary;
+      value = null;
+    }
+    {
+      color = status.near;
+      value = 600;
+    }
+    {
+      color = status.over;
+      value = 1200;
+    }
+  ];
   workItemOrder = [
     "ready"
     "running"

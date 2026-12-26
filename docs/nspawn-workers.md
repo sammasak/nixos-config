@@ -498,6 +498,9 @@ Work leaves an environment only by `git push` from inside it.
   With `egress.github.repos`, `github` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.
+  With `sam.workers.ghTokenFile` (the owner's sops file once it is committed, ADR 0099; none yet) the token is that
+  file's `token` and `basic` secrets instead, root's alone under `/run/secrets` and read by Caddy only as the proxy
+  unit's credentials: every slot host then signs its own calls, and no home, extraction or path unit is involved.
   It also refuses the repository's administration and any URI with an encoded slash, backslash, dot or
   percent, `..` or `//`. Git reaches it through `10.233.<i>.1:4102` (`insteadOf` for `https://github.com/`,
   `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` at the guest's
@@ -509,4 +512,4 @@ Work leaves an environment only by `git push` from inside it.
   The root oneshot `agents-lane-key` extracts both keys for host signing. Each guest has a dummy key.
   Requests are in `journalctl -u dev-env-egress`, logger
   `<service>-<name>`. A rotated token restarts the proxy: sops restarts it for
-  the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.
+  the Claude login and the `ghTokenFile` secrets, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.

@@ -207,6 +207,51 @@ let
         ) d.panels;
       };
     };
+  mapTargets =
+    from: to:
+    let
+      d = dashboards."factory-map.json";
+    in
+    {
+      file = "factory-map.json";
+      dashboard = d // {
+        panels = map (
+          p:
+          p
+          // lib.optionalAttrs (p ? targets) {
+            targets = map (t: t // { expr = lib.replaceStrings [ from ] [ to ] t.expr; }) p.targets;
+          }
+        ) d.panels;
+      };
+    };
+  mapMayBeEmpty = [
+    "factory_pin_behind_seconds"
+    "factory_pr_awaiting_live_timestamp_seconds"
+    "factory_pr_deployed_timestamp_seconds"
+    "factory_pr_merged_timestamp_seconds"
+    "factory_pr_opened_timestamp_seconds"
+    "factory_pr_verified_live_timestamp_seconds"
+    "factory_review_first_grade_timestamp_seconds"
+    "factory_state_unassigned_items"
+  ];
+  mapUnwatched =
+    d:
+    lib.filter
+      (
+        n:
+        !lib.elem n mapMayBeEmpty
+        && !lib.hasInfix "absent(${n}{" (builtins.readFile ../modules/homelab/monitoring/rules/factory.yaml)
+      )
+      (
+        lib.unique (
+          lib.concatMap (
+            p:
+            lib.concatMap (
+              t: map lib.head (lib.filter lib.isList (builtins.split "(factory_[a-z_]+)" t.expr))
+            ) (p.targets or [ ])
+          ) d.panels
+        )
+      );
   seeds = {
     unknown-metric = {
       dashboard = seed "rate(node_no_such_metric_total[5m])" "prometheus";
@@ -404,6 +449,17 @@ let
       };
       reason = "duplicate uid";
     };
+    map-metric-not-exported = mapTargets "factory_state_items" "factory_state_item_count" // {
+      reason = "unknown metric factory_state_item_count: no exporter, record or scraped service provides it";
+    };
+    map-record-not-recorded = mapTargets "factory_state_items" "factory:state_items:sum" // {
+      reason = "unknown metric factory:state_items:sum: no exporter, record or scraped service provides it";
+    };
+    map-label-not-exported =
+      mapTargets "factory_outcomes_last_run_timestamp_seconds{" "factory_outcomes_last_run_timestamp_seconds{repo=~\"$repo\","
+      // {
+        reason = "label repo is not on factory_outcomes_last_run_timestamp_seconds in its exporter's fixture runs";
+      };
     map-state-missing = factoryMap (lib.filter (e: e.name != "work-item/fix")) // {
       reason = "state work-item/fix of docs/factory-states.md has no node on the map";
     };
@@ -433,6 +489,34 @@ let
       )
       // {
         reason = "edge work-item/ready -> work-item/completed is not a transition of docs/factory-states.md";
+      };
+    map-next-not-the-owner =
+      factoryMap (
+        map (
+          e:
+          if e.name == "work-item/mergeable next" then
+            lib.recursiveUpdate e { config.text.fixed = "Picker merges it"; }
+          else
+            e
+        )
+      )
+      // {
+        reason = "work-item/mergeable names 'Picker' as next to act, docs/factory-states.md says 'coordinator'";
+      };
+    map-end-state-with-an-action =
+      factoryMap (
+        es:
+        es
+        ++ [
+          {
+            name = "work-item/completed next";
+            type = "text";
+            config.text.fixed = "Coordinator closes it";
+          }
+        ]
+      )
+      // {
+        reason = "work-item/completed names 'Coordinator' as next to act, docs/factory-states.md says 'nobody'";
       };
     map-limit-wrong =
       factoryMap (
@@ -706,6 +790,14 @@ in
           assert lib.assertMsg
             (lib.hasInfix "^(${lib.concatStringsSep "|" otlpHosts})$" acer.homelab.alloy.fragments.otlp)
             "grafana-dashboards: acer's OTLP pipeline no longer admits exactly the lower-cased fleet hosts as host.name, which the host label values here assume";
+          assert lib.assertMsg (mapUnwatched dashboards."factory-map.json" == [ ])
+            "grafana-dashboards: the factory map reads ${
+              toString (mapUnwatched dashboards."factory-map.json")
+            }, which FactoryMapSeriesAbsent does not watch and mapMayBeEmpty does not excuse";
+          assert lib.assertMsg (
+            mapUnwatched (mapTargets "factory_slots" "factory_repo_paused").dashboard
+            == [ "factory_repo_paused" ]
+          ) "grafana-dashboards: a map reading a series FactoryMapSeriesAbsent does not watch evaluated";
           assert lib.assertMsg plainContext
             "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
           pkgs.runCommand "grafana-dashboards"
@@ -722,6 +814,7 @@ in
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
                 factory_states = builtins.readFile ../docs/factory-states.md;
+                series_labels = "${self'.checks.factory-outcomes}/labels";
                 label_values =
                   let
                     otlp = {
@@ -879,6 +972,7 @@ in
               python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
               # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
               python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
+              python3 -I ${../scripts/fork-metrics.py} --list > fork.prom
               # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
               python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
@@ -895,7 +989,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=fork.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
                 node-exporter=${pkgs.writeText "factory-pick.prom" "${pickStamp}\n"}
                 node-exporter=${compactionInfo}
