@@ -124,7 +124,7 @@ in
       timers.flake-check = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
-          OnCalendar = "*-*-* 03,11,19:20:00";
+          OnCalendar = "*-*-* 05,13,21:20:00";
           Persistent = true;
         };
       };

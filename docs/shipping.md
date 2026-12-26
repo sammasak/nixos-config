@@ -72,7 +72,7 @@ covers 21:00 to 08:30 Stockholm in both seasons, and mutes one hour more: 20:00 
 ## The scheduled full gate
 
 A push runs the lints, the format check and secrets-verify (CLAUDE.md, the pre-push hook), and owes the full gate.
-`flake-check.timer` on acer-swift (`modules/homelab/flake-check.nix`, every 8 h from 03:20) runs when
+`flake-check.timer` on acer-swift (`modules/homelab/flake-check.nix`, every 8 h from 05:20) runs when
 origin/main has moved since the last finished run, or once more after a red one: under the heavy-work lock, one
 `check-*` unit at a time in `heavy.slice` (7G each), one per flake check, host and devenv task, as the owner. It
 records the gate (`gate=nixos-qa mode=scheduled`) and a gate-step per unit in Loki, and keeps the last finished run in

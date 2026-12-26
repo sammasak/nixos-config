@@ -19,8 +19,8 @@ in
             (!lib.hasInfix "flock" start && lib.hasInfix " --lock /run/work-locks/heavy-work.lock" start)
             "flake-check-runner: acer's ExecStart must not hold the heavy-work lock for the whole run; the runner takes it once itself (--lock) (${start})";
           assert lib.assertMsg
-            (acer.systemd.timers.flake-check.timerConfig.OnCalendar == "*-*-* 03,11,19:20:00")
-            "flake-check-runner: acer's scheduled gate fires every 8 h, so a red main is seen within 8 h plus the run (#1928)";
+            (acer.systemd.timers.flake-check.timerConfig.OnCalendar == "*-*-* 05,13,21:20:00")
+            "flake-check-runner: acer's scheduled gate fires every 8 h, so a red main is seen within 8 h plus the run (#1928), and at 05:20 and 13:20 so a result lands before the morning deploys and the last weekday ones";
           pkgs.runCommand "flake-check-runner" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-flake-check.py} ${
