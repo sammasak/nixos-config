@@ -948,10 +948,16 @@ From the amendment:
   `/api/v3/core/users/me/`). `sammasak` was taken from the vault, not from Authentik, and is confirmed only when
   the owner's own sign-in works. If it were free, any Authentik user could rename to it and sign in; and if a
   listed user renames themselves, the old name becomes free for anyone. So "a user not on the list gets 403"
-  holds only while every listed name is held by its intended person. Open gate, not done here: turn off username
-  change in Authentik (an owner-only setting), or set `ARTEX_EDGE_USER_HEADER` to `X-Authentik-Uid` and pin the
-  two uids in `homelab.artex.edgeUsers`. The fork patch already takes any header name and `copy_headers` already
-  strips and sets `X-Authentik-Uid`, so the second is a nixos-config-only change.
+  holds only while every listed name is held by its intended person. The gate's closing mechanism is now in the
+  repo and staged on `homelab.artex.ownerUid` (default null). While it is null the edge identity stays on
+  `X-Authentik-Username` and `homelab.artex.edgeUsers` by design, so the owner keeps access while the owner's uid
+  is unknown. Setting `homelab.artex.ownerUid` to the owner's uid flips ARTEX to `X-Authentik-Uid` and the uids in
+  `homelab.artex.edgeUserUids` plus that uid, a one-line change, which a username rename no longer unseats.
+  `claude-coordinator`'s uid is pinned already (read from `/api/v3/core/users/me/`), so the coordinator is
+  rename-proof the moment the switch flips; the owner's uid is not read by the check login (403) and must not be
+  guessed. The fork patch takes any header name and `copy_headers` already strips and sets `X-Authentik-Uid`, so no
+  fork or edge change is needed. Turning username change off in Authentik stays the owner-only alternative, and the
+  username-change blueprint lock is #2182's second layer. The gate is not closed until the owner's uid is filled.
 - **Plain HTTP between acer and asus.** A LAN observer on that path reads the username header and the session
   token, as it could read the password before. asus admits port 11541 by acer's source address, so a LAN host
   that takes acer's address could send its own header and be signed in: by ARP spoofing while acer is up, or by
@@ -993,7 +999,7 @@ From the amendment:
 | The 25 December model reading and test build | slices 1 and 7 repeat them |
 | No setup token is logged; volatile guest journal is not linked or shipped | artex-vm: "edge identity is on, no setup token; the guest journal stays in the guest" |
 | The owner's Authentik username is `sammasak` (the vault's 2026-07-06 Authentik postmortem); not read from Authentik | the owner's own sign-in |
-| Authentik's username change is off, or the header is `X-Authentik-Uid` with pinned uids | open gate; see "Residual risk" |
+| The edge identity switches to `X-Authentik-Uid` with pinned uids when `homelab.artex.ownerUid` is set | staged, not yet flipped (owner uid unknown); artex-uid-vm proves the uid arm, artex-edge-vm the strip; see "Residual risk" |
 | The UI is usable with only the served routes | PR C's VM, then the owner's first visit |
 | Served `GET` handlers do no work below the handler body | PR C's VM: sinks and process list |
 | A tailnet client reaches the site with a LAN source address | PR D |

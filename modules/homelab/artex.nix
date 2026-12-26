@@ -21,6 +21,10 @@ let
   nft = lib.getExe pkgs.nftables;
   modelUrl = "${paddock.url}/v1";
   edgeHeader = "X-Authentik-Username";
+  uidHeader = "X-Authentik-Uid";
+  useUid = cfg.ownerUid != null;
+  activeHeader = if useUid then uidHeader else edgeHeader;
+  activeUsers = if useUid then lib.attrValues cfg.edgeUserUids ++ [ cfg.ownerUid ] else cfg.edgeUsers;
   execStart = "${lib.getExe pkgs.artex} -addr ${guest}:${toString api} -data /var/lib/artex/data -proxy= -exec-uid -1";
   systemEnv = [
     "LOCALE_ARCHIVE"
@@ -153,9 +157,9 @@ let
         ARTEX_TASK_BUDGET_TURNS = "80";
         ARTEX_INTENT_BUDGET_TOKENS = "120000";
         ARTEX_INTENT_BUDGET_TURNS = "25";
-        ARTEX_EDGE_USER_HEADER = edgeHeader;
+        ARTEX_EDGE_USER_HEADER = activeHeader;
         ARTEX_EDGE_PEERS = hostEnd;
-        ARTEX_EDGE_USERS = lib.concatStringsSep "," cfg.edgeUsers;
+        ARTEX_EDGE_USERS = lib.concatStringsSep "," activeUsers;
         NORMA_DISABLE_RIPGREP = "1";
         PATH = lib.mkForce "/var/empty";
       };
@@ -245,7 +249,19 @@ in
         "sammasak"
         "claude-coordinator"
       ];
-      description = "Authentik usernames that sign in to ARTEX's one account with no password: the ${edgeHeader} the edge's outpost sets, taken only from the UI proxy's end of ${veth} (ADR 0100). Empty refuses everyone.";
+      description = "Authentik usernames that sign in to ARTEX's one account with no password while homelab.artex.ownerUid is null: the ${edgeHeader} the edge's outpost sets, taken only from the UI proxy's end of ${veth} (ADR 0100). Empty refuses everyone.";
+    };
+    edgeUserUids = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.strMatching "[a-f0-9]{64}");
+      default = {
+        claude-coordinator = "4366f528b4656c16df8257aba4b619b5642a35dcfd1f47ea0c06a61fd1d702d9";
+      };
+      description = "Authentik uids, by label, that sign in to ARTEX's one account once homelab.artex.ownerUid is set: the ${uidHeader} the edge's outpost sets, taken only from the UI proxy's end of ${veth} (ADR 0100). claude-coordinator's uid was read live from /api/v3/core/users/me/ and survives a username rename. The owner's uid is homelab.artex.ownerUid, held apart because it is not yet known.";
+    };
+    ownerUid = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[a-f0-9]{64}");
+      default = null;
+      description = "The owner's Authentik uid (${uidHeader}). While null, ARTEX's edge identity stays on ${edgeHeader} and homelab.artex.edgeUsers (ADR 0100), so the owner keeps access while the uid is unknown. Set it to the owner's uid to switch ARTEX to ${uidHeader} with homelab.artex.edgeUserUids and this uid, which a username rename no longer unseats.";
     };
   };
 
@@ -345,8 +361,8 @@ in
       }
       {
         assertion =
-          env.ARTEX_EDGE_PEERS or null == hostEnd && env.ARTEX_EDGE_USER_HEADER or null == edgeHeader;
-        message = "modules/homelab/artex.nix: ARTEX must take ${edgeHeader} from ${hostEnd} alone, the UI proxy's end of ${veth}, not ${
+          env.ARTEX_EDGE_PEERS or null == hostEnd && env.ARTEX_EDGE_USER_HEADER or null == activeHeader;
+        message = "modules/homelab/artex.nix: ARTEX must take ${activeHeader} from ${hostEnd} alone, the UI proxy's end of ${veth}, not ${
           env.ARTEX_EDGE_USER_HEADER or "unset"
         } from ${env.ARTEX_EDGE_PEERS or "unset"}; any other peer could name itself a signed-in user.";
       }
