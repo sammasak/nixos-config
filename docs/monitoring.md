@@ -106,6 +106,10 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   `dashboard_url` when the alert has one, with the runbook as a line of the message, and the map's Open alerts table
   reads `next_action` from the rule file. Canvas needs `[plugin.canvas] as_external = false` (the built-in
   panel, gone in Grafana 14) and the `canvasPanelPanZoom` toggle, both set in `grafana.nix`.
+- The limits page (#2100), `modules/homelab/monitoring/dashboards/factory-limits.nix`, answers what limits the factory now and why: the
+  fullest measured limit, tokens and cost, each host's memory, pressure, heavy lock and slots, and each work item
+  state against its limit with the likeliest reason it waits. It takes the state limits from the map's own queries, so
+  the two cannot disagree. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens
   per request than off ones, compactions per request not rising. "The 300K window helps": a worker with a 300K window
