@@ -28,6 +28,11 @@ let
         (secs (sc.TimeoutStartSec or 90))
         (secs (sc.TimeoutStopSec or 90))
       ];
+  githubHosts = lib.concatStringsSep "," (
+    lib.attrNames (
+      lib.filterAttrs (_: c: c.config.sam.workers.ghHostsFile != null) config.flake.nixosConfigurations
+    )
+  );
   waits = builtins.toJSON {
     tick = secs lenovo.systemd.user.services.factory-pick.serviceConfig.TimeoutStartSec;
     units = lib.genAttrs [
@@ -50,7 +55,7 @@ in
           cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
           python3 scripts/test-factory-pick.py ${
             lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
-          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits}
+          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --github-hosts ${githubHosts} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits}
           touch $out
         '';
       };
