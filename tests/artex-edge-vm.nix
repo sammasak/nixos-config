@@ -74,6 +74,8 @@ let
   authStub = pkgs.writers.writePython3 "authentik-stub" { } ''
     import http.server
 
+    UID = "${ownerUidFixture}"
+
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -84,7 +86,7 @@ let
                 elif "authentik_proxy=ok" in cookie:
                     self.send_response(200)
                     self.send_header("X-Authentik-Username", "owner")
-                    self.send_header("X-Authentik-Uid", "${ownerUidFixture}")
+                    self.send_header("X-Authentik-Uid", UID)
                 else:
                     self.send_response(302)
                     self.send_header(

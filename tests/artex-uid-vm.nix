@@ -67,7 +67,7 @@ pkgs.testers.runNixOSTest {
         networking.networkmanager.enable = lib.mkForce false;
         homelab.artex = {
           enable = true;
-          ownerUid = ownerUid;
+          inherit ownerUid;
         };
         containers.artex = deployed;
         environment.systemPackages = with pkgs; [
@@ -108,7 +108,7 @@ pkgs.testers.runNixOSTest {
         f"{CURL} --fail --max-time 5 http://{GUEST}:8787/api/ready", timeout=300)
 
     with subtest("the unit is on the uid header with the two uids"):
-        _, envs = asus.succeed(
+        envs = asus.succeed(
             "nixos-container run artex -- "
             "systemctl show artex -p Environment --value")
         assert "ARTEX_EDGE_USER_HEADER=X-Authentik-Uid" in envs, envs
