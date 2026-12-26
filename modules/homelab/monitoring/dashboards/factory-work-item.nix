@@ -1,11 +1,10 @@
 { lib }:
 let
-  look = import ./factory-look.nix;
+  look = import ./factory-look.nix { inherit lib; };
   inherit (look) ink status prom;
   names = look.allWorkItemNames;
 
   job = ''job="node-exporter",repo=~"$repo"'';
-  unfiltered = ''job="node-exporter"'';
   doc = "https://github.com/sammasak/nixos-config/blob/main/docs/factory-states.md";
   repoColours = {
     nixos-config = "#338ced";
@@ -165,6 +164,19 @@ let
   };
   prop = id: value: { inherit id value; };
 
+  inherit (look) guard fresh;
+  whenFresh = expr: "(${expr}) and on () ${fresh}";
+  listed =
+    expr:
+    ''${guard ''label_replace(${look.staleMark}, "repo", "stale data", "", "")'' expr} or label_replace(-1 * sum(absent(${look.stamp})), "repo", "no data", "", "")'';
+  noDataMapping = {
+    type = "value";
+    options."-1" = {
+      text = "no data";
+      color = ink.dim;
+      index = 21;
+    };
+  };
   notMeasuredMapping = {
     type = "value";
     options."-1" = {
@@ -205,21 +217,25 @@ let
     }
   ];
 
-  tile =
-    title: description: n: unit: expr: extra:
+  tile = tileWith (guard look.staleMark);
+  tileWith =
+    wrap: title: description: n: unit: expr: extra:
     lib.recursiveUpdate {
       type = "stat";
       inherit title description;
       datasource = prom;
       gridPos = grid (lib.mod n 4 * 6) (n / 4 * 3) 6 3;
-      targets = [ (instant "A" expr "") ];
+      targets = [ (instant "A" (wrap expr) "") ];
       fieldConfig = {
         defaults = {
           inherit unit;
           noValue = "no data";
           color.mode = "thresholds";
           thresholds = plainSteps;
-          mappings = [ notMeasuredMapping ];
+          mappings = [
+            notMeasuredMapping
+            look.staleMapping
+          ];
         };
         overrides = [ ];
       };
@@ -370,15 +386,16 @@ let
     let
       all = name: "factory_state_${name}{${job}}";
       daily = name: "increase(${all name}[24h])";
+      live = refId: expr: table refId (guard (look.marksBy "state" measured) expr);
     in
     [
-      (table "A" "sum by (state) (${all "items"})")
-      (table "B" "max by (state) (${all "oldest_seconds"})")
+      (live "A" "sum by (state) (${all "items"})")
+      (live "B" "max by (state) (${all "oldest_seconds"})")
       (table "C" (limitVector measured))
-      (table "D" "max by (state) (${all "oldest_seconds"}) / on (state) (${limitVector measured})")
-      (table "E" "round(sum by (state) (${daily "breaches_total"}))")
-      (table "F" "round(sum by (state) (${daily "dwell_seconds_count"}))")
-      (table "G" "histogram_quantile(0.5, sum by (state, le) (${daily "dwell_seconds_bucket"}))")
+      (live "D" "max by (state) (${all "oldest_seconds"}) / on (state) (${limitVector measured})")
+      (live "E" "round(sum by (state) (${daily "breaches_total"}))")
+      (live "F" "round(sum by (state) (${daily "dwell_seconds_count"}))")
+      (live "G" "histogram_quantile(0.5, sum by (state, le) (${daily "dwell_seconds_bucket"}))")
       (table "H" (lib.concatStringsSep " or " (lib.imap1 (i: s: tagged i s) measured)))
     ];
   glanceColumns = {
@@ -470,6 +487,10 @@ let
           (prop "displayName" c.name)
           (prop "unit" "s")
           (prop "noValue" (c.noValue or "none"))
+          (prop "mappings" [
+            look.staleMapping
+            noDataMapping
+          ])
         ]
       ) columns;
     };
@@ -549,10 +570,17 @@ in
     (tile "Oldest" "How long the oldest item now in this state has been in it." 1 "s"
       (orNotMeasured "max(${oldest})")
       {
-        fieldConfig.defaults.mappings = [ notMeasuredMapping ] ++ noneMappings;
+        fieldConfig.defaults.mappings = [
+          notMeasuredMapping
+          look.staleMapping
+        ]
+        ++ noneMappings;
       }
     )
-    (tile "Limit" "How long an item may stay in this state, from docs/factory-states.md." 2 "s"
+    (tileWith (expr: expr) "Limit"
+      "How long an item may stay in this state, from docs/factory-states.md."
+      2
+      "s"
       "sum(${selectedLimit})"
       { fieldConfig.defaults.noValue = "none"; }
     )
@@ -582,20 +610,20 @@ in
       6
       "s"
       (orNotMeasured "histogram_quantile(0.5, sum by (le) (${day "factory_state_dwell_seconds_bucket"}))")
-      { fieldConfig.defaults.mappings = [ notMeasuredMapping ] ++ nanNone; }
+      {
+        fieldConfig.defaults.mappings = [
+          notMeasuredMapping
+          look.staleMapping
+        ]
+        ++ nanNone;
+      }
     )
-    (tile "Data age"
-      "Time since the exporter last read GitHub and the hosts. Numbers older than 20 min are not trusted."
+    (tileWith (expr: expr) "Data age"
+      "Time since the exporter last read GitHub and the hosts. Past 20 min every number on this page reads stale instead of its old value."
       7
       "s"
-      "time() - max(factory_outcomes_last_run_timestamp_seconds{${unfiltered}})"
-      {
-        fieldConfig.defaults.thresholds.steps = [
-          (step ink.primary null)
-          (step status.near 600)
-          (step status.over 1200)
-        ];
-      }
+      look.age
+      { fieldConfig.defaults.thresholds.steps = look.ageSteps; }
     )
     {
       type = "text";
@@ -622,12 +650,13 @@ in
       gridPos = grid 0 26 24 1;
       panels = [ ];
     }
-    (history "Items in this state" "How many items were in the selected state, by repository."
+    (history "Items in this state"
+      "How many items were in the selected state, by repository. A gap: the exporter's data was over 20 min old or missing then."
       (grid 0 27 12 8)
       "none"
       [
         (ranged "A"
-          "sum by (repo) (${items}) or (sum by (repo) (${unlabelled}) and on () ${untriagedSelected})"
+          (whenFresh "sum by (repo) (${items}) or (sum by (repo) (${unlabelled}) and on () ${untriagedSelected})")
           "{{repo}}"
         )
       ]
@@ -638,7 +667,7 @@ in
       (grid 12 27 12 8)
       "s"
       [
-        (ranged "A" "max(${oldest})" "Oldest")
+        (ranged "A" (whenFresh "max(${oldest})") "Oldest")
         (ranged "B" "sum(${selectedLimit}) and on () max(${oldest})" "Limit")
       ]
       [
@@ -666,7 +695,7 @@ in
       gridPos = grid 0 35 12 8;
       targets = [
         (ranged "A"
-          "(max by (repo) (${oldest}) / on () group_left () sum(${selectedLimit})) or on () (label_replace(vector(-1), \"repo\", \"not measured\", \"\", \"\") and on () ${notMeasured})"
+          (whenFresh "(max by (repo) (${oldest}) / on () group_left () sum(${selectedLimit})) or on () (label_replace(vector(-1), \"repo\", \"not measured\", \"\", \"\") and on () ${notMeasured})")
           "{{repo}}"
         )
       ];
@@ -707,7 +736,10 @@ in
       datasource = prom;
       gridPos = grid 12 35 12 8;
       targets = lib.imap0 (
-        i: b: instant (lib.elemAt (lib.stringToCharacters "ABCDEFGHI") i) (bucketCount i b) b.label
+        i: b:
+        instant (lib.elemAt (lib.stringToCharacters "ABCDEFGHI") i) (guard look.staleMark (
+          bucketCount i b
+        )) b.label
       ) buckets;
       fieldConfig = {
         defaults = {
@@ -715,6 +747,7 @@ in
           decimals = 0;
           min = 0;
           noValue = "not measured";
+          mappings = [ look.staleMapping ];
           color = {
             mode = "fixed";
             fixedColor = ink.accent;
@@ -751,7 +784,9 @@ in
       "Open changes whose newest grade on their newest commit is 9 or more, and how long since that grade."
       (grid 0 44 8 8)
       "nothing waiting"
-      [ (table "A" "time() - max by (repo, pr) (factory_pr_ready_timestamp_seconds{${job}})") ]
+      [
+        (table "A" (listed "time() - max by (repo, pr) (factory_pr_ready_timestamp_seconds{${job}})"))
+      ]
       {
         "Value" = {
           name = "Waiting";
@@ -769,8 +804,12 @@ in
       (grid 8 44 8 8)
       "nothing waiting"
       [
-        (table "A" "time() - max by (repo, pr, host) (factory_pr_awaiting_live_timestamp_seconds{${job}})")
-        (table "B" "time() - max by (repo, pr, host) (factory_pr_deployed_timestamp_seconds{${job}} and on (repo, pr, host) factory_pr_awaiting_live_timestamp_seconds{${job}})")
+        (table "A" (
+          listed "time() - max by (repo, pr, host) (factory_pr_awaiting_live_timestamp_seconds{${job}})"
+        ))
+        (table "B" (
+          whenFresh "time() - max by (repo, pr, host) (factory_pr_deployed_timestamp_seconds{${job}} and on (repo, pr, host) factory_pr_awaiting_live_timestamp_seconds{${job}})"
+        ))
       ]
       {
         "Value #A" = {
@@ -812,7 +851,7 @@ in
     {
       type = "table";
       title = "Every measured state";
-      description = "One row per measured work item state, the same numbers as the map. Select a state to open it on this page.";
+      description = "One row per measured work item state, the same numbers as the map. Select a state to open it on this page. A number reads stale when the exporter last wrote over 20 min ago.";
       datasource = prom;
       gridPos = grid 0 53 24 9;
       targets = glance;
@@ -886,7 +925,7 @@ in
               (prop "displayName" c.name)
               (prop "unit" c.unit)
             ]
-            ++ lib.optional (c ? mappings) (prop "mappings" c.mappings)
+            ++ [ (prop "mappings" (c.mappings or [ ] ++ [ look.staleMapping ])) ]
             ++ lib.optional (c ? cell) (prop "custom.cellOptions" { type = c.cell; })
           )
         ) glanceColumns;

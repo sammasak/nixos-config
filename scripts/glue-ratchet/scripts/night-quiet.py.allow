@@ -1,0 +1,1 @@
+python	47	#295	the night throttle on the quiet hosts: writes intel_pstate no_turbo and max_perf_pct for the time of day at boot and at both night edges; retire when the kernel, systemd or a NixOS option sets intel_pstate limits on a schedule

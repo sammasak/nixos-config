@@ -1,0 +1,1 @@
+python	134	#1658	the loopback collector of Alloy's journal delivery counters, ported off shell (#1658): one retry, a double timeout a logged skip; retire when Prometheus scrapes Alloy's counters directly and the textfile bridge goes
