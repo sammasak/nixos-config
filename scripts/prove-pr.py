@@ -158,11 +158,12 @@ def input_names(text: str) -> set[str]:
 
 
 def added_inputs(old: str, new: str) -> list[str] | None:
-    added, kept, skip = input_names(new) - input_names(old), list[str](), False
+    added, kept, skip, block = input_names(new) - input_names(old), list[str](), False, False
     for ln in new.splitlines():
+        block = ln == "  inputs = {" or block and ln != "  };"
         if skip:
             skip = ln != "    };"
-        elif (m := re.match(r"    ([A-Za-z0-9_-]+)(?=[.\s=])", ln)) and m.group(1) in added:
+        elif block and (m := re.match(r"    ([A-Za-z0-9_-]+)(?=[.\s=])", ln)) and m.group(1) in added:
             skip = ln.rstrip().endswith("{")
         else:
             kept.append(ln)

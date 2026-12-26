@@ -186,7 +186,7 @@ with tempfile.TemporaryDirectory() as t:
     pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*liveChecks*) [ -e {live_empty} ] || echo '.#liveChecks.h.n';;\n"
-                                     f"eval*pkgsDir*) [ -e {pkgs_fail} ] && exit 3; case \"$*\" in *rev=*) "
+                                     f"eval*pkgsDir*) [ -e {pkgs_fail} ] && cat {pkgs_fail} && exit 3; case \"$*\" in *rev=*) "
                                      f"cat {pkgs_main};; *) cat {pkgs_head};; esac;;\n"
                                      f"eval*) cat {defs};;\npath-info*) exit 1;;\nesac\n")
     (tmp / "bin" / "nix").chmod(0o755)
@@ -366,7 +366,7 @@ with tempfile.TemporaryDirectory() as t:
                              "tool-check": ["tool", "kit"], "extra-check": ["extra"]}))
     pkgbase = {"scripts/lint_ratchet.py": "print('glue')\n", "flake.nix": flake, "flake-modules/pkgs-dir.nix": pkgs_dir,
                "flake-modules/overlays.nix": "{ }\n", "flake-modules/hosts-check.nix": hosts,
-               "flake-modules/extra-check.nix": "{ checks.extra = 1; }\n", "pkgs/tool/package.nix": "1\n",
+               "flake-modules/extra-check.nix": "{ checks.extra = [ ../my-flake.nix ../flake.nix-x ]; }\n", "pkgs/tool/package.nix": "1\n",
                "flake-modules/tool-check.nix": "{\n  checks = {\n    tool = run ''\n      ${../pkgs/tool/package.nix}\n"
                                                "    '';\n    kit = 1;\n  };\n}\n"}
     pkgbare, _ = remote(tmp, "pkgs-dir", pkgbase, {
@@ -375,7 +375,8 @@ with tempfile.TemporaryDirectory() as t:
         63: {"flake.nix": added, "flake-modules/overlays.nix": "{ artex = inputs.artex; n = inputs.\"new\"; }\n"},
         64: {"flake.nix": added.replace("outputs = inputs: { }", "outputs = inputs: { x = 1; }")},
         65: {"flake.nix": added, "flake-modules/extra-check.nix": "{ checks.extra = builtins.attrNames inputs; }\n"},
-        66: {"flake.nix": added.replace('nixpkgs.url = "github:a/b"', 'nixpkgs.url = "github:a/c"')}})
+        66: {"flake.nix": added.replace('nixpkgs.url = "github:a/b"', 'nixpkgs.url = "github:a/c"')},
+        67: {"flake.nix": added.replace("  outputs = inputs: { };", "  outputs = inputs: { };\n    new.x = 1;")}})
     pkgs_head.write_text('{"artex": "/nix/store/a.drv", "tool": "/nix/store/t.drv"}\n')
     p = prove(tmp, "nixos-config", pkgbare, [61], [])
     check("flake-modules/pkgs-dir.nix and a new pkgs/<name>/ build each package new or changed against main, "
@@ -392,23 +393,29 @@ with tempfile.TemporaryDirectory() as t:
     check("pkgs-dir.nix with no package drvPath moved builds no package and passes on check-out-constant",
           (p.returncode, packages(p.stdout), built(p.stdout), p.stdout.splitlines()[-3:-2]),
           (0, [], ["check-out-constant"], ["verdict: PASS"]))
-    pkgs_fail.touch()
-    p = prove(tmp, "nixos-config", pkgbare, [61], [])
+    for text, what in (("", "fails"), ('{"artex": "/nix/store/a.drv"}\n', "prints drvPaths and then fails")):
+        pkgs_fail.write_text(text)
+        p = prove(tmp, "nixos-config", pkgbare, [61], [])
+        check(f"a pkgsDir eval that {what} leaves each pkgs file unmapped, the verdict UNKNOWN, never PASS",
+              (p.returncode, "unmapped: flake-modules/pkgs-dir.nix (the pkgsDir drvPaths did not evaluate)" in p.stdout,
+               "unmapped: pkgs/artex/package.nix" in p.stdout, packages(p.stdout),
+               p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, True, [], True))
     pkgs_fail.unlink()
-    check("a pkgsDir eval that fails leaves each pkgs file unmapped, the verdict UNKNOWN, never PASS",
-          (p.returncode, "unmapped: flake-modules/pkgs-dir.nix (the pkgsDir drvPaths did not evaluate)" in p.stdout,
-           "unmapped: pkgs/artex/package.nix" in p.stdout, packages(p.stdout),
-           p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, True, [], True))
     p = prove(tmp, "nixos-config", pkgbare, [63], [])
     check("a flake.nix that only adds inputs selects the check reading flake.nix and what the files naming the new "
           "inputs select, never a check that names only flake.nixosConfigurations",
           (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]),
           (0, ["check-out-constant", "lane"], ["verdict: PASS"]))
     for n, what in ((64, "that also changes the outputs"), (65, "adding an input a file iterates inputs over"),
-                    (66, "that changes an existing input")):
+                    (66, "that changes an existing input"), (67, "whose outputs gain a line named like a new input")):
         p = prove(tmp, "nixos-config", pkgbare, [n], [])
         check(f"a flake.nix {what} selects every check",
               (p.returncode, built(p.stdout)), (0, ["check-out-constant", "extra", "hosts", "kit", "lane", "tool"]))
+    noreader, _ = remote(tmp, "flake-noreader", {**pkgbase, "flake-modules/hosts-check.nix": hosts.replace(
+        "(builtins.readFile ../flake.nix)", "[ ]")}, {68: {"flake.nix": flake.replace("{ }", "{ x = 1; }")}})
+    p = prove(tmp, "nixos-config", noreader, [68], [])
+    check("a flake.nix change no module names still selects every check",
+          (p.returncode, built(p.stdout)), (0, ["check-out-constant", "extra", "hosts", "kit", "lane", "tool"]))
     defs.write_text(defs_of(owners))
     live_empty.touch()
     nix_runs.unlink(missing_ok=True)
