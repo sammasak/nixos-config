@@ -34,14 +34,97 @@ let
     "server.go"
     "side_questions.go"
   ];
-  registering =
-    lib.filter (f: matches "HandleFunc[(]|[.]Handle[(]" (builtins.readFile "${src}/${f}") != [ ])
-      (
-        lib.filter (f: lib.hasSuffix ".go" f && !lib.hasSuffix "_test.go" f) (
-          map (p: lib.removePrefix "${src}/" (toString p)) (lib.filesystem.listFilesRecursive "${src}")
-        )
+  goFiles =
+    dir:
+    lib.filter (f: lib.hasSuffix ".go" f && !lib.hasSuffix "_test.go" f) (
+      map (p: builtins.unsafeDiscardStringContext (lib.removePrefix "${src}/" (toString p))) (
+        lib.filesystem.listFilesRecursive "${src}/${dir}"
+      )
+    );
+  realRead = f: builtins.readFile "${src}/${f}";
+  metricsFile = "homelabmetrics/metrics.go";
+  metricsGuard = lib.concatStringsSep "\n" [
+    "\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {"
+    "\t\tif r.URL.Path != \"/metrics\" {"
+    "\t\t\thttp.NotFound(w, r)"
+    "\t\t\treturn"
+    "\t\t}"
+    "\t\tif r.Method != http.MethodGet {"
+  ];
+  problems =
+    { files, read }:
+    let
+      count = re: f: lib.length (matches re (read f));
+      calls = count "[.](HandleFunc|Handle)[(]";
+      parsed =
+        f:
+        count ''[.]HandleFunc[(]"[A-Z]+ [^"]+"'' f
+        + count ''[.]HandleFunc[(]"[A-Z]+ "[+]base([+]"[^"]*")?,'' f
+        + count ''[.]HandleFunc[(]method[+]" "[+]route[.]path[+]"/side-questions",'' f
+        + count ''[.](HandleFunc|Handle)[(]"/[^"]*"'' f;
+      methodless = lib.sort lib.lessThan (
+        lib.concatMap (
+          f: map (m: lib.elemAt m 1) (matches ''[.](HandleFunc|Handle)[(]"(/[^"]*)"'' (read f))
+        ) readFiles
       );
-  unread = lib.subtractLists readFiles registering;
+      listeners = lib.filter (
+        f: count "net[.]Listen[(]|ListenAndServe(TLS)?[(]|[.]Serve(TLS)?[(]" f > 0
+      ) files;
+    in
+    map (f: "${f} registers handlers and is not a file the parser reads") (
+      lib.subtractLists readFiles (lib.filter (f: calls f > 0) files)
+    )
+    ++ map (
+      f: "${f}: ${toString (calls f)} registrations, ${toString (parsed f)} of a form the parser reads"
+    ) (lib.filter (f: calls f != parsed f) readFiles)
+    ++ lib.optional (
+      methodless != [
+        "/"
+        "/api/"
+      ]
+    ) "method-less registrations ${toString methodless}, not / and /api/"
+    ++ lib.optional (
+      listeners != [
+        "cmd/artex/main.go"
+        metricsFile
+      ]
+    ) "listeners in ${toString listeners}, not cmd/artex/main.go and ${metricsFile}"
+    ++ lib.optional (
+      !(lib.hasInfix metricsGuard (read metricsFile)) || count "http[.]HandlerFunc[(]" metricsFile != 1
+    ) "${metricsFile} serves more than GET /metrics";
+  real = {
+    files = lib.sort lib.lessThan (goFiles "cmd" ++ goFiles "homelabmetrics" ++ goFiles "server");
+    read = realRead;
+  };
+  seeded =
+    extra:
+    problems {
+      files = lib.sort lib.lessThan (lib.unique (real.files ++ lib.attrNames extra));
+      read = f: extra.${f} or (realRead f);
+    };
+  seeds = {
+    new-file = seeded {
+      "server/seeded_api.go" =
+        "package server\n\nfunc (s *Server) seeded(mux *http.ServeMux) {\n\tmux.HandleFunc(\"POST /api/seeded/exec\", s.seeded)\n}\n";
+    };
+    root = seeded {
+      "server/server.go" = realRead "server/server.go" + "\n\troot.HandleFunc(\"/debug/seeded\", nil)\n";
+    };
+    form = seeded {
+      "server/server.go" = realRead "server/server.go" + "\n\tmux.Handle(\"GET /api/seeded\", h)\n";
+    };
+    listener = seeded {
+      "cmd/artex/debug.go" = "package main\n\nfunc init() { go http.ListenAndServe(\":6060\", nil) }\n";
+    };
+    metrics = seeded {
+      ${metricsFile} =
+        builtins.replaceStrings
+          [ ''r.URL.Path != "/metrics"'' ]
+          [ ''!strings.HasPrefix(r.URL.Path, "/metrics")'' ]
+          (realRead metricsFile);
+    };
+  };
+  greenSeeds = lib.attrNames (lib.filterAttrs (_: p: p == [ ]) seeds);
   served = lib.filter (r: r.served) decided.routes;
 in
 {
@@ -69,9 +152,19 @@ in
           assert lib.assertMsg (lib.all (r: !(lib.hasInfix "..." r.path || lib.hasInfix "{$}" r.path)) served)
             "artex-edge-routes: a served route has a Go multi-segment or exact-match wildcard, which the artex site's segment pattern does not render";
           assert lib.assertMsg (
-            unread == [ ]
-          ) "artex-edge-routes: ${toString unread} register routes the list cannot see";
-          pkgs.runCommand "artex-edge-routes" { } "echo ${toString (lib.length registered)} > $out";
+            problems real == [ ]
+          ) "artex-edge-routes: ${lib.concatStringsSep "; " (problems real)}";
+          assert lib.assertMsg (
+            greenSeeds == [ ]
+          ) "artex-edge-routes: seeds ${toString greenSeeds} did not fail";
+          pkgs.runCommand "artex-edge-routes" { } ''
+            ${lib.concatStrings (
+              lib.mapAttrsToList (
+                n: p: "echo ${lib.escapeShellArg "seed ${n} red: ${lib.concatStringsSep "; " p}"}\n"
+              ) seeds
+            )}
+            echo ${toString (lib.length registered)} > $out
+          '';
         artex-ui-policy =
           pkgs.runCommand "artex-ui-policy"
             {
