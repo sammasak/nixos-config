@@ -35,8 +35,10 @@ a pull request's head travel in the request body, which Caddy cannot read, and G
   curl and gh send neither) and removes GitHub's `Access-Control-Allow-Origin` from its answers, and the filter
   reads a push only as `application/x-git-receive-pack-request`, a type a page cannot send unasked (#2090). The
   proxy requires the guard and starts after it, so the site never listens without the uid rule.
-- The filter refuses a comment line shaped like the host's signature in any case, or with four letters not all
-  ASCII in place of `host`: every reader of `-- <host>-host` must still compare the last line exactly.
+- The filter refuses a comment line shaped like this host's signature, `-- <this host>-host`, in any case, with
+  four letters not all ASCII in place of `host`, with a host name not all ASCII, or with combining marks or format
+  characters inside; a line that only ends in `-host` (`--target-host`) passes, and so does another host's
+  `-- <host>-host`: every reader of `-- <host>-host` must still compare the last line exactly.
 - A pool attempt's HOME is its own and empty: gh is pointed at the socket (else it sends GH_TOKEN to GitHub), the git
   config is the system's, and a mkForce wins over the fleet's ssh rewrite, as git applies only the longest one.
 
