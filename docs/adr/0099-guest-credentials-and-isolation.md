@@ -3,7 +3,11 @@
 ## Status
 
 Proposed (2026-12-25), epic #2022. Three Fable workflows (a map, a three-design judge panel, five attackers), then a
-Codex review (gpt-6.3-astra, highest effort) of the draft, whose findings are repaired below. Nothing here is built.
+Codex review (gpt-6.3-astra, highest effort) of the draft, whose findings are repaired below. Built so far (#2090):
+slice 8's token in sops on every slot host, with the home read, the hop and its header deleted, ahead of the split of
+slices 5 and 6; `secrets/github/bot.yaml` is still in the tree, its deletion the owner's. Of slice 8's listener row
+the assertion is built, by name and by port; `IPAddressDeny` waits for slice 5's front, since today's one proxy unit
+also calls GitHub. The credential-source assertion allows `/run/secrets/` and `/run/agents-lane/` alone.
 
 ## Context
 
@@ -50,7 +54,7 @@ guest --veth--> front (no token) --unix--> gate, one per slot (no token) --unix-
   socket and the `open` marker exist, `RuntimeMaxSec`, `Restart=no`, `restartIfChanged=false`. It holds an exclusive
   lock on a host-owned per-slot file for its whole life, so a second claim exits before it touches anything.
 - **Every slot host signs locally.** msi and asus become recipients of the GitHub secret; then the acer:4190 hop,
-  `X-Pool-Slot`, `ghHostsFile`, the awk extraction and its path unit are deleted. `secrets/github/bot.yaml` goes too.
+  `X-Pool-Slot`, the home gh login option, the awk extraction and its path unit are deleted. `secrets/github/bot.yaml` goes too.
 
 | Credential | At rest (sops file) | Readers, all named | Delivery | What a job can make it do | Rotation |
 |---|---|---|---|---|---|
@@ -113,7 +117,7 @@ are acceptance after a deploy, per host and slot kind.
 | Readers of each token | assertion: the units whose rendered config names a table secret's path equal the table's reader column |
 | Front and gates hold no credential | `checks.guest-secrets`: no credential directive of any kind, no `EnvironmentFile`, no secret path in any environment |
 | Who may reach a signer or gate | assertion: only gate templates name `sign-github`; a `pool-gate-<slot>` user or group is named by its gate and the front; no other members |
-| No credential from a home | assertion over every credential source; the `ghHostsFile` option no longer exists |
+| No credential from a home | assertion over every credential source; the home gh login option is deleted |
 | Secrets are root 0400 at default paths | assertion over `sops.secrets` and `templates`; an allow list that may only shrink |
 | No guest site answers without a claim | behavioural test on the real Caddyfile: with no marker a recording upstream sees nothing on any guest site; with one slot's marker, only that slot; each route reaches only its own signer |
 | One claim per slot, fresh guest | filter test: two starts at once leave one gate and an intact socket; picker test: no claim on a slot whose cleanup failed |
@@ -151,6 +155,11 @@ Residual risk, stated plainly:
   can read what another job fetched into `/nix/store`, so read scope holds for the GitHub API only. A fixed-output
   build leaves from the host's network. A `none` slot still has DNS, the caches, GitHub text and model calls as
   channels. The shared lock (I8) and disk (I6) stay.
+- Nothing holds a host site's port while the proxy is down: the uid rule governs who connects, not who listens. A
+  fixed-output build (until slice 4's builder rule) or another uid in the host's network namespace can then bind
+  127.0.0.1:4102 and answer the host user's fetch, push or REST call in GitHub's place. It gets no credential, and
+  the proxy then fails to start and pages. The other host sites share this and answer a browser of the host user's
+  too; the GitHub site alone refuses one (ADR 0001).
 - A claimed job can spend model quota until its limit. Untested: guest boot under the flags, clone time through the
   gate. Costs: no sudo, cold caches per job (rule 8: time one job before and after).
 
