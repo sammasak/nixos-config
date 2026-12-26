@@ -123,6 +123,18 @@ groups:
           description: "For 90 min the deploy records of the picker slot hosts have named {{ $value }} different shas: the slots build and review on different code, and a fleet listener on one may refuse the other (acer refused msi with 403 on 25 Dec). Deploy origin/main to the host that is behind (just deploy HOST on lenovo) and read its deploy unit's journal for why its timer did not."
           query: 'factory_slot_host_deployed_info{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryfleetskew"
+      - alert: FactoryBranchWithoutPr
+        expr: factory_pool_branch_without_pr_oldest_seconds{job="node-exporter"} > 30 * 60
+        for: 5m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $labels.repo }} has a pool branch with commits and no PR for {{ $value | humanizeDuration }}"
+          description: "For 5 min a {{ $labels.repo }} branch under pool/ has held commits main lacks with no pull request, its head commit {{ $value | humanizeDuration }} old: a worker pushed and opened no PR (one with no gh sat 5 h), so no review or merge can follow. Open the PR from the branch (the coordinator, until the outbox relay of #2091 lands): gh pr create --head <branch> with Closes #N of the issue the branch names."
+          query: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter"} or factory_pool_branches_without_pr{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorybranchwithoutpr"
       - alert: FactorySlotStuck
         expr: factory_slots{job="node-exporter",state="stuck"} > 0
         for: 30m
