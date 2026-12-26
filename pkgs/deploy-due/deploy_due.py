@@ -48,7 +48,8 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     building store is TARGET's (ssh-ng://deploy@TARGET) with HOST's substituters and keys, or with --build-on local
     (deploy-rs without remoteBuild) this host's, with its own (nix config show). `nix build --dry-run --store
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
-    toplevel alone. --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
+    toplevel alone. That evaluation's toplevel drvPath goes to STATE/HOST.drv as "SHA DRV", none when it fails.
+    --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -63,7 +64,8 @@ deploy-due --repo URL --record HOST
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
     mode=switch, and live: fail, unknown or pass, the worst of the STATE/HOST.live entries for that rev, none
-    without one.
+    without one. Before the sha, STATE/HOST.top gets "REV DRV" from STATE/HOST.drv when that names this rev and a
+    store .drv, else "REV unknown"; STATE/HOST.drv goes with STATE/HOST.heavy.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
@@ -97,6 +99,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import Any
 
 LOCK = "/run/work-locks/heavy-work.lock"
 AGENTS = {"claude", "pi", ".claude-wrapped", ".pi-wrapped"}
@@ -265,8 +268,7 @@ HOST_VIEW = ("c: { drv = c.system.build.toplevel.drvPath; caches = c.nix.setting
              "(c.nix.settings.extra-trusted-public-keys or [ ]); }")
 
 
-def heavy_builds(prefix: list[str], flake: str, host: str, target: str, local: bool) -> int:
-    view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{host}.config", "--apply", HOST_VIEW))
+def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bool) -> int:
     top: str = view["drv"]
     if local:
         caches = nix(prefix, "config", "show", "substituters").split()
@@ -305,9 +307,13 @@ def heavy_builds(prefix: list[str], flake: str, host: str, target: str, local: b
     return heavy
 
 
-def count(a: argparse.Namespace, prefix: list[str], flake: str) -> str:
+def count(a: argparse.Namespace, prefix: list[str], flake: str, head: str) -> str:
+    (a.state / f"{a.run}.drv").unlink(missing_ok=True)
     try:
-        n = str(heavy_builds(prefix, flake, a.run, a.target, a.build_on == "local"))
+        view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply",
+                              HOST_VIEW))
+        write(a.state, f"{a.run}.drv", f"{head} {view['drv']}")
+        n = str(heavy_builds(prefix, view, a.target, a.build_on == "local"))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
         say(f"could not count the heavy builds of {a.run} on {a.target}: {detail}")
@@ -374,7 +380,7 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     if head is None:
         return 1
     flake = f"{a.flake}?rev={head}"
-    heavy = count(a, prefix, flake)
+    heavy = count(a, prefix, flake, head)
     say(f"{heavy} heavy builds for {a.run} on {a.target}")
     if a.refuse_heavy and heavy != "0":
         say(f"--refuse-heavy: {heavy} heavy builds, not deploying {head[:12]} to {a.run}")
@@ -518,9 +524,14 @@ def record(a: argparse.Namespace) -> int:
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
         return 1
+    drvf = a.state / f"{a.record}.drv"
+    kept = drvf.read_text().split() if drvf.exists() else []
+    drv = kept[1] if len(kept) == 2 and kept[0] == head and re.fullmatch(r"/nix/store/[^ ]+\.drv", kept[1]) else ""
+    write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'}")
     write(a.state, f"{a.record}.sha", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
+    drvf.unlink(missing_ok=True)
     return 0
 
 

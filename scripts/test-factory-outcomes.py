@@ -1113,6 +1113,14 @@ def check_hostless(fo, tmp):
     check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
           f"live; one under hosts/<dir>/ awaits live on that dir's scheduled host alone, one merged before the loop's "
           f"since nowhere, any other on each scheduled host ({got})")
+    pr = {"number": 2042, "createdAt": "2026-12-25T18:00:00Z", "mergedAt": "2026-12-25T18:52:31Z", "state": "MERGED",
+          "mergeCommit": {"oid": "6098793c" + "0" * 32}, "body": "", "comments": {"nodes": []},
+          "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+    out = fo.Out()
+    fo.emit(out, "nixos-config", pr, {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
+            fo.Loop(targets, {}, fo.epoch("2026-12-25T18:52:31Z")))
+    check("factory_pr_awaiting_live_timestamp_seconds" not in out.rows, f"#2042 itself, merged at GitHub's mergedAt "
+          f"18:52:31Z, the --await-since cut, awaits live nowhere ({out.rows.get('factory_pr_awaiting_live_timestamp_seconds')})")
 
 
 def check_markers(fo, tmp):
@@ -1199,6 +1207,9 @@ def check_loop(exe, fo, tmp, src, shas):
     record("acer-swift", c4, 1797850000)
     record("black-pi", c4, 1797850100)
     record("lenovo", c4, 1797850200)
+    top = "/nix/store/" + "d" * 32 + "-nixos-system.drv"
+    (deploy / "acer-swift.top").write_text(f"{c4} {top}\n")
+    (deploy / "black-pi.top").write_text(f"{c4} unknown\n")
     probed = {f"nixos-config#102@{h}": 1797850500 for h in ("acer-swift", "black-pi", "lenovo")}
     (state / "deployed.json").write_text(json.dumps({"deployed": {}, "hosts": ["acer-swift", "black-pi", "lenovo"],
                                                      "live": probed}))
@@ -1216,6 +1227,9 @@ def check_loop(exe, fo, tmp, src, shas):
     check(assigned == want, f"through the CLI: no free slot of either kind (msi's two hold work), acer the one slot "
           f"host with a deploy record, and no unassigned series for nixos-config, whose issues are not read whole "
           f"({assigned})")
+    tops = json.loads((state / "deployed.json").read_text()).get("tops")
+    check(tops == {"acer-swift": [c4, top]}, f"the state file keeps each host's last known toplevel drvPath with its "
+          f"sha, none for an unknown one ({tops})")
     a["vectors"][fo.TASKS] = [({"node": "msi-ms7758", "slot": "dev1", "repo": "skills", "issue": "11"}, 1)]
     (state / "skills").mkdir()
     r = run(exe, tmp, deploy, clone, state / "skills", out.parent / "skills.prom", "skills", prometheus=url)
@@ -1251,6 +1265,51 @@ def check_loop(exe, fo, tmp, src, shas):
     a["down"] = False
     a["vectors"] = {}
     server.shutdown()
+
+
+def check_closure(fo, tmp, shas):
+    """emit() on check_loop's clone, PR M merged between acer's previous deploy S0 and its deploy S1, a module file
+    reaching both scheduled hosts: when acer's .top says S1 has the toplevel drvPath S0 had, M awaits black-pi only, and
+    still after a state round trip; any unknown (another drv, no .top, an unknown or other-rev .top, a first-seen host,
+    no prior top, M already in S0) leaves it awaiting on both."""
+    s0, m, s1, _ = shas
+    clone, deploy = tmp / "loop.git", tmp / "closure-deploy"
+    deploy.mkdir()
+    d, d2 = "/nix/store/" + "d" * 32 + "-nixos-system.drv", "/nix/store/" + "e" * 32 + "-nixos-system.drv"
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    pr = {"number": 7, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+          "mergeCommit": {"oid": m}, "body": "", "comments": {"nodes": []},
+          "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+
+    def awaits(top, tops, hosts=("acer-swift", "black-pi"), merge=m, state=None):
+        for f in deploy.iterdir():
+            f.unlink()
+        (deploy / "acer-swift.sha").write_text(s1 + "\n")
+        if top is not None:
+            (deploy / "acer-swift.top").write_text(top + "\n")
+        deploys = fo.records(deploy)
+        st = state or fo.State({}, set(hosts), tops=dict(tops))
+        out = fo.Out()
+        fo.emit(out, "nixos-config", {**pr, "mergeCommit": {"oid": merge}}, deploys, clone, st,
+                fo.epoch("2026-12-21T00:00:00Z"), fo.Loop(targets, {}), drvs=fo.closures(deploy, deploys))
+        return sorted(r.split('host="')[1].split('"')[0]
+                      for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", [])), st
+
+    got, st = awaits(f"{s1} {d}", {"acer-swift": (s0, d)})
+    (tmp / "closure-state.json").write_text(fo.dump(st))
+    again, _ = awaits(f"{s1} {d}", {"acer-swift": (s1, d)}, state=fo.load_state(tmp / "closure-state.json"))
+    check(got == again == ["black-pi"], f"a deploy range whose toplevel drvPath did not move leaves M owed on black-pi "
+          f"alone, and a second run keeps that from the state file ({got}, {again})")
+    cases = {"another drv": awaits(f"{s1} {d2}", {"acer-swift": (s0, d)})[0],
+             "no top": awaits(None, {"acer-swift": (s0, d)})[0],
+             "unknown top": awaits(f"{s1} unknown", {"acer-swift": (s0, d)})[0],
+             "top of another rev": awaits(f"{s0} {d}", {"acer-swift": (s0, d)})[0],
+             "first-seen host": awaits(f"{s1} {d}", {"acer-swift": (s0, d)}, hosts=("black-pi",))[0],
+             "no prior top": awaits(f"{s1} {d}", {})[0],
+             "merge already in the prior sha": awaits(f"{s1} {d}", {"acer-swift": (m, d)})[0]}
+    check(all(v == ["acer-swift", "black-pi"] for v in cases.values()),
+          f"every unknown leaves M owed on both hosts ({cases})")
 
 
 def check_write_atomic(exe, tmp):
@@ -1362,6 +1421,7 @@ def main():
         check_hostless(fo, tmp)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
+        check_closure(fo, tmp, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)

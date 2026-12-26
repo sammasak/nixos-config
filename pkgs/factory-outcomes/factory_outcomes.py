@@ -23,7 +23,9 @@ names in the deploy unit's <deploy-dir>/<host>.live (nixos-config#1972); the ear
 probes passing prove nothing about one PR. Until then a merge since --await-since awaits live on each scheduled host
 its files reach (nixos-config#2073): every one, or when each file is hostless or under hosts/<dir>/ only the hosts of
 those dirs; a Live: FAIL or a text-only `Live: PASS (<sha>) none` marker settles it by hand. A merge whose files no
-host's closure reads (hostless, nixos-config#2026) awaits live nowhere and is complete at merge.
+host's closure reads (hostless, nixos-config#2026) awaits live nowhere and is complete at merge. Nor does it await a
+host whose first deploy containing it kept the toplevel drvPath (<deploy-dir>/<host>.top against the last one this
+state file holds for that host, from a deploy without the merge); any unknown leaves it owed.
 
 The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
 their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
@@ -299,6 +301,7 @@ def labels(body: str | None) -> tuple[str, str]:
 
 GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 SHA = re.compile(r"[0-9a-f]{7,40}")
+DRV = re.compile(r"/nix/store/[^ ]+\.drv")
 DEADLINE = [float("inf")]
 
 
@@ -640,6 +643,22 @@ def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
     return found
 
 
+def closures(deploy_dir: pathlib.Path, deploys: dict[str, tuple[str, float]]) -> dict[str, str]:
+    """Host -> the toplevel drvPath of its recorded sha, from <host>.top ("SHA DRV", deploy-due --record); a host whose
+    .top names another rev, no store .drv, or is missing or unread has none."""
+    found = {}
+    for host, (sha, _) in deploys.items():
+        f = deploy_dir / f"{host}.top"
+        try:
+            got = f.read_text().split() if f.exists() else []
+        except OSError as e:
+            print(f"factory-outcomes: {f} unread: {e}", file=sys.stderr)
+            got = []
+        if len(got) == 2 and got[0].lower() == sha and DRV.fullmatch(got[1]):
+            found[host] = got[1]
+    return found
+
+
 @dataclass
 class State:
     deployed: dict[str, float | None]
@@ -648,6 +667,8 @@ class State:
     breached: set[str] = field(default_factory=set)
     counters: dict[str, float] = field(default_factory=dict)
     unattended: dict[str, float] = field(default_factory=dict)
+    tops: dict[str, tuple[str, str]] = field(default_factory=dict)
+    same: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -684,7 +705,10 @@ def load_state(path: pathlib.Path) -> State:
                       ((k, typed(v, list)) for k, v in typed(data.get("items") or {}, dict).items())},
                      {typed(m, str) for m in typed(data.get("breached") or [], list)},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("counters") or {}, dict).items()},
-                     {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()})
+                     {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()},
+                     {typed(h, str): (typed(sha, str), typed(drv, str)) for h, (sha, drv) in
+                      ((h, typed(v, list)) for h, v in typed(data.get("tops") or {}, dict).items())},
+                     {typed(k, str) for k in typed(data.get("same") or [], list)})
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
@@ -693,7 +717,8 @@ def load_state(path: pathlib.Path) -> State:
 def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
-                       "unattended": state.unattended}, sort_keys=True)
+                       "unattended": state.unattended, "tops": state.tops, "same": sorted(state.same)},
+                      sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -773,8 +798,8 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
-         clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None
-         ) -> tuple[str, float] | None:
+         clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
+         drvs: dict[str, str] | None = None) -> tuple[str, float] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -800,10 +825,22 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if not pr.get("mergedAt") or not merge:
         return pr_state(pr, verdicts, False)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    for host, (sha, at) in (deploys or {}).items():
+        key = f"{repo}#{pr['number']}@{host}"
+        if key not in state.deployed and contained(clone, merge.lower(), sha):
+            state.deployed[key] = at if host in state.hosts else None
+            prev = state.tops.get(host)
+            if host in state.hosts and prev and (drvs or {}).get(host) == prev[1] and prev[0] != sha \
+                    and contained(clone, merge.lower(), prev[0]) is False:
+                state.same.add(key)
+        stamp = state.deployed.get(key)
+        if stamp is not None:
+            out.add("factory_pr_deployed_timestamp_seconds", stamp, **lab, host=host)
     recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
     if deploys is not None and recent:
         owed = set() if marker is not None and (marker.result == "fail" or marker.host == "none") \
             or epoch(pr["mergedAt"]) <= loop.since else reached(pr, loop.targets)
+        owed -= {h for h in owed if f"{repo}#{pr['number']}@{h}" in state.same}
         for host, t in loop.targets.items():
             at = live_on(pr, markers, host, loop)
             if at is not None:
@@ -811,13 +848,6 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
             elif t["scheduled"] and host in owed:
                 awaiting = True
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
-    for host, (sha, at) in (deploys or {}).items():
-        key = f"{repo}#{pr['number']}@{host}"
-        if key not in state.deployed and contained(clone, merge.lower(), sha):
-            state.deployed[key] = at if host in state.hosts else None
-        stamp = state.deployed.get(key)
-        if stamp is not None:
-            out.add("factory_pr_deployed_timestamp_seconds", stamp, **lab, host=host)
     return pr_state(pr, verdicts, awaiting)
 
 
@@ -865,6 +895,7 @@ def main(argv: list[str] | None = None) -> int:
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
+    drvs = closures(pathlib.Path(a.deploy_dir), deploys)
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
@@ -898,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
-                                 epoch(a.live_since), loop, held)))
+                                 epoch(a.live_since), loop, held, drvs=drvs)))
             k = f"{repo}#{pr['number']}"
             if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
                 state.unattended[k] = epoch(pr["mergedAt"])
@@ -949,6 +980,7 @@ def main(argv: list[str] | None = None) -> int:
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
+    state.tops |= {h: (deploys[h][0], drv) for h, drv in drvs.items()}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, dump(state))
