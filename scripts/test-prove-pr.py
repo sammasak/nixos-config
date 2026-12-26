@@ -171,7 +171,7 @@ with tempfile.TemporaryDirectory() as t:
                                      "docs/a.md": "a\n"},
                       {43: {"docs/a.md": "b\n", "docs/adr/0001-x.md": "x\n", "README.md": "r\n"},
                        44: {"docs/a.md": "b\n", "CLAUDE.md": "rule\n"}, 45: {"docs/skills/x.md": "x\n"},
-                       46: {"docs/a.md": "b\n", "docs/a.py": "x = 1\n"}})
+                       46: {"docs/a.md": "b\n", "docs/a.py": "x = 1\n"}, 47: {"docs/factory-states.md": "x\n"}})
     p = prove(tmp, "nixos-config", prose, [43], [f"touch {tmp / 'ran'}"])
     check("a PR whose every changed file is prose passes at once: no push-eval, no --check, no ratchet (red on this "
           "main), and posts success",
@@ -179,7 +179,8 @@ with tempfile.TemporaryDirectory() as t:
            "ratchet rc" in p.stdout, (tmp / "devenv-runs").exists(), (tmp / "ran").exists(),
            "-f state=success -f context=prove/pr-plus-main" in gh_runs.read_text()),
           (0, 1, True, False, False, False, True))
-    for n, what in ((44, "CLAUDE.md"), (45, "a file under a skills directory"), (46, "a script under docs/")):
+    for n, what in ((44, "CLAUDE.md"), (45, "a file under a skills directory"), (46, "a script under docs/"),
+                    (47, "the generated docs/factory-states.md")):
         p = prove(tmp, "nixos-config", prose, [n], [])
         check(f"a docs PR that also changes {what} pays the full proof (this main's red ratchet fails it)",
               (p.returncode, "prose-only" in p.stdout, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout),
