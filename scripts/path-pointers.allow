@@ -40,6 +40,9 @@ modules/workers/default.nix secrets/codex/api-key.yaml
 CLAUDE.md github/egress.yaml
 modules/workers/default.nix ../../secrets/github/egress.yaml
 modules/workers/default.nix secrets/github/egress.yaml
+# Open WebUI's OIDC client secret and session key, encrypted after its rule and gated consumers land (#2174)
+CLAUDE.md homelab/assistant.yaml
+modules/homelab/authentik.nix ../../secrets/homelab/assistant.yaml
 # deleted with dev-init (#1818), named in the dated modernization record as history
 docs/modernization.md flake-modules/templates.nix
 # pydantic-monty-client's disabledTestPaths, paths in the pydantic/monty source tree (#2168)
