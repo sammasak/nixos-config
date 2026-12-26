@@ -46,7 +46,10 @@ in
                 ${python} -I ${script} ${package} "$TMPDIR/$1" ${acer.services.postgresql.package}/bin "$2"
               }
               dir=$(jq -er .blueprints_dir ${authentikConfig})
-              run tree "$dir" > tree.jsonl
+              run tree "$dir" > tree.jsonl || {
+                cat tree.jsonl
+                exit 1
+              }
               cp -rs "$dir" "$TMPDIR/seeded/blueprints"
               chmod -R u+w "$TMPDIR/seeded"
               ln -s ${seed} "$TMPDIR/seeded/blueprints/custom/${seedName}"
