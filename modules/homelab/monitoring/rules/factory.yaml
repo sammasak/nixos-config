@@ -105,6 +105,20 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read systemctl --user status factory-pick and its journal on lenovo."
+      - alert: FactoryPickPastDeadline
+        expr: increase(factory_pick_ticks_past_deadline_total{job="node-exporter"}[9m]) > 0
+        for: 9m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "factory-pick passed its deadline on two ticks in a row"
+          description: "The picker on {{ $labels.node }} ran past its 150 s deadline on two ticks in a row and left groups to the next tick: slots are claimed, reaped and freed late. Read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+          query: 'increase(factory_pick_ticks_past_deadline_total{job="node-exporter"}[9m]) > 0'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickpastdeadline"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
       - alert: FactoryOutcomesIncomplete
         expr: max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0
         for: 30m
