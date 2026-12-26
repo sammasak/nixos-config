@@ -166,6 +166,25 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout,
            "-f state=failure -f context=prove/pr-plus-main" in gh_runs.read_text()), (1, True, True, True))
     gh_runs.unlink()
+    (tmp / "devenv-runs").unlink(missing_ok=True)
+    prose, _ = remote(tmp, "prose", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n",
+                                     "docs/a.md": "a\n"},
+                      {43: {"docs/a.md": "b\n", "docs/adr/0001-x.md": "x\n", "README.md": "r\n"},
+                       44: {"docs/a.md": "b\n", "CLAUDE.md": "rule\n"}, 45: {"docs/skills/x.md": "x\n"},
+                       46: {"docs/a.md": "b\n", "docs/a.py": "x = 1\n"}})
+    p = prove(tmp, "nixos-config", prose, [43], [f"touch {tmp / 'ran'}"])
+    check("a PR whose every changed file is prose passes at once: no push-eval, no --check, no ratchet (red on this "
+          "main), and posts success",
+          (p.returncode, p.stdout.count("verdict: PASS"), "prose-only: 3 changed file(s)" in p.stdout,
+           "ratchet rc" in p.stdout, (tmp / "devenv-runs").exists(), (tmp / "ran").exists(),
+           "-f state=success -f context=prove/pr-plus-main" in gh_runs.read_text()),
+          (0, 1, True, False, False, False, True))
+    for n, what in ((44, "CLAUDE.md"), (45, "a file under a skills directory"), (46, "a script under docs/")):
+        p = prove(tmp, "nixos-config", prose, [n], [])
+        check(f"a docs PR that also changes {what} pays the full proof (this main's red ratchet fails it)",
+              (p.returncode, "prose-only" in p.stdout, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout),
+              (1, False, True, True))
+    gh_runs.unlink()
     bare_c, _ = remote(tmp, "clash2", {"f": "x\n"}, {23: {"f": "a\n"}, 24: {"f": "b\n"}})
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
@@ -309,6 +328,37 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [89], [])
     check("a test named inside a check and also outside any check is unmapped",
           (p.returncode, "unmapped: scripts/test-mix.py" in p.stdout, built(p.stdout)), (0, True, []))
+    defs.write_text(defs_of({**owners, "check-out-constant-check": ["check-out-constant"], "new-check": ["newc"]}))
+    scanned, _ = remote(tmp, "scanned", {"scripts/lint_ratchet.py": "print('glue')\n", "lib/a.nix": "1\n",
+                                      "lib/b.nix": "1\n", "flake-modules/deploy.nix": "{ }\n",
+                                      "flake-modules/check-out-constant-check.nix": "{ checks.check-out-constant = 1; }\n",
+                                      "pkgs/tool/main.py": "1\n", "flake-modules/tool-check.nix":
+                                      "{\n  checks = {\n    tool = run ''\n      ${../pkgs/tool/package.nix}\n"
+                                      "    '';\n    kit = 1;\n  };\n}\n"},
+                     {91: {"flake-modules/new-check.nix": "{\n  checks = {\n    newc = 1;\n  };\n}\n"},
+                      92: {"lib/a.nix": "2\n"}, 93: {"flake-modules/deploy.nix": "{ x = 1; }\n"},
+                      94: {"lib/b.nix": None}, 95: {"pkgs/tool/main.py": "2\n"},
+                      96: {"flake-modules/foo-test.nix": "{ }\n"},
+                      97: {"flake-modules/check-out-constant-check.nix": "{ checks.check-out-constant = 2; }\n"}})
+    for n, what, want in ((91, "a new *-check.nix", ["check-out-constant", "newc"]),
+                          (92, "a lib/ file", ["check-out-constant"]),
+                          (93, "a flake-modules file that defines no check", ["check-out-constant"])):
+        p = prove(tmp, "nixos-config", scanned, [n], [])
+        check(f"{what} also rebuilds check-out-constant, which scans it, and passes",
+              (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, want, ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", scanned, [94], [])
+    check("a deleted lib/ file leaves check-out-constant nothing to scan and selects nothing",
+          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, [], ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", scanned, [95], [])
+    check("a scanned-for check never selects for a file outside flake-modules and lib",
+          (p.returncode, built(p.stdout)), (0, ["tool"]))
+    p = prove(tmp, "nixos-config", scanned, [97], [])
+    check("check-out-constant's own module rebuilds it and passes",
+          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, ["check-out-constant"], ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", scanned, [96], [])
+    check("a test module that selects only check-out-constant is unmapped, never PASS",
+          (p.returncode, "unmapped: flake-modules/foo-test.nix" in p.stdout, built(p.stdout),
+           p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True))
     defs.write_text(defs_of({**owners, "grafana-dashboards-check": ["grafana-dashboards", "grafana-dashboard-removal"]}))
     p = prove(tmp, "nixos-config", bare, [82], [])
     defs.write_text(defs_of(owners))

@@ -156,7 +156,9 @@ inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
-settles it on every host.
+settles it on every host. A merge whose files no host's closure reads (docs, top-level Markdown, tests, fixtures,
+`flake-modules/*-check.nix`, rule tests, ratchet allow files: `HOSTLESS` in `pkgs/factory-outcomes/factory_outcomes.py`)
+awaits live nowhere. It fires once per host with the count of such PRs and the oldest awaiting live there (#2026).
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot) and that host's `.live` entry
 for the PR; then take the reading and post the `Live:` line.
 
@@ -222,6 +224,25 @@ reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{sta
 factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
 (rule 7). It goes to homelab-improvements, not the owner page.
 First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
+
+## FactoryStateUnassigned
+
+Fires: for 10 min, the oldest item in ready (over 15 min), review (over 45 min) or fix (over 60 min) of a picker
+repository has no `worker_task_info` naming it (`factory_state_unassigned_oldest_seconds`) while a picker slot that
+takes that state's job kind (implement, review, fix) is free (`factory_free_slots`). Who acts: the coordinator reads why
+the picker skipped it; the picker is what should have assigned it. The age is the item's time in its state, not
+since its last claim ended. Like FactoryReadyUnclaimed it also fires for ready and fix while the picker holds implement
+and fix back at the WIP limit (rule 7); review is never held. It goes to homelab-improvements, not the owner page.
+First: `journalctl --user -u factory-pick` on lenovo, then the item's last `Slot:` comment.
+
+## FactoryFleetSkew
+
+Fires: for 90 min, the deploy records on lenovo (`/var/lib/deploy/<host>.sha`) of the picker slot hosts name more than
+one sha (`factory_slot_host_deployed_info`). A host with no record is left out. Who acts: the coordinator, by deploying
+origin/main to the host that is behind. msi's deploy timer runs on weekdays 09 to 16:10 only, so a merge after
+that skews acer and msi until a hand deploy; msi still works as a slot overnight on the older sha, which is the hazard.
+It goes to homelab-improvements.
+First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
 
 ## FactorySlotStuck
 
