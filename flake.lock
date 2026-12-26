@@ -269,16 +269,16 @@
     "herman": {
       "flake": false,
       "locked": {
-        "lastModified": 1798192212,
-        "narHash": "sha256-eElLIr7u7iHniLpIlmd5Z4ltTJ7y5xmlyx4ngJqZN2Y=",
+        "lastModified": 1798247350,
+        "narHash": "sha256-w2diu03DX/g3ctFqdAtIO5JA56OFN19ABQH+v3hW7fI=",
         "ref": "refs/heads/main",
-        "rev": "a8d52e447eaae3aa6ab1a4270a1dd10426f1612c",
-        "revCount": 1535,
+        "rev": "6fb2fc7cb25f44d4524052eaabc954e028c0bb18",
+        "revCount": 1538,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       },
       "original": {
-        "rev": "a8d52e447eaae3aa6ab1a4270a1dd10426f1612c",
+        "rev": "6fb2fc7cb25f44d4524052eaabc954e028c0bb18",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       }
@@ -593,11 +593,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1798197383,
-        "narHash": "sha256-lnQwKXQnkuBVJ2KP0nqV7tTK73uISagc/naUO/aZtdE=",
+        "lastModified": 1798250939,
+        "narHash": "sha256-Y4YWNp1xEI5Yj2jRFn3q7/yLSQVPyUpw/KWtHc6tjvo=",
         "ref": "refs/heads/main",
-        "rev": "5232cad66cc571a274413d9c78694ee98b8b6faf",
-        "revCount": 650,
+        "rev": "9c9cc0f30f4b6d8f720211c9689df4c9ea7a7003",
+        "revCount": 652,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },
