@@ -228,7 +228,7 @@ in
           } "drop-in directories"
           seed b1 ${
             seededArgs {
-              containers.artex.bindMounts."/etc/systemd/system.control/artex.service.d" = {
+              containers.artex.bindMounts."/etc/systemd/system/artex.service.d" = {
                 hostPath = "${dropIn "d"}/d";
                 isReadOnly = true;
               };
