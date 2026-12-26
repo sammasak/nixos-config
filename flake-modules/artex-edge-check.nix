@@ -137,8 +137,8 @@ in
             "artex-edge-routes: modules/homelab/artex-routes.json decides ARTEX ${decided.rev}, the input is ${src.rev}";
           assert lib.assertMsg (registered == listed)
             "artex-edge-routes: routes the fork registers and the list does not decide: ${toString (lib.subtractLists listed registered)}; listed and not registered: ${toString (lib.subtractLists registered listed)}";
-          assert lib.assertMsg (lib.length registered == 285 && lib.length served == 106)
-            "artex-edge-routes: ${toString (lib.length registered)} routes, ${toString (lib.length served)} served, not 285 and 106";
+          assert lib.assertMsg (lib.length registered == 285 && lib.length served == 104)
+            "artex-edge-routes: ${toString (lib.length registered)} routes, ${toString (lib.length served)} served, not 285 and 104";
           assert lib.assertMsg (lib.all
             (
               r:

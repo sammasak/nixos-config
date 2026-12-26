@@ -50,6 +50,9 @@ let
         def answer(self):
             with open("/tmp/backend.log", "a") as seen:
                 seen.write(f"{self.command} {self.path}\n")
+            users = self.headers.get_all("X-Authentik-Username") or []
+            with open("/tmp/backend-user.log", "a") as seen:
+                seen.write(f"{self.path} {','.join(users)}\n")
             body = b"{}" if self.path.startswith("/api/") else b"<html></html>"
             self.send_response(200)
             self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
@@ -70,9 +73,11 @@ let
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            signed = "authentik_proxy=ok" in self.headers.get("Cookie", "")
+            cookie = self.headers.get("Cookie", "")
             if self.path.startswith("/outpost.goauthentik.io/auth/caddy"):
-                if signed:
+                if "authentik_proxy=nouser" in cookie:
+                    self.send_response(200)
+                elif "authentik_proxy=ok" in cookie:
                     self.send_response(200)
                     self.send_header("X-Authentik-Username", "owner")
                 else:
@@ -95,6 +100,7 @@ let
 
     host = sys.argv[1]
     cookie = sys.argv[2]
+    extra = json.loads(sys.argv[3]) if len(sys.argv) > 3 else []
     out = []
     for method, path in json.load(sys.stdin):
         conn = http.client.HTTPConnection(host, 80, timeout=10)
@@ -103,6 +109,8 @@ let
         conn.putheader("Host", "${domain}")
         if cookie:
             conn.putheader("Cookie", cookie)
+        for name, value in extra:
+            conn.putheader(name, value)
         conn.putheader("Content-Length", "0")
         conn.endheaders()
         r = conn.getresponse()
@@ -243,12 +251,13 @@ pkgs.testers.runNixOSTest {
     signed = "authentik_proxy=ok"
 
 
-    def probe(requests, cookie=signed, host="${edgeAddress}"):
+    def probe(requests, cookie=signed, host="${edgeAddress}", headers=()):
         with open("req.json", "w") as f:
             json.dump(requests, f)
         client.copy_from_host(os.path.abspath("req.json"), "/tmp/req.json")
+        extra = json.dumps(list(headers))
         return json.loads(client.succeed(
-            f"${prober} {host} '{cookie}' < /tmp/req.json"))
+            f"${prober} {host} '{cookie}' '{extra}' < /tmp/req.json"))
 
 
     def backend_log():
@@ -326,5 +335,23 @@ pkgs.testers.runNixOSTest {
         edge.succeed(f"runuser -u ${acer.services.caddy.user} -- curl -sf -m5 {url}")
         assert backend_log() == ["GET /api/ready"], backend_log()
         print("PASS: root and nobody are reset on the edge, ${acer.services.caddy.user} reaches the listener")
+
+    with subtest("the upstream gets the outpost's X-Authentik-Username, never the browser's"):
+        asus.succeed("rm -f /tmp/backend.log /tmp/backend-user.log")
+        forged = [["X-Authentik-Username", "claude-coordinator"],
+                  ["x-authentik-username", "sammasak"],
+                  ["X-AUTHENTIK-USERNAME", "sammasak"]]
+        status = [["GET", "/api/auth/status"]]
+        got = probe(status, headers=forged) + probe(status, cookie="authentik_proxy=nouser", headers=forged)
+        assert [r["status"] for r in got] == [200, 200], got
+        seen = asus.succeed("cat /tmp/backend-user.log").splitlines()
+        assert seen == ["/api/auth/status owner", "/api/auth/status "], seen
+        asus.succeed("rm -f /tmp/backend.log /tmp/backend-user.log")
+        got = probe(status + [["GET", "/"]], cookie="", headers=forged)
+        wrong = [r for r in got if r["status"] != 302 or not (r["location"] or "").startswith("https://auth.sammasak.dev/")]
+        assert not wrong, wrong
+        assert backend_log() == [], backend_log()
+        print("PASS: a forged X-Authentik-Username in any case never reaches the upstream: signed in it carries the "
+              "outpost's value alone, with none from the outpost it carries none, signed out it is a 302 to Authentik")
   '';
 }
