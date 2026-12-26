@@ -1381,8 +1381,10 @@ def check_waits(tmp, path):
                                 f"step started just before it with each step's wait, and a Stuck: comment ({tick} s)")
 
 
-PROVE_CMD = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' nixos-config 21")
+PROVE_CMD = ("bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+             "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$2\"; exit $rc' "
+             f"nixos-config 21 'Prove-retry: acer-swift (head {HEAD})'")
 
 
 def check_prove(tmp):
@@ -1441,6 +1443,18 @@ def check_prove(tmp):
             (world([], pulls=[pull(21, 2, ref="pool/nixos-config-20", sha=HEAD[:7] + "(x")]), prove, "a head that is no sha")]:
         r = run(tmp, w, slots=[slot("dev1")], args=args)
         check(r.rc == 0 and proves(r) == [], f"{what} starts no proof ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    started, busy = f"Prove: acer-swift (head {HEAD})", f"Prove-retry: acer-swift (head {HEAD})"
+    for cs, what in [([started, busy], "a proof that found another one running on its host"),
+                     ([busy, started], "a Prove-retry: that landed before its own Prove:"),
+                     ([started, busy, started, busy], "a second busy try")]:
+        r = run(tmp, world([comment(90 + i, c) for i, c in enumerate(cs)]), slots=[slot("dev1")], args=prove)
+        check(r.rc == 0 and proves(r) == want, f"{what} is proved again next tick ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    r = run(tmp, world([comment(90 + i, c) for i, c in enumerate([started, busy, started])]), slots=[slot("dev1")],
+            args=prove)
+    check(r.rc == 0 and proves(r) == [], f"the retry that got the host starts no third proof ({r.rc}, {proves(r)})")
+    r = run(tmp, world([comment(90, started), comment(91, f"Prove-retry: acer-swift (head {'0' * 40})")]),
+            slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and proves(r) == [], f"a Prove-retry: for another head reopens nothing ({r.rc}, {proves(r)})")
     r = run(tmp, world([comment(90, f"Re: Prove: acer-swift (head {HEAD})")]), slots=[slot("dev1")], args=prove)
     check(proves(r) == want, f"a line that only ends in Prove: does not count ({proves(r)}, {r.err[-200:]})")
     r = run(tmp, {**world([]), "fail": {"herdr": ["pane list"]}}, slots=[slot("dev1")], args=prove)
@@ -1527,8 +1541,8 @@ def check_unit(tmp, path, github_hosts):
     r = run(tmp, world, argv=argv)
     launches = [p for p in r.plan if p.get("do") == "launch"]
     check(r.rc == 0 and r.claims() == [("acer-swift-prove", "sammasak/nixos-config#9", "prove")] and len(launches) == 1
-          and launches[0]["host"] == "acer-swift" and launches[0]["command"].startswith("flock -n ")
-          and launches[0]["command"].endswith("' nixos-config 9"),
+          and launches[0]["host"] == "acer-swift" and launches[0]["command"].startswith("bash -c ")
+          and launches[0]["command"].endswith(f"' nixos-config 9 'Prove-retry: acer-swift (head {HEAD})'"),
           f"the unit's own command starts the proof of a PR graded 9/10 on acer ({r.rc}, {r.claims()}, {launches}, "
           f"{r.err[-300:]})")
 

@@ -25,7 +25,11 @@ flake.nix pins no rev for it (#1916) (the weekly lane's refusal rule), the ances
 the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
-Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] REPO N...
+Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--proof-lock FILE] [--timeout S]
+[--pin] REPO N...
+One proof per host is in flight (#2101): it holds --proof-lock from before its clone to its exit, and a second one
+prints `prove-pr: proof already running on <host>` and exits 7 at once, no clone and no build queued. A host without
+the lock file says so and runs unserialised.
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
 `UNKNOWN main=...`, never success; a stack posts none, its tree is no single head's, nor does a host without gh. A
@@ -33,7 +37,8 @@ failed post is printed and leaves rc as the checks set it. Its last
 line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
-8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on a host without gh exits 2.
+7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
+a host without gh exits 2.
 """
 
 import argparse
@@ -461,6 +466,8 @@ def main() -> int:
     ap.add_argument("--remote", help="default git@github.com:sammasak/REPO.git")
     ap.add_argument("--workdir", default=str(Path.home() / "scratch"))
     ap.add_argument("--lock", default="/run/work-locks/heavy-work.lock")
+    ap.add_argument("--proof-lock", default="/run/work-locks/prove-pr.lock",
+                    help="held for the whole run without waiting; a second proof on this host exits 7")
     ap.add_argument("--timeout", type=int, default=1500, help="seconds for each test check once it holds the lock")
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("repo")
@@ -483,6 +490,13 @@ def main() -> int:
         print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
               "per check", file=sys.stderr)
         return 2
+    try:
+        fcntl.flock(os.open(a.proof_lock, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        print(f"prove-pr: no {a.proof_lock} here, so proofs on this host are not serialised", file=sys.stderr)
+    except BlockingIOError:
+        print(f"prove-pr: proof already running on {os.uname().nodename}")
+        return 7
     start = time.monotonic()
     workdir = Path(a.workdir)
     workdir.mkdir(parents=True, exist_ok=True)

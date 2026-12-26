@@ -59,7 +59,8 @@ def remote(tmp: Path, name: str, base: dict[str, str], prs: dict[int, dict[str, 
 
 def argv_env(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]) -> tuple[list[str], dict[str, str]]:
     argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(bare), "--workdir", str(tmp / "work"),
-            "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), repo, *map(str, prs)]
+            "--lock", str(tmp / "heavy.lock"), "--proof-lock", str(tmp / "proof.lock"),
+            *(a for c in checks for a in ("--check", c)), repo, *map(str, prs)]
     return argv, {**GIT_ENV, "HOME": str(tmp / "home"), "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}
 
 
@@ -91,6 +92,8 @@ with tempfile.TemporaryDirectory() as t:
     tmp = Path(t)
     (tmp / "heavy.lock").touch()
     (tmp / "heavy.lock").chmod(0o444)
+    (tmp / "proof.lock").touch()
+    (tmp / "proof.lock").chmod(0o444)
     (tmp / "bin").mkdir()
     (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\n")
     (tmp / "bin" / "devenv").chmod(0o755)
@@ -514,6 +517,32 @@ with tempfile.TemporaryDirectory() as t:
     wait_group(waiting, 60)
     check("the run proceeds once the unrelated holder releases", (waiting.returncode, ran.exists()), (0, True))
 
+    held, release, ran = tmp / "proof-held", tmp / "proof-release", tmp / "ran-second-proof"
+    argv, env = argv_env(tmp, "herman", bare, [41], [f"touch {held}; while [ ! -e {release} ]; do sleep 0.1; done"])
+    first = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                             start_new_session=True)
+    deadline = time.monotonic() + 30
+    while not held.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    start = time.monotonic()
+    p = prove(tmp, "herman", bare, [41], [f"touch {ran}"])
+    check("a second proof on the host exits 7 at once",
+          (held.exists(), p.returncode, time.monotonic() - start < 5), (True, 7, True))
+    check("it says a proof is already running on this host",
+          p.stdout.strip(), f"prove-pr: proof already running on {os.uname().nodename}")
+    check("the second proof clones nothing, runs no check and leaves the first one's clone",
+          (ran.exists(), [d.name for d in (tmp / "work").iterdir()]), (False, ["prove-herman-41"]))
+    release.touch()
+    wait_group(first, 60)
+    p = prove(tmp, "herman", bare, [41], [f"touch {ran}"])
+    check("the first proof ends green and the next one then runs", (first.returncode, p.returncode, ran.exists()),
+          (0, 0, True))
+    argv, env = argv_env(tmp, "herman", bare, [41], ["true"])
+    argv[argv.index("--proof-lock") + 1] = str(tmp / "no-proof.lock")
+    p = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
+    check("a host without the proof lock file says so and proves unserialised",
+          (p.returncode, "not serialised" in p.stderr, (tmp / "no-proof.lock").exists()), (0, True, False))
+
     herman_src, herman = tmp / "pinned-src", tmp / "pinned.git"
     git(tmp, "init", "-q", "-b", "main", str(herman_src))
     revs = [commit(herman_src, {"h": f"{i}\n"}, f"c{i}") for i in range(5)]
@@ -593,7 +622,8 @@ with tempfile.TemporaryDirectory() as t:
 
     def pin(n: int, checks: tuple[str, ...] = (), at: Path = cfg, path: str = "") -> subprocess.CompletedProcess[str]:
         argv = [sys.executable, "-I", str(SCRIPT), "--remote", str(at), "--workdir", str(tmp / "work"),
-                "--lock", str(tmp / "heavy.lock"), *(a for c in checks for a in ("--check", c)), "nixos-config",
+                "--lock", str(tmp / "heavy.lock"), "--proof-lock", str(tmp / "proof.lock"),
+                *(a for c in checks for a in ("--check", c)), "nixos-config",
                 "--pin", str(n)]
         env = {**GIT_ENV, "GIT_CONFIG_GLOBAL": str(gitconfig), "HOME": str(tmp / "home"),
                "PATH": path or f"{tmp / 'bin'}:{GIT_ENV['PATH']}"}

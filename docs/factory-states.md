@@ -269,8 +269,10 @@ Guards:
 - **The proof starts by itself, and is not required.** When a herman or nixos-config head holds a counted grade of 9 or
   more, the picker runs `scripts/prove-pr.py` from a fresh clone of main in the idle Herdr workspace `prove` on acer
   (`--prove`), then posts `Prove: <host> (head <sha>)` on the PR; one proof per head, so a proof that ends with no
-  verdict (a conflict, a failed fetch) is the coordinator's to rerun. prove-pr.py posts status `prove/pr-plus-main`
-  on the head. The ruleset on main requires no status, and the picker and exporter do not read it: MISSING.
+  verdict (a conflict, a failed fetch) is the coordinator's to rerun. One proof per host is in flight: prove-pr.py
+  holds `/run/work-locks/prove-pr.lock` without waiting, and a second one exits 7 with `proof already running on
+  <host>`; the picker's pane then posts `Prove-retry: <host> (head <sha>)` and the next tick starts that proof again.
+  prove-pr.py posts status `prove/pr-plus-main` on the head. The ruleset on main requires no status, and the picker and exporter do not read it: MISSING.
 
 ## D. Improvement (how the factory changes itself)
 

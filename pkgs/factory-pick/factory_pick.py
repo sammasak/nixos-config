@@ -3,9 +3,10 @@
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per
 free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
-head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR. A slot whose guest has the
-heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
-so it is not reset under its build (#2073). Dry run unless --apply."""
+head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR; a proof that found another
+one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next tick. A slot whose
+guest has the heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one
+with a pane, so it is not reset under its build (#2073). Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -51,9 +52,11 @@ LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
 LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
-PROVE = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && "
+PROVE = ("bash -c 'd=$(mktemp -d) && "
          "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-         "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' {repo} {n}")
+         "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+         "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$2\"; exit $rc' "
+         "{repo} {n} 'Prove-retry: {host} (head {sha})'")
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -365,9 +368,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if on_head[-1] >= 9:
             if it.repo not in PROVEN or not re.fullmatch("[0-9a-f]{40}", it.sha):
                 return None
-            proved = any(re.fullmatch(rf"Prove: \S+ \(head {it.sha}\)", b.split("\n", 1)[0].rstrip())
-                         for _, b in it.comments)
-            return None if proved else "prove"
+            started, busy = (sum(bool(re.fullmatch(rf"{word}: \S+ \(head {it.sha}\)", b.split("\n", 1)[0].rstrip()))
+                                 for _, b in it.comments) for word in ("Prove", "Prove-retry"))
+            return None if started > busy else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
@@ -517,7 +520,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         taken.add(proof.key)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane,
-                        "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number)},
+                        "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, host=host,
+                                                sha=proof.sha)},
                        {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})"}])
     return groups
 
