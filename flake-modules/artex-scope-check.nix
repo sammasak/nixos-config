@@ -2,6 +2,7 @@
 let
   fleetModule = ../modules/core/fleet.nix;
   scope = import ../lib/artex-scope.nix lib;
+  written = (import ../modules/homelab/artex-eligible.nix).homelab.artex.eligible;
   patched =
     patch: args:
     let
@@ -113,8 +114,8 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         artex-scope = pkgs.writeText "artex-scope" (
-          assert expect "the eligible list as written fails ${toString (failing { } { })}" (
-            failing { } { } == [ ]
+          assert expect "the eligible list as written fails ${toString (failing { } written)}" (
+            failing { } written == [ ]
           );
           assert expect "the fixture listeners fail ${toString (failing fixture two)}" (
             failing fixture two == [ ]
