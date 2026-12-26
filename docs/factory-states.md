@@ -190,14 +190,18 @@ All slot hosts should run the same deployed sha. `factory_slot_host_deployed_inf
 deploy record; `FactoryFleetSkew` fires when they name different shas for 90 min.
 
 The exporter has three slot states and reads no `Stuck:` line. Free is 0 entries and no live task. Busy is a live task
-(an item in running or fix) or 15 min of CPU at 0.05 cores or more. Stuck is the rest, and `FactorySlotStuck` pages
+(an item in running or fix), 15 min of CPU at 0.05 cores or more, or a guest process with the heavy-work lock open
+(`worker_heavy_lock_open`: it waits for the lock or holds it, #2073; the picker reads the same series and does not
+reset such a slot). Stuck is the rest, and `FactorySlotStuck` pages
 on it. So a slot that reviews, or an implement slot whose PR is already open, shows as stuck when its CPU is flat.
 And a slot with a `Stuck:` line and a busy guest shows as busy.
 
 ## C. Delivery (a merged change until it is live)
 
-One delivery is one merged PR on one scheduled host. Only the deploy repository is tracked, for merges since the
-exporter's `--live-since`. Every merged PR there counts until a line settles it; no code reads "changes a host".
+One delivery is one merged PR on one scheduled host its files reach. Only the deploy repository is tracked, for
+merges after the exporter's `--await-since` (#2042's merge, #2073). A merged PR counts until a line settles it, on
+every scheduled host, or when each of its files is hostless or under `hosts/<dir>/` on the hosts of those dirs alone
+(a `hosts/<dir>/ssh_known_hosts` reaches every host: each closure reads them all).
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,

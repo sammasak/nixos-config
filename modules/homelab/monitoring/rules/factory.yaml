@@ -11,6 +11,8 @@ groups:
           description: "{{ $labels.repo }}#{{ $labels.pr }} has had a 9/10 or better verdict on its head for {{ $value | humanizeDuration }} and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
           query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map?var-repo={{ $labels.repo }}"
+          next_action: "Coordinator: merge it on its green narrow check (rule 2), or answer why not on the PR."
       - alert: FactoryNotLiveOnHost
         expr: |
           count by (job, instance, node, host) (
@@ -26,6 +28,8 @@ groups:
           description: '{{ $labels.host }} has {{ $value }} merged PR(s) not found live, the oldest awaiting live there {{ with printf "bottomk(1, factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host=%q})" $labels.host | query }}{{ with first . }}{{ .Labels.repo }}#{{ .Labels.pr }} merged {{ .Value | humanizeTimestamp }}{{ end }}{{ else }}unknown{{ end }}: each deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit''s journal on lenovo and the host''s inside-names probes.'
           query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the deploy unit's journal on lenovo, deploy the host and read the change live there, or revert it."
       - alert: FactoryStateOverLimit
         expr: |
           factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 2 * 45 * 60
@@ -39,6 +43,8 @@ groups:
           description: "The oldest {{ $labels.repo }} item in {{ $labels.state }} has waited {{ $value | humanizeDuration }}, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
           query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
+          next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
       - alert: FactoryPinBehind
         expr: factory_pin_behind_seconds{job="node-exporter"} > 3 * 86400
         labels:
@@ -49,6 +55,8 @@ groups:
           description: "{{ $labels.repo }} has a merged PR {{ $value | humanizeDuration }} old that the flake.lock on nixos-config main does not pin, over 3 days: it reaches no host. Bump that input in a nixos-config PR (nix flake update <input>), or revert the merge."
           query: 'factory_pin_behind_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypinbehind"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map?var-repo={{ $labels.repo }}"
+          next_action: "Coordinator: open a nixos-config PR that bumps that input, or revert the merge."
       - alert: FactoryOutcomesStale
         expr: time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"} > 20 * 60
         labels:
@@ -59,6 +67,31 @@ groups:
           description: "The factory-outcomes exporter on {{ $labels.node }} last wrote its textfile {{ $value | humanizeDuration }} ago (every 5 min when well): FactoryPrReadyToMerge and FactoryNotLiveOnHost read stale data. Read systemctl status factory-outcomes and journalctl -u factory-outcomes on lenovo."
           query: 'time() - factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesstale"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read systemctl status factory-outcomes and its journal on lenovo, then start the unit."
+      - alert: FactoryMapSeriesAbsent
+        expr: |
+          count(
+            label_replace(absent(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}), "series", "factory_outcomes_last_run_timestamp_seconds", "", "")
+            or label_replace(absent(factory_state_items{job="node-exporter"}), "series", "factory_state_items", "", "")
+            or label_replace(absent(factory_state_oldest_seconds{job="node-exporter"}), "series", "factory_state_oldest_seconds", "", "")
+            or label_replace(absent(factory_state_dwell_seconds_bucket{job="node-exporter"}), "series", "factory_state_dwell_seconds_bucket", "", "")
+            or label_replace(absent(factory_state_dwell_seconds_count{job="node-exporter"}), "series", "factory_state_dwell_seconds_count", "", "")
+            or label_replace(absent(factory_issues{job="node-exporter"}), "series", "factory_issues", "", "")
+            or label_replace(absent(factory_slots{job="node-exporter"}), "series", "factory_slots", "", "")
+            or label_replace(absent(factory_unattended_merges_total{job="node-exporter"}), "series", "factory_unattended_merges_total", "", "")
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $value }} of the series the factory map reads are absent"
+          description: "For 15 min {{ $value }} of the 8 series the factory map always reads have had no sample at all: the map shows no data there, and FactoryOutcomesStale is silent because it has nothing to compare. The query lists the series that are present; a name missing from it is absent."
+          query: 'count by (__name__) ({__name__=~"factory_(outcomes_last_run_timestamp_seconds|state_items|state_oldest_seconds|state_dwell_seconds_bucket|state_dwell_seconds_count|issues|slots|unattended_merges_total)",job="node-exporter"})'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymapseriesabsent"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
       - alert: FactoryPickStale
         expr: time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"} > 15 * 60
         labels:
@@ -70,6 +103,8 @@ groups:
           description: "The picker on {{ $labels.node }} last finished a tick {{ $value | humanizeDuration }} ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
           query: 'time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read systemctl --user status factory-pick and its journal on lenovo."
       - alert: FactoryOutcomesIncomplete
         expr: max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0
         for: 30m
@@ -81,6 +116,8 @@ groups:
           description: "The factory-outcomes exporter on {{ $labels.node }} has failed to read {{ $labels.source }}, stopped at its page cap before the window's end, or (a <repo>-issue-timeline source) left out an issue whose label timeline passed the 100 items it reads, for 30 min: that repository's factory_* series are missing or partial, and its alerts can resolve on missing data. Read journalctl -u factory-outcomes on lenovo for the gh error, raise --max-pages, or for a timeline cut find the issue with over 100 label events."
           query: 'max by (job, instance, node, source) (factory_outcomes_source_failed{job="node-exporter"}) > 0 or max by (job, instance, node, source) (factory_outcomes_source_truncated{job="node-exporter"}) > 0'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryoutcomesincomplete"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read journalctl -u factory-outcomes on lenovo for the gh error on that source, and raise --max-pages if it stopped at the page cap."
       - alert: FactoryReadyUnclaimed
         expr: sum(factory_slots{job="node-exporter",state="free"}) > 0 and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"}) > 0
         for: 15m
@@ -93,6 +130,8 @@ groups:
           description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
           query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read systemctl --user status factory-pick and its journal on lenovo; the picker should have claimed the ready issue."
       - alert: FactoryStateUnassigned
         expr: |
           factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"} > 15 * 60
@@ -111,6 +150,8 @@ groups:
           description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
           query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
+          next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
       - alert: FactoryFleetSkew
         expr: count by (job, instance, node) (count by (job, instance, node, sha) (factory_slot_host_deployed_info{job="node-exporter"})) > 1
         for: 90m
@@ -123,6 +164,8 @@ groups:
           description: "For 90 min the deploy records of the picker slot hosts have named {{ $value }} different shas: the slots build and review on different code, and a fleet listener on one may refuse the other (acer refused msi with 403 on 25 Dec). Deploy origin/main to the host that is behind (just deploy HOST on lenovo) and read its deploy unit's journal for why its timer did not."
           query: 'factory_slot_host_deployed_info{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryfleetskew"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: deploy origin/main to the slot host that is behind, and read its deploy unit's journal on lenovo for why its timer did not."
       - alert: FactorySlotStuck
         expr: factory_slots{job="node-exporter",state="stuck"} > 0
         for: 30m
@@ -135,6 +178,8 @@ groups:
           description: "For 30 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
           query: 'factory_slots{job="node-exporter",state="stuck"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the slot's worker_work_entries, then run worker-reset on that slot."
       - alert: FactoryNoDelivery
         expr: |
           sum(factory_slots{job="node-exporter",state="busy"}) > 0
@@ -148,6 +193,8 @@ groups:
           description: "For 4 h at least one picker slot has been busy ({{ $value }} now) while factory:verified_deliveries:count24h, the PRs found live on a host in 24 h, has not risen: the slots work but nothing reaches a host. Read the review, mergeable and merged_not_live items in factory_state_items and the FactoryPrReadyToMerge and FactoryNotLiveOnHost alerts for where the work waits."
           query: 'sum(factory_slots{job="node-exporter",state="busy"}) and on () factory:verified_deliveries:count24h'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: find where the work waits on the review, mergeable and merged_not_live cards, then grade, merge or deploy it."
       - alert: LocalLaneRescueHigh
         expr: served_model:pi_ticket_local_reviewed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
         for: 30m

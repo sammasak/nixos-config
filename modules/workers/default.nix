@@ -14,7 +14,8 @@ let
   user = profile.username;
   inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
-  signed = cfg.ghHostsFile != null;
+  sopsSigned = cfg.ghTokenFile != null;
+  signed = sopsSigned || cfg.ghHostsFile != null;
   ghFleet = config.sam.fleet.listeners.github-egress;
   hostName = config.networking.hostName;
   forwarded = !signed && lib.elem hostName ghFleet.from;
@@ -105,6 +106,15 @@ let
     }
   '';
   githubToken = "${dev.paths.egress.private}/github-token";
+  githubSecrets = lib.genAttrs [ "token" "basic" ] (key: "github_egress_${key}");
+  githubAuth =
+    if sopsSigned then
+      lib.mapAttrs (_: n: "${dev.paths.egress.credentials}/${n}") githubSecrets
+    else
+      {
+        token = githubToken;
+        basic = "${githubToken}.basic";
+      };
   githubRewrite = hostAddress: {
     "http://${hostAddress}:${toString dev.egress.github.port}/".insteadOf = [
       "https://github.com/"
@@ -172,7 +182,7 @@ let
         method POST
       }
       handle @git {
-        ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
+        ${upstream "https://github.com" "Basic {file.${githubAuth.basic}}"}
       }
       handle @publicRefs {
         ${unsigned}
@@ -181,7 +191,7 @@ let
         ${unsigned}
       }
       handle @read {
-        ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+        ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
       }
 
       handle {
@@ -242,6 +252,7 @@ let
   '';
   headless = a: i: lib.elem a i.headlessAgents;
   codexKey = ../../secrets/codex/api-key.yaml;
+  egressKey = ../../secrets/github/egress.yaml;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
       lib.filterAttrs (
@@ -339,7 +350,21 @@ let
         (pkgs.callPackage ../../pkgs/worker-start/package.nix {
           prompts = "${skillsSrc}/skills/factory-loop/prompts";
         })
+        (pkgs.callPackage ../../pkgs/guest-probe/package.nix { })
       ];
+      environment.etc."guest-probe.json".text = builtins.toJSON {
+        host = devEnvironment.hostAddress;
+        github_port = dev.egress.github.port;
+        inherit (cfg) repos;
+        gateway = [ config.sam.fleet.gateway ];
+        lan = lib.mapAttrsToList (_: h: h.address) (
+          lib.filterAttrs (_: h: h.power == null && !h.sleeps) config.sam.fleet.hosts
+        );
+        public = [
+          "1.1.1.1"
+          "140.82.121.4"
+        ];
+      };
       networking.firewall.enable = false;
       programs = {
         ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
@@ -392,7 +417,7 @@ let
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];
           example = [ "sammasak/nixos-config" ];
-          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST, signed with the token of sam.workers.ghHostsFile; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter). Any other repository is a git fetch alone, unsigned, so only a public one answers. On a host without ghHostsFile that calls sam.fleet.listeners.github-egress the list is unused: every call goes to that listener, whose host holds it to its own sam.workers.repos and push filter, as a slot named after the calling host.";
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST, signed with the token of sam.workers.ghTokenFile or, without it, ghHostsFile; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter). Any other repository is a git fetch alone, unsigned, so only a public one answers. On a host with neither that calls sam.fleet.listeners.github-egress the list is unused: every call goes to that listener, whose host holds it to its own sam.workers.repos and push filter, as a slot named after the calling host.";
         };
       };
       shell = mkOption {
@@ -438,7 +463,13 @@ in
     ghHostsFile = mkOption {
       type = types.nullOr types.externalPath;
       default = null;
-      description = "The host user's gh `hosts.yml`, whose token the proxy signs egress.github calls with; null when the host user has no gh login.";
+      description = "The host user's gh `hosts.yml`, whose token the proxy signs egress.github calls with while ghTokenFile is null; null when the host user has no gh login.";
+    };
+    ghTokenFile = mkOption {
+      type = types.nullOr types.path;
+      default = if builtins.pathExists egressKey then egressKey else null;
+      defaultText = lib.literalExpression "secrets/github/egress.yaml once it exists, else null";
+      description = "The sops file whose `token`, and `basic` (base64 of `x-access-token:` and that token), the proxy signs egress.github calls with, as credentials of its own unit; null, the token of ghHostsFile signs them.";
     };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
@@ -507,16 +538,16 @@ in
               respond 403
             }
             handle @push {
-              ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
+              ${upstream "https://github.com" "Basic {file.${githubAuth.basic}}"}
             }
             handle @pulls {
-              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+              ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
             }
             handle @pullEdit {
-              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+              ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
             }
             handle @issues {
-              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+              ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
             }
             handle {
               respond 403
@@ -679,9 +710,13 @@ in
           for = onGithub;
           site = if signed then githubSite else forwardSite;
           port = 4102;
-          secrets = lib.optionalAttrs (!forwarded) { "gh-hosts.yml" = cfg.ghHostsFile; };
-          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set, and the host does not call sam.fleet.listeners.github-egress.";
-          prepare = lib.optional signed (lib.getExe githubTokenFromHosts);
+          secrets =
+            if sopsSigned then
+              lib.mapAttrs' (_: n: lib.nameValuePair n (config.sops.secrets.${n}.path or null)) githubSecrets
+            else
+              lib.optionalAttrs (!forwarded) { "gh-hosts.yml" = cfg.ghHostsFile; };
+          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghTokenFile or ghHostsFile, neither of which this host sets, and the host does not call sam.fleet.listeners.github-egress.";
+          prepare = lib.optional (signed && !sopsSigned) (lib.getExe githubTokenFromHosts);
           guest.env = {
             GH_TOKEN = "held-by-the-host";
             GH_CONFIG_DIR = "${home}/.config/gh";
@@ -790,7 +825,7 @@ in
           };
         };
       })
-      (lib.mkIf (refsHeld != [ ]) {
+      (lib.mkIf (refsHeld != [ ] && !sopsSigned) {
         services.dev-env-egress-gh = {
           serviceConfig.Type = "oneshot";
           enableStrictShellChecks = true;
@@ -826,6 +861,18 @@ in
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
+      (lib.mkIf (sopsSigned && lib.any onGithub (lib.attrValues dev.instances)) (
+        lib.mapAttrs' (
+          key: n:
+          lib.nameValuePair n {
+            inherit key;
+            sopsFile = cfg.ghTokenFile;
+            owner = "root";
+            mode = "0400";
+            restartUnits = [ "dev-env-egress.service" ];
+          }
+        ) githubSecrets
+      ))
       (lib.mkIf (lib.elem "gateway" dev.hostEgress) {
         llm_gateway_pi_key = {
           sopsFile = ../../secrets/claude/llm-gateway.yaml;
@@ -842,6 +889,10 @@ in
     ];
 
     assertions = [
+      {
+        assertion = !sopsSigned || cfg.ghHostsFile == null;
+        message = "sam.workers: ghTokenFile and ghHostsFile are both set, and GitHub calls are signed from one source: drop ghHostsFile, the sops secret replaces the home's gh login.";
+      }
       {
         assertion =
           config.sam.herdr.machines != [ ] -> sameHosts (map (m: m.target) config.sam.herdr.machines);

@@ -118,7 +118,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
   it. At three fruitless claims on an item since
   its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
-  `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
+  `Held: 3 claims ended with no result` with a `Slots:` line and, per claim, a line `- <slot> <job>: ` followed by
+  `no closing comment` or a quote of its closing comment, such as a worker's `Done: none` and what blocks it: the
+  first two non-empty lines as one line, cut at 300 characters, with `Grade:` written `Grade ` so that no reader of
+  the PR's comments counts a quoted grade. Removing the hold restarts the count after that comment.
 - **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
@@ -498,6 +501,9 @@ Work leaves an environment only by `git push` from inside it.
   With `egress.github.repos`, `github` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.
+  With `sam.workers.ghTokenFile` (the owner's sops file once it is committed, ADR 0099; none yet) the token is that
+  file's `token` and `basic` secrets instead, root's alone under `/run/secrets` and read by Caddy only as the proxy
+  unit's credentials: every slot host then signs its own calls, and no home, extraction or path unit is involved.
   It also refuses the repository's administration and any URI with an encoded slash, backslash, dot or
   percent, `..` or `//`. Git reaches it through `10.233.<i>.1:4102` (`insteadOf` for `https://github.com/`,
   `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` at the guest's
@@ -509,4 +515,4 @@ Work leaves an environment only by `git push` from inside it.
   The root oneshot `agents-lane-key` extracts both keys for host signing. Each guest has a dummy key.
   Requests are in `journalctl -u dev-env-egress`, logger
   `<service>-<name>`. A rotated token restarts the proxy: sops restarts it for
-  the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.
+  the Claude login and the `ghTokenFile` secrets, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.
