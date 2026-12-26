@@ -879,6 +879,53 @@ def check_contract(tmp, skills):
                   f"({r.mutations()}, {r.err[-200:]})")
 
 
+MEASURED = {"Metric:": "Metric: share of improvements with a before-reading.",
+            "Before:": "Before: 10 of 19, by `gh issue list --label factory --json body --jq length`",
+            "Check:": "Check: scripts/test-factory-pick.py"}
+
+
+def check_factory(tmp):
+    def one(body, *labels):
+        r = run(tmp, {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", *labels, body=body)]}}, slots=[slot("dev1")])
+        return r, [line for line in r.err.splitlines() if "o/r#7 is labelled factory" in line]
+
+    full = "What: x\r\n" + "\r\n".join(MEASURED.values()) + "\r\nSize: s\r\n"
+    r, logged = one(full, "factory")
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "implement")] and not logged,
+          f"a factory issue with Metric:, Before: and Check: lines is claimed ({r.claims()}, {r.err[-300:]})")
+    for key in MEASURED:
+        r, logged = one("\n".join(v for k, v in MEASURED.items() if k != key), "factory")
+        check(r.rc == 0 and not r.claims() and not r.mutations() and len(logged) == 1 and key in logged[0],
+              f"a factory issue with no {key} line gets no job and one log line naming it ({r.claims()}, {logged})")
+    for key, line in [("Metric:", "Metric:"), ("Metric:", "Metric:   "), ("Before:", "Before: 10 of 19"),
+                      ("Before:", "Before: `gh issue list`"), ("Before:", "Before: none, `gh issue list`"),
+                      ("Metric:", "Metric:share"), ("Check:", "Check: test-factory-pick.py"),
+                      ("Check:", "Check: scripts/test-factory-pick"), ("Check:", "Check: pkgs/factory-pick.py, tested later"),
+                      ("Before:", "Before: 10 of 19 ``"), ("Check:", "Check: none"),
+                      ("Check:", "Check: scripts/factory-pick.py"), ("Check:", "Check: a test of the picker"),
+                      ("Check:", "check: scripts/test-factory-pick.py")]:
+        r, logged = one("\n".join(line if k == key.strip() else v for k, v in MEASURED.items()), "factory")
+        check(r.rc == 0 and not r.claims() and len(logged) == 1 and key.strip() in logged[0],
+              f"{line!r} counts as a missing {key.strip()} line ({r.claims()}, {logged})")
+    for line in ["Check: flake-modules/factory-pick-check.nix", "Check: `python3 tests/test_x.py`"]:
+        r, logged = one("\n".join(line if k == "Check:" else v for k, v in MEASURED.items()), "factory")
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "implement")] and not logged,
+              f"{line!r} names a check file ({r.claims()}, {r.err[-300:]})")
+    for labels in [("agent:pool-running",), ("agent:pool-ready", "agent:pool-hold"), ("agent:pool-parked",)]:
+        r = run(tmp, {"issues": {"o/r": [issue(7, 3, "factory", *labels)]},
+                      "comments": {"o/r#7": [claim(1, "dev1", "implement")]},
+                      "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}}, slots=[slot("dev1"), slot("dev2")])
+        check(r.rc == 0 and not r.claims() and "o/r#7 is labelled factory" not in r.err,
+              f"a factory issue labelled {labels} is not an implement candidate, so its lines are not logged "
+              f"({r.claims()}, {r.err[-300:]})")
+    r, logged = one("", "size:s")
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "implement")] and not logged,
+          f"an issue without the factory label is picked as before, with no metric lines ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 3, "factory")]}}, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "triage")],
+          f"an untriaged factory issue with no metric lines is still triaged ({r.claims()}, {r.err[-300:]})")
+
+
 def check_wip(tmp):
     world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2)]}}
     slots = [slot("dev1"), slot("dev2")]
@@ -1402,7 +1449,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_factory, check_wip, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done):
             test(tmp)
         if a.unit:
