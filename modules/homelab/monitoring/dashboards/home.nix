@@ -83,7 +83,7 @@ in
     })
     (tile {
       title = "Changes in progress";
-      description = "Work items between Ready for a worker and Merged, not yet live, over all projects. Opens the factory map.";
+      description = "Work items between Ready for a worker and Approved to merge, over all projects: the same count as Items in work on the factory map. What is merged and waits to be live is counted in the path below. Opens the factory map.";
       gridPos = grid 8 5 4 4;
       expr = ''sum(factory_state_items{${job},state=~"${page.active}"})'';
       links = [ (link "Factory map" "/d/factory-map") ];
@@ -157,17 +157,18 @@ in
     {
       type = "table";
       title = "Projects: where each one stands";
-      description = "One row per GitHub repository the factory works on. In progress: items between ready and merged-not-live. Oldest wait: the longest any item has sat in its current step. Merged: pull requests merged in the last 7 days and in the 7 days before, so the two columns side by side say better or worse. Cost: estimated model cost of the changes merged in the last 7 days. A project name opens its page.";
+      description = "One row per GitHub repository the factory works on. In progress: items between ready and approved to merge. Merged, not live: merged changes whose live check has not passed. Oldest wait: the longest any item in progress has sat in its current step. Merged: pull requests merged in the last 7 days and in the 7 days before, so the two columns side by side say better or worse. Cost: estimated model cost of the changes merged in the last 7 days. A project name opens its page.";
       datasource = prom;
       gridPos = grid 0 13 24 8;
       targets = [
         (table "A" inWork)
         (table "B" ''sum by (repo) (factory_state_items{${job},state="review"})'')
-        (table "C" ''max by (repo) (factory_state_oldest_seconds{${job},state=~"${page.active}"})'')
-        (table "D" (page.mergedSince "" day))
-        (table "E" (page.mergedSince "" week))
-        (table "F" (page.mergedBefore "" week))
-        (table "G" (
+        (table "C" ''sum by (repo) (factory_state_items{${job},state="merged_not_live"})'')
+        (table "D" ''max by (repo) (factory_state_oldest_seconds{${job},state=~"${page.active}"})'')
+        (table "E" (page.mergedSince "" day))
+        (table "F" (page.mergedSince "" week))
+        (table "G" (page.mergedBefore "" week))
+        (table "H" (
           page.costOf "" "factory_pr_merged_timestamp_seconds{${job}} > time() - ${toString week}"
         ))
       ];
@@ -190,16 +191,18 @@ in
               "Time 5" = true;
               "Time 6" = true;
               "Time 7" = true;
+              "Time 8" = true;
             };
             renameByName = {
               repo = "Project";
               "Value #A" = "In progress";
               "Value #B" = "Waiting for review";
-              "Value #C" = "Oldest wait";
-              "Value #D" = "Merged, 24 h";
-              "Value #E" = "Merged, last 7 d";
-              "Value #F" = "Merged, 7 d before";
-              "Value #G" = "Cost, last 7 d";
+              "Value #C" = "Merged, not live";
+              "Value #D" = "Oldest wait";
+              "Value #E" = "Merged, 24 h";
+              "Value #F" = "Merged, last 7 d";
+              "Value #G" = "Merged, 7 d before";
+              "Value #H" = "Cost, last 7 d";
             };
           };
         }
@@ -313,7 +316,7 @@ in
             renameByName = {
               alertname = "Alert";
               severity = "Severity";
-              Value = "Firing for";
+              Value = "How many";
             };
           };
         }
@@ -323,7 +326,7 @@ in
           noValue = "nothing is firing";
         };
         overrides = [
-          (byName "Firing for" [
+          (byName "How many" [
             (prop "custom.align" "right")
             (prop "custom.width" 110)
           ])
@@ -335,7 +338,7 @@ in
         cellHeight = "sm";
         sortBy = [
           {
-            displayName = "Firing for";
+            displayName = "How many";
             desc = true;
           }
         ];

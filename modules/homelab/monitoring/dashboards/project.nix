@@ -41,26 +41,27 @@ let
   day = 86400;
   sel = '',repo="$repo"'';
   series = name: "${name}{${job}${sel}}";
-  merged =
-    off: since: "${series "factory_pr_merged_timestamp_seconds"}${off} > time() - ${toString since}";
+  window = from: to: "> time() - ${toString from} <= time() - ${toString to}";
+  merged = from: to: "${series "factory_pr_merged_timestamp_seconds"} ${window from to}";
   passed =
-    off: since:
-    "avg((${series "factory_review_first_grade"}${off} >= bool 9) and on (repo, pr) (${merged off since}))";
+    from: to:
+    "avg((${series "factory_review_first_grade"} >= bool 9) and on (repo, pr) (${merged from to}))";
   leadHours =
-    off: since:
-    "quantile(0.5, (${series "factory_pr_merged_timestamp_seconds"}${off} - ${series "factory_pr_opened_timestamp_seconds"}${off}) and (${merged off since})) / 3600";
-  costSum =
-    off: since: "sum(${series "factory_pr_cost_usd"}${off} and on (repo, pr) (${merged off since}))";
+    from: to:
+    "quantile(0.5, (${series "factory_pr_merged_timestamp_seconds"} - ${series "factory_pr_opened_timestamp_seconds"}) and (${merged from to})) / 3600";
+  costSum = from: to: "sum(${series "factory_pr_cost_usd"} and on (repo, pr) (${merged from to}))";
+  mergedAt =
+    from: to:
+    "count(${series "factory_pr_merged_timestamp_seconds"} @ end() ${window from to}) or vector(0)";
   measure = name: expr: ''label_replace(${expr}, "measure", "${name}", "", "")'';
   measures =
-    off: since:
+    from: to:
     lib.concatStringsSep " or " [
-      (measure "Merged changes" "count(${merged off since})")
-      (measure "First review passed, %" "100 * ${passed off since}")
-      (measure "Median hours from opened to merged" (leadHours off since))
-      (measure "Cost of merged changes, USD" (costSum off since))
+      (measure "Merged changes" "count(${merged from to}) or vector(0)")
+      (measure "First review passed, %" "100 * ${passed from to}")
+      (measure "Median hours from opened to merged" (leadHours from to))
+      (measure "Cost of merged changes, USD" (costSum from to))
     ];
-  before = " offset ${toString week}s";
   pull = link "Open the pull request on GitHub" "${page.github}/\${repo}/pull/\${__data.fields.pr}";
   bars = title: description: gridPos: unit: metric: {
     type = "bargauge";
@@ -210,7 +211,7 @@ in
     template [
       (tile {
         title = "Changes in progress";
-        description = "This project's work items between Ready for a worker and Merged, not yet live.";
+        description = "This project's work items between Ready for a worker and Approved to merge. What is merged and waits to be live is in the bars and the list below.";
         gridPos = grid 0 0 4 4;
         expr = ''sum(factory_state_items{${job}${sel},state=~"${page.active}"}) or vector(0)'';
         links = [ (link "This project on the work item page" workItems) ];
@@ -226,7 +227,7 @@ in
         title = "Merged, last 24 h";
         description = "Pull requests of this project merged in the last 24 hours.";
         gridPos = grid 8 0 4 4;
-        expr = "count(${merged "" day}) or vector(0)";
+        expr = "count(${merged day 0}) or vector(0)";
         links = [
           (link "Merged pull requests on GitHub" "${page.github}/\${repo}/pulls?q=is%3Apr+is%3Amerged")
         ];
@@ -245,14 +246,14 @@ in
         title = "First review passed, 7 d";
         description = "Share of the pull requests merged in the last 7 days whose first review gave at least 9 of 10. Higher means less rework.";
         gridPos = grid 16 0 4 4;
-        expr = passed "" week;
+        expr = passed week 0;
         unit = "percentunit";
       })
       (tile {
         title = "Cost of merges, last 7 d";
         description = "Estimated model cost, in US dollars, of the sessions that built the pull requests merged in the last 7 days. A change whose sessions are not all known is left out.";
         gridPos = grid 20 0 4 4;
-        expr = costSum "" week;
+        expr = costSum week 0;
         unit = "currencyUSD";
         decimals = 2;
       })
@@ -271,12 +272,12 @@ in
       {
         type = "timeseries";
         title = "Merged in the trailing 24 hours: this week against the week before";
-        description = "Each point is the number of pull requests merged in the 24 hours before it. The blue line is this week; the grey line is the same moment one week earlier. Blue above grey means more was merged than a week ago.";
+        description = "Each point is the number of pull requests merged in the 24 hours before it. The blue line is this week; the grey line is the same moment one week earlier. Blue above grey means more was merged than a week ago. Merges older than 14 days are not kept, so the grey line is short of merges at its left edge.";
         datasource = prom;
         gridPos = grid 0 12 14 8;
         targets = [
-          (ranged "A" "count(${merged "" day}) or vector(0)" "this week")
-          (ranged "B" "count(${merged before (week + day)}) or vector(0)" "the week before")
+          (ranged "A" (mergedAt day 0) "this week")
+          (ranged "B" (mergedAt (week + day) week) "the week before")
         ];
         fieldConfig = {
           defaults = {
@@ -320,8 +321,8 @@ in
         datasource = prom;
         gridPos = grid 14 12 10 8;
         targets = [
-          (table "A" (measures "" week))
-          (table "B" (measures before (2 * week)))
+          (table "A" (measures week 0))
+          (table "B" (measures (2 * week) week))
         ];
         transformations = [
           {
@@ -385,7 +386,7 @@ in
         "The ten pull requests merged in the last 7 days whose sessions cost the most, in US dollars. The number opens the pull request."
         (grid 12 20 12 8)
         "no cost is known"
-        "topk(10, ${series "factory_pr_cost_usd"} and on (repo, pr) (${merged "" week}))"
+        "topk(10, ${series "factory_pr_cost_usd"} and on (repo, pr) (${merged week 0}))"
         "currencyUSD"
         {
           pr = "Pull request";
@@ -425,7 +426,7 @@ in
                 alertname = "Alert";
                 state = "Step";
                 severity = "Severity";
-                Value = "Firing for";
+                Value = "How many";
               };
             };
           }
