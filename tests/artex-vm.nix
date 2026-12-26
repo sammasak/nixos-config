@@ -35,6 +35,7 @@ let
   guest = "10.234.0.2";
   hostEnd = "10.234.0.1";
   stem = (import ../modules/homelab/paddock-arms.nix).served.stem;
+  inherit (asus.homelab.artex) edgeUsers;
   paddockFixture = pkgs.writers.writePython3 "paddock-fixture" { } ''
     import http.server
     import json
@@ -210,6 +211,7 @@ pkgs.testers.runNixOSTest {
 
 
     UNIT_ENV = {
+        "ARTEX_EDGE_PEERS", "ARTEX_EDGE_USERS", "ARTEX_EDGE_USER_HEADER",
         "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS",
         "ARTEX_JWT_KEY_DIR", "ARTEX_LLM_BASE_URL", "ARTEX_LLM_MODEL",
         "ARTEX_LLM_PROVIDER", "ARTEX_METRICS_ADDR", "ARTEX_PG_DSN",
@@ -327,27 +329,70 @@ pkgs.testers.runNixOSTest {
         print(f"PASS: black-pi reads GET /metrics through artex-metrics ({len(series)} artex series), "
               "POST is 405, / is not the UI, no other host")
 
-    with subtest("the setup token is in the guest journal, not the host's"):
-        status, line = inside(
-            "journalctl -u artex -o cat --grep 'Setup token'")
-        assert status == 0, line
-        token = line.strip().splitlines()[-1].rsplit(" ", 1)[-1]
-        assert len(token) >= 16, line
+    with subtest("edge identity is on, no setup token; the guest journal stays in the guest"):
+        LINE = "edge identity sign-in is on"
+        status, out = inside(f"journalctl -u artex -o cat --grep '{LINE}'")
+        assert status == 0 and LINE in out, out
+        status, out = inside("journalctl -u artex -o cat --grep 'Setup token'")
+        assert status == 1, out
         host_log = asus.succeed("journalctl -m -o cat --no-pager")
-        assert token not in host_log
+        assert LINE not in host_log, "the guest journal reached the host's journal"
         on_disk = asus.succeed(
             "find /var/log/journal /var/lib/nixos-containers/artex/var/log "
             "-name '*.journal' -newer /etc/machine-id 2>/dev/null | "
-            "xargs -r grep -l 'Setup token' || true")
+            f"xargs -r grep -l '{LINE}' || true")
         assert on_disk.strip() == "", on_disk
-        print("PASS: the setup token is in the guest journal, not the host's")
+        print("PASS: edge identity is on, no setup token; the guest journal holds the start line, "
+              "the host journal and every journal file on disk do not")
+
+    with subtest("through artex-ui the edge's username signs in; another path does not"):
+        STATUS = f"http://{ASUS}:11541/api/auth/status"
+
+        def via_edge(user=None, fail=True):
+            h = f"-H 'X-Authentik-Username: {user}' " if user is not None else ""
+            flag = "--fail " if fail else ""
+            return edge.succeed(
+                f"curl {flag}--silent --max-time 10 "
+                f"--interface {EDGE} {h}{STATUS}", timeout=T)
+
+        signed = {u: json.loads(via_edge(u)) for u in ${builtins.toJSON edgeUsers}}
+        for user, got in signed.items():
+            assert got.get("initialized") is True and got.get("token"), (user, got)
+        jwt = signed["claude-coordinator"]["token"]
+        assert via_edge("mallory", fail=False) == '{"error":"This user may not sign in to ARTEX"}\n'
+        stock = json.loads(via_edge())
+        assert stock == {"initialized": False}, stock
+        tasks = edge.succeed(
+            f"curl --fail --silent --max-time 10 --interface {EDGE} "
+            f"-H 'Authorization: Bearer {jwt}' http://{ASUS}:11541/api/tasks", timeout=T)
+        assert tasks.lstrip().startswith(("[", "{")), tasks
+        for forged in ("", f"-H 'X-Forwarded-For: {HOST_END}' -H 'Forwarded: for={HOST_END}' "):
+            status, out = inside(
+                f"{CURL} --fail --silent --max-time 10 "
+                f"-H 'X-Authentik-Username: claude-coordinator' {forged}"
+                f"http://{GUEST}:8787/api/auth/status")
+            assert status == 0 and json.loads(out) == {"initialized": False}, (forged, out)
+        root = json.loads(asus.succeed(
+            f"{CURL} --fail --silent --max-time 10 "
+            f"-H 'X-Authentik-Username: claude-coordinator' "
+            f"http://{GUEST}:8787/api/auth/status", timeout=T))
+        assert root.get("token"), root
+        metrics_status = edge.succeed(
+            f"curl --silent --write-out '\\n%{{http_code}}' --max-time 10 --interface {PROM} "
+            f"-H 'X-Authentik-Username: claude-coordinator' http://{ASUS}:11542/api/auth/status", timeout=T)
+        body, _, code = metrics_status.rpartition("\n")
+        assert code == "404" and "token" not in body, metrics_status
+        _, artex_log = inside("journalctl -u artex -o cat --no-pager")
+        host_log = asus.succeed("journalctl -m -o cat --no-pager")
+        for got in signed.values():
+            assert got["token"] not in artex_log and got["token"] not in host_log
+        for user in signed:
+            assert user not in artex_log, user
+        print("PASS: the edge's username signs in through artex-ui, an unlisted one gets 403, "
+              "no header is stock; from inside the container, forged hops included, no session; "
+              "root on asus shares the proxy's address; the metrics socket answers 404; no token or username in a journal")
 
     with subtest("ARTEX's connection test reaches the Paddock fixture"):
-        body = json.dumps(
-            {"password": "Fixture-Passw0rd-artex!", "setup_token": token})
-        jwt = json.loads(asus.succeed(
-            f"{CURL} --fail --max-time 10 -H 'Content-Type: application/json' "
-            f"-d '{body}' http://{GUEST}:8787/api/auth/init"))["token"]
         req = json.dumps({"provider": "ollama", "model": "${stem}",
                           "base_url": f"http://{ASUS}:11540/v1",
                           "streaming": False})

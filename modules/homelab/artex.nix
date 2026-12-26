@@ -20,6 +20,7 @@ let
   metrics = 8789;
   nft = lib.getExe pkgs.nftables;
   modelUrl = "${paddock.url}/v1";
+  edgeHeader = "X-Authentik-Username";
   execStart = "${lib.getExe pkgs.artex} -addr ${guest}:${toString api} -data /var/lib/artex/data -proxy= -exec-uid -1";
   systemEnv = [
     "LOCALE_ARCHIVE"
@@ -49,6 +50,9 @@ let
     "ARTEX_TASK_BUDGET_TURNS"
     "ARTEX_INTENT_BUDGET_TOKENS"
     "ARTEX_INTENT_BUDGET_TURNS"
+    "ARTEX_EDGE_USER_HEADER"
+    "ARTEX_EDGE_PEERS"
+    "ARTEX_EDGE_USERS"
     "NORMA_DISABLE_RIPGREP"
     "PATH"
     "LOCALE_ARCHIVE"
@@ -149,6 +153,9 @@ let
         ARTEX_TASK_BUDGET_TURNS = "80";
         ARTEX_INTENT_BUDGET_TOKENS = "120000";
         ARTEX_INTENT_BUDGET_TURNS = "25";
+        ARTEX_EDGE_USER_HEADER = edgeHeader;
+        ARTEX_EDGE_PEERS = hostEnd;
+        ARTEX_EDGE_USERS = lib.concatStringsSep "," cfg.edgeUsers;
         NORMA_DISABLE_RIPGREP = "1";
         PATH = lib.mkForce "/var/empty";
       };
@@ -230,7 +237,17 @@ let
   guestSystemd = config.containers.artex.config.systemd;
 in
 {
-  options.homelab.artex.enable = lib.mkEnableOption "ARTEX on Paddock in the container `artex`, its UI for the edge on sam.fleet.listeners.artex-ui and its metrics for Prometheus on sam.fleet.listeners.artex-metrics";
+  options.homelab.artex = {
+    enable = lib.mkEnableOption "ARTEX on Paddock in the container `artex`, its UI for the edge on sam.fleet.listeners.artex-ui and its metrics for Prometheus on sam.fleet.listeners.artex-metrics";
+    edgeUsers = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9._@-]+");
+      default = [
+        "sammasak"
+        "claude-coordinator"
+      ];
+      description = "Authentik usernames that sign in to ARTEX's one account with no password: the ${edgeHeader} the edge's outpost sets, taken only from the UI proxy's end of ${veth} (ADR 0100). Empty refuses everyone.";
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     containers.artex = {
@@ -325,6 +342,13 @@ in
         message = "modules/homelab/artex.nix: ARTEX's model must be provider ollama at ${modelUrl} (sam.fleet.listeners.paddock-asus), not ${
           env.ARTEX_LLM_PROVIDER or "unset"
         } at ${env.ARTEX_LLM_BASE_URL or "unset"}.";
+      }
+      {
+        assertion =
+          env.ARTEX_EDGE_PEERS or null == hostEnd && env.ARTEX_EDGE_USER_HEADER or null == edgeHeader;
+        message = "modules/homelab/artex.nix: ARTEX must take ${edgeHeader} from ${hostEnd} alone, the UI proxy's end of ${veth}, not ${
+          env.ARTEX_EDGE_USER_HEADER or "unset"
+        } from ${env.ARTEX_EDGE_PEERS or "unset"}; any other peer could name itself a signed-in user.";
       }
       {
         assertion =
