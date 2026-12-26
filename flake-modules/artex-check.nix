@@ -270,6 +270,20 @@ in
                 lib.mkAfter "EXTRA_NSPAWN_FLAGS=\"--bind-ro=/run/fixture:/etc/systemd/system.control/artex.service.d\"\n";
             }
           }
+          seed u1 "container units" ${
+            seededArgs {
+              systemd.services."container@artex".serviceConfig.EnvironmentFile = lib.mkAfter [
+                "${asus.pkgs.writeText "u1" "EXTRA_NSPAWN_FLAGS=\"--network-macvlan=eth1\"\n"}"
+              ];
+            }
+          }
+          seed u2 "container drop-ins" ${
+            seededArgs {
+              systemd.packages = [
+                (asus.pkgs.writeTextDir "etc/systemd/system/container@artex.service.d/override.conf" "[Service]\nEnvironmentFile=/run/fixture\n")
+              ];
+            }
+          }
           seed unit-environment "Environment names" ${
             seededArgs {
               containers.artex.config.systemd.services.artex.environment.OPENAI_API_KEY = "fixture";

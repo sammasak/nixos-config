@@ -64,7 +64,7 @@ rec {
     toString [
       c.containers.artex.config.system.build.etc
       (pkgs.writeText "artex-container.json" (builtins.toJSON (definition c.containers.artex)))
-      "${c.system.build.etc}/etc/nixos-containers/artex.conf"
+      c.system.build.etc
       (builtins.unsafeDiscardStringContext (toString c.containers.artex.path))
     ];
   script = ''
@@ -84,8 +84,24 @@ rec {
       if [ "$(ls "$s"/system-environment-generators)" != env-generator ]; then echo "rendered: environment generators"; bad=1; fi
       ${jq} -S . "$2" > container.json
       diff -u ${./artex-container.json} container.json || { echo "rendered: container definition"; bad=1; }
-      sed "s|^SYSTEM_PATH=$4\$|SYSTEM_PATH=@path@|" "$3" > artex.conf
+      sed "s|^SYSTEM_PATH=$4\$|SYSTEM_PATH=@path@|" "$3/etc/nixos-containers/artex.conf" > artex.conf
       diff -u ${./artex.conf} artex.conf || { echo "rendered: artex.conf"; bad=1; }
+      h=$3/etc/systemd
+      for u in container@.service container@artex.service; do
+        echo "== $u"
+        cat "$h/system/$u"
+        for x in $(grep -oE '^Exec[A-Za-z]*=[-@+!:]*/nix/store/[^ ]+' "$h/system/$u" | sed -E 's/^[^=]*=[-@+!:]*//' | sort -u); do
+          echo "== $u $x"
+          cat "$x"
+        done
+      done | sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/@hash@-|g' > units
+      diff -u ${./artex-units.txt} units || { echo "rendered: container units"; bad=1; }
+      for d in system/container@artex.service.d system/container@.service.d system/service.d system.control system.attached; do
+        if [ -n "$(find -L "$h/$d" -mindepth 1 2>/dev/null)" ]; then find -L "$h/$d" -mindepth 1; echo "rendered: container drop-ins"; bad=1; fi
+      done
+      find -H "$h/system" \( -name 'container@artex*' -o -lname '*container@artex*' -o -name 'container@.service' -o -lname '*container@.service' \) -printf '%P -> %l\n' | sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/@hash@-|g' | LC_ALL=C sort > unit-names
+      diff -u ${./artex-unit-names.txt} unit-names || { echo "rendered: container unit names"; bad=1; }
+      if cat "$3"/etc/tmpfiles.d/*.conf | grep -qE '^[^#[:space:]]+[[:space:]]+(/etc/systemd|/run/systemd/(system|transient|generator|attached))'; then echo "rendered: unit directories in tmpfiles"; bad=1; fi
       return $bad
     }
   '';
