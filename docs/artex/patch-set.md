@@ -123,8 +123,8 @@ The tag picks the parts at build time.
 
 **Files.** `server/auth.go:324-359,412-461`.
 
-**Intent.** Per-run build only; the standing build keeps stock first-time setup, which the ADR's first-start flow
-uses. No setup token is generated or logged. The password hash, the JWT key and the secret key are read
+**Intent.** Per-run build only. The standing build has no first-time setup either, through the edge identity
+patch below. No setup token is generated or logged. The password hash, the JWT key and the secret key are read
 once at start from a descriptor systemd passes (`OpenFile=` on a root-only file), and the descriptor is closed.
 None of the three is read from the environment or from a path the server's user can open. Without the
 descriptor the server does not start. `POST /api/auth/init` is not served.
@@ -132,6 +132,27 @@ descriptor the server does not start. `POST /api/auth/init` is not served.
 **Tests.** An empty database and a captured log: no token appears. Login works with the run's password and the
 server refuses to start without the descriptor. A session signed with another run's key is rejected. After
 start, the server's environment and its open descriptors hold none of the three values.
+
+## Standing build: edge identity
+
+**Files.** New `server/edge_identity.go` and its test; one line each at the top of `authStatus` and
+`initSetupToken` in `server/auth.go`, a `Server` field, the settings read in `cmd/artex/main.go`, and the
+`authStatus` effect of the login page. The fork's `PATCHES.md` row `edge-identity` lists every line.
+
+**Intent.** Off unless `ARTEX_EDGE_USER_HEADER`, `ARTEX_EDGE_PEERS` and `ARTEX_EDGE_USERS` are all set; the
+standing module sets them (ADR 0100, "Sign-in"). Then `GET /api/auth/status` from a listed TCP peer with exactly
+one listed username in the header answers the normal session token; an unlisted, empty or repeated value gets
+403; any other peer, or no header, gets the stock answer. No setup token is made. The login limiter is never
+touched, and no username, header value or token reaches a log line or a metric. The run build does not set the
+three variables, so the patch is inert there.
+
+**Tests.** Ten gate tests in `server`, run by the package build against a sandbox PostgreSQL: allowed peer and
+user signs in; the same header from other peers, IPv6 and mapped forms included, is stock; unlisted, case-changed,
+padded, empty and repeated values get 403, and an empty list refuses everyone; no header is stock; feature off
+ignores the header and still makes the setup token; `X-Forwarded-For`, `X-Real-Ip`, `Forwarded` and
+`True-Client-Ip` cannot fake the peer, even with the sender a trusted proxy; no setup token and
+`POST /api/auth/init` 403 while on; the limiters stay empty; logs and a metrics scrape carry no username or token;
+the three settings parse as documented.
 
 ## Patch 4: fetch, manifest and evidence
 

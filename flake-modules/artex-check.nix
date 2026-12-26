@@ -13,6 +13,7 @@ let
   defaultEnv = "systemd.settings.Manager sets DefaultEnvironment";
   passEnv = "ARTEX's unit sets PassEnvironment";
   exec = "ARTEX's ExecStart is not the module's own";
+  edge = "ARTEX must take X-Authentik-Username from 10.234.0.1 alone";
   cases = {
     real = {
       got = failing asus.config;
@@ -98,6 +99,18 @@ let
         systemd.services.artex.serviceConfig.PassEnvironment = "OPENAI_API_KEY";
       });
       expect = [ passEnv ];
+    };
+    edge-peer = {
+      got = seeded (artexEnv {
+        ARTEX_EDGE_PEERS = lib.mkForce "10.234.0.0/30";
+      });
+      expect = [ edge ];
+    };
+    edge-header = {
+      got = seeded (artexEnv {
+        ARTEX_EDGE_USER_HEADER = lib.mkForce "X-Forwarded-User";
+      });
+      expect = [ edge ];
     };
     exec-start = {
       got = seeded (inGuest {

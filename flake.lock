@@ -7,17 +7,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798286024,
-        "narHash": "sha256-d9EPutjj+sNxffC0LGjKHPXQ3FRtDN1FPLQsjdtOs9g=",
-        "ref": "homelab",
-        "rev": "7bbd1dc42b56cea683bd5163630fb42f29b8282e",
-        "revCount": 1152,
+        "lastModified": 1798296390,
+        "narHash": "sha256-VQh1ks0PK1EaBWpGC9nVNTr7rKk2dXWTzs6q78ue5Cw=",
+        "ref": "patch/edge-identity",
+        "rev": "01e66cda91ea9facb3996ca5890986332067da64",
+        "revCount": 1153,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/ARTEX"
       },
       "original": {
-        "ref": "homelab",
-        "rev": "7bbd1dc42b56cea683bd5163630fb42f29b8282e",
+        "ref": "patch/edge-identity",
+        "rev": "01e66cda91ea9facb3996ca5890986332067da64",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/ARTEX"
       }

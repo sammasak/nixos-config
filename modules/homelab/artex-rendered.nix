@@ -1,6 +1,9 @@
 { lib, pkgs }:
 let
   envNames = [
+    "ARTEX_EDGE_PEERS"
+    "ARTEX_EDGE_USERS"
+    "ARTEX_EDGE_USER_HEADER"
     "ARTEX_INTENT_BUDGET_TOKENS"
     "ARTEX_INTENT_BUDGET_TURNS"
     "ARTEX_JWT_KEY_DIR"
