@@ -85,12 +85,16 @@ let
       title = "Work item";
       line = "A work item is an issue and the change that closes it. It moves left to right; the lower row holds the detours.";
       columns = 7;
-      rows = 4;
+      rows = 5;
       dive = state: "/d/factory-work-item?var-state=${state}&\${repo:queryparam}";
       targets = [
         {
           expr = "sum by (state) (factory_state_items{${mine}})";
           legend = "{{state}} items";
+        }
+        {
+          expr = "sum by (state) (factory_state_items{${mine}}) - sum by (state) (factory_state_unassigned_items{${mine}})";
+          legend = "{{state}} assigned";
         }
         {
           expr = "max by (state) (factory_state_oldest_seconds{${mine}})";
@@ -131,7 +135,13 @@ let
           live = state: {
             count = "${state} items";
             status = "${state} load";
-            rows = flow state;
+            rows = flow state ++ [
+              {
+                label = "Assigned";
+                field = "${state} assigned";
+                total = "${state} items";
+              }
+            ];
           };
         in
         [
@@ -252,6 +262,7 @@ let
               row = 1;
               title = "On hold";
               limit = "7 days";
+              rows = flow "hold";
               to = [
                 (detour "ready" top bottom)
                 (detour "dropped" left right)
@@ -764,15 +775,32 @@ let
           (text "${id} label ${toString i}" (place (x + 14) (rowAt i) 76 card.line) 11 ink.secondary "left" (
             fixed r.label
           ))
-          (text "${id} ${suffix}" (place (x + 80) (rowAt i) (inner - 66) card.line) 11 (
-            if quiet then
-              ink.dim
-            else if live then
-              ink.primary
-            else
-              ink.secondary
-          ) "right" value)
         ]
+        ++ (
+          if r ? total then
+            [
+              (text "${id} ${suffix}" (place (x + 80) (rowAt i) 52 card.line) 11 ink.primary "right" (
+                bound r.field "unknown"
+              ))
+              (text "${id} ${suffix} of" (place (x + 132) (rowAt i) 18 card.line) 11 ink.secondary "center" (
+                fixed "of"
+              ))
+              (text "${id} ${suffix} total" (place (x + 150) (rowAt i) (
+                inner - 136
+              ) card.line) 11 ink.primary "right" (bound r.total "unknown"))
+            ]
+          else
+            [
+              (text "${id} ${suffix}" (place (x + 80) (rowAt i) (inner - 66) card.line) 11 (
+                if quiet then
+                  ink.dim
+                else if live then
+                  ink.primary
+                else
+                  ink.secondary
+              ) "right" value)
+            ]
+        )
       ) rows
     )
     ++ [
@@ -895,7 +923,7 @@ let
           {
             matcher = {
               id = "byRegexp";
-              options = "/ (items|slots|left)$/";
+              options = "/ (items|slots|left|assigned)$/";
             };
             properties = [
               {
@@ -1255,7 +1283,7 @@ let
     title = "By project";
     description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository.";
     datasource = prom;
-    gridPos = grid 0 11 24 8;
+    gridPos = grid 0 12 24 8;
     targets = map (c: perRepo (lib.removePrefix "Value #" c.field) c.expr) projectColumns;
     transformations = [
       { id = "merge"; }
@@ -1631,21 +1659,21 @@ in
             }
         )
       )
-      (canvas "work-item" (grid 0 2 24 9))
+      (canvas "work-item" (grid 0 2 24 10))
       byProject
-      (canvas "slot" (grid 0 19 12 8))
-      (canvas "delivery" (grid 12 19 12 8))
-      (canvas "improvement" (grid 0 27 12 8))
+      (canvas "slot" (grid 0 20 12 8))
+      (canvas "delivery" (grid 12 20 12 8))
+      (canvas "improvement" (grid 0 28 12 8))
       {
         type = "text";
         title = "How to read this page";
-        gridPos = grid 12 27 12 8;
+        gridPos = grid 12 28 12 8;
         options = {
           mode = "markdown";
           content = ''
             The dark factory turns issues into changes that are live on the homelab, with no person in the loop for routine work. Four machines describe it. Each card on this page is one state of one machine.
 
-            A card shows how many are in the state now, how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
+            A card shows how many are in the state now, how many of them a worker holds (Assigned, n of m), how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
 
             The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side. The Capacity row at the bottom says, per host and for the fleet, whether to add worker slots, keep them or remove some, and which reading decided it.
 
@@ -1657,15 +1685,15 @@ in
         type = "row";
         title = "The last 24 hours";
         collapsed = false;
-        gridPos = grid 0 35 24 1;
+        gridPos = grid 0 36 24 1;
         panels = [ ];
       }
     ]
-    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 36 4 3) "s" f.expr { }) flow
+    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 37 4 3) "s" f.expr { }) flow
     ++ [
       (tile "Unattended merges"
         "Share of merges in 24 h that needed no comment from a person between the worker's claim and the merge."
-        (grid 20 36 4 3)
+        (grid 20 37 4 3)
         "percentunit"
         "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)"
         { }
@@ -1675,7 +1703,7 @@ in
         title = "Was each work item state within its limit?";
         description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it.";
         datasource = prom;
-        gridPos = grid 0 39 24 9;
+        gridPos = grid 0 40 24 9;
         targets = [
           {
             datasource = prom;
