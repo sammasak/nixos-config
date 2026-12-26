@@ -50,15 +50,18 @@ in
                 cat tree.jsonl
                 exit 1
               }
-              cp -rs "$dir" "$TMPDIR/seeded/blueprints"
+              cp -r "$dir" "$TMPDIR/seeded/blueprints"
               chmod -R u+w "$TMPDIR/seeded"
-              ln -s ${seed} "$TMPDIR/seeded/blueprints/custom/${seedName}"
+              cp ${seed} "$TMPDIR/seeded/blueprints/custom/${seedName}"
               if run seeded-runtime "$TMPDIR/seeded/blueprints" > seeded.jsonl; then
                 cat tree.jsonl seeded.jsonl
                 echo "authentik-blueprints-apply: the seeded unresolved !Find applied" >&2
                 exit 1
               fi
-              grep -Fx '{"failed": ["custom/${seedName}"]}' seeded.jsonl
+              grep -Fx '{"failed": ["custom/${seedName}"]}' seeded.jsonl || {
+                cat seeded.jsonl
+                exit 1
+              }
               cat tree.jsonl seeded.jsonl
               touch "$out"
             '';
