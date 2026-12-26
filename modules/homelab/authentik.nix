@@ -24,7 +24,8 @@ let
   state = "/var/lib/authentik";
   backups = "/var/lib/authentik-backup";
   pullKey = "restrict,from=\"${config.sam.fleet.hosts.lenovo-21CB001PMX.address}\",command=\"cat ${backups}/latest.dump\" ${config.programs.ssh.knownHosts.lenovo-21CB001PMX.publicKey}";
-  blueprints = pkgs.symlinkJoin {
+  blueprints = pkgs.runCommand "authentik-blueprints" { } "cp -rL ${joinedBlueprints} $out";
+  joinedBlueprints = pkgs.symlinkJoin {
     name = "authentik-blueprints";
     paths = [
       "${django}/blueprints"
