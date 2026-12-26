@@ -1,5 +1,5 @@
 {
- "rev": "ab40834567475c449bb34f84a9aa50a6587cb471",
+ "rev": "7bbd1dc42b56cea683bd5163630fb42f29b8282e",
  "routes": [
   {"method": "GET", "path": "/api/exploration/findings/{id}/traffic", "served": true, "file": "finding_traffic.go", "line": 84},
   {"method": "POST", "path": "/api/exploration/findings/{id}/traffic", "served": false, "file": "finding_traffic.go", "line": 85},

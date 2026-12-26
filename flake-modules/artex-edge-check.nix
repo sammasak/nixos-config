@@ -29,9 +29,19 @@ let
     literal "server.go" ++ literal "side_questions.go" ++ traffic ++ sideGenerated
   );
   listed = lib.sort lib.lessThan (map (r: "${r.method} ${r.path}") decided.routes);
-  patched = lib.filter (p: matches "\n[+][^\n]*HandleFunc" (builtins.readFile p) != [ ]) (
-    lib.filesystem.listFilesRecursive ../pkgs/artex/patches
-  );
+  readFiles = map (f: "server/${f}") [
+    "finding_traffic.go"
+    "server.go"
+    "side_questions.go"
+  ];
+  registering =
+    lib.filter (f: matches "HandleFunc[(]|[.]Handle[(]" (builtins.readFile "${src}/${f}") != [ ])
+      (
+        lib.filter (f: lib.hasSuffix ".go" f && !lib.hasSuffix "_test.go" f) (
+          map (p: lib.removePrefix "${src}/" (toString p)) (lib.filesystem.listFilesRecursive "${src}")
+        )
+      );
+  unread = lib.subtractLists readFiles registering;
   served = lib.filter (r: r.served) decided.routes;
 in
 {
@@ -59,8 +69,8 @@ in
           assert lib.assertMsg (lib.all (r: !(lib.hasInfix "..." r.path || lib.hasInfix "{$}" r.path)) served)
             "artex-edge-routes: a served route has a Go multi-segment or exact-match wildcard, which the artex site's segment pattern does not render";
           assert lib.assertMsg (
-            patched == [ ]
-          ) "artex-edge-routes: ${toString patched} register routes the list cannot see";
+            unread == [ ]
+          ) "artex-edge-routes: ${toString unread} register routes the list cannot see";
           pkgs.runCommand "artex-edge-routes" { } "echo ${toString (lib.length registered)} > $out";
         artex-ui-policy =
           pkgs.runCommand "artex-ui-policy"
