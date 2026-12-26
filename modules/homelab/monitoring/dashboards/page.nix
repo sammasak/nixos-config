@@ -16,7 +16,7 @@ rec {
   };
   job = ''job="node-exporter"'';
   github = "https://github.com/sammasak";
-  active = "ready|running|review|fix|mergeable|merged_not_live";
+  active = "ready|running|review|fix|mergeable";
   steps = look.workItemOrder;
   grid = x: y: w: h: {
     inherit
@@ -132,7 +132,7 @@ rec {
     "count by (repo) (factory_pr_merged_timestamp_seconds{${job}${selector}} > time() - ${toString seconds})";
   mergedBefore =
     selector: seconds:
-    "count by (repo) (factory_pr_merged_timestamp_seconds{${job}${selector}} offset ${toString seconds}s > time() - ${toString (2 * seconds)})";
+    "count by (repo) (factory_pr_merged_timestamp_seconds{${job}${selector}} > time() - ${toString (2 * seconds)} <= time() - ${toString seconds})";
   costOf =
     selector: merged:
     "sum by (repo) (factory_pr_cost_usd{${job}${selector}} and on (repo, pr) (${merged}))";
