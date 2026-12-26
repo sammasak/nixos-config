@@ -30,7 +30,7 @@ let
       ];
   githubHosts = lib.concatStringsSep "," (
     lib.attrNames (
-      lib.filterAttrs (_: c: c.config.sam.workers.ghHostsFile != null) config.flake.nixosConfigurations
+      lib.filterAttrs (_: c: c.config.sops.secrets ? github_egress_token) config.flake.nixosConfigurations
     )
   );
   waits = builtins.toJSON {
