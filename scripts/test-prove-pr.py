@@ -528,23 +528,27 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, batched(p.stdout), "[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
            "flake: 0 of 15 checks' drvPath differ from main's" in p.stdout), (0, [], True, True))
     fail_main.touch()
+    nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [102], [])
-    check("a failed eval on main selects every check of the tree",
-          (p.returncode, batched(p.stdout), "flake: a drvPath eval failed, so every check of the 15 is selected"
-           in p.stdout, re.search(r"drvPath\)'\] rc=3$", p.stdout, re.M) is not None), (0, every, True, True))
+    unmapped = "unmapped: flake.lock (the checks' drvPaths did not evaluate)"
+    check("a failed eval on main leaves flake.lock unmapped, skips the tree's eval and builds no check: UNKNOWN",
+          (p.returncode, batched(p.stdout), unmapped in p.stdout, re.search(r"drvPath\)'\] rc=3$", p.stdout, re.M) is not None,
+           len([ln for ln in nix_runs.read_text().splitlines() if "drvPath" in ln]),
+           "[devenv tasks run nixos:push-eval] rc=0" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")),
+          (0, [], True, True, 1, True, True))
     fail_main.unlink()
     fail_head.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [])
-    check("a failed eval on the tree selects every check, never a FAIL with no check run",
-          (p.returncode, batched(p.stdout), "[devenv tasks run nixos:push-eval] rc=0" in p.stdout, "evalboom" in p.stdout,
-           "stopped at the first failure" in p.stdout, p.stdout.splitlines()[-3:-2]),
-          (0, every, True, True, False, ["verdict: PASS"]))
+    check("a failed eval on the tree leaves flake.lock unmapped, never every check, never a FAIL with no check run",
+          (p.returncode, batched(p.stdout), unmapped in p.stdout, "evalboom" in p.stdout,
+           "stopped at the first failure" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")),
+          (0, [], True, True, False, True))
     fail_head.unlink()
     hang.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
-    check("a hung eval on the tree is killed at --timeout and selects every check",
+    check("a hung eval on the tree is killed at --timeout and leaves flake.lock unmapped",
           (p.returncode, re.search(r"drvPath\)'\] rc=124$", p.stdout, re.M) is not None, batched(p.stdout),
-           p.stdout.splitlines()[-3:-2]), (0, True, every, ["verdict: PASS"]))
+           unmapped in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True, True))
     hang.unlink()
     p = prove(tmp, "nixos-config", flakes, [103], [])
     check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),

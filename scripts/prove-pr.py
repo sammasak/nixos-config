@@ -7,8 +7,9 @@ first, each check a `--rebuild` build (a cache hit is not a run), then nixos:pus
 what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
 host; a cached result on the same
 derivation is the same evidence), flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
-check when either side's eval fails or is killed (main's first; the tree's is then skipped), as one of every check ran out of memory at 8.4 GB on acer-dev1; each
-eval bounded by --timeout). A file selects every check the
+when either side's eval fails or is killed (main's first; the tree's is then skipped), flake.nix and flake.lock are
+unmapped, the verdict UNKNOWN, never every check: one eval of every check ran out of memory at 8.4 GB on acer-dev1;
+each eval bounded by --timeout). A file selects every check the
 flake-modules file defining it declares (flake-parts' own definition locations, generated names included), and every
 check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
@@ -197,11 +198,10 @@ def shown(label: str) -> str:
         else f"checks.x86_64-linux.{label}"
 
 
-def moved(clone: Path, lock: str, timeout: int, every: set[str]) -> set[str]:
+def moved(clone: Path, lock: str, timeout: int) -> set[str] | None:
     was, now = drv_diff(clone, lock, timeout, "checks.x86_64-linux")
     if was is None or now is None:
-        print(f"flake: a drvPath eval failed, so every check of the {len(every)} is selected")
-        return every
+        return None
     hit = {n for n, d in now.items() if was.get(n) != d}
     print(f"flake: {len(hit)} of {len(now)} checks' drvPath differ from main's")
     return hit
@@ -232,15 +232,15 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     owners: dict[str, list[str]] = {}
     for d in json.loads(p.stdout):
         owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
-    drvs = moved(clone, lock, timeout, {n for own in owners.values() for n in own}) if set(changed) & set(FLAKE) else set()
+    drvs = moved(clone, lock, timeout) if set(changed) & set(FLAKE) else set()
     pkgs = package_drvs(clone, lock, timeout) if any(PKG_FILE.fullmatch(f) for f in changed) else set()
     own, other = list[str](), list[str]()
     for f in changed:
-        if PKG_FILE.fullmatch(f) and pkgs is None:
-            print(f"unmapped: {f} (the pkgsDir drvPaths did not evaluate)")
+        if PKG_FILE.fullmatch(f) and pkgs is None or f in FLAKE and drvs is None:
+            print(f"unmapped: {f} (the {'pkgsDir drvPaths' if PKG_FILE.fullmatch(f) else "checks' drvPaths"} did not evaluate)")
             unknown.append(f)
             continue
-        hit = sorted(mapped(clone, f, owners, drvs) | (pkgs or set() if PKG_FILE.fullmatch(f) else set()))
+        hit = sorted(mapped(clone, f, owners, drvs or set()) | (pkgs or set() if PKG_FILE.fullmatch(f) else set()))
         named = [h for h in hit if not h.endswith("(no check)")]
         if named and (f not in held or named == hit) and not (
                 f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])
