@@ -190,7 +190,9 @@ All slot hosts should run the same deployed sha. `factory_slot_host_deployed_inf
 deploy record; `FactoryFleetSkew` fires when they name different shas for 90 min.
 
 The exporter has three slot states and reads no `Stuck:` line. Free is 0 entries and no live task. Busy is a live task
-(an item in running or fix) or 15 min of CPU at 0.05 cores or more. Stuck is the rest, and `FactorySlotStuck` pages
+(an item in running or fix), 15 min of CPU at 0.05 cores or more, or a guest process with the heavy-work lock open
+(`worker_heavy_lock_open`: it waits for the lock or holds it, #2073; the picker reads the same series and does not
+reset such a slot). Stuck is the rest, and `FactorySlotStuck` pages
 on it. So a slot that reviews, or an implement slot whose PR is already open, shows as stuck when its CPU is flat.
 And a slot with a `Stuck:` line and a busy guest shows as busy.
 

@@ -19,7 +19,10 @@ FILE's device and inode: whether a granted lock is listed, and per waiter (a slo
 process's cgroup v2 path, else host, an unreadable cgroup included) the blocked requests and the age in whole seconds
 of the oldest, from btime in <proc>/stat and field 22 of <proc>/<pid>/stat, for a waiter that is a flock(1)
 process only, which starts as its wait does (any other waiter, such as a long-lived process calling flock(2), or
-one whose stat is unreadable, counts but has no age), 0 with none, one series for host and each active slot with a ControlGroup; a lock file,
+one whose stat is unreadable, counts but has no age), 0 with none, one series for host and each active slot with a ControlGroup, and
+per such slot with a readable cgroup whether a process in it waits for the lock or has FILE open in <proc>/<pid>/fd
+(worker_heavy_lock_open, nixos-config#2073: a guest's wrapper holds the lock on an fd whose locking flock(1) has exited,
+so <proc>/locks names no live holder); a lock file,
 <proc>/locks or btime that cannot be read gives none of them, with one stderr line.
 
 Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] [--heavy-lock FILE]
@@ -42,7 +45,8 @@ from typing import Literal
 
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds",
                  "worker_work_entries", "worker_task_info", "worker_kept_bytes", "worker_kept_archives",
-                 "worker_heavy_lock_held", "worker_heavy_lock_waiters", "worker_heavy_lock_wait_seconds"]
+                 "worker_heavy_lock_held", "worker_heavy_lock_waiters", "worker_heavy_lock_wait_seconds",
+                 "worker_heavy_lock_open"]
 METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
@@ -55,6 +59,7 @@ METRICS: dict[Metric, str] = {
     "worker_kept_archives": "The number of regular files directly in the host's snapshots/kept.",
     "worker_heavy_lock_held": "1 when /proc/locks lists a granted lock on the host's heavy-work lock file, else 0.",
     "worker_heavy_lock_waiters": "The blocked requests on the host's heavy-work lock, by waiter: the slot whose cgroup the blocked process is in, or host.",
+    "worker_heavy_lock_open": "1 when a process in the slot's cgroup is blocked on the host's heavy-work lock or has its file open (holding it), else 0.",
     "worker_heavy_lock_wait_seconds": "The age in seconds of the oldest process blocked on the host's heavy-work lock, by waiter (slot or host), 0 with none.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "CPUUsageNSec", "ActiveEnterTimestamp",
@@ -274,7 +279,22 @@ def started(proc: str, pid: int, btime: int) -> float | None:
         return None
 
 
-def heavy_lock(path: str, proc: str, read: dict[str, dict[str, str]]) -> list[Row]:
+def lock_open(proc: str, cgroup: str, lock: Ident) -> int | None:
+    try:
+        pids = slot_pids(cgroup)
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with os.scandir(f"{proc}/{pid}/fd") as fds:
+                if any((st := e.stat()).st_dev == lock[0] and st.st_ino == lock[1] for e in itertools.islice(fds, MAX_SCAN)):
+                    return 1
+        except OSError:
+            continue
+    return 0
+
+
+def heavy_lock(path: str, proc: str, read: dict[str, dict[str, str]], root: str) -> list[Row]:
     try:
         st = os.stat(path)
         with open(f"{proc}/locks", encoding="utf-8", errors="replace") as f:
@@ -298,7 +318,8 @@ def heavy_lock(path: str, proc: str, read: dict[str, dict[str, str]]) -> list[Ro
         known = [s for s in starts if s is not None]
         rows += [("worker_heavy_lock_waiters", len(starts), {"waiter": group}),
                  ("worker_heavy_lock_wait_seconds", max(0, int(time.time() - min(known))) if known else 0, {"waiter": group})]
-    return rows
+    opened = {s: lock_open(proc, root + g, (st.st_dev, st.st_ino)) for s, g in groups.items()}
+    return rows + [("worker_heavy_lock_open", int(bool(found[s]) or o), {"slot": s}) for s, o in opened.items() if o is not None]
 
 
 def odd(slot: str, key: str, value: str, why: str) -> None:
@@ -348,7 +369,7 @@ def render(slots: list[str], state_dir: pathlib.Path, read: dict[str, dict[str, 
                 rows[metric].append(series(metric, value, slot=slot, **kv))
         else:
             print(f"worker-metrics: container@{slot} not loaded or unreadable: unknown", file=sys.stderr)
-    for metric, value, kv in kept(state_dir) + (heavy_lock(lock, proc, read) if lock else []):
+    for metric, value, kv in kept(state_dir) + (heavy_lock(lock, proc, read, cgroup_root) if lock else []):
         rows[metric].append(series(metric, value, **kv))
     out = []
     for metric, help_text in METRICS.items():

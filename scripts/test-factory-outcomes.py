@@ -35,7 +35,9 @@ An item's exit from a state adds one to each cumulative dwell bucket (le 300 s t
 scripts/fixtures/factory-outcomes/dwell-buckets.json and through a run's textfile; an item still in its state adds
 none. A malformed state file (a part or a stamp of the wrong type, not JSON) loads empty with one `malformed, read as
 empty` line on stderr; a well-formed one, the old flat form included, and a missing one load as before, silently.
-Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
+With LABELS it writes, per metric the runs here wrote to a textfile, the labels it carried (`name label ...`); the
+dashboards check holds every matcher of a panel or rule on such a metric to them.
+Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL [LABELS]"""
 
 import contextlib
 import errno
@@ -45,6 +47,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -390,6 +393,10 @@ def check_states(fo, exe):
     check(got == want, f"an idle claim (work, no live task) whose guest used {fo.FLAT} cores or more over 15 min is "
           f"busy, not stuck (msi dev2 at 0.4 and at {fo.FLAT}); one whose guest was flat (0, or just under) is stuck; "
           f"an empty work dir is free whatever its CPU ({got})")
+    got = fo.slots(idle, [], set(), listed, cpu, frozenset({("msi-ms7758", "dev1"), ("acer-swift", "dev2")}))
+    check(got == {**want[0], ("msi-ms7758", "busy"): 2, ("msi-ms7758", "stuck"): 0},
+          f"an idle claim with a flat guest that has the heavy-work lock open (msi dev1: it waits for the flock, or "
+          f"holds it while the host builds) is busy, not stuck; the lock makes no empty slot busy ({got})")
     got = fo.slots([({"node": "msi-ms7758", "slot": "dev1"}, 0.0)], [{"node": "msi-ms7758", "slot": "dev1", "repo": "r",
                                                                       "issue": "2"}], {("r", "2")}, listed, {})
     check(got[("msi-ms7758", "busy")] == 1, f"a live claim is busy even with no work entries ({got})")
@@ -1287,6 +1294,13 @@ def check_loop(exe, fo, tmp, src, shas):
     del a["vectors"][fo.TASKS]
     kept = json.loads((state / "deployed.json").read_text())
     check("live" not in kept, f"the state file keeps no probe-made live stamp ({sorted(kept)})")
+    a["vectors"][fo.LOCKED] = [({"node": "msi-ms7758", "slot": "dev1"}, 1)]
+    step("the same merge, read again with worker_heavy_lock_open 1 for msi dev1", waiting)
+    rows = series(out.read_text() if out.exists() else "")
+    got = {s: rows.get(key("factory_slots", host="msi-ms7758", state=s)) for s in ("busy", "free", "stuck")}
+    check(got == {"busy": 2, "free": 0, "stuck": 0}, f"through the CLI, msi dev1's flat guest with the heavy-work lock "
+          f"open is busy, not stuck ({got})")
+    del a["vectors"][fo.LOCKED]
     (deploy / "acer-swift.live").write_text(json.dumps({"102": {"sha": c4, "check": "x", "result": "fail", "at": 1797850600}}))
     (deploy / "black-pi.live").write_text(json.dumps({"101": {"sha": c4, "check": "x", "result": "pass", "at": 1797850600}}))
     step("a failed Live-check on acer and another PR's pass on black-pi leave 102 awaiting on both", waiting)
@@ -1396,6 +1410,17 @@ def check_write_atomic(exe, tmp):
           f" (rc {r.returncode}, {r.stderr[-300:]!r}, left {got})")
 
 
+def written_labels(tmp):
+    """`name label label...` per metric a run above wrote to a textfile, with every label it carried there."""
+    found = {}
+    for f in sorted(tmp.rglob("*.prom")):
+        if not f.is_file():
+            continue
+        for name, rest in re.findall(r"^(factory_\w+)(\{.*\})? \S+$", f.read_text(), re.M):
+            found.setdefault(name, set()).update(re.findall(r'(\w+)="', rest))
+    return "".join(f"{name} {' '.join(sorted(labels))}".rstrip() + "\n" for name, labels in sorted(found.items()))
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
@@ -1426,6 +1451,8 @@ def main():
         check_clone_paths(fo, tmp, src)
         check_default_deadline(exe, fo, tmp)
         check_write_atomic(exe, tmp)
+        if len(sys.argv) > 3:
+            pathlib.Path(sys.argv[3]).write_text(written_labels(tmp))
     finish()
 
 

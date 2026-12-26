@@ -102,7 +102,7 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
         proxied = [i for i, (h, _) in enumerate(steps) if backend in dials(h) and not is_forward_auth(h)]
         if len(proxied) != 1:
             found.add("routes")
-        if name == "grafana":
+        if name in ("grafana", "artex"):
             auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
             copies = [x.get("request", {}) for h, _ in steps if is_forward_auth(h) for r in h.get("handle_response", [])
                       for x, _ in flatten([y for rr in r["routes"] for y in rr["handle"]])]
