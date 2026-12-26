@@ -406,7 +406,38 @@ in
           pkgs.writeText "build-bounds-lenovo" "";
 
         build-bounds-acer-swift =
+          let
+            c = hosts.acer-swift.config;
+            x = expect "build-bounds-acer-swift";
+            pool = bytes c.systemd.slices.environments.sliceConfig.MemoryMax;
+            units = lib.mapAttrs (
+              n: _: c.systemd.services."container@${n}".serviceConfig
+            ) c.services.devEnvironments.instances;
+            slots = lib.filterAttrs (_: u: u.Slice == "environments.slice") units;
+            reserves = lib.foldl' (s: u: s + bytes u.MemoryMin) 0 (lib.attrValues units);
+            over = extend "acer-swift" [
+              ({ lib, ... }: { services.devEnvironments.instances.dev1.memory.max = lib.mkForce "8G"; })
+            ];
+          in
           assert daemonBound "acer-swift" "6G";
+          assert x
+            "every slot directly in environments.slice (${toString (lib.attrNames slots)}) is killed at its own MemoryMax, which with every other instance's reserve fits in the pool, so one slot's evaluation cannot bring the slice to its ceiling while its neighbours hold their reserves"
+            (
+              slots ? dev1
+              && slots ? pi1
+              && lib.all (
+                u:
+                bytes (u.MemoryMax or null) != null
+                && bytes u.MemoryMin <= bytes u.MemoryMax
+                && bytes u.MemoryMax + reserves - bytes u.MemoryMin <= pool
+                && bytes u.MemorySwapMax * 4 <= bytes u.MemoryMax
+                && !(u ? MemoryHigh)
+              ) (lib.attrValues slots)
+            );
+          assert x "acer-swift fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "seeded: a slot capped above what its neighbours' reserves leave of the pool fails" (
+            fails "at its cap it would take a neighbour's reserve" over
+          );
           pkgs.writeText "build-bounds-acer-swift" "";
 
         build-bounds-msi-ms7758 =
