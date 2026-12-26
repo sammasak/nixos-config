@@ -10,12 +10,14 @@ let
   host = config.networking.hostName;
   paddock = listeners.paddock-asus;
   ui = listeners.artex-ui;
+  metricsListener = listeners.artex-metrics;
   paddockAddress = hosts.${paddock.host}.address;
   address = hosts.${host}.address;
   veth = "artex0";
   hostEnd = "10.234.0.1";
   guest = "10.234.0.2";
   api = 8787;
+  metrics = 8789;
   nft = lib.getExe pkgs.nftables;
   modelUrl = "${paddock.url}/v1";
   edgeHeader = "X-Authentik-Username";
@@ -42,6 +44,7 @@ let
     "ARTEX_LLM_BASE_URL"
     "ARTEX_LLM_MODEL"
     "ARTEX_PG_DSN"
+    "ARTEX_METRICS_ADDR"
     "ARTEX_JWT_KEY_DIR"
     "ARTEX_TASK_BUDGET_TOKENS"
     "ARTEX_TASK_BUDGET_TURNS"
@@ -66,16 +69,19 @@ let
         meta nfproto ipv6 drop
         ip saddr ${guest} ip daddr ${paddockAddress} tcp dport ${toString paddock.port} accept
         ip saddr ${guest} ip daddr ${hostEnd} tcp sport ${toString api} ct state established accept
+        ip saddr ${guest} ip daddr ${hostEnd} tcp sport ${toString metrics} ct state established accept
         counter drop
       }
       chain output {
         type filter hook output priority filter; policy accept;
         tcp dport ${toString ui.port} fib daddr type local reject with tcp reset
+        tcp dport ${toString metricsListener.port} fib daddr type local reject with tcp reset
         oifname != "${veth}" ip daddr ${guest} counter drop
         oifname != "${veth}" accept
         meta nfproto ipv6 drop
         ip saddr ${paddockAddress} tcp sport ${toString paddock.port} ip daddr ${guest} ct state established accept
         ip saddr ${hostEnd} ip daddr ${guest} tcp dport ${toString api} meta skuid { root, artex-ui } accept
+        ip saddr ${hostEnd} ip daddr ${guest} tcp dport ${toString metrics} meta skuid { root, artex-metrics } accept
         counter drop
       }
       chain forward {
@@ -141,6 +147,7 @@ let
         ARTEX_LLM_BASE_URL = modelUrl;
         ARTEX_LLM_MODEL = (import ./paddock-arms.nix).served.stem;
         ARTEX_PG_DSN = "postgres:///artex?host=/run/postgresql&user=artex";
+        ARTEX_METRICS_ADDR = "${guest}:${toString metrics}";
         ARTEX_JWT_KEY_DIR = "/var/lib/artex/keys";
         ARTEX_TASK_BUDGET_TOKENS = "400000";
         ARTEX_TASK_BUDGET_TURNS = "80";
@@ -199,13 +206,39 @@ let
       };
     };
   };
+  proxyUsers = [
+    "artex-ui"
+    "artex-metrics"
+  ];
+  proxy = user: port: description: {
+    inherit description;
+    requires = [ "container@artex.service" ];
+    after = [ "container@artex.service" ];
+    serviceConfig = {
+      ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min ${guest}:${toString port}";
+      User = user;
+      Group = user;
+      CapabilityBoundingSet = [ "" ];
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      RestrictAddressFamilies = [ "AF_INET" ];
+      SystemCallArchitectures = "native";
+      SystemCallFilter = [ "@system-service" ];
+    };
+  };
   artexUnit = config.containers.artex.config.systemd.services.artex;
   env = artexUnit.environment;
   guestSystemd = config.containers.artex.config.systemd;
 in
 {
   options.homelab.artex = {
-    enable = lib.mkEnableOption "ARTEX on Paddock in the container `artex`, its UI for the edge on sam.fleet.listeners.artex-ui";
+    enable = lib.mkEnableOption "ARTEX on Paddock in the container `artex`, its UI for the edge on sam.fleet.listeners.artex-ui and its metrics for Prometheus on sam.fleet.listeners.artex-metrics";
     edgeUsers = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9._@-]+");
       default = [
@@ -268,48 +301,40 @@ in
           CPUQuota = "200%";
         };
       };
-      artex-ui = {
-        description = "The edge's path to ARTEX's UI: sam.fleet.listeners.artex-ui to the container's API";
-        requires = [ "container@artex.service" ];
-        after = [ "container@artex.service" ];
-        serviceConfig = {
-          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min ${guest}:${toString api}";
-          User = "artex-ui";
-          Group = "artex-ui";
-          CapabilityBoundingSet = [ "" ];
-          NoNewPrivileges = true;
-          PrivateTmp = true;
-          PrivateDevices = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          ProtectKernelTunables = true;
-          ProtectKernelModules = true;
-          ProtectControlGroups = true;
-          RestrictAddressFamilies = [ "AF_INET" ];
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [ "@system-service" ];
-        };
-      };
+      artex-ui =
+        proxy "artex-ui" api
+          "The edge's path to ARTEX's UI: sam.fleet.listeners.artex-ui to the container's API";
+      artex-metrics =
+        proxy "artex-metrics" metrics
+          "Prometheus's path to ARTEX's metrics: sam.fleet.listeners.artex-metrics to the container's metrics listener";
     };
     users = {
-      users.artex-ui = {
+      users = lib.genAttrs proxyUsers (n: {
         isSystemUser = true;
-        group = "artex-ui";
-      };
-      groups.artex-ui = { };
+        group = n;
+      });
+      groups = lib.genAttrs proxyUsers (_: { });
     };
 
-    systemd.sockets.artex-ui = {
-      description = "sam.fleet.listeners.artex-ui: ARTEX's UI for the edge host";
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${address}:${toString ui.port}" ];
-      socketConfig.FreeBind = true;
+    systemd.sockets = {
+      artex-ui = {
+        description = "sam.fleet.listeners.artex-ui: ARTEX's UI for the edge host";
+        wantedBy = [ "sockets.target" ];
+        listenStreams = [ "${address}:${toString ui.port}" ];
+        socketConfig.FreeBind = true;
+      };
+      artex-metrics = {
+        description = "sam.fleet.listeners.artex-metrics: ARTEX's GET /metrics for the Prometheus host";
+        wantedBy = [ "sockets.target" ];
+        listenStreams = [ "${address}:${toString metricsListener.port}" ];
+        socketConfig.FreeBind = true;
+      };
     };
 
     assertions = [
       {
-        assertion = paddock.host == host && ui.host == host;
-        message = "modules/homelab/artex.nix: ARTEX runs on ${host}, but sam.fleet.listeners.paddock-asus serves ${paddock.host} and artex-ui ${ui.host}; the container reaches only its own host's Paddock.";
+        assertion = paddock.host == host && ui.host == host && metricsListener.host == host;
+        message = "modules/homelab/artex.nix: ARTEX runs on ${host}, but sam.fleet.listeners.paddock-asus serves ${paddock.host}, artex-ui ${ui.host} and artex-metrics ${metricsListener.host}; the container reaches only its own host's Paddock.";
       }
       {
         assertion =
@@ -353,6 +378,12 @@ in
       {
         assertion = !(guestSystemd.settings.Manager ? DefaultEnvironment);
         message = "modules/homelab/artex.nix: the container's systemd.settings.Manager sets DefaultEnvironment, which every unit in it, ARTEX included, inherits.";
+      }
+      {
+        assertion = env.ARTEX_METRICS_ADDR or null == "${guest}:${toString metrics}";
+        message = "modules/homelab/artex.nix: ARTEX_METRICS_ADDR is ${
+          env.ARTEX_METRICS_ADDR or "unset"
+        }, not ${guest}:${toString metrics}; the metrics listener binds the veth address only, which the table admits from the artex-metrics proxy.";
       }
       {
         assertion = !(artexUnit.serviceConfig ? PassEnvironment);

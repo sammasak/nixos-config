@@ -85,6 +85,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 `/etc/grafana-dashboards` into the Observability folder.
 - A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
   hosts become its options, all selected; no dashboard lists a host by hand.
+- A stat or bar-gauge panel whose query returns nothing prints its "no data" in the theme's text colour, never in
+  the first threshold colour (green on most panels): `dashboards.nix` adds that value mapping to each one that has
+  none of its own (#2057).
 - Every panel carries a description, a sentence on what it shows and what a good or bad reading is; rows and text
   panels are exempt. `modules/homelab/monitoring/dashboard-descriptions.nix` fails black-pi's evaluation, and with
   it `grafana-dashboards`, when a panel without one is not in
@@ -106,6 +109,10 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   `dashboard_url` when the alert has one, with the runbook as a line of the message, and the map's Open alerts table
   reads `next_action` from the rule file. Canvas needs `[plugin.canvas] as_external = false` (the built-in
   panel, gone in Grafana 14) and the `canvasPanelPanZoom` toggle, both set in `grafana.nix`.
+- The limits page (#2100), `modules/homelab/monitoring/dashboards/factory-limits.nix`, answers what limits the factory now and why: the
+  fullest measured limit, tokens and cost, each host's memory, pressure, heavy lock and slots, and each work item
+  state against its limit with the likeliest reason it waits. It takes the state limits from the map's own queries, so
+  the two cannot disagree. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens
   per request than off ones, compactions per request not rising. "The 300K window helps": a worker with a 300K window
