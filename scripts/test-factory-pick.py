@@ -394,7 +394,8 @@ def check_unlinked(tmp):
     world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(31, 1, ref="pool/x")]}}
     r = run(tmp, world, slots=[], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [note] and r.plan == [{"slot": "", "job": "unlinked", "item": "o/r#31",
-                                                                "do": "comment", "body": note[2][5:]}],
+                                                                "do": "comment", "body": note[2][5:],
+                                                                "edge": ["work-item", "unlinked", "unlinked"]}],
           f"a PR naming no open issue gets one Unlinked: comment ({r.plan}, {r.err[-300:]})")
     world["comments"] = {"o/r#31": [comment(1, "Unlinked: no open issue")]}
     r = run(tmp, world, slots=[], args=APPLY)
@@ -521,7 +522,8 @@ def check_grades(tmp):
         r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                       "comments": {"o/r#21": [*four, *extra]}}, slots=[slot("dev1")])
         check(r.rc == 0 and r.claims() == [] and [p for p in r.plan if p["do"] == "label"] ==
-              [{"do": "label", "job": "park", "item": "o/r#21", "label": "agent:pool-parked"}], f"{what} ({r.plan}, {r.err[-200:]})")
+              [{"do": "label", "job": "park", "item": "o/r#21", "label": "agent:pool-parked",
+                "edge": ["work-item", "fix", "park"]}], f"{what} ({r.plan}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": three}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [("POST", "repos/o/r/issues/21/labels", "labels[]=agent:pool-parked")]
@@ -1461,6 +1463,123 @@ def check_prove(tmp):
         check(proves(r) == want, f"{what} does not count: the head is proved ({proves(r)}, {r.err[-200:]})")
 
 
+TABLE = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-machine" / "table.json"
+MOVED = re.compile(r"^factory-transition (.*)$", re.M)
+
+
+def moves(r):
+    return [dict(kv.split("=", 1) for kv in m.split()) for m in MOVED.findall(r.err)]
+
+
+def edges(r, machine=None):
+    return [(m["machine"], m["from"], m["to"], m["event"]) for m in moves(r) if machine in (None, m["machine"])]
+
+
+def counted(path):
+    text = path.read_text() if path.exists() else ""
+    return {m.group(1): int(m.group(2)) for m in re.finditer(r"^(factory_\w+\{.*\}) (\d+)$", text, re.M)}
+
+
+def series(m, s, e, n):
+    return f'factory_transition_total{{by="picker",event="{e}",from="{s}",machine="{m}",to="{n}"}}'
+
+
+def check_transitions(tmp):
+    rows = json.loads(TABLE.read_text())["rows"]
+    picker = {tuple(r[:3]) for r in rows if r[5] == "picker"}
+    path = tmp / "factory-transitions.prom"
+    path.unlink(missing_ok=True)
+    seen = []
+
+    def tick(world, slots=None, args=(*APPLY, "--transitions", str(path))):
+        r = run(tmp, world, slots=slots or [slot("dev1")], args=args)
+        seen.extend(moves(r))
+        return r
+
+    implement = {"issues": {"o/r": [issue(7, 3, "agent:pool-ready")]}}
+    want = [("slot", "free", "working", "implement"), ("work-item", "ready", "running", "implement")]
+    r = tick(implement)
+    check(r.rc == 0 and edges(r) == want and counted(path).get(series("work-item", "ready", "implement", "running")) == 1
+          and counted(path).get(series("slot", "free", "implement", "working")) == 1,
+          f"an applied implement claim prints ready to running and the slot's free to working, each counted 1 "
+          f"({edges(r)}, {r.err[-300:]})")
+    check(moves(r)[1:2] == [{"machine": "work-item", "from": "ready", "to": "running", "event": "implement",
+                             "item": "o/r#7", "slot": "acer-swift-dev1", "by": "picker", "result": "transition"}],
+          f"the line names the item, the slot and the picker ({moves(r)[1:]})")
+    r = tick(implement)
+    check(edges(r) == want and counted(path).get(series("work-item", "ready", "implement", "running")) == 2
+          and counted(path).get(series("slot", "free", "implement", "working")) == 2,
+          f"a second applied claim on the same file counts 2 ({counted(path)})")
+    path.unlink(missing_ok=True)
+    r = tick(implement, args=("--repo", "o/r", "--transitions", str(path)))
+    check(r.rc == 0 and not moves(r) and not path.exists()
+          and [p.get("edge") for p in r.plan] == [None, ["slot", "free", "implement"], None,
+                                                   ["work-item", "ready", "implement"]],
+          f"a dry run prints no line and writes no file, but its plan carries each edge ({r.plan}, {r.err[-300:]})")
+    r = tick({**implement, "fail": {"herdr": ["pane run"]}})
+    check(r.rc == 1 and not moves(r) and not path.exists(), f"a failed launch prints neither line ({r.err[-300:]})")
+    live = {"acer-swift": herdr(dev1="w1:p1")}
+    for what, labels, body, pulls, item in [
+            ("Done: PR with its linked PR", ["agent:pool-running"], f"Done: PR #21 (head {HEAD})",
+             [pull(21, 2, body="Closes #20")], ("running", "review", "close")),
+            ("Done: none", ["agent:pool-running"], "Done: none", [], ("running", "untriaged", "close")),
+            ("Triage: ready", [], "Triage: ready", [], ("untriaged", "ready", "close")),
+            ("Triage: blocked", [], "Triage: blocked", [], ("untriaged", "hold", "close")),
+            ("Next: hold", ["agent:pool-running"], "Done: acer-swift-dev1\nNext: hold", [], ("running", "hold", "close")),
+            ("Next: parked", ["agent:pool-running"], "Done: acer-swift-dev1\nNext: parked", [],
+             ("running", "hold", "close"))]:
+        job = "triage" if body.startswith("Triage") else "implement"
+        r = tick({"issues": {"o/r": [issue(20, 1, *labels)]}, "pulls": {"o/r": pulls}, "herdr": live,
+                  "comments": {"o/r#20": [claim(5, "dev1", job), comment(6, body)]}, "work": {"acer-swift/dev1": 0}})
+        check(r.rc == 0 and edges(r) == [("work-item", *item), ("slot", "working", "exiting", "close"),
+                                         ("slot", "exiting", "free", "free")],
+              f"{what}: {item[0]} to {item[1]}, then the reap's working to exiting and Freed:'s exiting to free at 0 "
+              f"entries ({edges(r)}, {r.err[-300:]})")
+    r = tick({"issues": {"o/r": [issue(20, 1)]}, "herdr": live, "work": {"acer-swift/dev1": 0},
+              "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: blocked")]},
+              "fail": {"gh": ["labels[]=blocked"]}})
+    check(r.calls.count(["gh", "api", "-X", "POST", "repos/o/r/issues/20/labels", "-f", "labels[]=agent:pool-hold"]) == 1
+          and not edges(r), f"Triage: blocked whose second label fails prints no line ({edges(r)}, {r.err[-300:]})")
+    r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "herdr": live, "work": {"acer-swift/dev1": 3},
+              "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(91))]}})
+    check(r.rc == 0 and edges(r) == [("slot", "working", "exiting", "timeout"), ("slot", "closing", "free", "free"),
+                                     ("work-item", "running", "ready", "timeout")],
+          f"a timed-out claim on an emptied slot: working to exiting on timeout, closing to free above 0 entries, then "
+          f"running to ready on timeout ({edges(r)}, {r.err[-300:]})")
+    done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
+    refused = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+               "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 0},
+               "fail": {"ssh": ["start container-idle-restart-"]}}
+    r = tick(refused)
+    check(r.rc == 0 and edges(r) == [("slot", "closing", "stuck", "stuck")]
+          and counted(path).get(series("slot", "closing", "stuck", "stuck")) == 1,
+          f"a refused unit prints closing to stuck once and no free ({edges(r)}, {r.err[-300:]})")
+    r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "work": {"acer-swift/dev1": 0},
+              "comments": {"o/r#20": [claim(5, "dev1", "implement")]}})
+    check(r.rc == 0 and edges(r) == [("work-item", "running", "ready", "ready")],
+          f"an orphaned running issue prints running to ready ({edges(r)}, {r.err[-300:]})")
+    graded = [c for k in (1, 2, 3) for c in reviewed(comment(k, f"Grade: 5/10 (head {HEAD[:7]})"))]
+    r = tick({"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+              "comments": {"o/r#21": graded}})
+    check(r.rc == 0 and edges(r) == [("work-item", "fix", "hold", "park")],
+          f"a PR out of rounds prints fix to hold on park ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(31, 1, ref="pool/x")]}}, slots=[],
+            args=(*APPLY, "--transitions", str(path)))
+    seen.extend(moves(r))
+    check(r.rc == 0 and edges(r) == [("work-item", "unlinked", "unlinked", "unlinked")]
+          and moves(r)[0]["item"] == "o/r#31" and "slot" not in moves(r)[0]
+          and counted(path).get(series("work-item", "unlinked", "unlinked", "unlinked")) == 1,
+          f"an Unlinked: comment prints unlinked to unlinked once, with no slot ({moves(r)}, {r.err[-300:]})")
+    fired = {(m["machine"], m["from"], m["event"]) for m in seen}
+    check(seen and not [m for m in seen if m["result"] != "transition"] and fired <= picker,
+          f"no run printed result=unmatched, and every fired machine, state and event is a picker row of the table "
+          f"({sorted(fired - picker)}, {[m for m in seen if m['result'] != 'transition']})")
+    path.unlink(missing_ok=True)
+    r = run(tmp, implement, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and edges(r) == want and sorted(p.name for p in tmp.glob("*.prom")) == ["factory.prom"],
+          f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
+
+
 def check_unit(tmp, path, github_hosts):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -1480,6 +1599,9 @@ def check_unit(tmp, path, github_hosts):
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
+    check("--transitions" in argv and argv[argv.index("--transitions") + 1].startswith("/var/lib/herdr-metrics/"),
+          f"the unit counts its transitions into a textfile node-exporter serves ({argv})")
+    argv[argv.index("--transitions") + 1] = str(tmp / "unit-transitions.prom")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
@@ -1555,7 +1677,8 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove):
+                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove,
+                     check_transitions):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

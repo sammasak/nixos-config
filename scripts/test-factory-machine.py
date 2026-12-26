@@ -446,4 +446,71 @@ for bad in ('{"edge": ["work-item", "review", "teleport"]}', '{"edge": ["work-it
             '{"edge": ["work-item", "completed" if x else "review", "grade"]}'):
     check(edge_problems(bad, T) != [], f"synthetic edge {bad} fails")
 
+
+def fired(*args, table=T, **kw):
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            got = fm.fire(*args, table=table, **kw)
+        except Exception as e:
+            got = repr(e)
+    return got, err.getvalue()
+
+
+def counts(path):
+    return {m.group(1): int(m.group(2)) for m in re.finditer(r"^(factory_\w+\{.*\}) (\d+)$", path.read_text(), re.M)}
+
+
+IMPLEMENT = ('factory_transition_total{by="picker",event="implement",from="ready",machine="work-item",to="running"}')
+LINE = ("factory-transition machine=work-item from=ready to=running event=implement item=o/r#7 slot=acer-swift-dev1 "
+        "by=picker result=transition\n")
+with tempfile.TemporaryDirectory() as tmp:
+    prom = Path(tmp, "factory-transitions.prom")
+    args = ("work-item", "ready", "implement")
+    kw = {"item": "o/r#7", "slot": "acer-swift-dev1", "by": "picker"}
+    check(fired(*args, prom=None, **kw) == ("running", LINE) and not prom.exists(),
+          f"fire without prom prints one line and writes nothing {fired(*args, prom=None, **kw)}")
+    check(fired(*args, prom=None, item="o/r#7", by="picker")[1] == LINE.replace(" slot=acer-swift-dev1", ""),
+          "fire with no slot leaves slot= out")
+    check(fired(*args, prom=prom, **kw) == ("running", LINE), "fire with prom returns the next state and prints the line")
+    fired(*args, prom=prom, **kw)
+    got = counts(prom)
+    picker = {r for r in T.rows if r.owner == "picker"}
+    check(got.get(IMPLEMENT) == 2, f"a row fired twice counts 2 ({got.get(IMPLEMENT)})")
+    check(len(got) == len({(r.machine, r.state, r.event, r.next) for r in picker}) and set(got.values()) == {0, 2},
+          f"every picker row is seeded at 0 and nothing else is written ({len(got)} series)")
+    text = prom.read_text()
+    check("# TYPE factory_transition_total counter\n" in text and "# TYPE factory_unmatched_total counter\n" in text
+          and "# HELP factory_transition_total " in text, "the file carries HELP and TYPE counter headers")
+    check(not Path(tmp, "factory-transitions.prom.tmp").exists(), "the tmp file is renamed away")
+    other = fm.Table(T.states, tuple(r for r in T.rows if r[:3] != args), T.sizes, T.aliases)
+    check(fired(*args, prom=prom, table=other, **kw)[0] == "ready" and counts(prom).get(IMPLEMENT) == 2,
+          "mutant: a table without the row leaves the count at 2 and stays in ready")
+    got, err = fired("work-item", "review", "teleport", prom=prom, item="o/r#8", by="picker")
+    unmatched = 'factory_unmatched_total{by="picker",kind="teleport",machine="work-item"}'
+    check(got == "review" and "from=review to=review event=teleport" in err and err.endswith("result=unmatched\n")
+          and counts(prom).get(unmatched) == 1, f"an edge with no row counts factory_unmatched_total ({err!r})")
+    check(sum(v for k, v in counts(prom).items() if k.startswith("factory_transition_total")) == 2,
+          "an unmatched edge adds to no transition series")
+    prom.write_text(prom.read_text() + "garbage line\nfactory_transition_total{to=\"x\"} 9\n"
+                    + IMPLEMENT.replace("implement", "launch") + " x\n")
+    fired(*args, prom=prom, **kw)
+    got = counts(prom)
+    check(got.get(IMPLEMENT) == 3 and got.get(unmatched) == 1 and 'factory_transition_total{to="x"}' not in got
+          and "garbage" not in prom.read_text(), f"garbage lines are dropped and known counts kept ({got.get(IMPLEMENT)})")
+    got, err = fired(*args, prom=Path(tmp), **kw)
+    check(got == "running" and err.startswith(LINE) and err.endswith(", not counted\n")
+          and f"factory-transition: {tmp}: " in err, f"a prom that is a directory does not raise ({got}, {err!r})")
+    got, err = fired("robot", "x", "y", ["z"], prom=prom, item="o/r#9", by="picker")
+    check(got == "x" and counts(prom).get('factory_unmatched_total{by="picker",kind="y",machine="robot"}') == 1,
+          f"an unknown machine is unmatched, never raised ({got}, {err!r})")
+    for what, junk in [("a byte that is not UTF-8", b"\xff\xfe junk\n"),
+                       ("a value of 5000 digits", f"{unmatched} {'9' * 5000}\n".encode())]:
+        prom.write_bytes(junk + f"{IMPLEMENT} 3\n".encode())
+        errs = [fired(*args, prom=prom, **kw)[1] for _ in (1, 2)]
+        got = {m.group(1): int(m.group(2)) for m in re.finditer(
+            r"^(factory_\w+\{.*\}) (\d+)$", prom.read_bytes().decode(errors="replace"), re.M) if len(m.group(2)) < 20}
+        check(got.get(IMPLEMENT) == 5 and unmatched not in got and not any("not counted" in e for e in errs)
+              and junk not in prom.read_bytes(), f"{what} is dropped and counting goes on ({got.get(IMPLEMENT)}, {errs})")
+
 finish()

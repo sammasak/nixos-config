@@ -92,6 +92,8 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--prove"
           "acer-swift"
+          "--transitions"
+          "${stampDir}/factory-transitions.prom"
         ];
         ExecStartPost = [
           (lib.escapeShellArgs [
