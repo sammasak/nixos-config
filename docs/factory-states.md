@@ -30,6 +30,7 @@ stateDiagram-v2
   [*] --> untriaged: opened
   [*] --> unlinked: pr_opened
   unlinked --> review: linked
+  unlinked --> unlinked: unlinked
   untriaged --> ready: close if triage_ready
   untriaged --> hold: close
   untriaged --> review: pr_linked
@@ -94,6 +95,7 @@ fails a hand edit.
 | [*] | opened |  | untriaged | nobody |  |
 | [*] | pr_opened |  | unlinked | nobody |  |
 | unlinked | linked |  | review | coordinator |  |
+| unlinked | unlinked |  | unlinked | picker |  |
 | untriaged | close | triage_ready | ready | picker |  |
 | untriaged | close |  | hold | picker |  |
 | untriaged | pr_linked |  | review | coordinator |  |
@@ -134,7 +136,7 @@ fails a hand edit.
 | dropped | archived |  | [*] | nobody |  |
 
 **Moves.** `opened`: an issue is opened. `pr_opened`: a PR is opened with no issue. `linked`: an issue is linked in
-the PR body. `pr_linked`: a PR is opened by hand with `Closes`. `close`: the claim's closing line, `Triage:` on a
+the PR body. `unlinked`: the picker comments `Unlinked: no open issue` on a PR with no issue, and it stays unlinked. `pr_linked`: a PR is opened by hand with `Closes`. `close`: the claim's closing line, `Triage:` on a
 triage claim and `Done:` on an implement claim; with no guard it is any other Triage class (a hold), or `Done: none`
 (back to untriaged). `triage_ready`: the class is `ready`. `done_pr`: `Done: PR #<n> (head <sha>)`. `next_hold`: the
 old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `Slot:` with `Job: implement`.
@@ -336,11 +338,11 @@ stateDiagram-v2
 | live | archived |  | [*] | nobody |  |
 | reverted | archived |  | [*] | nobody |  |
 
-**Moves.** `merge`: `gh pr merge`. `deployed`: the host's deploy record says `result=ok`. `mode_boot`: the record
+**Moves.** `merge`: `gh pr merge`. `deployed`: the host's deploy record says `result=ok`; the timer's run, or the coordinator's when main is red. `mode_boot`: the record
 says `mode=boot`, so the change runs only after a reboot. `failed`: the record says `result=fail`. `skipped`: the
 timer run deployed nothing (host unreachable or unhealthy, builder window shut, main red on the gate, or
 `deploy-acer-swift.service` failed). `canary_held`: the canary unit is failed, so the host is not due until its next
-good deploy. `reverted`: a revert PR merged. `rebooted`: the host booted the staged generation. `live_pass`: the
+good deploy. `reverted`: a revert PR merged; from deployed, after no reading in the limit. `rebooted`: the host booted the staged generation; `deploy-<host>-reboot` does it on a host with no power window. `live_pass`: the
 reading passed, a `Live: PASS` line or the PR's own `Live-check:`. `live_fail`: `Live: FAIL (<sha>) <host>`.
 `live_unknown`: the live check wrote `unknown`, or none ran. `archived`: the delivery leaves the factory.
 
@@ -423,7 +425,7 @@ stateDiagram-v2
 **Moves.** `filed`: an issue with `Metric:`, `Before:` and `Check:`. `stop_label`: a stop label is added.
 `released`: `agent:pool-ready`; from held, the reason is gone. `drop`: a `Drop: <reason>` line. `held`: machine A
 ends in hold. `delivered`: machines A and C are done. `keep`: `After: <value>, <command>, keep`, with the `Check:`
-path on main. `revert`: `After: <value>, <command>, revert`. `reverted`: the revert PR merged. `archived`: the
+path on main, from the coordinator or the reflection agent. `revert`: `After: <value>, <command>, revert`. `reverted`: the revert PR merged. `archived`: the
 improvement leaves the factory.
 
 Guards, each written so a test can hold it:
@@ -472,7 +474,7 @@ Not enforced. Each row is one future issue. The first three give the most enforc
 | --- | --- | --- | --- | --- |
 | 1 | Alert on every state past its limit | `FactoryStateOverLimit` covers ready, running, fix, mergeable and hold as well, each at twice its limit; `needs-owner` leaves the exempt set with a 24 h limit; a rule test per state | xs | `factory_state_breaches_total` with no alert goes to 0 |
 | 2 | A factory issue names its metric and check before release | The picker gives no `implement` job to an issue labelled `factory` without `Metric:`, `Before:` and `Check:` lines; no escape; fixture in `scripts/test-factory-pick.py`; label and lines added to `protocol.tsv` | s | share of improvements with a before-reading (about 10 of 19) |
-| 3 | One transitions table as data | `pkgs/factory-machine/table.json` of state, event, next state, writer and limit; `scripts/test-factory-pick.py` has one case per row and fails on a row with none; the exporter's `LIMITS` are read from it | m | states with no tested exit goes to 0 |
+| 3 | One transitions table as data | `pkgs/factory-machine/table.json` of state, event, next state, writer and limit; `scripts/test-factory-machine.py` has one case per row and fails on a row with none; the exporter's `LIMITS` are checked against it | m | states with no tested exit goes to 0 |
 | 4 | A conflicting or red 9/10 PR gets a fix job | Picker: a PR GitHub calls `CONFLICTING`, with a failed check, or with a `prove/pr-plus-main` failure not marked main-red, is a `fix` job; `prove-pr.py` marks a main-red failure in its description; fixtures | s | `factory:done_to_merge_seconds:p90_24h` (9 to 16 h when conflicted) |
 | 5 | `factory_item_state` with every state | One series per item with state and time in state, by the facts of table A: adds untriaged with its age, hold on a PR, hold with no reason, unlinked, conflicted and dropped by reason; a FAIL stays counted; `parked` removed | s | open items in no state goes to 0 |
 | 6 | `factory_improvement_state` | Exporter: per `factory` issue, its state in part D and time in it, read from the label, the `Metric:`, `Before:`, `Check:`, `After:` lines and the `Reverts` line; one alert on delivered past its limit | m | share with an after-reading (3 of 19); days from filed to kept |

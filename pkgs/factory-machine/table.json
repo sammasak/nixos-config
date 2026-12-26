@@ -50,6 +50,7 @@
   ["work-item", "[*]", "opened", "", "untriaged", "nobody", null],
   ["work-item", "[*]", "pr_opened", "", "unlinked", "nobody", null],
   ["work-item", "unlinked", "linked", "", "review", "coordinator", null],
+  ["work-item", "unlinked", "unlinked", "", "unlinked", "picker", null],
   ["work-item", "untriaged", "close", "triage_ready", "ready", "picker", null],
   ["work-item", "untriaged", "close", "", "hold", "picker", null],
   ["work-item", "untriaged", "pr_linked", "", "review", "coordinator", null],
