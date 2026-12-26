@@ -232,6 +232,7 @@ let
     "factory_pr_opened_timestamp_seconds"
     "factory_pr_verified_live_timestamp_seconds"
     "factory_review_first_grade_timestamp_seconds"
+    "factory_state_unassigned_items"
   ];
   mapUnwatched =
     d:
