@@ -391,6 +391,81 @@ with tempfile.TemporaryDirectory() as tmp:
           (over.returncode, [line.split()[0] for line in out.read_text().splitlines() if line.startswith("worker_kept")],
            sum("kept archives over 1024 entries" in line for line in over.stderr.splitlines())), (0, [], 1))
     shutil.rmtree(bare)
+    check("a run without --heavy-lock writes no heavy lock series", [k for k in rows if k.startswith("worker_heavy_lock")], [])
+    proc = root / "proc"
+    proc.mkdir()
+    lock = root / "heavy-work.lock"
+    lock.touch()
+    lst = lock.stat()
+    key = f"{os.major(lst.st_dev):02x}:{os.minor(lst.st_dev):02x}:{lst.st_ino}"
+    other = f"{os.major(lst.st_dev):02x}:{os.minor(lst.st_dev):02x}:{lst.st_ino + 1}"
+    btime = int(time.time()) - 1000
+    (proc / "stat").write_text(f"cpu  1 2 3\nbtime {btime}\nprocesses 9\n")
+    tick = os.sysconf("SC_CLK_TCK")
+    for pid, cgroup, since in ((5555, "/dev1.service/payload/user.slice", 400), (5556, "/dev1.servicex", 100),
+                               (5557, "/dev1.service", 700), (6000, "/system.slice/nix-daemon.service", 900),
+                               (8000, "/dev1.service/payload", None)):
+        (proc / str(pid)).mkdir()
+        (proc / str(pid) / "cgroup").write_text(f"0::{cgroup}\n")
+        if since is not None:
+            (proc / str(pid) / "stat").write_text(f"{pid} (flock) S " + " ".join(["0"] * 18 + [str(since * tick)]) + " 0 0\n")
+    (proc / "9000").mkdir()
+    (proc / "9000" / "cgroup").write_text("0::/system.slice/flake-check.service\n")
+    (proc / "9000" / "stat").write_text("9000 (python3) S " + " ".join(["0"] * 18 + [str(1 * tick)]) + " 0 0\n")
+    (proc / "7000").mkdir()
+    (proc / "7000" / "stat").write_text("7000 (flock) S " + " ".join(["0"] * 18 + [str(10 * tick)]) + " 0\n")
+    locked = [*run, "--proc", proc, "--heavy-lock", lock, "dev1", "pi1"]
+
+    def lock_rows(lines: list[str]) -> tuple[int, str, dict[str, str]]:
+        (proc / "locks").write_text("".join(f"{line}\n" for line in lines))
+        done = collect(locked)
+        got = {k: v for k, v in (line.rpartition(" ")[::2] for line in out.read_text().splitlines()
+                                 if line.startswith("worker_heavy_lock"))}
+        return done.returncode, done.stderr, got
+
+    idle = lock_rows([f"1: FLOCK  ADVISORY  WRITE 4321 {key} 0 EOF", f"2: FLOCK  ADVISORY  WRITE 99 {other} 0 EOF",
+                      f"2: -> FLOCK  ADVISORY  WRITE 5555 {other} 0 EOF"])
+    check("a held heavy lock with no waiters: held 1, and 0 waiters and 0 wait for host and each active slot with a"
+          " ControlGroup; a lock line on another inode is ignored",
+          idle, (0, "", {"worker_heavy_lock_held": "1", 'worker_heavy_lock_waiters{waiter="host"}': "0",
+                         'worker_heavy_lock_waiters{waiter="dev1"}': "0", 'worker_heavy_lock_wait_seconds{waiter="host"}': "0",
+                         'worker_heavy_lock_wait_seconds{waiter="dev1"}': "0"}))
+    free = lock_rows([f"2: FLOCK  ADVISORY  WRITE 99 {other} 0 EOF"])
+    check("a heavy lock nobody holds is held 0", free[2].get("worker_heavy_lock_held"), "0")
+    rc, err, busy = lock_rows([f"1: FLOCK  ADVISORY  WRITE 4321 {key} 0 EOF",
+                               *(f"1: {' ' * n}-> FLOCK  ADVISORY  WRITE {pid} {key} 0 EOF"
+                                 for n, pid in enumerate((5555, 5556, 5557, 6000, 7000, 8000, 9000))),
+                               f"3: POSIX  ADVISORY  READ 77 {other} 0 EOF"])
+    check("waiters are counted by the slot whose ControlGroup holds the blocked process's cgroup (itself or below it),"
+          " else host: a sibling name, a host unit and a process whose cgroup is unreadable are host; the kernel's nested"
+          " waiters, each indented one space more, all count",
+          (rc, err, busy.get("worker_heavy_lock_held"),
+           {w: busy.get(f'worker_heavy_lock_waiters{{waiter="{w}"}}') for w in ("host", "dev1", "pi1")}),
+          (0, "", "1", {"host": "4", "dev1": "3", "pi1": None}))
+    ages = {w: int(busy.get(f'worker_heavy_lock_wait_seconds{{waiter="{w}"}}', "-1")) for w in ("host", "dev1")}
+    check("the wait is the age of the oldest waiter of the group from btime and its start ticks, one with no cgroup file"
+          " in host; a waiter whose stat is unreadable, or that is no flock process (a long-lived python), counts but has"
+          " no age",
+          {w: a - want in (0, 1, 2, 3) for (w, a), want in zip(ages.items(), (990, 600), strict=True)}, {"host": True, "dev1": True})
+    (proc / "stat").write_text("cpu  1 2 3\nprocesses 9\n")
+    noboot = collect(locked)
+    check("a /proc/stat without btime gives no heavy lock series and one stderr line",
+          ([line for line in out.read_text().splitlines() if line.startswith("worker_heavy_lock")],
+           noboot.stderr.count("heavy lock")), ([], 1))
+    lock.unlink()
+    gone = collect(locked)
+    check("a lock file that cannot be read gives no heavy lock series, one stderr line, and the rest of worker.prom",
+          (gone.returncode, [line for line in out.read_text().splitlines() if line.startswith("worker_heavy_lock")],
+           sum(line.startswith("worker-metrics: heavy lock ") and line.endswith(": unknown") for line in gone.stderr.splitlines()),
+           'worker_up{slot="dev1"} 1' in out.read_text()), (0, [], 1, True))
+    lock.touch()
+    (proc / "locks").unlink()
+    nolocks = collect(locked)
+    check("an unreadable /proc/locks gives no heavy lock series and one stderr line",
+          (nolocks.returncode, [line for line in out.read_text().splitlines() if line.startswith("worker_heavy_lock")],
+           nolocks.stderr.count("heavy lock")), (0, [], 1))
+    shutil.rmtree(proc)
+    lock.unlink()
     out.unlink(missing_ok=True)
     listed = collect([sys.executable, HERE / "worker-metrics.py", "--list"])
     check("--list exits 0 and names every metric the textfile declares", (listed.returncode, listed.stdout.split()),
