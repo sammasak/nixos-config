@@ -171,7 +171,7 @@ in {
     inherit (l) from url;
     addresses = lib.genAttrs l.from (h: [ acer.sam.fleet.hosts.${h}.address ] ++ acer.sam.fleet.hosts.${h}.extraAddresses);
   };
-  msiCaddy = builtins.readFile (lib.last (lib.splitString " " flake.nixosConfigurations.msi-ms7758.config.systemd.services.dev-env-egress.serviceConfig.ExecStart));
+  msiCaddy = builtins.readFile (lib.last (lib.splitString " " (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.ghTokenFile = null; } ]; }).config.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   ntfyPort = acer.sam.fleet.ntfy.port;
   filter = {
     inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory;
