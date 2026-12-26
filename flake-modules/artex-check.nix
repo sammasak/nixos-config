@@ -1,6 +1,11 @@
 { config, lib, ... }:
 let
   asus = config.flake.nixosConfigurations.asus-b460m;
+  asusUid = asus.extendModules {
+    modules = [
+      { homelab.artex.ownerUid = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"; }
+    ];
+  };
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   seeded = module: failing (asus.extendModules { modules = [ module ]; }).config;
   inGuest = guest: { containers.artex.config = guest; };
@@ -332,6 +337,10 @@ in
         artex-vm = import ../tests/artex-vm.nix {
           inherit pkgs rules;
           asus = asus.config;
+        };
+        artex-uid-vm = import ../tests/artex-uid-vm.nix {
+          inherit pkgs;
+          asusUid = asusUid.config;
         };
       };
     };
