@@ -543,6 +543,12 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, batched(p.stdout), unmapped in p.stdout, "evalboom" in p.stdout,
            "stopped at the first failure" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")),
           (0, [], True, True, False, True))
+    nix_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", flakes, [101], [])
+    check("a failed eval leaves flake.nix unmapped and still rebuilds the check a changed test file selects",
+          ("unmapped: flake.nix (the checks' drvPaths did not evaluate)" in p.stdout, "unmapped: scripts/test-foo.py"
+           in p.stdout, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]),
+          (True, False, ["build --no-link --rebuild .#checks.x86_64-linux.foo"]))
     fail_head.unlink()
     hang.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
