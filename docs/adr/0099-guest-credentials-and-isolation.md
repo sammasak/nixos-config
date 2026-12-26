@@ -54,7 +54,7 @@ guest --veth--> front (no token) --unix--> gate, one per slot (no token) --unix-
   socket and the `open` marker exist, `RuntimeMaxSec`, `Restart=no`, `restartIfChanged=false`. It holds an exclusive
   lock on a host-owned per-slot file for its whole life, so a second claim exits before it touches anything.
 - **Every slot host signs locally.** msi and asus become recipients of the GitHub secret; then the acer:4190 hop,
-  `X-Pool-Slot`, `ghHostsFile`, the awk extraction and its path unit are deleted. `secrets/github/bot.yaml` goes too.
+  `X-Pool-Slot`, the home gh login option, the awk extraction and its path unit are deleted. `secrets/github/bot.yaml` goes too.
 
 | Credential | At rest (sops file) | Readers, all named | Delivery | What a job can make it do | Rotation |
 |---|---|---|---|---|---|
@@ -117,7 +117,7 @@ are acceptance after a deploy, per host and slot kind.
 | Readers of each token | assertion: the units whose rendered config names a table secret's path equal the table's reader column |
 | Front and gates hold no credential | `checks.guest-secrets`: no credential directive of any kind, no `EnvironmentFile`, no secret path in any environment |
 | Who may reach a signer or gate | assertion: only gate templates name `sign-github`; a `pool-gate-<slot>` user or group is named by its gate and the front; no other members |
-| No credential from a home | assertion over every credential source; the `ghHostsFile` option is deleted |
+| No credential from a home | assertion over every credential source; the home gh login option is deleted |
 | Secrets are root 0400 at default paths | assertion over `sops.secrets` and `templates`; an allow list that may only shrink |
 | No guest site answers without a claim | behavioural test on the real Caddyfile: with no marker a recording upstream sees nothing on any guest site; with one slot's marker, only that slot; each route reaches only its own signer |
 | One claim per slot, fresh guest | filter test: two starts at once leave one gate and an intact socket; picker test: no claim on a slot whose cleanup failed |
