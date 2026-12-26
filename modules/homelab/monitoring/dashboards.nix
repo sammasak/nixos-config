@@ -39,5 +39,11 @@ let
 in
 {
   inherit render;
-  dashboards = lib.mapAttrs render (jsonFiles ./dashboards);
+  dashboards = lib.mapAttrs render (
+    jsonFiles ./dashboards
+    // {
+      "factory-map.json" = import ./dashboards/factory-map.nix { inherit lib; };
+      "factory-work-item.json" = import ./dashboards/factory-work-item.nix { inherit lib; };
+    }
+  );
 }

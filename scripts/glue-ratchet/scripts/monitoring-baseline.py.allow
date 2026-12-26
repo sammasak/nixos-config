@@ -1,0 +1,1 @@
+python	83	#1814	the snapshot of fixed Prometheus and Loki queries for the improvement cycle, and its --dashboard read of every panel target with dashboard variables fixed, an empty target failing unless its panel says Expected empty (#1814); retire when Grafana or a standard exporter reports per-panel no-data for provisioned dashboards
