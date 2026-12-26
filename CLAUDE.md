@@ -224,9 +224,10 @@ build tooling, `pkgs/` and `modules/` application code). An exception is a row i
 `#issue` or a `docs/adr/` file, retirement condition (malformed, unsorted or empty: exit 2). A PR raises a ceiling by
 appending one increment row, `category`, `+N`, `#issue`, reason, below the base row, never by editing the base row:
 the ceiling is the base plus every increment, increments sit in any order, and an increment with no base row or a
-second base row is exit 2. `.gitattributes` merges row files and the prose registries (`docs/monitoring.md`,
-`docs/alert-runbooks.md`, `docs/factory-states.md`) with git's union driver, so two PRs' appended lines merge clean and
-leave an empty `git show --remerge-diff`; GitHub ignores the driver, and code and yaml never use it. A row this diff
+second base row is exit 2. `.gitattributes` merges only `docs/monitoring.md` and `docs/alert-runbooks.md` with git's
+union driver, so two PRs' appended lines merge clean and leave an empty `git show --remerge-diff`; GitHub ignores the
+driver. Row files, `docs/factory-states.md` (parsed by grafana-dashboards-check), code and yaml never use it: a union
+keeps a row main reworded or dropped and so raises a ceiling, and a row-file conflict must stay visible. A row this diff
 adds or edits must sit above the count at the merge base; a row as main has it stands, above a fallen count too, so a
 falling count needs no row edit and two PRs touching different scripts touch different row files (#1839). A row main
 dropped that a merge brings back is one the diff adds, and fails when it grants nothing.

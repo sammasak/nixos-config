@@ -4,7 +4,8 @@ more on one line, the same shell commands joined, a renamed file that grows, one
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
 Nix writer and an inline-shell Exec with flags, exceptions (at and over the ceiling, malformed, citing an ADR, staged
-or not, a line main dropped coming back, increment rows), a syntax error, and a union merge of two PRs' rows."""
+or not, a line main dropped coming back, increment rows), a syntax error, a union merge of two PRs' monitoring.md
+bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
 
 import importlib.util
 import os
@@ -379,42 +380,40 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "docs" / "monitoring.md").write_text("# m\n\n## anchor\n\n- one\n\n## next\n")
     allow = repo / "scripts" / "glue-ratchet" / "scripts" / "a.py.allow"
     allow.parent.mkdir(parents=True)
-    allow.write_text("python\t617\t#1\tx\n")
-    (repo / "a.py").write_text("x = 1\n")
+    allow.write_text("python\t617\t#1\tx\npython\t+18\t#2\ty\n")
     git(repo, "init", "-q", "-b", "main")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "base")
-    for b, n in (("A", 18), ("B", 4)):
-        git(repo, "switch", "-qc", b, "main")
-        (repo / "docs" / "monitoring.md").write_text(f"# m\n\n## anchor\n\n- one\n- {b}\n\n## next\n")
-        allow.write_text(f"python\t617\t#1\tx\npython\t+{n}\t#{n}\t{b}\n")
-        git(repo, "commit", "-qam", b)
-        (repo / "a.py").write_text(f"x = '{b}'\n")
-        git(repo, "commit", "-qm", f"{b} a.py", "--", "a.py")
-        git(repo, "switch", "-qc", f"{b}-py")
-        git(repo, "switch", "-q", b)
-        git(repo, "reset", "-q", "--hard", "HEAD~1")
 
     def git_run(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *args],
                               capture_output=True, text=True, env=CLEAN)
 
-    tree = git_run("merge-tree", "--write-tree", "--merge-base=main", "A", "B")
-    expect(tree.returncode == 0, f"union: merge-tree as prove-pr's stack() runs it: {tree.stdout}")
-    code = git_run("merge-tree", "--write-tree", "--merge-base=main", "A-py", "B-py")
-    expect(code.returncode == 1 and "CONFLICT (content): Merge conflict in a.py" in code.stdout,
-           f"union: a .py edit at one spot still conflicts: {code.returncode} {code.stdout}")
+    for b in ("A", "B"):
+        git(repo, "switch", "-qc", b, "main")
+        (repo / "docs" / "monitoring.md").write_text(f"# m\n\n## anchor\n\n- one\n- {b}\n\n## next\n")
+        git(repo, "commit", "-qam", b)
     git(repo, "switch", "-q", "A")
     merged = git_run("merge", "-q", "--no-edit", "B")
-    text = allow.read_text()
     doc = (repo / "docs" / "monitoring.md").read_text()
-    expect(merged.returncode == 0 and "+18\t#18" in text and "+4\t#4" in text and "- A\n" in doc and "- B\n" in doc
-           and "## anchor\n" in doc and "## next\n" in doc,
-           f"union: a clean merge keeps both rows and bullets: {merged.stdout} {merged.stderr} {text} {doc}")
+    expect(merged.returncode == 0 and "- A\n" in doc and "- B\n" in doc and "## anchor\n" in doc and "## next\n" in doc,
+           f"union: two bullets in monitoring.md merge clean: {merged.stdout} {merged.stderr} {doc}")
     remerge = git_run("show", "--remerge-diff", "--format=", "HEAD")
     expect(remerge.returncode == 0 and remerge.stdout == "", f"union: the remerge-diff is empty: {remerge.stdout}")
-    expect(ratchet.allow_rows("scripts/glue-ratchet/scripts/a.py.allow", text) == {("scripts/a.py", "python"): 639},
-           f"union: the merged rows sum to 639: {text}")
+    for path in ("docs/factory-states.md", allow.relative_to(repo).as_posix(), "scripts/a.py", "a.yaml"):
+        attr = git_run("check-attr", "merge", "--", path)
+        expect(attr.stdout.endswith(": merge: unspecified\n"), f"union: {path} keeps the default merge: {attr.stdout}")
+    git(repo, "switch", "-qc", "pr", "main")
+    allow.write_text("python\t617\t#1\tx\npython\t+18\t#2\ty\npython\t+4\t#3\tz\n")
+    git(repo, "commit", "-qam", "pr appends +4")
+    for what, rows in (("a reworded row", "python\t617\t#1\tx\npython\t+18\t#2\tretire when #2 closes\n"),
+                       ("a dropped row", "python\t617\t#1\tx\n")):
+        git(repo, "switch", "-qC", "main2", "main")
+        allow.write_text(rows)
+        git(repo, "commit", "-qam", what)
+        tree = git_run("merge-tree", "--write-tree", "main2", "pr")
+        expect(tree.returncode == 1 and "CONFLICT (content): Merge conflict in scripts/glue-ratchet/" in tree.stdout,
+               f"union: {what} on main against an appended row conflicts, no summed ceiling: {tree.stdout}")
 
 for line in failures:
     print(f"FAIL {line}", file=sys.stderr)
