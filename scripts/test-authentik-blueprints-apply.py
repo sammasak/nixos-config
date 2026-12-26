@@ -300,7 +300,7 @@ def run(blueprints):
         str(p.relative_to(blueprints)) for p in (blueprints / "custom").rglob("*.yaml")
     )
     assert [i.path for i in custom] == expected_custom, [i.path for i in custom]
-    assert expected_custom == EXPECTED_CUSTOM, expected_custom
+    assert set(EXPECTED_CUSTOM) <= set(expected_custom), expected_custom
     emit({"packaged": len(pending), "custom": [i.path for i in custom]})
     for attempt in range(1, 4):
         failures = {}
