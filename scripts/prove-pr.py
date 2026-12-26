@@ -6,7 +6,8 @@ what each changed file selects (#1979), each run bounded by --timeout once it ho
 first, each check a `--rebuild` build (a cache hit is not a run), then nixos:push-eval and the --check commands, then
 what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
 host; a cached result on the same
-derivation is the same evidence), flake.nix and flake.lock selecting every check. A file selects every check the
+derivation is the same evidence), flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
+check when main's eval fails; a failed eval on the tree fails the proof, no check run). A file selects every check the
 flake-modules file defining it declares (flake-parts' own definition locations, generated names included), and every
 check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
@@ -65,6 +66,7 @@ CHECK_DEFS = f"nix eval --impure --json --expr {shlex.quote(DEFS)}"
 LIVE = "liveChecks"
 FLAKE = ("flake.nix", "flake.lock")
 CHUNK = 8
+DRVS = "nix eval --json {}#checks.x86_64-linux --apply 'builtins.mapAttrs (_: c: c.drvPath)'"
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
@@ -136,11 +138,11 @@ def named_by(path: str) -> re.Pattern[str]:
                                 *([re.escape(pkg.group(1)) + r"(?![\w.-])"] if pkg else [])]))
 
 
-def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
+def mapped(clone: Path, path: str, owners: dict[str, list[str]], drvs: set[str]) -> set[str]:
     names = {n for own in owners.values() for n in own}
     scan = {"check-out-constant"} & names if SCANNED.fullmatch(path) else set()
     if path in owners or path in FLAKE or path == "flake-modules/live-checks.nix":
-        return names if path in FLAKE else (set(owners[path]) if path in owners else {LIVE}) | scan
+        return drvs if path in FLAKE else (set(owners[path]) if path in owners else {LIVE}) | scan
     found = {n if n in names else f"{n} (no check)" for n in MONITORING} if RULES.fullmatch(path) else set()
     stem, refs = re.fullmatch(r"scripts/test-(.+)\.py", path), named_by(path)
     for module in sorted((clone / "flake-modules").glob("*.nix")):
@@ -174,6 +176,20 @@ def shown(label: str) -> str:
         if label.startswith("devenv:") else f"checks.x86_64-linux.{label}"
 
 
+def moved(clone: Path, lock: str) -> set[str] | None:
+    ref = f"git+file://{clone}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
+    old, new = [subprocess.run(["flock", "-o", lock, "bash", "-c", DRVS.format(shlex.quote(r))], cwd=clone,
+                               capture_output=True, text=True) for r in (ref, ".")]
+    for p in (old, new):
+        print(f"[{p.args[-1]}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * bool(p.returncode)))
+    if new.returncode:
+        return None
+    was, now = json.loads(old.stdout) if not old.returncode else {}, json.loads(new.stdout)
+    hit = {n for n, d in now.items() if was.get(n) != d}
+    print(f"flake: {len(hit)} of {len(now)} checks' drvPath differ from main's" + " (main's eval failed)" * bool(old.returncode))
+    return hit
+
+
 def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[str], int, list[str]]:
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     held = {f for f in changed if TEST_FILE.fullmatch(f) or RULES.fullmatch(f) or re.fullmatch(
@@ -194,9 +210,11 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     owners: dict[str, list[str]] = {}
     for d in json.loads(p.stdout):
         owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
+    if (drvs := moved(clone, lock) if set(changed) & set(FLAKE) else set()) is None:
+        return [], [], 1, unknown
     own, other = list[str](), list[str]()
     for f in changed:
-        hit = sorted(mapped(clone, f, owners))
+        hit = sorted(mapped(clone, f, owners, drvs))
         named = [h for h in hit if not h.endswith("(no check)")]
         if named and (f not in held or named == hit) and not (
                 f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])):
@@ -226,7 +244,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
     if repo == "nixos-config":
         own, rest, failed, unknown = test_checks(clone, lock, timeout)
         if failed and not keep_going:
-            print(f"stopped at the first failure, the check-definition eval; not run: {' '.join(map(shlex.quote, cmds))}")
+            print(f"stopped at the first failure, a selection eval; not run: {' '.join(map(shlex.quote, cmds))}")
         extra, cmds = [*own, *rest], [*own, *cmds, *rest] if keep_going or not failed else []
     for cmd in cmds:
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
