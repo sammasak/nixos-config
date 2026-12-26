@@ -227,8 +227,9 @@ written each tick to `/var/lib/herdr-metrics/factory-pick-slots.prom` on lenovo,
 three) ended with no closing comment, by a `Timeout:`, an exited pane or a newer claim, and no closing comment of a
 claim on that slot (`factory_pick_slot_result_timestamp_seconds`) was seen after it in 7 days, which also covers a
 result on an item closed since. A failed launch counts, so a slot whose `worker-start` is refused (25 Dec: acer
-answered msi with 403) fires within one tick, 5 min, of its third claim. No `for`; it resolves on the next result.
-While a `--repo` is unread no slot's series is written and it resolves on missing data. It goes to
+answered msi with 403) fires within one tick, 5 min, of its third claim. No `for`; it resolves on the next result, or when the
+oldest of the three is 7 days old (the window of the result guard). While a `--repo` is unread no slot's series is
+written; `keep_firing_for: 10m` holds it over a short gh failure, a longer one resolves it on missing data. It goes to
 homelab-improvements, not the owner page.
 First: attach to the slot's pane on the named host or read the newest claim's `Timeout:` and the pane's output, fix
 the cause, then free the slot (worker-reset).

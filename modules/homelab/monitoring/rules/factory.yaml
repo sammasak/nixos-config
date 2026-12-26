@@ -111,6 +111,8 @@ groups:
             unless on (job, instance, host, slot)
               (max_over_time(factory_pick_slot_result_timestamp_seconds{job="node-exporter"}[7d])
                 > on (job, instance, host, slot) factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter"})
+            and on (job, instance, host, slot) time() - factory_pick_slot_dead_since_timestamp_seconds{job="node-exporter"} < 7 * 86400
+        keep_firing_for: 10m
         labels:
           severity: warning
           team: shipping

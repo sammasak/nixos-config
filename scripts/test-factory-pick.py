@@ -648,6 +648,18 @@ def check_health(tmp):
     check(got.get(f"fruitless_claims{one}") == 3 and got.get(f"dead_since_timestamp_seconds{one}") == ts(t[4])
           and got.get(f"result_timestamp_seconds{one}") == ts(t[3]),
           f"three after the result: dead since the oldest of those three, the result kept ({got})")
+    five = {**four, **on(4, 5, "dev1", "triage", t[5])}
+    r, got, _ = health(tmp, {"issues": issues, "comments": five})
+    check(got.get(f"fruitless_claims{one}") == 5 and got.get(f"dead_since_timestamp_seconds{one}") == ts(t[3]),
+          f"five ended claims: dead since the oldest of the last three, not of all five ({got})")
+    twice = {**on(0, 1, "dev1", "triage", t[1], comment(2, "Triage: ready", at=t[2])),
+             **on(1, 3, "dev1", "triage", t[3], comment(4, "Triage: ready", at=t[4]))}
+    r, got, _ = health(tmp, {"issues": issues, "comments": twice})
+    check(got.get(f"result_timestamp_seconds{one}") == ts(t[4]), f"the newest of two results is kept ({got})")
+    late = {**dead, **on(3, 4, "dev1", "implement", "2026-12-22T10:00:00Z")}
+    r, got, _ = health(tmp, {"issues": issues, "comments": late, **busy})
+    check(got.get(f"fruitless_claims{one}") == 4,
+          f"an implement claim past the 90 min timeout with its pane still running has ended ({got}, {r.err[-200:]})")
     other = {**on(0, 1, "dev2", "triage", t[1]), **on(1, 2, "dev1", "triage", t[2]),
              **on(2, 3, "dev2", "triage", t[3]), **on(3, 4, "dev1", "triage", t[4])}
     r, got, _ = health(tmp, {"issues": issues, "comments": other})
