@@ -1,10 +1,17 @@
 # ARTEX assessment patch set
 
-For nixos-config#2041, ADR 0100, slice 1b. Nothing here is written yet. The four patches are kept in this repo
-beside the package and applied by its `patches`. Line numbers are in sammasak/ARTEX at `ab40834`; Norma lines are
-from the git tag of `v0.4.11` and are re-read in the module the build vendors before any test is trusted.
+For nixos-config#2041, ADR 0100, slice 1b. Patch 1 is written (PR #2049); patches 2 to 4 are not. Each patch is
+one single-purpose commit on the branch `homelab` of sammasak/ARTEX (a fork of BaaRai/ARTEX), created at
+`ab40834`, with a row in that branch's `PATCHES.md`. This repo holds no patch file: the package pins `homelab` by
+rev. Line numbers are in sammasak/ARTEX at `ab40834`; Norma lines are from the git tag of `v0.4.11` and are
+re-read in the module the build vendors before any test is trusted. Taking upstream in is the ADR's "Fork branch
+and upstream sync".
 
-The build is the assessment build. No patch is switched by a setting, a flag or a database row.
+No patch is switched by a setting, a flag or a database row. There are two builds of the one branch, told apart
+at build time by the `embedui` tag. `pkgs.artex` has the tag: it is the standing build, with the UI. `pkgs.artex-run`
+has no tag: it is the per-run assessment build, with no UI in the binary, and a build check fails if its binary
+carries the tag. Patches 1 and 4 are the same in both. Patch 2 has parts for each, listed there. Patch 3 is in
+the run build only.
 
 ## Patch 1: tools
 
@@ -84,20 +91,40 @@ tools `save_task_credential`, `list_task_credentials`; the steering and terminat
   served.
 - One task per server lifetime: a second `POST /api/tasks` answers 404.
 
+**Which parts each build gets.**
+
+| Part of patch 2 | Run build | Standing build |
+|---|---|---|
+| No scheduler, notifier, MCP discovery or archive recovery at start | yes | yes |
+| Every non-terminal task paused at start | yes | yes; the owner resumes one in the UI |
+| A positive route list, 404 otherwise | the phase table above | the ADR's route decision table, no phases |
+| The embedded UI | not in the binary | served |
+| One task per server lifetime | yes | no |
+| Settings writes answer 404 after the task exists | yes | not needed: never served at all |
+| `timeout_seconds` missing or 0 becomes 3600; larger is cut to 3600 | no; enrollment sets it | yes |
+
+The tag picks the parts at build time.
+
 **Tests.**
 
 - Every registered route not in the table answers 404 with a valid session, and no outbound connection or child
   process follows.
 - A database seeded with running, queued and timed-out tasks, a trigger and an enabled MCP row: after start, no
   model call, no subprocess, all tasks paused.
-- After the task exists, each settings, profile, prompt and exemption write answers 404.
+- After the task exists, each settings, profile and prompt write answers 404. An exemption write answers 404 in
+  every phase.
 - A second `POST /api/tasks` in the same server lifetime answers 404 and creates no row.
+- Standing build: every refused row of the ADR's table answers 404 with a valid session; a task created with no
+  timeout, with 0 and with 99999 is stored with 3600; tasks found running at start are paused and stay paused
+  until resumed; a second task can be created.
+- The run binary has no `embedui` tag and answers the stub's 404 at `/`.
 
 ## Patch 3: no setup token
 
 **Files.** `server/auth.go:324-359,412-461`.
 
-**Intent.** No setup token is generated or logged. The password hash, the JWT key and the secret key are read
+**Intent.** Per-run build only; the standing build keeps stock first-time setup, which the ADR's first-start flow
+uses. No setup token is generated or logged. The password hash, the JWT key and the secret key are read
 once at start from a descriptor systemd passes (`OpenFile=` on a root-only file), and the descriptor is closed.
 None of the three is read from the environment or from a path the server's user can open. Without the
 descriptor the server does not start. `POST /api/auth/init` is not served.

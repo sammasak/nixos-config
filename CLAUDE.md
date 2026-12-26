@@ -219,13 +219,13 @@ or `python` shebang, wherever it moves, and in `.nix` files
 values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
-build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
-line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
-must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
-The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff. Its rows are
-sorted by path and category (`LC_ALL=C sort`; unsorted: exit 2), one per pair, and git merges it as plain text: two
-PRs adding or changing the same file's row, or adding adjacent rows, conflict at PR time (GitHub shows CONFLICTING) instead of merging into a
-row listed twice (#1911).
+build tooling, `pkgs/` and `modules/` application code). An exception is a row in the file's own row file,
+`scripts/glue-ratchet/<path>.allow`: one tab-separated line per category, sorted (`LC_ALL=C sort`): category, ceiling,
+`#issue` or a `docs/adr/` file, retirement condition (malformed, unsorted or empty: exit 2). A row this diff adds or
+edits must sit above the count at the merge base; a row as main has it stands, above a fallen count too, so a falling
+count needs no row edit and two PRs touching different scripts touch different row files (#1839). A row main dropped
+that a merge brings back is one the diff adds, and fails when it grants nothing.
+The rows are read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).
 

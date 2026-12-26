@@ -17,7 +17,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PORT = "scripts/wait-metrics.py"
 SHELL = "scripts/wait-metrics.sh"
-ALLOW = "scripts/glue-ratchet.allow"
+ALLOW = "scripts/glue-ratchet/scripts/wait-metrics.py.allow"
 BASELINE = "comment-ban-baseline.json"
 
 from gate_probe import check, finish
@@ -263,12 +263,11 @@ check(bool(text) and not imported & NOT_STDLIB and not names & SHELL_OUT and "cu
       f"({sorted(imported & NOT_STDLIB)}, {sorted(names & SHELL_OUT)}, curl named: {'curl' in text.lower()})")
 
 statements = sum(isinstance(n, ast.stmt) for n in nodes)
-allow = [line.split("\t") for line in (ROOT / ALLOW).read_text().splitlines()]
-mine = [f for f in allow if f[0] == PORT]
-check(bool(text) and len(mine) == 1 and len(mine[0]) == 5 and mine[0][1:4] == ["python", str(statements), "#295"]
-      and mine[0][4].strip() != "",
-      f"scripts/glue-ratchet.allow gains one tab-separated line: scripts/wait-metrics.py, python, its ast statement "
-      f"count {statements}, #295, a non-empty retirement condition ({mine})")
+mine = [line.split("\t") for line in (ROOT / ALLOW).read_text().splitlines()] if (ROOT / ALLOW).is_file() else []
+check(bool(text) and len(mine) == 1 and len(mine[0]) == 4 and mine[0][0] == "python" and mine[0][1].isdigit()
+      and int(mine[0][1]) >= statements and mine[0][2] == "#295" and mine[0][3].strip() != "",
+      f"{ALLOW} holds one tab-separated row: python, a ceiling at or above its ast statement count {statements}, "
+      f"#295, a non-empty retirement condition ({mine})")
 check(SHELL not in (ROOT / BASELINE).read_text(), "comment-ban-baseline.json loses its scripts/wait-metrics.sh entry")
 
 check(not (ROOT / SHELL).exists(), "scripts/wait-metrics.sh is deleted")
