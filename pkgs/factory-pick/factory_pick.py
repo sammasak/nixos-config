@@ -3,13 +3,17 @@
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per
 free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
-head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR. Dry run unless --apply."""
+head graded 9 or more in each --prove host's idle prove pane, then post Prove: on the PR. Dry run unless --apply. With
+--metrics-file, each slot's claim history (#2065): its trailing claims that ended with no closing comment, the time of
+its newest closing comment, and from the third such claim the claim time of the oldest of the last three; no slot's
+series when a --repo was not read. --list prints those series' names."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -55,6 +59,12 @@ PROVE = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && "
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
+SERIES = (("factory_pick_slot_fruitless_claims", "Trailing claims of the slot that ended with no closing comment."),
+          ("factory_pick_slot_result_timestamp_seconds", "Time of the newest closing comment of a slot claim."),
+          ("factory_pick_slot_dead_since_timestamp_seconds",
+           f"Claim time of the oldest of the slot's newest {BOUND} trailing claims with no closing comment."))
+
+
 class Failed(Exception):
     pass
 
@@ -86,6 +96,12 @@ class Claim(NamedTuple):
     slot: str
     job: str
     item: Item
+
+
+class Health(NamedTuple):
+    fruitless: int
+    result: float | None
+    dead_since: float | None
 
 
 @dataclass
@@ -234,16 +250,23 @@ def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
             {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
 
-def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
+def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[float, str] | None:
     prefix = "Triage:" if c.job == "triage" else "Done:"
-    body = next((b for i, b in reversed(c.item.comments) if c.id < i < until and b.startswith(prefix)), None)
-    if body is None and issue is not None and c.job == "fix":
-        body = next((b for i, b in reversed(issue.comments) if c.id < i < until
-                     and (b.split("\n", 1)[0].rstrip() == "Done: none"
-                          or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
-                          and (until < math.inf or m.group(2) == c.item.sha))), None)
-    if body is None:
+    got = next(((c.item.times.get(i, math.nan), b) for i, b in reversed(c.item.comments)
+                if c.id < i < until and b.startswith(prefix)), None)
+    if got is None and issue is not None and c.job == "fix":
+        got = next(((issue.times.get(i, math.nan), b) for i, b in reversed(issue.comments) if c.id < i < until
+                    and (b.split("\n", 1)[0].rstrip() == "Done: none"
+                         or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
+                         and (until < math.inf or m.group(2) == c.item.sha))), None)
+    return got
+
+
+def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
+    got = closing(c, until, issue)
+    if got is None:
         return None
+    body = got[1]
     lines = [line.rstrip() for line in body.split("\n")] + [""]
     if c.job == "triage":
         m = TRIAGE.fullmatch(lines[0])
@@ -264,7 +287,7 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
          work: dict[tuple[str, str], float] | None, repos: list[str], now: float,
-         prove: tuple[str, ...] = ()) -> list[list[Step]]:
+         prove: tuple[str, ...] = ()) -> tuple[list[list[Step]], dict[tuple[str, str], Health]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -376,6 +399,22 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         log(f"{c.slot}: {it.key}'s host, slot or task {name}-{n} is no plain name, not freed")
         return []
 
+    health: dict[tuple[str, str], Health] = {}
+    for sid, at in named.items():
+        mine = sorted((x for x in claims if x.slot == sid), key=lambda x: x.id)
+        results: list[float] = []
+        dead: list[Claim] = []
+        for j, cl in enumerate(mine):
+            hit = closing(cl, min((x.id for x in claims if x.item is cl.item and x.id > cl.id), default=math.inf),
+                          linked.get(cl.item.key))
+            if hit is not None:
+                results.append(hit[0])
+                dead = []
+            elif j + 1 < len(mine) or sid not in busy or expired(cl):
+                dead.append(cl)
+        old = dead[-BOUND] if len(dead) >= BOUND else None
+        health[at["host"], at["slot"]] = Health(len(dead), max(results, default=None),
+                                                old and old.item.times.get(old.id))
     groups: list[list[Step]] = []
     bad: set[str] = set()
     for it in items:
@@ -503,7 +542,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane,
                         "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number)},
                        {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})"}])
-    return groups
+    return groups, health
 
 
 def session(machine: list[str], pane: str) -> bool:
@@ -555,6 +594,20 @@ def apply(step: dict[str, Any]) -> None:
         run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", f"body={step['body']}"])
 
 
+def write_health(path: str, health: dict[tuple[str, str], Health], whole: bool) -> None:
+    lines = []
+    for kind, (name, what) in enumerate(SERIES):
+        lines += [f"# HELP {name} {what}", f"# TYPE {name} gauge"]
+        lines += [f'{name}{{host="{host}",slot="{slot}"}} {h[kind]:.17g}'
+                  for (host, slot), h in sorted(health.items()) if whole and h[kind] is not None]
+    try:
+        with open(f"{path}.tmp", "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(f"{path}.tmp", path)
+    except OSError as e:
+        raise Failed(f"metrics file {path}: {e}") from e
+
+
 def pattern(regex: str) -> Any:
     def check(value: str) -> str:
         if not re.fullmatch(regex, value):
@@ -565,6 +618,9 @@ def pattern(regex: str) -> Any:
 
 def main() -> int:
     started = time.monotonic()
+    if sys.argv[1:] == ["--list"]:
+        print("\n".join(name for name, _ in SERIES))
+        return 0
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing (the default)")
@@ -575,6 +631,7 @@ def main() -> int:
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
+    p.add_argument("--metrics-file", help="node-exporter textfile for the slots' claim history")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
                    help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
@@ -613,7 +670,15 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, rc = None, 1
-    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove))
+    groups, health = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove))
+    if len(got) < len(a.repo):
+        log("a --repo was not read: no slot's claim history written this tick")
+    if a.metrics_file:
+        try:
+            write_health(a.metrics_file, health, len(got) == len(a.repo))
+        except Failed as e:
+            log(str(e))
+            rc = 1
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")

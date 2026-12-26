@@ -600,6 +600,98 @@ def check_bound(tmp):
           f"claims closed with a result are not fruitless ({r.claims()}, {r.err[-200:]})")
 
 
+def health(tmp, world, slots=None, args=("--repo", "o/r")):
+    out = tmp / "slots.prom"
+    out.unlink(missing_ok=True)
+    r = run(tmp, world, slots=slots or [slot("dev1"), slot("dev2")], args=(*args, "--metrics-file", str(out)))
+    text = out.read_text() if out.exists() else ""
+    got = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            key, value = line.rsplit(" ", 1)
+            got[key.removeprefix("factory_pick_slot_")] = float(value)
+    return r, got, text
+
+
+def ts(at):
+    return datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+
+
+def check_health(tmp):
+    t = [f"2026-12-22T0{h}:00:00Z" for h in range(10)]
+    one = '{host="acer-swift",slot="dev1"}'
+    issues = {"o/r": [issue(20 + k, 1, "agent:pool-hold") for k in range(6)]}
+
+    def on(k, i, sid, job, at, *rest):
+        return {f"o/r#{20 + k}": [claim(i, sid, job, at=at), *rest]}
+
+    dead = {**on(0, 1, "dev1", "triage", t[1]), **on(1, 2, "dev1", "triage", t[2]), **on(2, 3, "dev1", "triage", t[3])}
+    r, got, _ = health(tmp, {"issues": issues, "comments": dead})
+    check(r.rc == 0 and got == {f"fruitless_claims{one}": 3, f"dead_since_timestamp_seconds{one}": ts(t[1]),
+                                'fruitless_claims{host="acer-swift",slot="dev2"}': 0},
+          f"three claims on dev1, on three items, ended with no closing comment: 3 fruitless, dead since the oldest "
+          f"claim, no result; dev2 with none is 0 ({r.rc}, {got}, {r.err[-300:]})")
+    busy = {"herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r, got, _ = health(tmp, {"issues": issues, "comments": dead, **busy})
+    check(got.get(f"fruitless_claims{one}") == 2 and f"dead_since_timestamp_seconds{one}" not in got,
+          f"the newest claim with its pane still running has not ended: 2, not dead ({got})")
+    four = {**dead, **on(3, 4, "dev1", "triage", t[4])}
+    r, got, _ = health(tmp, {"issues": issues, "comments": four, **busy})
+    check(got.get(f"fruitless_claims{one}") == 3 and got.get(f"dead_since_timestamp_seconds{one}") == ts(t[1]),
+          f"three ended claims before one in flight: dead ({got})")
+    mixed = {**on(0, 1, "dev1", "triage", t[1]),
+             **on(1, 2, "dev1", "triage", t[2], comment(3, "Triage: ready", at=t[3])),
+             **on(2, 4, "dev1", "triage", t[4]), **on(3, 5, "dev1", "triage", t[5])}
+    r, got, _ = health(tmp, {"issues": issues, "comments": mixed})
+    check(got == {f"fruitless_claims{one}": 2, f"result_timestamp_seconds{one}": ts(t[3]),
+                  'fruitless_claims{host="acer-swift",slot="dev2"}': 0},
+          f"a closing comment ends the run: 2 after it, its time the result, not dead ({got})")
+    mixed |= on(4, 6, "dev1", "triage", t[6])
+    r, got, _ = health(tmp, {"issues": issues, "comments": mixed})
+    check(got.get(f"fruitless_claims{one}") == 3 and got.get(f"dead_since_timestamp_seconds{one}") == ts(t[4])
+          and got.get(f"result_timestamp_seconds{one}") == ts(t[3]),
+          f"three after the result: dead since the oldest of those three, the result kept ({got})")
+    five = {**four, **on(4, 5, "dev1", "triage", t[5])}
+    r, got, _ = health(tmp, {"issues": issues, "comments": five})
+    check(got.get(f"fruitless_claims{one}") == 5 and got.get(f"dead_since_timestamp_seconds{one}") == ts(t[3]),
+          f"five ended claims: dead since the oldest of the last three, not of all five ({got})")
+    twice = {**on(0, 1, "dev1", "triage", t[1], comment(2, "Triage: ready", at=t[2])),
+             **on(1, 3, "dev1", "triage", t[3], comment(4, "Triage: ready", at=t[4]))}
+    r, got, _ = health(tmp, {"issues": issues, "comments": twice})
+    check(got.get(f"result_timestamp_seconds{one}") == ts(t[4]), f"the newest of two results is kept ({got})")
+    late = {**dead, **on(3, 4, "dev1", "implement", "2026-12-22T10:00:00Z")}
+    r, got, _ = health(tmp, {"issues": issues, "comments": late, **busy})
+    check(got.get(f"fruitless_claims{one}") == 4,
+          f"an implement claim past the 90 min timeout with its pane still running has ended ({got}, {r.err[-200:]})")
+    other = {**on(0, 1, "dev2", "triage", t[1]), **on(1, 2, "dev1", "triage", t[2]),
+             **on(2, 3, "dev2", "triage", t[3]), **on(3, 4, "dev1", "triage", t[4])}
+    r, got, _ = health(tmp, {"issues": issues, "comments": other})
+    check(got.get(f"fruitless_claims{one}") == 2 and got.get('fruitless_claims{host="acer-swift",slot="dev2"}') == 2,
+          f"claims count on their own slot only ({got})")
+    same = {"o/r#20": [claim(1, "dev1", "triage", at=t[1]), claim(2, "dev2", "triage", at=t[2]),
+                       comment(3, "Triage: ready", at=t[3])]}
+    r, got, _ = health(tmp, {"issues": issues, "comments": same})
+    check(got == {f"fruitless_claims{one}": 1, 'fruitless_claims{host="acer-swift",slot="dev2"}': 0,
+                  'result_timestamp_seconds{host="acer-swift",slot="dev2"}': ts(t[3])},
+          f"a closing comment closes only the newest claim on its item, not an earlier one on another slot ({got})")
+    pr = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
+          "comments": {"o/r#21": [claim(1, "dev1", "fix", at=t[1])], "o/r#20": [comment(2, "Done: none", at=t[2])]}}
+    r, got, _ = health(tmp, pr)
+    check(got.get(f"fruitless_claims{one}") == 0 and got.get(f"result_timestamp_seconds{one}") == ts(t[2]),
+          f"a fix claim closed by Done: none on its linked issue is a result ({got}, {r.err[-200:]})")
+    r, got, text = health(tmp, {"issues": issues, "comments": dead, "fail": {"gh": ["repos/o/s/issues?"]}},
+                          args=("--repo", "o/r", "--repo", "o/s"))
+    check(r.rc == 0 and got == {} and "# TYPE factory_pick_slot_fruitless_claims gauge" in text and "o/s" in r.err,
+          f"with a --repo unread, no slot's series is written, the types are ({r.rc}, {got}, {r.err[-300:]})")
+    names = subprocess.run([sys.executable, EXE, "--list"], capture_output=True, text=True, timeout=30).stdout.split()
+    written = sorted({line.split()[2] for line in text.splitlines() if line.startswith("# TYPE ")})
+    check(sorted(names) == written and len(names) == 3,
+          f"--list names the series the metrics file types, for grafana-dashboards ({names}, {written})")
+    r = run(tmp, {"issues": {"o/r": [issue(5, 3)]}}, args=("--repo", "o/r", "--metrics-file", str(tmp / "no" / "x.prom")))
+    check(r.rc == 1 and "metrics file" in r.err and r.claims(),
+          f"an unwritable metrics file exits 1 after the tick's work ({r.rc}, {r.claims()}, {r.err[-300:]})")
+
+
 def check_null_author(tmp):
     world = {"issues": {"o/r": [{**issue(5, 1), "user": None}, {**issue(6, 1), "user": {}}, {**issue(4, 1), "user": "x"},
                                 issue(7, 2)]},
@@ -1421,6 +1513,9 @@ def check_unit(tmp, path):
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
+    check(argv[argv.index("--metrics-file") + 1] == "/var/lib/herdr-metrics/factory-pick-slots.prom",
+          f"the unit writes the slots' claim history into the textfile directory node-exporter reads ({argv})")
+    argv[argv.index("--metrics-file") + 1] = str(tmp / "slots.prom")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
@@ -1496,7 +1591,7 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove):
+                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_health, check_prove):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)
