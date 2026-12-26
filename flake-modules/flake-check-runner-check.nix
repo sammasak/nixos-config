@@ -17,7 +17,7 @@ in
             "flake-check-runner: acer's gate builds asus and black-pi only in msi's builder window, the machines file its nix builders setting names (${start})";
           assert lib.assertMsg
             (!lib.hasInfix "flock" start && lib.hasInfix " --lock /run/work-locks/heavy-work.lock" start)
-            "flake-check-runner: acer's ExecStart must not hold the heavy-work lock for the whole run; the runner takes it per check unit (--lock) (${start})";
+            "flake-check-runner: acer's ExecStart must not hold the heavy-work lock for the whole run; the runner takes it once itself (--lock) (${start})";
           assert lib.assertMsg
             (acer.systemd.timers.flake-check.timerConfig.OnCalendar == "*-*-* 03,07,11,15,19,23:20:00")
             "flake-check-runner: acer's scheduled gate fires every 4 h, so a red main is seen within 4 h plus the run (#1928)";
