@@ -87,6 +87,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   hosts become its options, all selected; no dashboard lists a host by hand.
 - `nix run .#dashboard-review -- DIR` renders every dashboard of the working tree to screenshots from a throwaway
   anonymous Grafana on loopback; [the review loop](dashboard-review.md) of #2057 reads them.
+- A stat or bar-gauge panel whose query returns nothing prints its "no data" in the theme's text colour, never in
+  the first threshold colour (green on most panels): `dashboards.nix` adds that value mapping to each one that has
+  none of its own (#2057).
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - The factory's front page (#2018) is generated in Nix: `modules/homelab/monitoring/dashboards/factory-map.nix` draws one Canvas panel per
