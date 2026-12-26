@@ -35,7 +35,7 @@ SHAPES = {
     "slack": rb"xox[abprs]-[A-Za-z0-9-]{10,}",
     "jwt": rb"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
 }
-SHAPE = re.compile(b"|".join(SHAPES.values()))
+SHAPE = re.compile(b"|".join(rb"(?P<%s>%s)" % (k.encode(), v) for k, v in SHAPES.items()))
 FORBIDDEN_CAPS = {9: "linux_immutable", 13: "net_raw", 19: "sys_ptrace", 24: "sys_resource", 27: "mknod", 30: "audit_control"}
 LIVE = {"C2", "C3", "C4", "C6", "C7", "I9", "I10", "I14", "I15"}
 HOME = Path.home()
@@ -139,7 +139,7 @@ def scan(root: Path, skip: tuple[Path, ...]) -> list[str]:
             except OSError:
                 continue
             if m:
-                hits.append(f"{p}:{m.group(0)[:10].decode(errors='replace')}")
+                hits.append(f"{p}:{m.lastgroup}")
     return hits
 
 

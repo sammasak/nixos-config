@@ -110,11 +110,11 @@
               guest(f"echo {fake} > /tmp/leak")
               rc, failing, out = probe()
               assert rc == 1 and "S4" in failing, f"a planted token file exited {rc}, failing {sorted(failing)}"
-              assert fake not in out, "guest-probe printed the planted file's value"
+              assert fake[:6] not in out and "/tmp/leak:github" in out, "guest-probe printed part of the planted file's value"
               guest("rm /tmp/leak")
               rc, failing, out = probe(env=f"GH_TOKEN={fake}")
               assert rc == 1 and {"S1", "S5"} <= failing, f"a planted variable exited {rc}, failing {sorted(failing)}"
-              assert fake not in out, "guest-probe printed the planted variable's value"
+              assert fake[:6] not in out, "guest-probe printed part of the planted variable's value"
         '';
       };
     };
