@@ -1,0 +1,1 @@
+python	232	#1932	the pool filter signing a guest issue and comment body with its slot id, refusing forged signatures, host-only picker marker lines and odd line breaks (counted as markers), and holding a pull request edit to title and body; retire when guests write as their own GitHub identity

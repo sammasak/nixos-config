@@ -1,6 +1,6 @@
 { lib }:
 let
-  look = import ./factory-look.nix;
+  look = import ./factory-look.nix { inherit lib; };
   inherit (look) ink status prom;
 in
 rec {

@@ -1,5 +1,23 @@
 {
   "nodes": {
+    "artex": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795159685,
+        "narHash": "sha256-bJmmiPaMcIZUNS8w3wh41hRlsWHz1FFkksyO5kprbLs=",
+        "ref": "homelab",
+        "rev": "ab40834567475c449bb34f84a9aa50a6587cb471",
+        "revCount": 1137,
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/ARTEX"
+      },
+      "original": {
+        "ref": "homelab",
+        "rev": "ab40834567475c449bb34f84a9aa50a6587cb471",
+        "type": "git",
+        "url": "ssh://git@github.com/sammasak/ARTEX"
+      }
+    },
     "base16": {
       "inputs": {
         "fromYaml": "fromYaml"
@@ -508,6 +526,7 @@
     },
     "root": {
       "inputs": {
+        "artex": "artex",
         "deploy-rs": "deploy-rs",
         "devenv-platform": "devenv-platform",
         "disko": "disko",
