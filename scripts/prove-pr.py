@@ -13,8 +13,8 @@ legacyPackages pkgsDir package whose drvPath is new or differs from main's (#206
 reads it and, when its diff only adds inputs, what each file naming a new input selects, else every check. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
 ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
-docs Markdown, no rule, skill or agent file) passes at once, no check run (#2073). It prints main, then per PR its
-head, synthetic merge and tree, then each check with its rc, and for
+docs Markdown but the generated docs/factory-states.md, no rule, skill or agent file) passes at once, no check run
+(#2073). It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
 in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its
 own clone, by its literal path.
@@ -73,7 +73,7 @@ GENERIC = re.compile(r"\binputs\s*//|\b(?:attrValues|attrNames|mapAttrs|filterAt
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
-PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$)"
+PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
     "lane", Path(__file__).resolve().parent.parent / "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py")
