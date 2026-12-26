@@ -23,6 +23,7 @@ ALLOWED = {
     "access_token_validity",
     "refresh_token_validity",
     "has_usable_password",
+    "passwordless_flow",
 }
 TOP = {
     "read",

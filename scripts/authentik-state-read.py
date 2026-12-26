@@ -147,7 +147,7 @@ def stages() -> dict[str, list[dict[str, Any]]]:
                 "passwordless_flow"
             )
         ],
-        "password": list(
+        "credential_check": list(
             PasswordStage.objects.order_by("name").values("name", "backends")
         ),
     }

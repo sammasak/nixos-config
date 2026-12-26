@@ -31,13 +31,14 @@ in
             sed 's/${leak}/${leak} "client_secret": grafana.client_secret,/' ${reader} > leaky.py
             grep -qF '"client_secret": grafana.client_secret' leaky.py
             ${python} -I ${tester} ${package} ${reader} "$TMPDIR/clean" \
-              ${acer.services.postgresql.package}/bin ${lib.escapeShellArg unit.environment.PGOPTIONS} > clean.jsonl
+              ${acer.services.postgresql.package}/bin ${lib.escapeShellArg unit.environment.PGOPTIONS} > clean.jsonl || { cat clean.jsonl; exit 1; }
             cat clean.jsonl
             if ${python} -I ${tester} ${package} "$PWD/leaky.py" "$TMPDIR/leaky" \
               ${acer.services.postgresql.package}/bin ${lib.escapeShellArg unit.environment.PGOPTIONS} > leaky.jsonl; then
               echo "the reader that prints client_secret passed" >&2
               exit 1
             fi
+            cat leaky.jsonl
             grep -Fx '{"leak": "grafana_client_secret"}' leaky.jsonl
             touch "$out"
           '';
