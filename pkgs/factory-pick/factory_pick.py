@@ -41,7 +41,7 @@ TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|block
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
-AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{host="[^"]+",.*\bpr="([^"]*)",repo="([^"]*)"',
+AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
@@ -204,7 +204,8 @@ def wip(path: str, now: datetime) -> int | None:
     if not math.isfinite(ts) or abs(now.timestamp() - ts) > FRESH:
         log(f"WIP file {path}: last run {last and last.group(1)} is not within {FRESH} s of now")
         return None
-    return len(set(AWAITING.findall(text)))
+    return len({(s.get("repo"), s.get("pr")) for s in (dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', m))
+                                                     for m in AWAITING.findall(text)) if s.get("host")})
 
 
 def is_night(now: datetime, night: str) -> bool:

@@ -22,6 +22,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from gate_probe import check, finish
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-outcomes"))
+from factory_outcomes import Out  # noqa: E402
+
 NOW = "2026-12-22T12:00:00+00:00"
 NOW_TS = 1797940800
 NIGHT = "21:00-08:30"
@@ -163,17 +166,17 @@ def slot(name, kinds=None, host="acer-swift"):
 
 
 def prom(pairs=(), last=NOW_TS):
-    lines = ["# HELP factory_pr_awaiting_live_timestamp_seconds x",
-             "# TYPE factory_pr_awaiting_live_timestamp_seconds gauge"]
-    lines += [f'factory_pr_awaiting_live_timestamp_seconds{{host="{h}",model="m",pr="{p}",repo="{r}",task="none"}} 1'
-              for r, p, h in pairs]
-    lines += ['factory_pr_live_timestamp_seconds{host="acer-swift",model="m",pr="90",repo="x",task="none"} 1',
-              'factory_pr_deployed_timestamp_seconds{host="acer-swift",model="m",pr="91",repo="x",task="none"} 1',
-              'factory_pr_awaiting_live_timestamp_seconds{model="m",pr="92",repo="x",task="none"} 1']
+    out = Out()
+    lab = {"harness": "claude", "model": 'x", pr=', "task": 'a", pr="9\\'}
+    for r, p, h in pairs:
+        out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo=r, pr=p, host=h)
+    out.add("factory_pr_live_timestamp_seconds", 1, **lab, repo="x", pr="90", host="acer-swift", result="pass")
+    out.add("factory_pr_deployed_timestamp_seconds", 1, **lab, repo="x", pr="91", host="acer-swift")
+    out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo="x", pr="92")
+    out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo="x", pr="93", host="")
     if last is not None:
-        lines += ["# TYPE factory_outcomes_last_run_timestamp_seconds gauge",
-                  f"factory_outcomes_last_run_timestamp_seconds {last}"]
-    return "\n".join(lines) + "\n"
+        out.add("factory_outcomes_last_run_timestamp_seconds", float(last))
+    return out.text()
 
 
 class Run:
