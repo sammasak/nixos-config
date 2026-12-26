@@ -1,0 +1,3 @@
+system-environment-generators/env-generator -> /nix/store/@hash@-nixos-init-0.1.0/bin/env-generator e75eab59a9b9f8b0981663cc35c1ef172af3386d1858d3bdba6be5ab4a82d844
+system-generators/nm-initrd-generator.sh -> /nix/store/@hash@-networkmanager-1.58.1/lib/systemd/system-generators/nm-initrd-generator.sh 442236f809c5890fa261fe45d1d57decd98b4c4ef59a87f4cd226fb4b4eeaac7
+system-generators/zram-generator -> /nix/store/@hash@-zram-generator-1.2.1/lib/systemd/system-generators/zram-generator 9c9e13a889afbbfc46244f9fb35bd500c4c3a34b46a1665381a440242df2d0aa

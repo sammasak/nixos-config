@@ -30,6 +30,11 @@ let
       };
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
+      artexUi =
+        let
+          l = acer.sam.fleet.listeners.artex-ui;
+        in
+        "${acer.sam.fleet.hosts.${l.host}.address}:${toString l.port}";
       edgeMetrics = {
         address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.edge-metrics.host}.address;
         inherit (acer.sam.fleet.listeners.edge-metrics) port;
