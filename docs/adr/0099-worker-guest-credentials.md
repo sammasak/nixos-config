@@ -6,7 +6,7 @@ Draft, accepted for slice 1 (2026-12-25), epic #2022; slices 2 to 8 open. Probe:
 [the probe table](https://github.com/sammasak/nixos-config/issues/2022#issuecomment-8071033104), msi-ms7758, dev1
 and dev2, head `d634c49c`. acer is not yet probed.
 
-Enforced by: checks.x86_64-linux.guest-probe (flake-modules/guest-probe-check.nix), with today's failing items in scripts/guest-probe.allow, which may only shrink.
+Enforced by: checks.x86_64-linux.guest-probe (flake-modules/guest-probe-check.nix), with today's failing items in scripts/guest-probe.allow, which may only shrink. The check measures the hermetic items in a fresh guest; the live items (C2 C3 C4 C6 I9 I14 I15) need the real network and token, so it only pins their lines until a host-side run measures them.
 
 ## Context
 
