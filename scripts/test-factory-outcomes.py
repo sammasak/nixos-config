@@ -506,7 +506,8 @@ def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheu
     try:
         return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
                                "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
-                               "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra],
+                               "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z",
+                               "--await-since", "2026-12-21T00:00:00Z", *extra],
                               capture_output=True, text=True, env=env, timeout=60)
     except subprocess.TimeoutExpired as e:
         return subprocess.CompletedProcess(e.cmd, None, "", f"killed after {e.timeout} s")
@@ -1010,7 +1011,8 @@ def check_default_deadline(exe, fo, tmp):
                 m.datetime = Now
             rc = m.main(["--out", str(out), "--state", str(state), "--deploy-dir", str(deploy), "--clone", str(clone),
                          "--owner", "sammasak", "--repos", "nixos-config,skills,herman,pi-harness", "--deploy-repo",
-                         "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--prometheus", "http://127.0.0.1:1",
+                         "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--await-since", "2026-12-21T00:00:00Z",
+                         "--prometheus", "http://127.0.0.1:1",
                          "--probes", str(tmp / "probes.json"), "--slots", str(tmp / "slots.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
         except BaseException as e:
             rc = e
@@ -1092,7 +1094,9 @@ def check_hostless(fo, tmp):
     one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
     files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script a module
     reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
-    hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it."""
+    hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it. A merge whose
+    other files all lie under hosts/<dir>/ awaits live only on the scheduled hosts of those dirs (the case's hosts),
+    and one merged before the loop's since (2026-12-21T08:30:00Z) awaits nowhere and still keeps its reading."""
     targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
                "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True},
                "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}
@@ -1100,14 +1104,15 @@ def check_hostless(fo, tmp):
     for case in json.loads((FIXTURES / "hostless-prs.json").read_text()):
         out = fo.Out()
         st = fo.emit(out, "nixos-config", case["pr"], {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
-                     fo.Loop(targets, {}))
+                     fo.Loop(targets, {}, fo.epoch("2026-12-21T08:30:00Z")))
         hosts = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
         live = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_verified_live_timestamp_seconds", []))
         got[case["case"]] = (hosts, live, st and st[0])
-        want[case["case"]] = (["acer-swift", "black-pi"] if case["want"] == "awaiting" else [], case.get("verified", []),
-                              "merged_not_live" if case["want"] == "awaiting" else None)
+        owed = case.get("hosts", ["acer-swift", "black-pi"]) if case["want"] == "awaiting" else []
+        want[case["case"]] = (owed, case.get("verified", []), "merged_not_live" if owed else None)
     check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
-          f"live; any other awaits live on each scheduled host ({got})")
+          f"live; one under hosts/<dir>/ awaits live on that dir's scheduled host alone, one merged before the loop's "
+          f"since nowhere, any other on each scheduled host ({got})")
 
 
 def check_markers(fo, tmp):

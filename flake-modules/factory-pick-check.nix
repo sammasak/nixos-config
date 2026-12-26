@@ -44,7 +44,8 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         factory-pick = pkgs.runCommand "factory-pick" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          mkdir scripts
+          mkdir -p scripts pkgs/factory-outcomes
+          cp ${../pkgs/factory-outcomes/factory_outcomes.py} pkgs/factory-outcomes/factory_outcomes.py
           cp ${../scripts/gate_probe.py} scripts/gate_probe.py
           cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
           python3 scripts/test-factory-pick.py ${

@@ -82,6 +82,8 @@ in
           "${night.start}-${night.end}"
           "--prometheus"
           config.sam.fleet.listeners.prometheus.url
+          "--prove"
+          "acer-swift"
         ];
         ExecStartPost = [
           (lib.escapeShellArgs [
