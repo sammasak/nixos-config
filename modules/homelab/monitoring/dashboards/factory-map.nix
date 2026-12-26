@@ -1378,7 +1378,7 @@ let
       expr = "max by (node) (factory_host_slot_capacity)";
       properties = [
         (prop "displayName" "Capacity now")
-        (prop "description" "Worker slots this host could carry now: its memory and cores less the p95 of its own services, divided by the p95 cost of one slot, whichever is smaller.")
+        (prop "description" "Worker slots this host could carry now: its memory and cores less the p95 of its own services, divided by the cost of one slot (its 24 h peak memory, its p95 cores), whichever is smaller.")
         (prop "decimals" 0)
       ];
     }

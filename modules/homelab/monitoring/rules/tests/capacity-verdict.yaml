@@ -7,9 +7,11 @@ tests:
         values: '16000000000x20'
       - series: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
         values: '4000000000x20'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="dev1"}'
         values: '2500000000x20'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="pi1"}'
+      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+        values: '400000000x20'
+      - series: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="pi1"}'
         values: '1000000000x20'
       - series: 'node:cpu_cores:count{node="acer-swift"}'
         values: '8x20'
@@ -23,7 +25,7 @@ tests:
         values: '16000000000x20'
       - series: 'node:memory_host_services_bytes:p95_24h{node="msi-ms7758"}'
         values: '2000000000x20'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="msi-ms7758",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="msi-ms7758",slot="dev1"}'
         values: '3000000000x20'
       - series: 'node:cpu_cores:count{node="msi-ms7758"}'
         values: '8x20'
@@ -35,7 +37,7 @@ tests:
         values: '32000000000x20'
       - series: 'node:memory_host_services_bytes:p95_24h{node="asus-b460m"}'
         values: '12000000000x20'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="asus-b460m",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="asus-b460m",slot="dev1"}'
         values: '2000000000x20'
       - series: 'node:cpu_cores:count{node="asus-b460m"}'
         values: '20x20'
@@ -140,7 +142,7 @@ tests:
         values: '16000000000x20'
       - series: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
         values: '4000000000x20'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="dev1"}'
         values: '2500000000x20'
       - series: 'node:cpu_cores:count{node="acer-swift"}'
         values: '8x20'
@@ -168,7 +170,7 @@ tests:
         values: '16000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
         values: '4000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="dev1"}'
         values: '2000000000x30'
       - series: 'node:cpu_cores:count{node="acer-swift"}'
         values: '8x30'
@@ -180,7 +182,7 @@ tests:
         values: '16000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="msi-ms7758"}'
         values: '4000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="msi-ms7758",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="msi-ms7758",slot="dev1"}'
         values: '2000000000x30'
       - series: 'node:cpu_cores:count{node="msi-ms7758"}'
         values: '8x30'
@@ -192,7 +194,7 @@ tests:
         values: '32000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="asus-b460m"}'
         values: '12000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="asus-b460m",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="asus-b460m",slot="dev1"}'
         values: '2000000000x30'
       - series: 'node:cpu_cores:count{node="asus-b460m"}'
         values: '20x30'
@@ -204,7 +206,7 @@ tests:
         values: '16000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="lenovo-21CB001PMX"}'
         values: '4000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="lenovo-21CB001PMX",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="lenovo-21CB001PMX",slot="dev1"}'
         values: '2000000000x30'
       - series: 'node:cpu_cores:count{node="lenovo-21CB001PMX"}'
         values: '8x30'
@@ -327,7 +329,7 @@ tests:
         values: '16000000000x160'
       - series: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
         values: '4000000000x160'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="dev1"}'
         values: '6000000000x160'
       - series: 'node:cpu_cores:count{node="acer-swift"}'
         values: '8x160'
@@ -347,7 +349,7 @@ tests:
         values: '16000000000x160'
       - series: 'node:memory_host_services_bytes:p95_24h{node="msi-ms7758"}'
         values: '4000000000x160'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="msi-ms7758",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="msi-ms7758",slot="dev1"}'
         values: '2000000000x160'
       - series: 'node:cpu_cores:count{node="msi-ms7758"}'
         values: '8x160'
@@ -414,7 +416,7 @@ tests:
         values: '16000000000x160'
       - series: 'node:memory_host_services_bytes:p95_24h{node="msi-ms7758"}'
         values: '4000000000x160'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="msi-ms7758",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="msi-ms7758",slot="dev1"}'
         values: '2000000000x160'
       - series: 'node:cpu_cores:count{node="msi-ms7758"}'
         values: '8x160'
@@ -458,7 +460,7 @@ tests:
           - exp_labels: {severity: info, team: shipping, node: msi-ms7758, resource: memory}
             exp_annotations:
               summary: "msi-ms7758 can carry another slot (memory limits it)"
-              description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot, at the 24 h median or still open, and slots were over 80 % busy for a full 2 h) while msi-ms7758 had room for at least one more slot by its measured p95 slot cost, memory the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
+              description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot, at the 24 h median or still open, and slots were over 80 % busy for a full 2 h) while msi-ms7758 had room for at least one more slot by its measured slot cost (24 h peak memory, p95 cores), memory the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
               query: 'factory_host_slot_headroom{node="msi-ms7758"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorycanscaleup"
 
@@ -494,6 +496,22 @@ tests:
           - labels: 'factory:scale_demand'
             value: 0
 
+  - name: slots exactly 80 % busy for 2 h are no demand, whatever the wait
+    interval: 1m
+    input_series:
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="l",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '2400x160'
+      - series: 'factory_slots{job="node-exporter",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="busy"}'
+        values: '4x160'
+      - series: 'factory_slots{job="node-exporter",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="free"}'
+        values: '1x160'
+    promql_expr_test:
+      - expr: factory:scale_demand
+        eval_time: 125m
+        exp_samples:
+          - labels: 'factory:scale_demand'
+            value: 0
+
   - name: boundaries, a lock-only scale down, the fleet slot cost for a host with none, the memory cost floor
     interval: 1m
     input_series:
@@ -501,7 +519,7 @@ tests:
         values: '16000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="acer-swift"}'
         values: '4000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="acer-swift",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="acer-swift",slot="dev1"}'
         values: '2000000000x30'
       - series: 'node:cpu_cores:count{node="acer-swift"}'
         values: '8x30'
@@ -527,7 +545,7 @@ tests:
         values: '16000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="msi-ms7758"}'
         values: '4000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="msi-ms7758",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="msi-ms7758",slot="dev1"}'
         values: '2000000000x30'
       - series: 'node:cpu_cores:count{node="msi-ms7758"}'
         values: '8x30'
@@ -547,7 +565,7 @@ tests:
         values: '16000000000x30'
       - series: 'node:memory_host_services_bytes:p95_24h{node="asus-b460m"}'
         values: '4000000000x30'
-      - series: 'slot:memory_working_set_bytes:p95_24h{node="asus-b460m",slot="dev1"}'
+      - series: 'slot:memory_working_set_bytes:max24h{node="asus-b460m",slot="dev1"}'
         values: '0x30'
       - series: 'node:cpu_cores:count{node="asus-b460m"}'
         values: '8x30'
@@ -580,16 +598,16 @@ tests:
       - series: 'factory_slots{job="other",instance="l",node="lenovo-21CB001PMX",host="msi-ms7758",state="busy"}'
         values: '5x30'
     promql_expr_test:
-      - expr: factory:host_slot_memory_bytes:p95_24h
+      - expr: factory:host_slot_memory_bytes:max24h
         eval_time: 12m
         exp_samples:
-          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="acer-swift"}'
+          - labels: 'factory:host_slot_memory_bytes:max24h{node="acer-swift"}'
             value: 2000000000
-          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="msi-ms7758"}'
+          - labels: 'factory:host_slot_memory_bytes:max24h{node="msi-ms7758"}'
             value: 2000000000
-          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="asus-b460m"}'
+          - labels: 'factory:host_slot_memory_bytes:max24h{node="asus-b460m"}'
             value: 268435456
-          - labels: 'factory:host_slot_memory_bytes:p95_24h{node="black-pi"}'
+          - labels: 'factory:host_slot_memory_bytes:max24h{node="black-pi"}'
             value: 2000000000
       - expr: factory_host_slot_capacity
         eval_time: 12m
