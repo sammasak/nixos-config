@@ -113,6 +113,22 @@ let
     version = 1;
     inherit listeners;
   };
+  nonWaivable = [
+    "egress-proxy"
+    "model-endpoint"
+    "store-cache"
+    "not-tcp"
+    "zero-port"
+    "forwards"
+    "calls-out"
+  ];
+  site =
+    waives:
+    review
+    // {
+      kind = "site";
+      inherit waives;
+    };
 in
 {
   perSystem =
@@ -275,7 +291,7 @@ in
             ]) "selection: alertmanager is not on the eligible list"
           );
           assert expect "a never-eligible egress proxy is selected off the committed list" (
-            refusesIn { } written (select [
+            refuses written (select [
               "github-egress"
             ]) "selection: github-egress is not on the eligible list"
           );
@@ -283,6 +299,95 @@ in
             refusesIn { } written (select [
               "paddock-asus"
             ]) "selection: paddock-asus is not on the eligible list"
+          );
+          assert expect "a site entry resolves to the edge host, 443, https and its public name" (
+            resolves {
+              grafana = site [
+                "edge"
+                "edge-site"
+                "served-beyond-listeners"
+              ];
+            } (select [ "grafana" ]) == {
+              success = true;
+              value = [
+                {
+                  site = "grafana";
+                  scheme = "https";
+                  name = "grafana.sammasak.dev";
+                  address = "192.168.10.110";
+                  port = 443;
+                  protocol = "tcp";
+                }
+              ];
+            }
+          );
+          assert expect "a site that does not waive served-beyond-listeners stays refused" (
+            lib.any (lib.hasInfix "grafana is never eligible: served-beyond-listeners") (
+              failing fixture {
+                grafana = site [
+                  "edge"
+                  "edge-site"
+                ];
+              }
+            )
+            && !(resolves {
+              grafana = site [
+                "edge"
+                "edge-site"
+              ];
+            } (select [ "grafana" ])).success
+          );
+          assert expect "a site-kind entry keyed by a non-site name is refused" (
+            lib.any (lib.hasInfix "artex-fixture is not a sam.fleet.sites name") (
+              failing fixture { artex-fixture = site [ ]; }
+            )
+            && !(resolves { artex-fixture = site [ ]; } (select [ "artex-fixture" ])).success
+          );
+          assert expect "a waiver opens its class for its entry alone and another entry still refuses" (
+            let
+              s = {
+                edge-metrics = review // {
+                  waives = [ "edge" ];
+                };
+                gateway-api = review;
+              };
+              msgs = failing fixture s;
+            in
+            lib.any (lib.hasInfix "gateway-api is never eligible: edge") msgs
+            && !lib.any (lib.hasInfix "edge-metrics is never eligible") msgs
+            && (resolves {
+              edge-metrics = review // {
+                waives = [ "edge" ];
+              };
+            } (select [ "edge-metrics" ])).success
+            && !(resolves s (select [
+              "edge-metrics"
+              "gateway-api"
+            ])).success
+          );
+          assert expect "waiving a class the entry does not hit leaves its real class refused" (
+            lib.any (lib.hasInfix "edge-metrics is never eligible: edge") (
+              failing fixture {
+                edge-metrics = review // {
+                  waives = [ "edge-site" ];
+                };
+              }
+            )
+            && !(resolves {
+              edge-metrics = review // {
+                waives = [ "edge-site" ];
+              };
+            } (select [ "edge-metrics" ])).success
+          );
+          assert expect "a waiver naming any hard class is rejected" (
+            lib.all (
+              c:
+              rejected fixture {
+                artex-fixture = review // {
+                  waives = [ c ];
+                };
+              }
+            ) nonWaivable
           );
           "ok"
         );

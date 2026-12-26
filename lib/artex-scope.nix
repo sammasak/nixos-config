@@ -9,6 +9,12 @@ let
     subtractLists
     ;
 
+  waivable = [
+    "edge"
+    "edge-site"
+    "served-beyond-listeners"
+  ];
+
   marked = {
     egress-proxy = [ "github-egress" ];
     model-endpoint = [ "paddock-asus" ];
@@ -38,13 +44,36 @@ let
       )
     );
 
+  siteClasses =
+    fleet: name: review:
+    attrNames (
+      filterAttrs (_: hit: hit) {
+        edge = true;
+        edge-site = elem name fleet.sites;
+        served-beyond-listeners = lib.any (
+          p: (p.port == null || p.port == 443) && (p.host == null || p.host == fleet.edge)
+        ) fleet.public;
+        inherit (review) forwards;
+        calls-out = review.callsOut;
+      }
+    );
+
   eligibleRefusals =
     fleet: eligible:
     lib.concatLists (
       lib.mapAttrsToList (
         name: review:
-        if fleet.listeners ? ${name} then
-          map (c: "${name} is never eligible: ${c}") (classes fleet name review)
+        let
+          opened = filter (c: elem c waivable) review.waives;
+          refuse = hit: map (c: "${name} is never eligible: ${c}") (subtractLists opened hit);
+        in
+        if review.kind == "site" then
+          if elem name fleet.sites then
+            refuse (siteClasses fleet name review)
+          else
+            [ "${name} is not a sam.fleet.sites name" ]
+        else if fleet.listeners ? ${name} then
+          refuse (classes fleet name review)
         else
           [ "${name} is not a sam.fleet.listeners name" ]
       ) eligible
@@ -112,17 +141,29 @@ let
       inherit (l) port;
       protocol = l.proto;
     };
+
+  siteTuple = fleet: name: {
+    site = name;
+    scheme = "https";
+    name = "${name}.${fleet.domain}";
+    inherit (fleet.hosts.${fleet.edge}) address;
+    port = 443;
+    protocol = "tcp";
+  };
 in
 {
-  inherit refusals;
+  inherit refusals waivable;
 
   resolve =
     args@{ config, selection }:
     let
       refused = refusals args;
+      fleet = config.sam.fleet;
+      inherit (config.homelab.artex) eligible;
+      pick = name: if eligible.${name}.kind == "site" then siteTuple fleet name else tuple fleet name;
     in
     if refused != [ ] then
       throw "artex-scope: ${concatStringsSep "; " refused}"
     else
-      map (tuple config.sam.fleet) (lib.sort lib.lessThan selection.listeners);
+      map pick (lib.sort lib.lessThan selection.listeners);
 }
