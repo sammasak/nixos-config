@@ -255,14 +255,15 @@ with tempfile.TemporaryDirectory() as t:
     check("a check two changed files map to is rebuilt once",
           (p.returncode, p.stdout.count("nix path-info .#checks.x86_64-linux.foo ")), (0, 1))
 
-    def carried(name: str, pr: dict[str, str | None], main: dict[str, str | None],
-                old: str = "") -> tuple[subprocess.CompletedProcess[str], str, str]:
+    def carried(name: str, pr: dict[str, str | None], main: dict[str, str | None], old: str = "",
+                before: dict[str, str | None] | None = None,
+                more: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], str, str]:
         base = {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
-                "scripts/test-foo.py": "1\na\nb\nc\nd\n", "u": "1\na\nb\nc\nd\n", "flake.lock": "{}\n"}
+                "scripts/test-foo.py": "1\na\nb\nc\nd\n", "u": "1\na\nb\nc\nd\n", "flake.lock": "{}\n", **(more or {})}
         bare, _ = remote(tmp, name, base, {101: pr})
         src = tmp / f"{name}-src"
-        m1 = git(src, "rev-parse", "main")
         git(src, "checkout", "-q", "main")
+        m1 = commit(src, before, "main before the proof") if before else git(src, "rev-parse", "main")
         m2 = commit(src, main, "main moves")
         git(src, "push", "-q", str(bare), "main")
         gh_runs.unlink(missing_ok=True)
@@ -278,13 +279,19 @@ with tempfile.TemporaryDirectory() as t:
            "ratchet rc=0" in p.stdout, re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(main=\w+ "
                                                   r"from=\w+) ", gh_runs.read_text() if gh_runs.exists() else "")),
           (0, True, False, False, True, True, [("success", f"main={m2[:12]} from={m1[:12]}")]))
-    for name, pr, main, what in (
+    for name, pr, main, what, before in (
             ("carry-same", {"scripts/test-foo.py": "2\na\nb\nc\nd\n"}, {"scripts/test-foo.py": "1\na\nb\nc\ne\n"},
-             "a file the PR changes"),
+             "a file the PR changes", None),
             ("carry-input", {"scripts/test-foo.py": "2\n"}, {"flake-modules/x-check.nix": module + "\n"},
-             "the module of a check the PR's paths select"),
-            ("carry-lock", {"scripts/test-foo.py": "2\n"}, {"flake.lock": "{ }\n"}, "flake.lock under a selected check")):
-        p, m1, m2 = carried(name, pr, main)
+             "the module of a check the PR's paths select", None),
+            ("carry-lock", {"scripts/test-foo.py": "2\n"}, {"flake.lock": "{ }\n"}, "flake.lock under a selected check",
+             None),
+            ("carry-flake", {"scripts/test-foo.py": "2\n"}, {"flake.nix": "{ }\n"}, "flake.nix under a selected check",
+             None),
+            ("carry-revert", {"scripts/test-foo.py": "2\n"}, {"flake-modules/x-check.nix": module},
+             "a selected check's input the proof's main changed and the new main reverted",
+             {"flake-modules/x-check.nix": module + "\n"})):
+        p, m1, m2 = carried(name, pr, main, before=before)
         check(f"main moved on {what}: needs proof on new main and the full proof runs on the new main",
               (p.returncode, "needs proof on new main: " in p.stdout, "carried from" in p.stdout,
                "nix path-info .#checks.x86_64-linux.foo" in p.stdout,
@@ -467,6 +474,18 @@ with tempfile.TemporaryDirectory() as t:
     check("a pkgs/<name>/ file builds its changed package beside the checks that name it",
           (p.returncode, packages(p.stdout), built(p.stdout), p.stdout.splitlines()[-3:-2]),
           (0, ["tool"], ["tool"], ["verdict: PASS"]))
+    pkgs_head.write_text('{"tool": "/nix/store/t2.drv"}\n')
+    for name, pr, main, what in (
+            ("carry-pkg", {"pkgs/tool/package.nix": "2\n"}, {"pkgs/other/main.py": "1\n"},
+             "a pkgsDir file under a selected package"),
+            ("carry-devenv", {"scripts/test-qa.py": "2\n"}, {"devenv.nix": devenv + "\n"},
+             "devenv.nix under a selected devenv task")):
+        p, m1, m2 = carried(name, pr, main, more={"pkgs/tool/package.nix": "1\n", "devenv.nix": devenv,
+                                                  "scripts/test-qa.py": "1\n"})
+        check(f"main moved on {what}: needs proof on new main and the full proof runs on the new main",
+              (p.returncode, "needs proof on new main: since " in p.stdout, "carried from" in p.stdout,
+               f"description=main={m2[:12]} tree=" in (gh_runs.read_text() if gh_runs.exists() else "")),
+              (0, True, False, True))
     pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
     p = prove(tmp, "nixos-config", pkgbare, [61], [])
     check("pkgs-dir.nix with no package drvPath moved builds no package and passes on check-out-constant",
@@ -540,6 +559,8 @@ with tempfile.TemporaryDirectory() as t:
     target = (tmp / "env").read_text().split() if (tmp / "env").exists() else []
     check("herman builds in a persistent per-host target dir", (p.returncode, target),
           (0, [str(tmp / "home" / ".cache" / "prove-pr" / "herman-target"), "0"]))
+    p = prove(tmp, "herman", bare, [41], ["true"], ("--carry", "a" * 12))
+    check("herman --carry has no path rules: needs proof on new main", (p.returncode, "herman has no path" in p.stdout), (0, True))
 
     p = prove(tmp, "../x", bare, [41], ["true"])
     check("a repo name with a path is refused", p.returncode, 2)

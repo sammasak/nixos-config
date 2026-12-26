@@ -26,8 +26,8 @@ the sammasak input, each PR merged in the first-parent range with its newest gra
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
 With --carry M (nixos-config, one PR, #2101) a passing proof made on main M is carried to origin/main without
-running the selected checks when M is an ancestor of origin/main and no file main changed since merge-base(head, M) is
-one the PR changes or, while the PR selects a check, flake.nix, flake.lock, a pkgsDir file while a package is
+running the selected checks when M is an ancestor of origin/main and no file main changed since merge-base(head, M),
+or from M to origin/main, is one the PR changes or, while the PR selects a check, flake.nix, flake.lock, a pkgsDir file while a package is
 selected, a devenv file while a devenv task is selected, or a file whose own selection (the same rules) meets the
 PR's; push-eval and the glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
@@ -243,12 +243,13 @@ def owners_of(clone: Path, lock: str) -> dict[str, list[str]] | None:
 def carries(clone: Path, old: str, labels: list[str], lock: str) -> bool:
     m1 = git(clone, "rev-parse", "--verify", "--quiet", f"{old}^{{commit}}").stdout.strip()
     base = git(clone, "merge-base", "HEAD^2", m1).stdout.strip() if m1 else ""
-    diffs = [git(clone, "diff", "--no-renames", "--name-only", base, top) for top in ("HEAD^2", "origin/main")]
+    diffs = [git(clone, "diff", "--no-renames", "--name-only", a, b)
+             for a, b in ((base, "HEAD^2"), (base, "origin/main"), (m1, "origin/main"))]
     if not base or git(clone, "merge-base", "--is-ancestor", m1, "origin/main").returncode or any(
             d.returncode for d in diffs):
         print(f"needs proof on new main: main {old} is no ancestor of origin/main here, or a read failed")
         return False
-    pr, moved = (set(d.stdout.split()) for d in diffs)
+    pr, moved = set(diffs[0].stdout.split()), set(diffs[1].stdout.split() + diffs[2].stdout.split())
     owners = owners_of(clone, lock) if labels else {}
     both = sorted(pr & moved)
     hit = sorted(g for g in moved if labels and owners is not None and (
