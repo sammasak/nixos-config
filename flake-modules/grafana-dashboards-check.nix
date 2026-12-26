@@ -89,6 +89,12 @@ let
       src = acer-swift.pkgs.caddy.src;
     }
     {
+      prefix = "container_";
+      strip = "";
+      job = "cadvisor";
+      src = msi-ms7758.pkgs.cadvisor.src;
+    }
+    {
       prefix = "probe_";
       strip = "";
       job = "blackbox";

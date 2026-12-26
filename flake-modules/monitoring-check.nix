@@ -126,7 +126,10 @@ let
       name = storeName f;
     in
     lib.optionalString (lib.elem name upstreamRules) "upstream="
-    + lib.optionalString (name == "llm-bench.yaml") "records="
+    + lib.optionalString (lib.elem name [
+      "llm-bench.yaml"
+      "capacity.yaml"
+    ]) "records="
     + f;
   # each seed must fail scripts/check-alert-annotations.py with its reason
   annotationSeed = annotations: {
