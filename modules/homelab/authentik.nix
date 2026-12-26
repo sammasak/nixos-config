@@ -254,6 +254,7 @@ in
             }) (promDir "authentik-worker"))
             {
               description = "Authentik worker";
+              restartTriggers = [ config.environment.etc."authentik/config.yml".source ];
               wantedBy = [ "multi-user.target" ];
               after = [ "authentik-migrate.service" ];
               requires = [ "authentik-migrate.service" ];
@@ -274,6 +275,7 @@ in
             }) (promDir "authentik"))
             {
               description = "Authentik server and embedded outpost";
+              restartTriggers = [ config.environment.etc."authentik/config.yml".source ];
               wantedBy = [ "multi-user.target" ];
               after = [
                 "authentik-migrate.service"
@@ -454,6 +456,20 @@ in
           "authentik-migrate"
         ];
         message = "modules/homelab/authentik.nix: every Authentik unit carries a MemoryMax.";
+      }
+      {
+        assertion =
+          lib.all
+            (
+              u:
+              lib.elem config.environment.etc."authentik/config.yml".source
+                config.systemd.services.${u}.restartTriggers
+            )
+            [
+              "authentik"
+              "authentik-worker"
+            ];
+        message = "modules/homelab/authentik.nix: the server and the worker read /etc/authentik/config.yml once at start, so a change to it (blueprints_dir included) must restart both.";
       }
     ];
   };
