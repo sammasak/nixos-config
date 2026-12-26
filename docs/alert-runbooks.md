@@ -19,7 +19,10 @@ by the `monitoring-alert-annotations` check (`flake-modules/monitoring-check.nix
 | `runbook_url` | a heading in a tracked doc of this repo, on `main`; for a kube-prometheus-stack rule, upstream's page for that alert |
 
 The ntfy page (Alertmanager's webhook payload, `modules/homelab/monitoring/alertmanager.nix`) carries `summary`,
-`description` and `Query: <query>`, and a tap opens `runbook_url`; all four also show in Prometheus's alert view. Run a PromQL query at `http://prometheus.fleet.sammasak.dev:9090/graph`.
+`description` and `Query: <query>`, and a tap opens `runbook_url`; all four also show in Prometheus's alert view.
+A `Factory*` alert also carries `dashboard_url` (the factory map or its work item page, filtered to the alert's
+project and state) and `next_action` (who acts, then what they do, with no label template): for these a tap opens
+`dashboard_url` and the page ends in `Runbook: <runbook_url>`; `monitoring-alert-routes` holds both. Run a PromQL query at `http://prometheus.fleet.sammasak.dev:9090/graph`.
 
 ## HostExpectedOff
 
@@ -199,6 +202,16 @@ While it fires, FactoryPrReadyToMerge, FactoryNotLiveOnHost and FactoryPinBehind
 fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
+
+## FactoryMapSeriesAbsent
+
+Fires: for 15 min at least one of the series the factory map always reads has had no sample at all (`absent()`), so
+its cards and tables say "no data". FactoryOutcomesStale does not cover this: it compares a stamp that exists. All
+eight absent: node-exporter on lenovo is not scraped, or the textfile is gone. Only the `factory_state_*` ones: no
+repository was read whole in the last run. Only `factory_slots`: the slots file or the Prometheus query failed.
+First, coordinator: the alert's query lists the series that are present. Then `systemctl status factory-outcomes
+prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The list of series is held to the map by
+`checks.x86_64-linux.grafana-dashboards`.
 
 ## FactoryPickStale
 

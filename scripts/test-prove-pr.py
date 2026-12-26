@@ -200,8 +200,13 @@ with tempfile.TemporaryDirectory() as t:
 
     defs.write_text(defs_of(owners))
     live_empty = tmp / "live-empty"
+    pkgs_main, pkgs_head, pkgs_fail = tmp / "pkgs-main.json", tmp / "pkgs-head.json", tmp / "pkgs-fail"
+    pkgs_main.write_text('{"tool": "/nix/store/t.drv"}\n')
+    pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*liveChecks*) [ -e {live_empty} ] || echo '.#liveChecks.h.n';;\n"
+                                     f"eval*pkgsDir*) [ -e {pkgs_fail} ] && cat {pkgs_fail} && exit 3; case \"$*\" in *rev=*) "
+                                     f"cat {pkgs_main};; *) cat {pkgs_head};; esac;;\n"
                                      f"eval*) cat {defs};;\npath-info*) exit 1;;\nesac\n")
     (tmp / "bin" / "nix").chmod(0o755)
     module = ("{ ... }:\n{\n  checks = {\n    foo = run \"foo\" ''\n      python3 ${../scripts/test-foo.py}\n    '';\n"
@@ -365,6 +370,72 @@ with tempfile.TemporaryDirectory() as t:
     check("a rules file whose monitoring check no longer exists is unmapped, never a smaller PASS",
           (p.returncode, "grafana-workers (no check)" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith(
               "verdict: UNKNOWN")), (0, True, True))
+    def packages(out: str) -> list[str]:
+        return sorted(set(re.findall(r"nix path-info \.#legacyPackages\.x86_64-linux\.pkgsDir\.([a-z-]+) ", out)))
+
+    pkgs_dir = "{\n  perSystem = { ... }: {\n    # checks.x86_64-linux.pkgs-dir-x86_64-linux reads it\n    x = 1;\n  };\n}\n"
+    flake = ('{\n  inputs = {\n    nixpkgs.url = "github:a/b";\n\n    nur = {\n      url = "github:c/d";\n    };\n  };\n\n'
+             '  outputs = inputs: { };\n}\n')
+    added = flake.replace('    nur = {', '    # The fork.\n    artex.url = "git+ssh://x/artex?rev=1";\n'
+                                         '    artex.flake = false;\n\n    new = {\n      url = "github:e/f";\n'
+                                         '    };\n\n    nur = {')
+    hosts = ("{\n  checks = {\n    hosts = run ''\n      ${config.flake.nixosConfigurations.a.config.x}\n    '';\n"
+             "    lane = lib.splitString \"\\n\" (builtins.readFile ../flake.nix);\n  };\n}\n")
+    defs.write_text(defs_of({"check-out-constant-check": ["check-out-constant"], "hosts-check": ["hosts", "lane"],
+                             "tool-check": ["tool", "kit"], "extra-check": ["extra"]}))
+    pkgbase = {"scripts/lint_ratchet.py": "print('glue')\n", "flake.nix": flake, "flake-modules/pkgs-dir.nix": pkgs_dir,
+               "flake-modules/overlays.nix": "{ }\n", "flake-modules/hosts-check.nix": hosts,
+               "flake-modules/extra-check.nix": "{ checks.extra = [ ../my-flake.nix ../flake.nix-x ]; }\n", "pkgs/tool/package.nix": "1\n",
+               "flake-modules/tool-check.nix": "{\n  checks = {\n    tool = run ''\n      ${../pkgs/tool/package.nix}\n"
+                                               "    '';\n    kit = 1;\n  };\n}\n"}
+    pkgbare, _ = remote(tmp, "pkgs-dir", pkgbase, {
+        61: {"flake-modules/pkgs-dir.nix": pkgs_dir.replace("x = 1", "x = 2"), "pkgs/artex/package.nix": "1\n"},
+        62: {"pkgs/tool/package.nix": "2\n"},
+        63: {"flake.nix": added, "flake-modules/overlays.nix": "{ artex = inputs.artex; n = inputs.\"new\"; }\n"},
+        64: {"flake.nix": added.replace("outputs = inputs: { }", "outputs = inputs: { x = 1; }")},
+        65: {"flake.nix": added, "flake-modules/extra-check.nix": "{ checks.extra = builtins.attrNames inputs; }\n"},
+        66: {"flake.nix": added.replace('nixpkgs.url = "github:a/b"', 'nixpkgs.url = "github:a/c"')},
+        67: {"flake.nix": added.replace("  outputs = inputs: { };", "  outputs = inputs: { };\n    new.x = 1;")}})
+    pkgs_head.write_text('{"artex": "/nix/store/a.drv", "tool": "/nix/store/t.drv"}\n')
+    p = prove(tmp, "nixos-config", pkgbare, [61], [])
+    check("flake-modules/pkgs-dir.nix and a new pkgs/<name>/ build each package new or changed against main, "
+          "check-out-constant too, and pass",
+          (p.returncode, packages(p.stdout), built(p.stdout), "unmapped" in p.stdout, p.stdout.splitlines()[-3:-2]),
+          (0, ["artex"], ["check-out-constant"], False, ["verdict: PASS"]))
+    pkgs_head.write_text('{"tool": "/nix/store/t2.drv"}\n')
+    p = prove(tmp, "nixos-config", pkgbare, [62], [])
+    check("a pkgs/<name>/ file builds its changed package beside the checks that name it",
+          (p.returncode, packages(p.stdout), built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (0, ["tool"], ["tool"], ["verdict: PASS"]))
+    pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
+    p = prove(tmp, "nixos-config", pkgbare, [61], [])
+    check("pkgs-dir.nix with no package drvPath moved builds no package and passes on check-out-constant",
+          (p.returncode, packages(p.stdout), built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (0, [], ["check-out-constant"], ["verdict: PASS"]))
+    for text, what in (("", "fails"), ('{"artex": "/nix/store/a.drv"}\n', "prints drvPaths and then fails")):
+        pkgs_fail.write_text(text)
+        p = prove(tmp, "nixos-config", pkgbare, [61], [])
+        check(f"a pkgsDir eval that {what} leaves each pkgs file unmapped, the verdict UNKNOWN, never PASS",
+              (p.returncode, "unmapped: flake-modules/pkgs-dir.nix (the pkgsDir drvPaths did not evaluate)" in p.stdout,
+               "unmapped: pkgs/artex/package.nix" in p.stdout, packages(p.stdout),
+               p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, True, [], True))
+    pkgs_fail.unlink()
+    p = prove(tmp, "nixos-config", pkgbare, [63], [])
+    check("a flake.nix that only adds inputs selects the check reading flake.nix and what the files naming the new "
+          "inputs select, never a check that names only flake.nixosConfigurations",
+          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (0, ["check-out-constant", "lane"], ["verdict: PASS"]))
+    for n, what in ((64, "that also changes the outputs"), (65, "adding an input a file iterates inputs over"),
+                    (66, "that changes an existing input"), (67, "whose outputs gain a line named like a new input")):
+        p = prove(tmp, "nixos-config", pkgbare, [n], [])
+        check(f"a flake.nix {what} selects every check",
+              (p.returncode, built(p.stdout)), (0, ["check-out-constant", "extra", "hosts", "kit", "lane", "tool"]))
+    noreader, _ = remote(tmp, "flake-noreader", {**pkgbase, "flake-modules/hosts-check.nix": hosts.replace(
+        "(builtins.readFile ../flake.nix)", "[ ]")}, {68: {"flake.nix": flake.replace("{ }", "{ x = 1; }")}})
+    p = prove(tmp, "nixos-config", noreader, [68], [])
+    check("a flake.nix change no module names still selects every check",
+          (p.returncode, built(p.stdout)), (0, ["check-out-constant", "extra", "hosts", "kit", "lane", "tool"]))
+    defs.write_text(defs_of(owners))
     live_empty.touch()
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [85], [])
