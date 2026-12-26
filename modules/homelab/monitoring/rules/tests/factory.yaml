@@ -168,6 +168,8 @@ tests:
               description: "black-pi has 1 merged PR(s) not found live, the oldest awaiting live there nixos-config#2073 merged 1970-01-01 00:00:00 +0000 UTC: each deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
               query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the deploy unit's journal on lenovo, deploy the host and read the change live there, or revert it."
 
   - interval: 1m
     input_series:
