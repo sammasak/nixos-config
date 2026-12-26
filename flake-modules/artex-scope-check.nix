@@ -358,31 +358,69 @@ in
               }; edge-metrics is never eligible: edge."
             ]
           );
-          assert expect "an edge listener waiving edge alone does not resolve to its own tuple" (
-            resolvesIn { } {
-              gateway-admin = review // {
-                waives = [ "edge" ];
-              };
-            } (select [ "gateway-admin" ]) == {
-              success = true;
-              value = [
+          assert expect "a listener that waives the class it is refused for is eligible" (
+            lib.all
+              (
                 {
-                  listener = "gateway-admin";
-                  scheme = "http";
-                  name = "gateway-admin.fleet.sammasak.dev";
-                  address = "192.168.10.110";
-                  port = 9091;
-                  protocol = "tcp";
+                  patch,
+                  name,
+                  class,
+                }:
+                let
+                  eligible = {
+                    ${name} = review // {
+                      waives = [ class ];
+                    };
+                  };
+                in
+                failing patch eligible == [
+                  "homelab.artex.eligible: ${name} is never eligible: ${class}; ${name} waives ${class}, which only a sam.fleet.sites name may waive."
+                ]
+                && !(resolvesIn patch eligible (select [ name ])).success
+              )
+              [
+                {
+                  patch = { };
+                  name = "gateway-admin";
+                  class = "edge";
                 }
-              ];
-            }
+                {
+                  patch = { };
+                  name = "gateway-api";
+                  class = "edge";
+                }
+                {
+                  patch = fixture;
+                  name = "ssh-fixture";
+                  class = "served-beyond-listeners";
+                }
+                {
+                  patch = fixture;
+                  name = "dns-fixture";
+                  class = "served-beyond-listeners";
+                }
+                {
+                  patch = { };
+                  name = "node-exporter-lenovo-21CB001PMX";
+                  class = "served-beyond-listeners";
+                }
+              ]
           );
-          assert expect "a waiver of a class the entry is not refused for passes" (
+          assert expect "a listener that waives a class it is not refused for passes" (
             failing fixture {
               artex-fixture = review // {
                 waives = [ "edge" ];
               };
-            } == [ "homelab.artex.eligible: artex-fixture waives edge, which it is not refused for." ]
+            } == [
+              "homelab.artex.eligible: artex-fixture waives edge, which only a sam.fleet.sites name may waive."
+            ]
+          );
+          assert expect "a site naming a waiver twice passes" (
+            failing { } {
+              herman = site // {
+                waives = waivable ++ [ "edge" ];
+              };
+            } == [ "homelab.artex.eligible: herman names a class in waives more than once." ]
           );
           assert expect "the option takes a waiver of ${toString (lib.attrNames unwaivable)}" (
             lib.all (

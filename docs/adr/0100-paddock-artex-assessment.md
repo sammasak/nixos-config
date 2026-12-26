@@ -238,13 +238,15 @@ table inet artexrun {
   cost. The shape is `docs/artex/scope.example.json`.
 - **Never eligible, by assertion:** egress proxies (`github-egress` and any like it), the store caches, Paddock,
   a port that is not TCP or is zero, and any entry whose record says it forwards or calls out. No entry can waive
-  these. A check feeds each of these to the evaluation and requires the failure.
-- **Refused unless the entry waives it:** the edge host, a `sam.fleet.sites` name, and a port `sam.fleet.public`
-  also opens (the edge's 443, SSH, DNS, the tailnet). The owner allowed the seven edge sites on 26 Dec 2026: no
-  name under the domain has a public record, so a site is reached from the LAN and the tailnet only. An entry
-  passes one of these three classes only by naming it in `waives`, and its reason is in the PR its `reviewedIn`
-  names. A waiver of a class the entry is not refused for fails, so a waiver opens that class for that entry and
-  nothing else.
+  these. Every listener on the edge host, and every listener on a port `sam.fleet.public` also opens (SSH, DNS,
+  the tailnet), is never eligible either: a listener can waive nothing. A check feeds each of these to the
+  evaluation and requires the failure.
+- **A site, refused unless its entry waives it:** a `sam.fleet.sites` name is refused for three classes, the edge
+  host, the site name, and the edge's 443 that `sam.fleet.public` opens. The owner allowed the seven edge sites
+  on 26 Dec 2026: no name under the domain has a public record, so a site is reached from the LAN and the tailnet
+  only. A site's entry passes a class only by naming it in `waives`, once, and its reason is in the PR its
+  `reviewedIn` names. A waiver of a class the entry is not refused for fails, so a waiver opens that class for
+  that site and nothing else.
 - **An entry named like a site is the site,** never a listener of the same name: `<site>.<domain>` over HTTPS at
   the edge host's address, port 443. A site `sam.fleet.public` does not open on that port is refused.
 - **The selection for a run is a file on asus**, root-owned, never committed: a version and a list of entry
@@ -849,7 +851,7 @@ From the amendment:
 | A window too short is refused | slice 5's test: fetch end under 10 minutes away admits nothing |
 | Network holds without ARTEX | VM sinks on every denied destination; held connections stop on flush |
 | Never-eligible listeners cannot be enrolled | the evaluation check feeds each class and requires the failure |
-| A waiver opens its class for its entry only | the evaluation check: each class kept, each unwaivable class waived |
+| A waiver opens its class for its site only | the evaluation check: each class kept, a listener waiving, each unwaivable class waived |
 | No live work without authorization | VM: missing, expired, replayed, substituted, concurrent, interrupted |
 | Settings are the reviewed ones, then frozen | enrollment's digest; VM seeds a difference, then tries to change one |
 | Runs do not see each other | VM: a second run finds no rows, files, sessions or pending work |

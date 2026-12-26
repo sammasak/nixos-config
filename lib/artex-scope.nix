@@ -77,11 +77,18 @@ let
     fleet: name: review:
     let
       hit = classes fleet name review;
-      waived = lib.intersectLists waivable review.waives;
+      site = elem name fleet.sites;
+      waived = lib.optionals site (lib.intersectLists waivable review.waives);
     in
     map (c: "${name} is never eligible: ${c}") (subtractLists waived hit)
     ++ map (c: "${name} waives ${c}, which no entry may waive") (subtractLists waivable review.waives)
-    ++ map (c: "${name} waives ${c}, which it is not refused for") (subtractLists hit waived);
+    ++ map (c: "${name} waives ${c}, which only a sam.fleet.sites name may waive") (
+      lib.optionals (!site) (lib.intersectLists waivable review.waives)
+    )
+    ++ map (c: "${name} waives ${c}, which it is not refused for") (subtractLists hit waived)
+    ++ lib.optional (
+      lib.unique review.waives != review.waives
+    ) "${name} names a class in waives more than once";
 
   eligibleRefusals =
     fleet: eligible:

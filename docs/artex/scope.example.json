@@ -13,7 +13,7 @@
           "forwards": false,
           "calls_out": false,
           "worst_case_get": "<the most a single GET can cost or change>",
-          "waives": ["<edge | edge-site | served-beyond-listeners, each one the entry is otherwise refused for; usually none>"],
+          "waives": ["<for a sam.fleet.sites name only: edge, edge-site, served-beyond-listeners; a listener leaves it empty>"],
           "reviewed_in": "<the PR that added this entry>"
         }
       }
@@ -32,11 +32,11 @@
   },
 
   "refused_unless_waived": {
-    "_where": "In this repo. An entry passes one of these only by naming it in waives; the check requires that a waiver opens that class for that entry and nothing else.",
+    "_where": "In this repo. A sam.fleet.sites entry passes one of these only by naming it in waives; a listener cannot waive any. The check requires that a waiver opens that class for that site and nothing else.",
     "classes": [
-      { "class": "edge", "example": "the edge's own listeners and every site" },
+      { "class": "edge", "example": "every site; the edge's own listeners hit it too and cannot waive it" },
       { "class": "edge-site", "example": "every sam.fleet.sites name" },
-      { "class": "served-beyond-listeners", "example": "the edge's 443, SSH, DNS, the tailnet" }
+      { "class": "served-beyond-listeners", "example": "the edge's 443 for a site; SSH, DNS and the tailnet hit it too and cannot waive it" }
     ]
   },
 
