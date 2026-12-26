@@ -196,8 +196,10 @@ And a slot with a `Stuck:` line and a busy guest shows as busy.
 
 ## C. Delivery (a merged change until it is live)
 
-One delivery is one merged PR on one scheduled host. Only the deploy repository is tracked, for merges since the
-exporter's `--live-since`. Every merged PR there counts until a line settles it; no code reads "changes a host".
+One delivery is one merged PR on one scheduled host its files reach. Only the deploy repository is tracked, for
+merges after the exporter's `--await-since` (#2042's merge, #2073). A merged PR counts until a line settles it, on
+every scheduled host, or when each of its files is hostless or under `hosts/<dir>/` on the hosts of those dirs alone
+(a `hosts/<dir>/ssh_known_hosts` reaches every host: each closure reads them all).
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,
@@ -259,8 +261,11 @@ Guards:
 - **Two readings end a delivery.** The `Live: PASS` line, or a pass of the PR's own `Live-check:` in
   `STATE/<host>.live`. No code posts the line. A text-only change is settled with `Live: PASS (<sha>) none`.
 - **Unknown is not a pass.** A missing, partial or `unknown` live check leaves the delivery in deployed (rule 6).
-- **The proof is not required.** `scripts/prove-pr.py` posts status `prove/pr-plus-main` only when someone runs it.
-  The ruleset on main requires no status, and no code reads it: MISSING.
+- **The proof starts by itself, and is not required.** When a herman or nixos-config head holds a counted grade of 9 or
+  more, the picker runs `scripts/prove-pr.py` from a fresh clone of main in the idle Herdr workspace `prove` on acer
+  (`--prove`), then posts `Prove: <host> (head <sha>)` on the PR; one proof per head, so a proof that ends with no
+  verdict (a conflict, a failed fetch) is the coordinator's to rerun. prove-pr.py posts status `prove/pr-plus-main`
+  on the head. The ruleset on main requires no status, and the picker and exporter do not read it: MISSING.
 
 ## D. Improvement (how the factory changes itself)
 
