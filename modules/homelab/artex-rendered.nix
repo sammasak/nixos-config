@@ -57,6 +57,26 @@ let
         ]
       );
   jq = lib.getExe pkgs.jq;
+  startVars = [
+    "EXTRA_NSPAWN_FLAGS"
+    "FLAKE"
+    "HOST_ADDRESS"
+    "HOST_ADDRESS6"
+    "HOST_BRIDGE"
+    "HOST_PORT"
+    "INSTANCE"
+    "INTERFACES"
+    "LOCAL_ADDRESS"
+    "LOCAL_ADDRESS6"
+    "LOCAL_MAC_ADDRESS"
+    "MACVLANS"
+    "NETWORK_NAMESPACE_PATH"
+    "PRIVATE_NETWORK"
+    "PRIVATE_USERS"
+    "SYSTEM_PATH"
+    "root"
+  ];
+  normalise = "sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/@hash@-|g'";
 in
 rec {
   args =
@@ -101,6 +121,17 @@ rec {
       done
       find -H "$h/system" \( -name 'container@artex*' -o -lname '*container@artex*' -o -name 'container@.service' -o -lname '*container@.service' \) -printf '%P -> %l\n' | sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/@hash@-|g' | LC_ALL=C sort > unit-names
       diff -u ${./artex-unit-names.txt} unit-names || { echo "rendered: container unit names"; bad=1; }
+      for g in system-generators system-environment-generators user-generators user-environment-generators; do
+        if [ -e "$h/$g" ]; then find -L "$h/$g" -mindepth 1 -printf "$g/%P\n"; fi
+      done | LC_ALL=C sort | while read -r n; do
+        echo "$n -> $(readlink "$h/$n") $(LC_ALL=C ${normalise} "$h/$n" | sha256sum | cut -d' ' -f1)"
+      done | ${normalise} | LC_ALL=C sort > generators
+      if [ -n "$(LC_ALL=C comm -13 ${./artex-generators.txt} generators)" ]; then LC_ALL=C comm -13 ${./artex-generators.txt} generators; echo "rendered: host generators"; bad=1; fi
+      if cat "$h"/system.conf "$h"/system.conf.d/* 2>/dev/null | grep -qE '^[[:space:]]*DefaultEnvironment[[:space:]]*='; then echo "rendered: host DefaultEnvironment"; bad=1; fi
+      if cat "$h"/system.conf "$h"/system.conf.d/* 2>/dev/null | sed -n 's/^[[:space:]]*ManagerEnvironment[[:space:]]*=//p' | tr ' ' '\n' | sed 's/=.*//' | grep -qxF ${
+        lib.concatMapStrings (v: " -e ${v}") startVars
+      }; then echo "rendered: host ManagerEnvironment"; bad=1; fi
+      if [ "$(${jq} -c keys "$h/generator-environment.json")" != '["PATH"]' ]; then echo "rendered: host generator environment"; bad=1; fi
       if cat "$3"/etc/tmpfiles.d/*.conf | grep -qE '^[^#[:space:]]+[[:space:]]+(/etc/systemd|/run/systemd/(system|transient|generator|attached))'; then echo "rendered: unit directories in tmpfiles"; bad=1; fi
       return $bad
     }

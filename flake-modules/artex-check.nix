@@ -284,6 +284,18 @@ in
               ];
             }
           }
+          seed g1 "host generators" ${
+            seededArgs {
+              systemd.generators.g1 = "${asus.pkgs.coreutils}/bin/true";
+            }
+          }
+          seed g3 "host DefaultEnvironment" ${
+            seededArgs { systemd.settings.Manager.DefaultEnvironment = "HOST_BRIDGE=br9"; }
+          }
+          seed g4 "host generator environment" ${
+            seededArgs { systemd.generatorEnvironment.HOST_BRIDGE = "br9"; }
+          }
+          seed g5 "host ManagerEnvironment" ${seededArgs { systemd.managerEnvironment.HOST_BRIDGE = "br9"; }}
           seed unit-environment "Environment names" ${
             seededArgs {
               containers.artex.config.systemd.services.artex.environment.OPENAI_API_KEY = "fixture";
