@@ -58,7 +58,8 @@ in
                 echo "authentik-blueprints-apply: the seeded unresolved !Find applied" >&2
                 exit 1
               fi
-              grep -Fx '{"failed": ["custom/${seedName}"]}' seeded.jsonl || {
+              grep -F '"invalid": "custom/${seedName}"' seeded.jsonl | grep -F "Serializer errors {'authorization_flow'" > /dev/null &&
+                grep -Fx '{"failed": ["custom/${seedName}"]}' seeded.jsonl || {
                 cat seeded.jsonl
                 exit 1
               }
