@@ -107,6 +107,10 @@ pkgs.testers.runNixOSTest {
         };
         boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
         systemd.tmpfiles.rules = [ "f /nix/var/nix/db/db.sqlite 0644 root root" ];
+        services.openssh = {
+          enable = true;
+          openFirewall = false;
+        };
         environment.systemPackages = with pkgs; [
           curl
           dig
@@ -165,6 +169,7 @@ pkgs.testers.runNixOSTest {
 
   testScript = ''
     import json
+    import re
     from datetime import timedelta
 
     T = timedelta(seconds=60)
@@ -178,6 +183,23 @@ pkgs.testers.runNixOSTest {
     PING = "${lib.getExe' pkgs.iputils "ping"}"
     IP = "${lib.getExe' pkgs.iproute2 "ip"}"
     SS = "${lib.getExe' pkgs.iproute2 "ss"}"
+
+
+    UNIT_ENV = {
+        "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS",
+        "ARTEX_JWT_KEY_DIR", "ARTEX_LLM_BASE_URL", "ARTEX_LLM_MODEL",
+        "ARTEX_LLM_PROVIDER", "ARTEX_PG_DSN", "ARTEX_TASK_BUDGET_TOKENS",
+        "ARTEX_TASK_BUDGET_TURNS", "LOCALE_ARCHIVE", "NORMA_DISABLE_RIPGREP",
+        "PATH", "TZDIR",
+    }
+    MANAGER_ENV = {"LANG", "LOCALE_ARCHIVE", "PATH", "TZDIR"}
+    ALLOWED_ENV = UNIT_ENV | MANAGER_ENV | {
+        "HOME", "LOGNAME", "USER", "SHELL", "INVOCATION_ID", "JOURNAL_STREAM",
+        "SYSTEMD_EXEC_PID", "STATE_DIRECTORY", "MEMORY_PRESSURE_WATCH",
+        "MEMORY_PRESSURE_WRITE", "IO_PRESSURE_WATCH", "IO_PRESSURE_WRITE",
+        "ARTEX_SEALED_FD",
+    }
+    NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
     def inside(cmd, **kw):
@@ -303,6 +325,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("from inside, everything but Paddock fails"):
         asus.succeed("systemctl stop firewall.service", timeout=T)
+        asus.succeed("ss -Hltn 'sport = :22' | grep -q LISTEN")
         status, _ = inside(
             f"{CURL} --fail --max-time 5 http://{ASUS}:11540/v1/models")
         assert status == 0, "control: Paddock must answer the container"
@@ -310,7 +333,8 @@ pkgs.testers.runNixOSTest {
         before = drops()
         for url in (f"http://{ASUS}:9100/", f"http://{HOST_END}:9100/",
                     f"http://{ASUS}:11541/", f"http://{ASUS}:5000/",
-                    f"http://{HOST_END}:11540/", f"http://{EDGE}:80/"):
+                    f"http://{HOST_END}:11540/", f"http://{EDGE}:80/",
+                    f"http://{ASUS}:22/", f"http://{HOST_END}:22/"):
             status, out = inside(f"{CURL} --silent --max-time 5 {url}")
             assert status == 28, (url, status, out)
         for server in (HOST_END, ASUS, EDGE):
@@ -348,16 +372,34 @@ pkgs.testers.runNixOSTest {
         print("PASS: IPv6 is off inside and the daemon socket absent; "
               f"root inside is host uid {outer}, ARTEX's keys host uid {owner.strip()}")
 
-    with subtest("listening sockets are exactly the expected ones"):
+    with subtest("listening sockets and environment are exactly the expected ones"):
         _, socks = inside(f"{SS} -Hlntu")
         local = sorted(line.split()[4] for line in socks.splitlines())
         assert local == [f"{GUEST}:8787"], socks
         host = asus.succeed("ss -Hlnt 'sport = :11541'")
         assert f"{ASUS}:11541" in host, host
         _, envs = inside("systemctl show artex -p Environment --value")
-        assert "PATH=/var/empty" in envs and "API_KEY" not in envs, envs
-        assert "ARTEX_TASK_BUDGET_TURNS=80" in envs, envs
-        print("PASS: listening sockets are exactly the expected ones")
+        assert "PATH=/var/empty" in envs and "ARTEX_TASK_BUDGET_TURNS=80" in envs
+        unit = set(re.findall(r"(?:^|[\s\"'])([A-Za-z_][A-Za-z0-9_]*)=", envs))
+        assert unit == UNIT_ENV, f"unit Environment names {sorted(unit ^ UNIT_ENV)}"
+        _, files = inside(
+            "systemctl show artex -p EnvironmentFiles -p PassEnvironment --value")
+        assert files.strip() == "", "EnvironmentFiles or PassEnvironment is set"
+        _, manager = inside("systemctl show-environment")
+        mgr = set(re.findall(r"(?m)^([A-Za-z_][A-Za-z0-9_]*)=", manager))
+        assert mgr <= MANAGER_ENV, f"manager environment names {sorted(mgr - MANAGER_ENV)}"
+        _, pid = inside("systemctl show artex -p MainPID --value")
+        status, names = inside(
+            f"sh -c 'tr \\\\0 \\\\n < /proc/{pid.strip()}/environ | sed -n s/=.*//p'")
+        assert status == 0 and names.split(), status
+        seen = set(names.split())
+        odd = [n for n in seen if not NAME.fullmatch(n)]
+        extra = sorted(seen - ALLOWED_ENV - set(odd))
+        assert not extra and not odd, (
+            f"ARTEX's process environment: names outside the list {extra}, "
+            f"{len(odd)} entries that are not names")
+        print(f"ARTEX's process environment: {len(seen)} names, all listed")
+        print("PASS: listening sockets and environment are exactly the expected ones")
 
     with subtest("the table has no set and forwards nothing for artex0"):
         objs = json.loads(asus.succeed("nft -j list table inet artex"))["nftables"]
