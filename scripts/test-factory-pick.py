@@ -46,7 +46,10 @@ if any(s in " ".join(args) for s in world.get("fail", {}).get(TOOL, [])):
     print(TOOL + ": stubbed failure", file=sys.stderr)
     sys.exit(1)
 
-def pages(items, query):
+def pages(items, query, route=""):
+    n, over = world.get("moved", {}).get(route, [0, None])
+    seen = sum(route in [a.partition("?")[0] for a in json.loads(line)] for line in open(os.environ["FP_LOG"]))
+    items = over if over is not None and seen >= n else items
     if "state=open" in query:
         items = [i for i in items if i.get("state", "open") == "open"]
     print(json.dumps(items if "--paginate" in args else items[:2]))
@@ -73,7 +76,7 @@ elif TOOL == "gh":
     elif parts[3:] == ["pulls"]:
         pages(world.get("pulls", {}).get(repo, []), query)
     elif parts[3] == "issues" and parts[5:] == ["comments"]:
-        pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query)
+        pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query, route)
     elif parts[3:] == ["commits", "main"]:
         served(route, {"sha": world["main"], "commit": {"committer": {"date": world.get("main_date", "2026-12-22T11:00:00Z")}}})
     elif parts[3] == "pulls" and len(parts) == 5:
@@ -84,7 +87,7 @@ elif TOOL == "gh":
     elif parts[3] == "issues" and len(parts) == 5:
         served(route, next(i for i in world.get("issues", {}).get(repo, []) if str(i["number"]) == parts[4]))
     elif parts[3] == "commits" and parts[5:] == ["statuses"]:
-        pages(world.get("statuses", {}).get(parts[4], []), query)
+        pages(world.get("statuses", {}).get(parts[4], []), query, route)
     else:
         sys.exit(2)
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
@@ -159,11 +162,15 @@ MERGE_REPO = "sammasak/nixos-config"
 EVIDENCED = f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: nix build .#checks.x86_64-linux.x: ok"
 
 
-def ready(grade=EVIDENCED, files=("modules/homelab/x.nix",), statuses=None, pr=None, issue_labels=("agent:pool-running",),
+IMPLEMENTED = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})\n\n-- acer-swift-dev1"),
+               comment(3, "Freed: acer-swift-dev1")]
+
+
+def ready(grade=EVIDENCED, files=("modules/homelab/x.nix",), statuses=None, pr=None, issue_labels=(),
           pr_labels=(), comments=None, moved=None):
     return {"issues": {MERGE_REPO: [issue(20, 1, *issue_labels)]},
             "pulls": {MERGE_REPO: [{**pull(21, 2, *pr_labels, ref="pool/nixos-config-20"), **(pr or {})}]},
-            "comments": {f"{MERGE_REPO}#21": comments if comments is not None else [
+            "comments": {f"{MERGE_REPO}#20": IMPLEMENTED, f"{MERGE_REPO}#21": comments if comments is not None else [
                 *reviewed(comment(1, grade)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]},
             "statuses": {HEAD: [status()] if statuses is None else statuses},
             "files": {f"{MERGE_REPO}#21": [f if isinstance(f, dict) else {"filename": f} for f in files]},
@@ -1434,7 +1441,7 @@ PROVE_CMD = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && git cl
 
 
 def check_prove(tmp):
-    repo, prove = "sammasak/nixos-config", ("--repo", "sammasak/nixos-config", "--prove", "acer-swift")
+    repo, prove = "sammasak/nixos-config", ("--repo", "sammasak/nixos-config", "--prove", "acer-swift", "--merge")
 
     def world(comments, grade=9, pulls=None, repo=repo, spaces=None, procs=None):
         h = herdr()
@@ -1531,11 +1538,14 @@ PROTECTED_FILES = [
     "scripts/test-worker-start.py", "scripts/test-workers-eval.py", "scripts/test-worker-permissions.py",
     "flake-modules/exec-pool-push-filter-check.nix", "flake-modules/worker-start-check.nix",
     "scripts/glue-ratchet/pkgs/exec-pool-push-filter/push_filter.py.allow",
-    "scripts/glue-ratchet/pkgs/worker-start/worker_start.py.allow"]
+    "scripts/glue-ratchet/pkgs/worker-start/worker_start.py.allow", "modules/core/users.nix",
+    "modules/core/deploy-target.nix", "modules/core/remote-builds.nix", "modules/core/network.nix", "modules/core/fleet.nix",
+    "lib/users.nix", "devenv.nix", "devenv.lock", "devenv.yaml", "hosts/acer-swift/ssh_known_hosts",
+    "scripts/glue-ratchet/modules/core/x.py.allow", "scripts/lint_ratchet.py", "scripts/glue-ratchet/scripts/y.py.allow"]
 
 
 def check_merge(tmp):
-    args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--apply")
+    args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply")
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--merge", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
@@ -1556,6 +1566,22 @@ def check_merge(tmp):
           f"a linked PR graded 9/10 with Evidence: on its exact head by an independent review, proved on the current main "
           f"and mergeable is merged with --match-head-commit after the PR, its issue and main are read again, then the "
           f"merge comment names the grade, the proof and main ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = go(ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 0\n')
+    check(r.rc == 0 and r.merges() == [merge], f"a WIP file whose sources all read merges ({r.merges()}, {r.err[-300:]})")
+    w = ready()
+    w["issues"][MERGE_REPO].append(issue(5, 1))
+    w["pulls"][MERGE_REPO] = [pull(21, 2, ref="pool/nixos-config-5")]
+    w["comments"][f"{MERGE_REPO}#21"], w["statuses"] = [], {}
+    r = run(tmp, w, slots=[slot("dev1")], args=("--repo", MERGE_REPO))
+    check(r.rc == 0 and ("acer-swift-dev1", f"{MERGE_REPO}#21", "review") not in r.claims(),
+          f"a slot whose Done: names a PR on a branch naming another issue is not dispatched to review it ({r.claims()})")
+    r = go(ready(), a=("--repo", MERGE_REPO, "--prove", "acer-swift", "--apply"))
+    check(r.rc == 0 and r.plan == [] and not r.merges() and not r.mutations(),
+          f"without --merge a PR ready to merge is not merged ({r.plan}, {r.merges()}, {r.err[-300:]})")
+    r = go(ready(statuses=[status(main=OLD_MAIN)], comments=reviewed(comment(1, EVIDENCED))),
+           a=("--repo", MERGE_REPO, "--prove", "acer-swift"))
+    check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [PROVE_CMD],
+          f"without --merge a head with a proof on an older main is proved, with no carry ({r.plan}, {r.err[-300:]})")
     r = go(ready(), a=args[:-1])
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["merge", "comment"] and not r.merges() and not r.mutations(),
           f"a dry run prints the merge and merges nothing ({r.plan}, {r.merges()})")
@@ -1569,6 +1595,19 @@ def check_merge(tmp):
                                               comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
     unsigned = [claim(10, "pi2", "review"), comment(11, EVIDENCED), comment(12, "Done: acer-swift-pi2\nNext: review"),
                 comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
+    other = ready()
+    other["issues"][MERGE_REPO].append(issue(5, 1))
+    other["pulls"][MERGE_REPO] = [pull(21, 2, ref="pool/nixos-config-5")]
+    other["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, "Done: acer-swift-dev1\nNext: review\n\n-- acer-swift-dev1")]
+    other["comments"][f"{MERGE_REPO}#21"] = [claim(10, "dev1", "review"), comment(11, f"{EVIDENCED}\n\n-- acer-swift-dev1"),
+                                             comment(12, "Done: acer-swift-dev1\nNext: review\n\n-- acer-swift-dev1"),
+                                             comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
+    foreign, forged, late = ready(), ready(), ready()
+    foreign["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})\n\n-- acer-swift-dev2")]
+    forged["comments"][f"{MERGE_REPO}#20"] = [comment(1, "Slot: acer-swift-dev2\nJob: implement\n\n-- acer-swift-dev2"),
+                                              comment(2, f"Done: PR #21 (head {HEAD})\n\n-- acer-swift-dev2")]
+    late["comments"][f"{MERGE_REPO}#20"] = [claim(500, "pi2", "implement"), comment(501, f"Done: PR #21 (head {HEAD})\n\n-- acer-swift-pi2")]
+    later = [*reviewed(comment(1, EVIDENCED)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
     self_graded = ready()
     self_graded["comments"][f"{MERGE_REPO}#20"] = [claim(1, "pi2", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     split = [claim(10, "pi2", "review"), comment(11, f"Grade: 9/10 (head {HEAD})"), comment(12, EVIDENCED.split("\n")[2]),
@@ -1600,6 +1639,31 @@ def check_merge(tmp):
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
             ("an unlinked PR", {**ready(), "pulls": {MERGE_REPO: [pull(21, 2, ref="feature/x")]}}, None, None),
             ("a self-graded PR", self_graded, None, None),
+            ("an implementer's PR on a branch naming another issue, graded by that implementer", other, None,
+             "no implement claim on its linked issue"),
+            ("a linked issue whose Done: PR is signed by another slot than its implement claim's", foreign, None,
+             "no implement claim on its linked issue"),
+            ("a linked issue whose only claim is a slot's signed comment shaped like one", forged, None,
+             "no implement claim on its linked issue"),
+            ("a 9/10 by a slot that implemented the linked issue after its review", late, None,
+             "graded by a slot that implemented or fixed it"),
+            ("a later coordinator 4/10 on the head outside any claim window",
+             ready(comments=[*later, comment(95, f"Adversarial review\nGrade: 4/10 (head {HEAD})\nEvidence: x: merged")]),
+             None, "a later or quoted grade under 9"),
+            ("a later 4/10 naming a prefix of the head", ready(comments=[*later, comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]),
+             None, "a later or quoted grade under 9"),
+            ("a reviewer's 3/10 after another slot's Done: closed its window",
+             ready(comments=[claim(10, "pi2", "review"), comment(11, f"{EVIDENCED}\n\n-- acer-swift-pi2"),
+                             comment(12, "Done: acer-swift-dev1\nNext: none\n\n-- acer-swift-dev1"),
+                             comment(13, f"{EVIDENCED.replace('9/10', '3/10')}\n\n-- acer-swift-pi2"),
+                             comment(14, "Done: acer-swift-pi2\nNext: review\n\n-- acer-swift-pi2"),
+                             comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+             None, "a later or quoted grade under 9"),
+            ("a 4/10 quoting an earlier 9/10 below it",
+             ready(grade=f"Grade: 4/10 (head {HEAD})\nEvidence: x: fail\nQuoted:\nGrade: 9/10 (head {HEAD})"), None,
+             "a later or quoted grade under 9"),
+            ("a host-changing PR with a failed source in the WIP file",
+             ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 1\n', "WIP-limited"),
             ("the implementer's signed 9/10 inside another slot's review window", window, None,
              "not signed by its review slot"),
             ("an unsigned 9/10 in a review window", ready(comments=unsigned), None, "not signed by its review slot"),
@@ -1667,7 +1731,7 @@ def check_merge(tmp):
         r = run(tmp, ready(pr={"mergeable": None}, statuses=statuses), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [] and "not computed" in r.err,
               f"GitHub's mergeable still null {what}: unknown, no merge and no job this tick ({r.plan}, {r.err[-200:]})")
-    issues, labels = f"repos/{MERGE_REPO}/issues/20", [{"name": "agent:pool-running"}]
+    issues, labels = f"repos/{MERGE_REPO}/issues/20", [{"name": "bug"}]
     for what, moved in [
             ("the head moved", {f"repos/{MERGE_REPO}/pulls/21": [2, {"head": {"ref": "x", "sha": OLD_HEAD}}]}),
             ("main moved", {f"repos/{MERGE_REPO}/commits/main": [2, {"sha": OLD_MAIN}]}),
@@ -1677,8 +1741,13 @@ def check_merge(tmp):
             ("the PR was closed", {f"repos/{MERGE_REPO}/pulls/21": [2, {"state": "closed"}]}),
             ("the PR turned back into a draft", {f"repos/{MERGE_REPO}/pulls/21": [2, {"draft": True}]}),
             ("the linked issue was closed", {issues: [1, {"state": "closed"}]}),
-            ("GitHub no longer calls it mergeable", {f"repos/{MERGE_REPO}/pulls/21": [2, {"mergeable": False}]})]:
-        r = go(ready(moved=moved))
+            ("GitHub no longer calls it mergeable", {f"repos/{MERGE_REPO}/pulls/21": [2, {"mergeable": False}]}),
+            ("a newer failed proof was posted on the head",
+             {f"repos/{MERGE_REPO}/commits/{HEAD}/statuses": [2, [status("failure"), status()]]}),
+            ("a 4/10 on the head was posted",
+             {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
+                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]})]:
+        r = go(ready(issue_labels=("bug",), moved=moved))
         check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
               and "moved since the tick's read" in r.err,
               f"{what} between the tick's read and the merge: refused, no merge comment, rc 1 ({r.rc}, {r.merges()}, "
@@ -1784,8 +1853,8 @@ def check_unit(tmp, path, github_hosts):
           f"{r.err[-300:]})")
     world = {**ready(), "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
-    check(r.rc == 0 and r.merges() == [["pr", "merge", "21", "-R", MERGE_REPO, "--merge", "--match-head-commit", HEAD]],
-          f"the unit's own command merges a PR graded 9/10 and proved on the current main ({r.rc}, {r.merges()}, "
+    check(r.rc == 0 and "--merge" not in argv and r.merges() == [] and not [p for p in r.plan if p.get("job") == "merge"],
+          f"the unit passes no --merge until rule 2 names the picker, so it merges nothing ({r.rc}, {r.merges()}, "
           f"{r.err[-300:]})")
 
 def main():
