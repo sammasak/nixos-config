@@ -29,7 +29,6 @@ let
   };
   asusAddress = "192.168.10.113";
   guest = "10.234.0.2";
-  hostEnd = "10.234.0.1";
   coordinatorUid = asusUid.homelab.artex.edgeUserUids.claude-coordinator;
   ownerUid = asusUid.homelab.artex.ownerUid;
   lan = address: {
