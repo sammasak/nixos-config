@@ -1,19 +1,23 @@
 {
   "nodes": {
     "artex": {
-      "flake": false,
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
       "locked": {
-        "lastModified": 1795159685,
-        "narHash": "sha256-bJmmiPaMcIZUNS8w3wh41hRlsWHz1FFkksyO5kprbLs=",
+        "lastModified": 1798286024,
+        "narHash": "sha256-d9EPutjj+sNxffC0LGjKHPXQ3FRtDN1FPLQsjdtOs9g=",
         "ref": "homelab",
-        "rev": "ab40834567475c449bb34f84a9aa50a6587cb471",
-        "revCount": 1137,
+        "rev": "7bbd1dc42b56cea683bd5163630fb42f29b8282e",
+        "revCount": 1152,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/ARTEX"
       },
       "original": {
         "ref": "homelab",
-        "rev": "ab40834567475c449bb34f84a9aa50a6587cb471",
+        "rev": "7bbd1dc42b56cea683bd5163630fb42f29b8282e",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/ARTEX"
       }
