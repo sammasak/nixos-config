@@ -27,7 +27,8 @@ ticks remember-me. Unticked gives 0, a browser session as before; ticked gives 7
 
 Scope: the one login stage of the brand's authentication flow. The same stage serves the admin account. Privileged
 and recovery flows are not touched, because the brand has none. The stage is also bound in the packaged
-`initial-setup` flow, which a restored database does not offer.
+`initial-setup` flow, which acer does not offer: the tenant's setup flag is set, and `GET /setup` answered `302 /`
+on 26 December 2026 (#2179).
 
 ## Consequence
 
