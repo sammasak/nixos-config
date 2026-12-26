@@ -216,6 +216,8 @@ in
 
     networking.firewall.interfaces.${veth}.allowedTCPPorts = [ paddock.port ];
 
+    system.checks = [ ((import ./artex-rendered.nix { inherit lib pkgs; }).check config) ];
+
     systemd.services = {
       artex-firewall = {
         description = "Load the table inet artex: the container reaches Paddock's listener and nothing else (ADR 0100)";
