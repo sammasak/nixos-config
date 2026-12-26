@@ -119,7 +119,7 @@
   "modules/homelab/monitoring/rules/upstream/prometheus.yaml": 10,
   "modules/homelab/native-otel-relay.nix": 6,
   "modules/homelab/nav-metrics.nix": 17,
-  "modules/homelab/ntfy.nix": 5,
+  "modules/homelab/ntfy.nix": 4,
   "modules/homelab/paddock.nix": 14,
   "modules/homelab/postgresql.nix": 7,
   "modules/homelab/shipping-metrics.nix": 8,
