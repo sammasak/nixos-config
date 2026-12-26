@@ -91,7 +91,7 @@ let
         if known fleet name then
           entryRefusals fleet name review
         else
-          [ "${name} is not a sam.fleet.listeners or sam.fleet.sites name" ]
+          [ "${name} is not a sam.fleet.listeners name or a sam.fleet.sites one" ]
       ) eligible
     );
 
@@ -126,7 +126,7 @@ let
           ++ map (
             n:
             if !known fleet n then
-              "selection: ${n} is not a sam.fleet.listeners or sam.fleet.sites name"
+              "selection: ${n} is not a sam.fleet.listeners name or a sam.fleet.sites one"
             else
               "selection: ${n} is not on the eligible list"
           ) (filter (n: !(eligible ? ${n})) (lib.unique names))
