@@ -443,7 +443,7 @@ in
             ]) "selection: alertmanager is not on the eligible list"
           );
           assert expect "a never-eligible egress proxy is selected off the committed list" (
-            refusesIn { } written (select [
+            refusesIn fixture written (select [
               "github-egress"
             ]) "selection: github-egress is not on the eligible list"
           );
