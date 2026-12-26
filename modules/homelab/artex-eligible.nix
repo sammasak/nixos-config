@@ -15,7 +15,7 @@
       forwards = false;
       callsOut = false;
       worstCaseGet = "One full scrape: reads /proc, /sys and the textfiles in /run/node-exporter-textfile and asks systemd for unit state over the local system D-Bus (systemd collector), no network call; or one /debug/pprof/profile or /debug/pprof/trace held for its seconds parameter, which no server write timeout bounds, under MemoryMax 64M, where the worst end is the exporter killed and restarted after RestartSec 5, losing scrapes. It writes nothing.";
-      reviewedIn = "sammasak/nixos-config#2041";
+      reviewedIn = "sammasak/nixos-config#2103";
     };
   };
 }
