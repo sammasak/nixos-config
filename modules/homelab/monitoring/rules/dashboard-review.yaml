@@ -6,3 +6,8 @@ groups:
         labels:
           review: "01"
           counted: "no"
+      - record: dashboard_review:score
+        expr: vector(8)
+        labels:
+          review: "02"
+          counted: "yes"
