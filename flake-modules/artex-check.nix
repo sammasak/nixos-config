@@ -1,6 +1,11 @@
 { config, lib, ... }:
 let
   asus = config.flake.nixosConfigurations.asus-b460m;
+  asusUid = asus.extendModules {
+    modules = [
+      { homelab.artex.ownerUid = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"; }
+    ];
+  };
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   seeded = module: failing (asus.extendModules { modules = [ module ]; }).config;
   inGuest = guest: { containers.artex.config = guest; };
@@ -61,7 +66,7 @@ let
     };
     other-fleet-port = {
       got = seeded (artexEnv {
-        ARTEX_LLM_BASE_URL = lib.mkForce "http://192.168.10.113:5000/v1";
+        ARTEX_LLM_BASE_URL = lib.mkForce "${asus.config.sam.fleet.listeners.store-cache-asus-b460m.url}/v1";
       });
       expect = [ url ];
     };
@@ -332,6 +337,10 @@ in
         artex-vm = import ../tests/artex-vm.nix {
           inherit pkgs rules;
           asus = asus.config;
+        };
+        artex-uid-vm = import ../tests/artex-uid-vm.nix {
+          inherit pkgs;
+          asusUid = asusUid.config;
         };
       };
     };
