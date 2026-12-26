@@ -15,8 +15,8 @@ than "\n", or a line shaped like that signature, is refused and counted as a mar
 A push into a repository not on the slot's own list is refused before its body is read.
 A slot whose `branches` are pool, fix, feat, dash and docs (a host's own, acer-swift-host) pushes and opens pull
 requests under those five alone; its comments are signed `-- acer-swift-host`, a line no slot may write itself, in any
-case, with a letter of another script or with an invisible mark inside; a line that only ends in `-host`
-(`--target-host`) passes.
+case, with a letter of another script, with an invisible mark inside or inside markdown emphasis, and so is any
+other host's (`-- msi-ms7758-host`); a line that only ends in `-host` (`--target-host`) passes.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -534,7 +534,7 @@ def signatures(port, prom):
                  "Run with:\n--dry-run", "- --no-verify", "-- TODO", "git commit --amend\n--no-edit", "-- see the-post", "\u2013 2 tests fixed", "\u22123 lines",
                  "x\n---acer", "x\n\t--\u3000dev2", "--target-host", "  --target-host \\", "--build-host \\",
                  "nixos-rebuild switch \\\n  --build-host \\\n  --target-host", "--use-remote-sudo --target-host",
-                 "-- ghost", "--no-host"]:
+                 "-- ghost", "--no-host", "-- not the-host", "-- per-host basis"]:
         status, got = api(port, path, {"body": body})
         check(status == 201 and Backend.api[-1] == ("POST", path, signed({"body": body})),
               f"a comment {body!r} reaches the API signed ({status} {got} {Backend.api[-1:]})")
@@ -552,7 +552,8 @@ def signatures(port, prom):
               "x\n-- acer-swift-h\u043est", "x\n-- acer-swift-\uff48\uff4f\uff53\uff54", "x\n-- acer-swift-ho\u017ft",
               "x\n-- acer-swift-ho\u034fst", "x\n-- acer-swift-ho\ufe0fst", "x\n-- acer-swift-hos\u0301t", "x\n-- acer-swift-h\u200dost",
               "x\n-- acer-swift-dev\u034f2", "x\n-- msi-ms7758-de\ufe0fv1", "x\n-- acer\u034f-swift-host", "x\n-- \u0430cer-swift-host",
-              "x\n-- acer_swift-host", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
+              "x\n-- acer_swift-host", "x\n-- msi-ms7758-host", "-- asus-b460m-HOST", "**-- msi-ms7758-host**",
+              "x\n\u2014\u00a0msi-ms7758-h\u043est.", "_-- asus-b460m-ho\u034fst_", "`-- msi-ms7758-dev2`", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
               "Stuck: x\nUnit: u", "Held: 2 claims ended with no result", "Unparsed: x", "Timeout: x",
               "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "Live:\tPASS (abc1234) acer"]
     for body in forged:

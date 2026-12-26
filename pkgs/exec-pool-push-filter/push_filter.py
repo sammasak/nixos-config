@@ -10,9 +10,10 @@ AUTHORIZING label (nixos-config#1224), nor an agent:* label: every agent writes 
 label is all that tells the owner's or the host picker's decision apart. For the same reason the filter signs what a
 slot writes as text: a new issue's and a comment's body gets the last line `-- <slot id>`, the full slot id
 `<host>-<instance>` (acer-swift-dev1, or acer-swift-host for the host's own site), and a body holding a line break
-other than "\n", a line shaped like that signature (an instance in any script; after this host's name, or a name not
-all ASCII, `host` in any case or as four letters not all ASCII; combining marks and format characters ignored), or a
-line starting with a marker only the host writes (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:,
+other than "\n", a line shaped like that signature (an instance in any script; `host` in any case or as four letters
+not all ASCII, when it ends the one word that follows the dashes and a space, or follows this host's name or a name
+not all ASCII; combining marks, format characters and leading `*`, `_` and backticks ignored), or a line starting
+with a marker only the host writes (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:,
 Timeout:: the picker reads these from any author) is refused; such refusals are also counted apart, as markers.
 A push is read only as git sends it, `Content-Type: application/x-git-receive-pack-request`: a web page cannot set
 that type without a preflight, which nothing here answers.
@@ -50,7 +51,7 @@ ISSUES = re.compile(rf"/repos/{OWNER_REPO}/issues"
 ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST", "/assignees")}
 AUTHORIZING = frozenset({"approved", "needs-live"})
 HOST_MARKER = re.compile(r"\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout):[ \t]")
-SIGNATURE = re.compile(r"(?:[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]{2,}|[\u2012-\u2015\u2212\ufe58])"
+SIGNATURE = re.compile(r"[*_`]*(?:[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]{2,}|[\u2012-\u2015\u2212\ufe58])"
                        r"(?P<name>[\w.-]*)-(?:[^\W\d_]+[0-9]+|(?P<host>(?i:host)|(?![a-zA-Z]{4})[^\W\d_]{4}))[\W_]*")
 RECEIVE_PACK = "application/x-git-receive-pack-request"
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
@@ -171,11 +172,11 @@ def label_names(labels: Any) -> set[str]:
 
 
 def forges(line: str, slot: str) -> bool:
-    return (m := SIGNATURE.fullmatch("".join(
-        c for c in line if c.isprintable() and not c.isspace() and unicodedata.category(c)[0] != "M"
-        and unicodedata.category(c) != "Cf"))) is not None and (
-            m["host"] is None or not m["name"].isascii() or re.sub(r"[\W_]", "", m["name"]).casefold()
-            == re.sub(r"[\W_]", "", slot.rpartition("-")[0]).casefold())
+    shown = "".join(c for c in line if (c.isprintable() or c.isspace()) and unicodedata.category(c)[0] != "M"
+                    and unicodedata.category(c) != "Cf")
+    return (m := SIGNATURE.fullmatch("".join(shown.split()))) is not None and (
+        m["host"] is None or not m["name"].isascii() or "".join(shown.split(None, 1)[1:]).startswith(m["name"] + "-")
+        or re.sub(r"[\W_]", "", m["name"]).casefold() == re.sub(r"[\W_]", "", slot.rpartition("-")[0]).casefold())
 
 
 def check_json(kind: str, method: str, m: re.Match[str], req: Any, slot: str, branches: frozenset[str]) -> Any:
