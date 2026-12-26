@@ -337,7 +337,7 @@ in
             user.MemorySwapMax * 4 <= user.MemoryMax
           );
           assert x "Paddock is the kernel OOM killer's last victim" (
-            c.systemd.services.paddock.serviceConfig.OOMScoreAdjust < 0
+            c.systemd.services.paddock.serviceConfig.OOMScoreAdjust <= -900
           );
           assert x "seeded: a 3G user.slice exceeds the RAM assertion" (
             fails msg (
@@ -347,11 +347,7 @@ in
             )
           );
           assert x "the gaming boot leaves user.slice uncapped" (
-            !(
-              (extend "asus-b460m" [ ({ lib, ... }: { homelab.paddock.enable = lib.mkForce false; }) ])
-              .systemd.slices.user.sliceConfig
-                ? MemoryMax
-            )
+            !(c.specialisation.gaming.configuration.systemd.slices.user.sliceConfig ? MemoryMax)
           );
           pkgs.writeText "ram-budget-asus" "";
 
