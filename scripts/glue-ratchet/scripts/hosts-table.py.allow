@@ -1,0 +1,1 @@
+python	41	#295	the hosts table read as text for the Justfile HOST recipes and ssh-known-hosts-verify without Nix; retire when those callers read the evaluated deploy nodes instead
