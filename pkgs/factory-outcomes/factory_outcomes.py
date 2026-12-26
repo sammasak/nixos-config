@@ -46,8 +46,9 @@ no worker_task_info names by repo and number (unassigned) and the age of the old
 slots taking it; and per --slots host with a deploy record its deployed sha, whatever Prometheus said.
 
 Pool branches (nixos-config#2091), per repository: the refs/heads/pool/ branches, the first 100, that hold commits its
-default branch lacks (behindCount of Ref.compare, the branch as base and the default branch as head) and are the head
-of no pull request in any state, their count and the age of the oldest head commit; source <repo>-branches.
+default branch lacks (behindBy of Ref.compare, the branch as base and the default branch as head) and are the head
+of no pull request (any state) at their tip commit, their count and the age of the oldest head commit; source
+<repo>-branches.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
@@ -136,9 +137,9 @@ BRANCHES = """query($owner: String!, $name: String!, $head: String!) {
       pageInfo { hasNextPage }
       nodes {
         name
-        target { ... on Commit { committedDate } }
-        associatedPullRequests(first: 1) { totalCount }
-        compare(headRef: $head) { behindCount }
+        target { ... on Commit { oid committedDate } }
+        associatedPullRequests(first: 20) { nodes { headRefOid } }
+        compare(headRef: $head) { behindBy }
       }
     }
   }
@@ -180,7 +181,7 @@ METRICS = {
     "factory_free_slots": "Free picker slots that take each job kind.",
     "factory_slot_host_deployed_info": "1 per picker slot host with a deploy record, labelled with its deployed sha.",
     "factory_pool_branches_without_pr": "Branches under refs/heads/pool/ with commits the default branch lacks and "
-    "no pull request in any state.",
+    "no pull request (any state) at their tip commit.",
     "factory_pool_branch_without_pr_oldest_seconds": "Age of the oldest such branch's head commit, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
@@ -450,8 +451,8 @@ def unopened(owner: str, repo: str) -> tuple[list[float], bool]:
     did not hold them all."""
     head = graphql(DEFAULT_BRANCH, owner, repo, None)["defaultBranchRef"]["name"]
     refs = graphql(BRANCHES, owner, repo, None, f"head={head}")["refs"]
-    heads = [epoch(n["target"]["committedDate"]) for n in refs["nodes"]
-             if n["associatedPullRequests"]["totalCount"] == 0 and (n["compare"] or {}).get("behindCount", 0) > 0]
+    heads = [epoch(n["target"]["committedDate"]) for n in refs["nodes"] if n["compare"]["behindBy"] > 0
+             and n["target"]["oid"] not in {pr["headRefOid"] for pr in n["associatedPullRequests"]["nodes"]}]
     return heads, refs["pageInfo"]["hasNextPage"]
 
 

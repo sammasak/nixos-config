@@ -71,8 +71,9 @@ if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
     f = pathlib.Path(os.environ["FIXTURE_DIR"], name + "-branches.json")
     shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "head=main" in args
-             and re.search(r"associatedPullRequests\(first: 1\) \{ totalCount \}", query)
-             and re.search(r"compare\(headRef: \$head\) \{ behindCount \}", query))
+             and re.search(r"associatedPullRequests\(first: 20\) \{ nodes \{ headRefOid \} \}", query)
+             and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query)
+             and re.search(r"compare\(headRef: \$head\) \{ behindBy \}", query))
     if not f.exists() or ("refs(" in query and not shape):
         print(f"gh: no branches fixture for {args}", file=sys.stderr)
         sys.exit(1)
@@ -468,24 +469,27 @@ def check_assignment(fo):
 
 
 def check_branches(exe, tmp):
-    """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR counts
-    with its head commit's age (the oldest of two), one with a PR in any state and one not ahead do not; a repository
+    """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR whose
+    head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its tip and
+    one not ahead do not; a repository
     with none writes 0 and 0; one whose query fails writes neither and marks <repo>-branches failed; 100 refs with more
     behind them are truncated."""
     fx = tmp / "branches-fx"
     fx.mkdir()
 
     def ref(name, at, prs, behind):
-        return {"name": name, "target": {"committedDate": at}, "associatedPullRequests": {"totalCount": prs},
-                "compare": {"behindCount": behind}}
+        return {"name": name, "target": {"oid": f"{name}-tip", "committedDate": at},
+                "associatedPullRequests": {"nodes": [{"headRefOid": h} for h in prs]}, "compare": {"behindBy": behind}}
 
     def write(repo, nodes, more=False):
         data = {"defaultBranchRef": {"name": "main"}, "refs": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}
         (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}}))
 
-    write("skills", [ref("pool/skills-1", "2026-12-21T07:00:00Z", 0, 2), ref("pool/skills-2", "2026-12-21T11:00:00Z", 0, 1),
-                     ref("pool/skills-3", "2026-12-20T12:00:00Z", 1, 3), ref("pool/skills-4", "2026-12-19T12:00:00Z", 0, 0)])
-    write("herman", [ref("pool/herman-5", "2026-12-19T12:00:00Z", 1, 1)], more=True)
+    write("skills", [ref("pool/skills-1", "2026-12-21T07:00:00Z", [], 2), ref("pool/skills-2", "2026-12-21T11:00:00Z", [], 1),
+                     ref("pool/skills-3", "2026-12-20T12:00:00Z", ["old", "pool/skills-3-tip"], 3),
+                     ref("pool/skills-4", "2026-12-19T12:00:00Z", [], 0),
+                     ref("pool/skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
+    write("herman", [ref("pool/herman-5", "2026-12-19T12:00:00Z", ["pool/herman-5-tip"], 1)], more=True)
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
     r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config",
@@ -493,7 +497,7 @@ def check_branches(exe, tmp):
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
     failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
-    want = {key("factory_pool_branches_without_pr", repo="skills"): 2,
+    want = {key("factory_pool_branches_without_pr", repo="skills"): 3,
             key("factory_pool_branch_without_pr_oldest_seconds", repo="skills"): 5 * 3600,
             key("factory_pool_branches_without_pr", repo="herman"): 0,
             key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
@@ -501,7 +505,7 @@ def check_branches(exe, tmp):
             key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
             key(failed, source="nixos-config-branches"): 1}
     check(r.returncode == 0 and got == want,
-          f"pool branches without a PR: two ahead of main with none counted, the oldest 5 h old, one with a PR and one "
+          f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
           f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
           f"failed query writes no series and marks it failed ({got}, {r.stderr[-300:]})")
 

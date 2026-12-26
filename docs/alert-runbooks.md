@@ -234,7 +234,7 @@ First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.s
 ## FactoryBranchWithoutPr
 
 Fires: for 5 min, a branch under `refs/heads/pool/` of a `--repos` repository holds commits its default branch lacks,
-is the head of no pull request in any state, and its head commit is over 30 min old
+is the head of no pull request (any state) at its tip commit, and its head commit is over 30 min old
 (`factory_pool_branch_without_pr_oldest_seconds`, `factory_pool_branches_without_pr`). A worker pushed and opened no
 PR: one with no gh sat 5 h (#2091). Only pool branches count, so the owner's own branches never fire it. Who acts: the
 coordinator, by opening the PR from the branch, until the outbox relay of #2091 does. A failed or cut read is
