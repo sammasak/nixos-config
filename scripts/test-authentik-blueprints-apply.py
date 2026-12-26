@@ -243,12 +243,27 @@ def assert_open_webui():
     from authentik.core.models import Application, Group, User
     from authentik.policies.views import PolicyAccessView
     from authentik.providers.oauth2.models import OAuth2Provider
+    from authentik.providers.oauth2.views.jwks import JWKSView
+    from authentik.providers.oauth2.views.provider import ProviderInfoView
 
     provider = OAuth2Provider.objects.get(name="open-webui")
     application = Application.objects.get(slug="open-webui")
     mappings = list(provider.property_mappings.all())
     request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    info = ProviderInfoView()
+    info.request = request
+    discovery = info.get_info(provider)
+    jwk = (
+        JWKSView.get_jwk_for_key(provider.signing_key, "sig")
+        if provider.signing_key
+        else {}
+    )
     observed = {
+        "signing_key": getattr(provider.signing_key, "name", None),
+        "id_token_alg": discovery["id_token_signing_alg_values_supported"],
+        "jwk": [jwk.get("kty"), jwk.get("alg"), jwk.get("use"), bool(jwk.get("kid"))],
+        "jwks_uri": discovery["jwks_uri"],
+        "discovery_issuer": discovery["issuer"],
         "client_type": provider.client_type,
         "client_id": provider.client_id,
         "client_secret": provider.client_secret,
@@ -273,6 +288,11 @@ def assert_open_webui():
     emit({"open_webui": observed, "open_webui_bindings": bindings})
     assert len(mappings) == 3 and None not in mappings, observed
     assert observed == {
+        "signing_key": "authentik Self-signed Certificate",
+        "id_token_alg": ["RS256"],
+        "jwk": ["RSA", "RS256", "sig", True],
+        "jwks_uri": "https://auth.sammasak.dev/application/o/open-webui/jwks/",
+        "discovery_issuer": "https://auth.sammasak.dev/application/o/open-webui/",
         "client_type": "confidential",
         "client_id": "open-webui",
         "client_secret": "isolated-open-webui-secret",
