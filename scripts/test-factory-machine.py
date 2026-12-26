@@ -1,0 +1,367 @@
+"""pkgs/factory-machine against its table, docs/factory-states.md, the exporter's state names and limits, and the
+picker's job literals, loop bounds and edge literals; each real-file assertion with a mutant that must fail.
+Run: python3 scripts/test-factory-machine.py"""
+
+import ast
+import contextlib
+import copy
+import importlib.machinery
+import importlib.util
+import io
+import json
+import re
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+from gate_probe import check, finish
+
+ROOT = Path(__file__).resolve().parent.parent
+KINDS = ("triage", "implement", "review", "fix")
+
+
+def source(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    sys.modules[name] = module
+    loader.exec_module(module)
+    return module
+
+
+fm = source("factory_machine", ROOT / "pkgs/factory-machine/factory_machine.py")
+TEXT = (ROOT / "pkgs/factory-machine/table.json").read_text()
+DOC = (ROOT / "docs/factory-states.md").read_text()
+X_PATH, P_PATH = ROOT / "pkgs/factory-outcomes/factory_outcomes.py", ROOT / "pkgs/factory-pick/factory_pick.py"
+X_SRC, P_SRC = X_PATH.read_text(), P_PATH.read_text()
+X, P = source("factory_outcomes", X_PATH), source("factory_pick", P_PATH)
+T = fm.TABLE
+
+
+def states(table, machine):
+    return [s.name for s in table.states if s.machine == machine]
+
+
+def events(table, machine=None):
+    return {r.event for r in table.rows if machine in (None, r.machine)}
+
+
+def mutant(text, old, new):
+    assert text.count(old) == 1, f"mutant anchor {old!r} is not unique"
+    return text.replace(old, new)
+
+
+def step_problems(table):
+    bad = []
+    for r in table.rows:
+        got = fm.step(r.machine, r.state, r.event, {r.guard} - {""}, table)
+        if got != (r.next, (fm.Effect("transition", r.machine, r.state, r.event, r.next),)):
+            bad.append(f"{r}: step gives {got}")
+    return bad
+
+
+UNMATCHED = [("work-item", "completed", "grade", ()), ("work-item", "limbo", "close", ()),
+             ("robot", "ready", "close", ()), ("work-item", "review", "merge", ())]
+
+
+def unmatched_problems(table):
+    bad = []
+    for m, s, e, holds in UNMATCHED:
+        try:
+            got = fm.step(m, s, e, holds, table)
+        except Exception as x:
+            bad.append(f"step({m}, {s}, {e}) raised {x!r}")
+            continue
+        if got != (s, (fm.Effect("unmatched", m, s, e, s),)):
+            bad.append(f"step({m}, {s}, {e}) gives {got}, not unmatched")
+    return bad
+
+
+def property_problems(table):
+    bad = []
+    for m in fm.MACHINES:
+        guards = {r.guard for r in table.rows if r.machine == m} - {""}
+        for s in states(table, m):
+            for e in sorted(events(table, m)):
+                for holds in ((), guards):
+                    nxt, (effect,) = fm.step(m, s, e, holds, table)
+                    ok = {r.next for r in table.rows if r[:3] == (m, s, e)}
+                    if not (effect.kind == "unmatched" and nxt == s or effect.kind == "transition" and nxt in ok):
+                        bad.append(f"{m} {s} {e} {sorted(holds)}: {nxt} {effect}")
+            if not any(r.machine == m and r.state == s and r.next != s for r in table.rows):
+                bad.append(f"{m} {s} has no exit")
+        seen, todo = {fm.EDGE}, [fm.EDGE]
+        while todo:
+            at = todo.pop()
+            for r in table.rows:
+                if r.machine == m and r.state == at and r.next not in seen:
+                    seen.add(r.next)
+                    todo.append(r.next)
+        bad += [f"{m} {s} is unreachable" for s in states(table, m) if s not in seen]
+    return bad
+
+
+def load_error(data=None, text=None):
+    try:
+        fm.load(text if text is not None else json.dumps(data))
+    except fm.Bad as e:
+        return str(e)
+    return None
+
+
+def where(data, *cells):
+    return next(i for i, r in enumerate(data["rows"]) if r[:len(cells)] == list(cells))
+
+
+def load_mutants():
+    base = json.loads(TEXT)
+    out = []
+
+    def add(name, expect, edit=None, text=None):
+        data = copy.deepcopy(base)
+        if edit:
+            edit(data)
+        out.append((name, expect, data, text))
+
+    add("bad next", "no state of", lambda d: d["rows"][0].__setitem__(4, "nowhere"))
+
+    def unguarded_first(d):
+        i = where(d, "work-item", "untriaged", "close", "triage_ready")
+        d["rows"][i], d["rows"][i + 1] = d["rows"][i + 1], d["rows"][i]
+    add("unguarded row first", "follows the unguarded row", unguarded_first)
+
+    def dead_end(d):
+        d["states"].append(["work-item", "limbo", "nobody", None])
+        d["rows"].insert(where(d, "work-item", "ready", "hold"), ["work-item", "ready", "go", "", "limbo", "picker", None])
+    add("dead-end state", "has no row out", dead_end)
+
+    def unreachable(d):
+        d["states"].append(["work-item", "limbo", "nobody", None])
+        d["rows"].append(["work-item", "limbo", "go", "", "ready", "picker", None])
+    add("unreachable state", "unreachable", unreachable)
+    add("repeated key", "repeated key", text=mutant(TEXT, ' "sizes": [', ' "aliases": [],\n "sizes": ['))
+    add("wrong columns", "wrong columns", lambda d: d["columns"].reverse())
+    add("guard x > 1", "bad event or guard", lambda d: d["rows"][where(d, "work-item", "untriaged", "close")]
+        .__setitem__(3, "x > 1"))
+    add("owner bot", "unknown owner", lambda d: d["rows"][0].__setitem__(5, "bot"))
+    add("duplicate state", "duplicate state", lambda d: d["states"].append(list(d["states"][0])))
+    add("bound soon", "bad bound", lambda d: d["rows"][where(d, "work-item", "running", "timeout")].__setitem__(6, "soon"))
+    add("row of 6 cells", "not 7 cells", lambda d: d["rows"][0].pop())
+    add("unknown machine", "unknown machine", lambda d: d["rows"][0].__setitem__(0, "robot"))
+    add("duplicate row", "duplicate row", lambda d: d["rows"].insert(1, list(d["rows"][0])))
+    add("rows not contiguous", "not contiguous", lambda d: d["rows"].append(
+        ["work-item", "untriaged", "close", "late", "ready", "picker", None]))
+    add("alias of no state", "alias", lambda d: d["aliases"].append(["slot", "idle", "resting"]))
+    add("alias equal to a state", "alias", lambda d: d["aliases"].append(["slot", "free", "working"]))
+    add("size of no state", "size", lambda d: d["sizes"].append(["work-item", "sleeping", "size:l", 200]))
+    return out
+
+
+def section(doc, letter):
+    m = re.search(rf"^## {letter}\. .*?(?=^## |\Z)", doc, re.M | re.S)
+    return m.group(0) if m else ""
+
+
+def state_table(text):
+    rows, header = [], None
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else None
+        if header is None and cells and cells[0] == "State" and "Limit" in cells:
+            header = cells
+        elif header is not None and cells is None:
+            break
+        elif header is not None and not set(cells[0]) <= set("- "):
+            rows.append(dict(zip(header, cells)))
+    return rows
+
+
+def doc_problems(table, doc):
+    bad = []
+    for m, letter in fm.MACHINES.items():
+        rows = state_table(section(doc, letter))
+        names = [r["State"].split()[0] for r in rows]
+        if names != states(table, m):
+            bad.append(f"{m}: the doc's states {names} are not the table's {states(table, m)}")
+        for r, s in zip(rows, (s for s in table.states if s.machine == m)):
+            d = re.search(r"\b(\d+) (min|h|days?)\b", r["Limit"])
+            limit = int(d.group(1)) * {"min": 1, "h": 60}.get(d.group(2), 1440) if d else None
+            if limit != s.limit:
+                bad.append(f"{m} {s.name}: the doc's limit {r['Limit']!r} is {limit} min, the table's {s.limit}")
+            if s.owner not in (r.get("Owner") or r.get("Who moves it") or "").lower():
+                bad.append(f"{m} {s.name}: owner {s.owner} is not in the doc's {r.get('Owner')!r}")
+    return bad
+
+
+def exporter_problems(table, x, src):
+    bad = []
+    limits = {s.name: s.limit for s in table.states if s.machine == "work-item"}
+    sizes = {(s, label): n for m, s, label, n in table.sizes if m == "work-item"}
+    for (s, size), n in x.LIMITS.items():
+        want = limits.get(s) if size == "" else sizes.get((s, size))
+        if want != n:
+            bad.append(f"LIMITS[{s!r}, {size!r}] is {n}, the table says {want}")
+    bad += [f"ITEM_STATES {s} is no work-item state" for s in x.ITEM_STATES if s not in limits]
+    for m, names in (("work-item", x.STATES), ("slot", x.SLOT_STATES)):
+        known = set(states(table, m)) | {a for mc, a, _ in table.aliases if mc == m}
+        bad += [f"{m} name {s} in the exporter is no state or alias" for s in names if s not in known]
+    consts = {n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    bad += [f"alias {a} is no string in the exporter" for _, a, _ in table.aliases if a not in consts]
+    return bad
+
+
+def literals(node, allow_kind):
+    if isinstance(node, ast.Constant):
+        return [node.value] if isinstance(node.value, str) else [], True
+    if isinstance(node, ast.IfExp):
+        a, ok_a = literals(node.body, allow_kind)
+        b, ok_b = literals(node.orelse, allow_kind)
+        return a + b, ok_a and ok_b
+    if allow_kind and isinstance(node, ast.Name) and node.id == "kind":
+        return list(KINDS), True
+    return [], False
+
+
+def job_problems(src, table):
+    bad, known, seen = [], events(table), 0
+    tree = ast.parse(src)
+    jobs = [f for outer in ast.walk(tree) if isinstance(outer, ast.FunctionDef)
+            for f in ast.walk(outer) if f is not outer and isinstance(f, ast.FunctionDef) and f.name == "job"]
+    values = [n.value for f in jobs for n in ast.walk(f) if isinstance(n, ast.Return) and n.value is not None]
+    values += [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
+               for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant) and k.value == "job"]
+    if not jobs:
+        bad.append("no nested def job")
+    for v in values:
+        found, ok = literals(v, True)
+        seen += len(found)
+        if not ok:
+            bad.append(f"line {v.lineno}: job {ast.unparse(v)} is not a literal")
+        bad += [f"line {v.lineno}: job {e!r} is no event of the table" for e in found if e not in known]
+    if not seen:
+        bad.append("no job literal found")
+    return bad
+
+
+def constant_problems(table, p):
+    bad = []
+    for r in table.rows:
+        if r.event == "timeout" and r.bound != f"{p.TIMEOUT // 60}m":
+            bad.append(f"{r}: bound is not TIMEOUT {p.TIMEOUT // 60} min")
+        if r.event == "hold" and r.bound != f"{p.BOUND}x":
+            bad.append(f"{r}: bound is not BOUND {p.BOUND}")
+        if (r.event, r.guard) in (("park", ""), ("grade", "rounds_spent")) and r.bound != f"{p.ROUNDS}x":
+            bad.append(f"{r}: bound is not ROUNDS {p.ROUNDS}")
+    return bad
+
+
+def edge_problems(src, table):
+    bad = []
+    lists = [v for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Dict)
+             for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant) and k.value == "edge"]
+    lists += [n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign)
+              and any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant) and t.slice.value == "edge"
+                      for t in n.targets)]
+    for v in lists:
+        at = f"line {v.lineno}: edge {ast.unparse(v)}"
+        if not isinstance(v, ast.List) or len(v.elts) < 3:
+            bad.append(f"{at} is not a list of machine, state, event")
+            continue
+        m = v.elts[0].value if isinstance(v.elts[0], ast.Constant) and isinstance(v.elts[0].value, str) else None
+        (froms, ok_s), (evs, ok_e) = literals(v.elts[1], True), literals(v.elts[2], True)
+        if m is None or not (ok_s and ok_e and froms and evs):
+            bad.append(f"{at}: machine, state and event are not literals")
+            continue
+        rows = {r[:3] for r in table.rows}
+        bad += [f"{at}: no row {m} {s} {e}" for s in froms for e in evs if (m, s, e) not in rows]
+        guards = {r.guard for r in table.rows if r.machine == m} - {""}
+        for extra in v.elts[3:]:
+            bad += [f"{at}: {g!r} is no guard of {m}" for n in ast.walk(extra)
+                    if isinstance(n, ast.Constant) and isinstance(g := n.value, str) and g not in guards]
+    return bad
+
+
+def run_main(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = fm.main(list(args))
+    return rc, out.getvalue()
+
+
+check(fm.load(TEXT) == T, "the real table loads, and equals the module's TABLE")
+check({s.machine for s in T.states} == set(fm.MACHINES), "every machine has states")
+
+check(step_problems(T) == [], f"each row's step gives its next with one transition effect {step_problems(T)[:3]}")
+check(step_problems(fm.Table(T.states, tuple(reversed(T.rows)), T.sizes, T.aliases)) != [],
+      "mutant: rows reversed, an unguarded row before its guarded ones, fails the per-row step")
+
+check(unmatched_problems(T) == [], f"unmatched input stays put with one unmatched effect {unmatched_problems(T)}")
+check(unmatched_problems(T._replace(rows=(*T.rows, fm.Row("work-item", "completed", "grade", "", "fix", "slot", None))))
+      != [], "mutant: a completed grade row fails the unmatched case")
+
+check(property_problems(T) == [], f"every state x event of its machine moves by a row or stays put {property_problems(T)[:3]}")
+check(property_problems(T._replace(states=(*T.states, fm.State("work-item", "limbo", "nobody", None)))) != [],
+      "mutant: a state with no exit and no way in fails the property")
+
+for name, expect, data, text in load_mutants():
+    got = load_error(data, text)
+    check(got is not None and expect in got, f"load mutant {name} raises Bad naming {expect!r}: {got!r}")
+
+check(doc_problems(T, DOC) == [], f"the doc's state tables match the table's states, limits and owners {doc_problems(T, DOC)}")
+check(doc_problems(T, mutant(DOC, "| off | The picker cannot", "| limbo | x | picker | x | none | x |\n| off | The picker cannot"))
+      != [], "mutant: an extra limbo row in a doc state table fails")
+check(doc_problems(T, mutant(DOC, "| `agent:pool-ready` | picker | `Slot: <host>-<slot>` with `Job: implement`; the picker "
+                                  "swaps the label to running | 15 min |",
+                             "| `agent:pool-ready` | picker | `Slot: <host>-<slot>` with `Job: implement`; the picker "
+                             "swaps the label to running | 20 min |")) != [], "mutant: ready at 20 min in the doc fails")
+
+check(fm.render(DOC) == DOC, "the doc's mermaid and event tables are the table rendered")
+check(fm.render(fm.render(DOC)) == fm.render(DOC), "render is idempotent")
+dropped = mutant(DOC, "  running --> ready: timeout\n", "")
+edited = mutant(DOC, "| hold | drop |  | dropped | coordinator |  |\n", "| hold | drop |  | ready | coordinator |  |\n")
+check(fm.render(dropped) != dropped and fm.render(dropped) == DOC, "mutant: a removed mermaid line differs and renders back")
+check(fm.render(edited) != edited and fm.render(edited) == DOC, "mutant: an edited event-table row differs and renders back")
+try:
+    fm.render(re.sub(r"(## B\. .*?)```mermaid", r"\1```text", DOC, count=1, flags=re.S))
+    check(False, "a section with no mermaid fence raises Bad")
+except fm.Bad:
+    check(True, "a section with no mermaid fence raises Bad")
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp, "factory-states.md")
+    path.write_text(DOC)
+    check(run_main(str(path)) == (0, ""), "main exits 0 on the real doc and prints nothing")
+    for name, text in (("removed mermaid line", dropped), ("edited event row", edited)):
+        path.write_text(text)
+        rc, out = run_main(str(path))
+        check(rc == 1 and out.startswith("---") and "\n+" in out, f"main exits 1 with a unified diff on the {name}")
+        check(run_main("--write", str(path)) == (0, "") and path.read_text() == DOC, f"main --write repairs the {name}")
+
+check(exporter_problems(T, X, X_SRC) == [], f"the exporter's LIMITS and state names match the table {exporter_problems(T, X, X_SRC)}")
+idle = types.SimpleNamespace(**{**vars(X), "SLOT_STATES": ("idle", "free", "stuck")})
+check(exporter_problems(T, idle, X_SRC) != [], "mutant: SLOT_STATES with idle fails")
+twenty = types.SimpleNamespace(**{**vars(X), "LIMITS": {**X.LIMITS, ("ready", ""): 20}})
+check(exporter_problems(T, twenty, X_SRC) != [], "mutant: LIMITS ready 20 fails")
+check(exporter_problems(T, X, X_SRC.replace('"parked"', '"parkd"')) != [], "mutant: no parked string in the exporter fails")
+
+check(job_problems(P_SRC, T) == [], f"every picker job literal is an event of the table {job_problems(P_SRC, T)}")
+check(job_problems(mutant(P_SRC, 'return "review"', 'return "frobnicate"'), T) != [], "mutant: return frobnicate fails")
+check(job_problems(mutant(P_SRC, '"job": "prove"', '"job": name()'), T) != [], "mutant: a job from a call fails")
+
+check(constant_problems(T, P) == [], f"TIMEOUT, ROUNDS and BOUND are the table's loop bounds {constant_problems(T, P)}")
+for name, value in (("TIMEOUT", 60 * 60), ("ROUNDS", 4), ("BOUND", 2)):
+    changed = types.SimpleNamespace(**{**vars(P), name: value})
+    check(constant_problems(T, changed) != [], f"mutant: {name} {value} fails")
+
+check(edge_problems(P_SRC, T) == [], f"every picker edge literal names a row {edge_problems(P_SRC, T)}")
+GOOD = '''
+a = {"edge": ["work-item", "review", "grade", "nine_or_more"]}
+swap[-1]["edge"] = ["work-item", "running", "timeout" if late else "close", "done_pr"]
+b = {"edge": ["slot", "free", kind]}
+'''
+check(edge_problems(GOOD, T) == [], f"synthetic edges with rows pass {edge_problems(GOOD, T)}")
+for bad in ('{"edge": ["work-item", "review", "teleport"]}', '{"edge": ["work-item", "review", event]}',
+            '{"edge": ["work-item", "review", "grade", "bogus"]}', '{"edge": [machine, "review", "grade"]}',
+            'swap[-1]["edge"] = ["slot", "free", "fly"]', '{"edge": edge_of(it)}',
+            '{"edge": ["work-item", "completed" if x else "review", "grade"]}'):
+    check(edge_problems(bad, T) != [], f"synthetic edge {bad} fails")
+
+finish()

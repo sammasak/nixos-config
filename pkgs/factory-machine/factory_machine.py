@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import re
+import sys
+from collections.abc import Collection
+from pathlib import Path
+from typing import Any, NamedTuple
+
+COLUMNS = ("machine", "state", "event", "guard", "next", "owner", "bound")
+STATE_COLUMNS = ("machine", "state", "owner", "limit")
+KEYS = {"columns", "state_columns", "states", "sizes", "aliases", "rows"}
+MACHINES = {"work-item": "A", "slot": "B", "delivery": "C", "improvement": "D"}
+OWNERS = {"picker", "slot", "coordinator", "timer", "nobody"}
+EDGE = "[*]"
+NAME = re.compile(r"[a-z][a-z0-9_]*")
+BOUND = re.compile(r"[1-9][0-9]*[mx]")
+EVENTS = ("| State | Event | Guard | Next | Owner | Bound |", "| --- | --- | --- | --- | --- | --- |")
+
+
+class Bad(ValueError):
+    pass
+
+
+class Row(NamedTuple):
+    machine: str
+    state: str
+    event: str
+    guard: str
+    next: str
+    owner: str
+    bound: str | None
+
+
+class State(NamedTuple):
+    machine: str
+    name: str
+    owner: str
+    limit: int | None
+
+
+class Effect(NamedTuple):
+    kind: str
+    machine: str
+    state: str
+    event: str
+    next: str
+
+
+class Table(NamedTuple):
+    states: tuple[State, ...]
+    rows: tuple[Row, ...]
+    sizes: tuple[tuple[str, str, str, int], ...]
+    aliases: tuple[tuple[str, str, str], ...]
+
+
+def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise Bad(f"repeated key in {keys}")
+    return dict(pairs)
+
+
+def cells(value: Any, n: int, what: str) -> list[Any]:
+    if not isinstance(value, list) or len(value) != n:
+        raise Bad(f"{what} {value!r} is not {n} cells")
+    return value
+
+
+def text(value: Any, what: str) -> str:
+    if not isinstance(value, str):
+        raise Bad(f"{what} {value!r} is not a string")
+    return value
+
+
+def minutes(value: Any, what: str, empty: bool = True) -> int | None:
+    if value is None and empty:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise Bad(f"{what} {value!r} is not a positive number of minutes")
+    return value
+
+
+def load(source: str) -> Table:
+    try:
+        data = json.loads(source, object_pairs_hook=unique)
+    except json.JSONDecodeError as e:
+        raise Bad(f"not JSON: {e}") from e
+    if not isinstance(data, dict) or set(data) != KEYS:
+        raise Bad(f"keys are not {sorted(KEYS)}")
+    if data["columns"] != list(COLUMNS) or data["state_columns"] != list(STATE_COLUMNS):
+        raise Bad(f"wrong columns: {data['columns']!r} {data['state_columns']!r}")
+    states: list[State] = []
+    for cell in data["states"]:
+        m, name, owner, limit = cells(cell, 4, "state")
+        state = State(text(m, "machine"), text(name, "state"), text(owner, "owner"), minutes(limit, f"limit of {name}"))
+        if state.machine not in MACHINES or not NAME.fullmatch(state.name) or state.owner not in OWNERS:
+            raise Bad(f"bad state {cell!r}")
+        if any((s.machine, s.name) == (state.machine, state.name) for s in states):
+            raise Bad(f"duplicate state {cell!r}")
+        states.append(state)
+    names = {m: {s.name for s in states if s.machine == m} for m in MACHINES}
+    rows: list[Row] = []
+    for cell in data["rows"]:
+        r = Row(*(text(c, "cell") for c in cells(cell, 7, "row")[:6]), cell[6])
+        if r.machine not in MACHINES:
+            raise Bad(f"unknown machine in {cell!r}")
+        if not {r.state, r.next} <= names[r.machine] | {EDGE}:
+            raise Bad(f"state or next of {cell!r} is no state of {r.machine}")
+        if not NAME.fullmatch(r.event) or not (r.guard == "" or NAME.fullmatch(r.guard)):
+            raise Bad(f"bad event or guard in {cell!r}")
+        if r.owner not in OWNERS:
+            raise Bad(f"unknown owner in {cell!r}")
+        if r.bound is not None and not (isinstance(r.bound, str) and BOUND.fullmatch(r.bound)):
+            raise Bad(f"bad bound in {cell!r}")
+        if any(x[:4] == r[:4] for x in rows):
+            raise Bad(f"duplicate row {cell!r}")
+        if rows and rows[-1][:3] != r[:3] and any(x[:3] == r[:3] for x in rows):
+            raise Bad(f"rows of {r[:3]} are not contiguous")
+        if rows and rows[-1][:3] == r[:3] and rows[-1].guard == "":
+            raise Bad(f"a row follows the unguarded row of {r[:3]}")
+        rows.append(r)
+    for m, own in names.items():
+        for s in sorted(own):
+            if not any(r.machine == m and r.state == s and r.next != s for r in rows):
+                raise Bad(f"{m} state {s} has no row out")
+        seen, todo = {EDGE}, [EDGE]
+        while todo:
+            at = todo.pop()
+            for r in rows:
+                if r.machine == m and r.state == at and r.next not in seen:
+                    seen.add(r.next)
+                    todo.append(r.next)
+        if own - seen:
+            raise Bad(f"{m} states {sorted(own - seen)} are unreachable from {EDGE}")
+    sizes: list[tuple[str, str, str, int]] = []
+    for cell in data["sizes"]:
+        m, s, label, limit = cells(cell, 4, "size")
+        if s not in names.get(m, set()) or not isinstance(label, str):
+            raise Bad(f"size {cell!r} names no state")
+        sizes.append((m, s, label, minutes(limit, f"size {label}", empty=False) or 0))
+    aliases: list[tuple[str, str, str]] = []
+    for cell in data["aliases"]:
+        m, alias, s = cells(cell, 3, "alias")
+        if s not in names.get(m, set()) or not isinstance(alias, str) or alias in names[m]:
+            raise Bad(f"alias {cell!r} names no state, or is one")
+        aliases.append((m, alias, s))
+    return Table(tuple(states), tuple(rows), tuple(sizes), tuple(aliases))
+
+
+TABLE = load((Path(__file__).resolve().parent / "table.json").read_text())
+
+
+def step(machine: str, state: str, event: str, holds: Collection[str] = (),
+         table: Table = TABLE) -> tuple[str, tuple[Effect, ...]]:
+    for r in table.rows:
+        if (r.machine, r.state, r.event) == (machine, state, event) and (r.guard == "" or r.guard in holds):
+            return r.next, (Effect("transition", machine, state, event, r.next),)
+    return state, (Effect("unmatched", machine, state, event, state),)
+
+
+def render(doc: str, table: Table = TABLE) -> str:
+    for machine, letter in MACHINES.items():
+        found = re.search(rf"^## {letter}\. .*?(?=^## |\Z)", doc, re.M | re.S)
+        if not found:
+            raise Bad(f"no section {letter}.")
+        rows = [r for r in table.rows if r.machine == machine]
+        chart = "".join(f"  {r.state} --> {r.next}: {r.event}{f' if {r.guard}' if r.guard else ''}\n" for r in rows)
+        events = "".join(f"| {r.state} | {r.event} | {r.guard} | {r.next} | {r.owner} | {r.bound or ''} |\n"
+                         for r in rows)
+        section, n = re.subn(r"^```mermaid\n.*?^```$", lambda _: f"```mermaid\nstateDiagram-v2\n{chart}```",
+                             found.group(0), count=1, flags=re.M | re.S)
+        section, k = re.subn(r"^\| State \| Event \|.*\n\|.*\n(?:\|.*\n)*",
+                             lambda _: "\n".join(EVENTS) + "\n" + events, section, count=1, flags=re.M)
+        if not (n and k):
+            raise Bad(f"section {letter}. has no {'mermaid fence' if not n else 'event table'}")
+        doc = doc[:found.start()] + section + doc[found.end():]
+    return doc
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Render the factory transition table into its doc")
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("doc", type=Path)
+    args = parser.parse_args(argv)
+    doc = args.doc.read_text()
+    try:
+        new = render(doc)
+    except Bad as e:
+        print(f"factory_machine: {e}", file=sys.stderr)
+        return 1
+    if new != doc and args.write:
+        args.doc.write_text(new)
+    elif new != doc:
+        sys.stdout.writelines(difflib.unified_diff(doc.splitlines(True), new.splitlines(True), str(args.doc),
+                                                   f"{args.doc} rendered"))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
