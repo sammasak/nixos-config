@@ -64,6 +64,39 @@ let
       ) units
     );
   rootOnly = s: s.owner or null == "root" && s.group or null == "root" && s.mode or null == "0400";
+  identities =
+    c:
+    c.sops.age.sshKeyPaths
+    ++ lib.optional (c.sops.age.keyFile != null) c.sops.age.keyFile
+    ++ c.sops.gnupg.sshKeyPaths;
+  fromFile =
+    file:
+    lib.filterAttrs (
+      _: s:
+      let
+        f = toString (s.sopsFile or "");
+      in
+      file != null && f == toString file || lib.hasSuffix "/secrets/github/egress.yaml" f
+    );
+  holding =
+    marks: templates:
+    lib.attrNames (
+      lib.filterAttrs (_: t: lib.any (m: lib.hasInfix m (t.content or "")) marks) templates
+    );
+  handed =
+    u:
+    lib.filter (p: p != "") (
+      map sourceOf (
+        lib.concatMap (k: lib.toList (u.serviceConfig.${k} or [ ])) [
+          "LoadCredential"
+          "LoadCredentialEncrypted"
+        ]
+      )
+      ++ map (f: lib.removePrefix "-" (toString f)) (lib.toList (u.serviceConfig.EnvironmentFile or [ ]))
+    );
+  reaching =
+    roots: units:
+    lib.attrNames (lib.filterAttrs (_: u: lib.any (p: lib.any (overlaps p) roots) (handed u)) units);
   sealed =
     user: unit:
     unit.DynamicUser or false
@@ -90,7 +123,8 @@ let
       loaded = lib.sort lib.lessThan (
         c.systemd.services.dev-env-egress.serviceConfig.LoadCredential or [ ]
       );
-      hostRoots = guestRoots ++ map sourceOf loaded;
+      hostRoots = guestRoots ++ map sourceOf loaded ++ identities c;
+      fromEgress = lib.attrNames (fromFile c.sam.workers.ghTokenFile c.sops.secrets);
       guestFacts =
         w:
         let
@@ -117,7 +151,8 @@ let
           );
         in
         {
-          "${h}: ${n} binds no host secret or credential path" = bindsOk hostRoots binds;
+          "${h}: ${n} binds no host secret, credential path or sops identity" =
+            identities c != [ ] && bindsOk hostRoots binds;
           "${h}: ${n} mounts nothing at /run/secrets or /run/credentials" = lib.all (
             p: !lib.any (overlaps p) guestRoots
           ) (map (b: b.guest) binds ++ map pathOf ct.tmpfs ++ lib.attrNames g.fileSystems);
@@ -174,6 +209,9 @@ let
           && lib.elem n (map nameOf loaded) == c.sops.secrets ? ${n}
         ) githubSecrets
         && !(c.sam.workers.ghTokenFile != null && lib.elem "gh-hosts.yml" (map nameOf loaded));
+      "${h}: no sops secret but those two is read from sam.workers.ghTokenFile, or from the egress file by its repository path, and no sops template holds one" =
+        lib.all (n: lib.elem n githubSecrets) fromEgress
+        && holding (map (n: c.sops.placeholder.${n}) fromEgress) c.sops.templates == [ ];
     }
     // lib.concatMapAttrs (_: guestFacts) dev.instances;
 
@@ -200,6 +238,39 @@ let
         { hostPath = "/run"; }
         { hostPath = null; }
       ];
+    "a bind of a host's sops identity, or of a directory above it, is refused" =
+      !lib.any
+        (
+          b:
+          bindsOk
+            [
+              "/etc/ssh/ssh_host_ed25519_key"
+              "/var/lib/sops-nix/key.txt"
+            ]
+            [ b ]
+        )
+        [
+          { hostPath = "/etc/ssh"; }
+          { hostPath = "/etc/ssh/ssh_host_ed25519_key"; }
+          { hostPath = "/var/lib/sops-nix"; }
+          { hostPath = "/var"; }
+        ];
+    "a secret read from the GitHub file under another name, and a template holding a GitHub secret, are named" =
+      lib.attrNames (
+        fromFile "/stub/github-egress.yaml" {
+          gh_pane.sopsFile = "/stub/github-egress.yaml";
+          gh_copy.sopsFile = "/nix/store/x-source/secrets/github/egress.yaml";
+          claude_oauth_token.sopsFile = "/nix/store/x-source/secrets/claude/oauth.yaml";
+        }
+      ) == [
+        "gh_copy"
+        "gh_pane"
+      ]
+      &&
+        holding [ "<SOPS:1:PLACEHOLDER>" ] {
+          "gh.env".content = "GH_TOKEN=<SOPS:1:PLACEHOLDER>";
+          "other.env".content = "KEY=<SOPS:2:PLACEHOLDER>";
+        } == [ "gh.env" ];
     "a secret its owner, its group or anyone but root could read is refused" =
       !lib.any rootOnly [
         {
@@ -256,6 +327,32 @@ let
       } == [
         "a"
         "b"
+      ];
+    "a unit handed all of /run/secrets, a sops generation's copy, the proxy's credentials or a GitHub secret as an environment file is named as reached" =
+      reaching
+        [
+          "/run/secrets/github_egress_token"
+          "/run/secrets.d"
+          "/run/credentials/dev-env-egress.service"
+        ]
+        {
+          a.serviceConfig.LoadCredential = [ "s:/run/secrets" ];
+          b.serviceConfig.LoadCredential = "x:/run/secrets.d/7/gh";
+          c.serviceConfig.LoadCredentialEncrypted = [ "x:/run/credentials/dev-env-egress.service/gh" ];
+          d.serviceConfig.EnvironmentFile = "-/run/secrets/github_egress_token";
+          e.serviceConfig = {
+            LoadCredential = [
+              "claude_oauth_token:/run/secrets/claude_oauth_token"
+              "from-the-credential-store"
+            ];
+            EnvironmentFile = [ "/etc/default/e" ];
+          };
+          f.serviceConfig.ExecStart = "/bin/true";
+        } == [
+        "a"
+        "b"
+        "c"
+        "d"
       ];
     "the hosts that sign Codex calls are the three slot hosts, each with a GitHub instance" =
       lib.attrNames keyed == [
@@ -379,8 +476,16 @@ let
         && c.sam.workers.ghHostsFile == null
         && !c.systemd.paths ? dev-env-egress-gh
         && !c.systemd.services ? dev-env-egress-gh;
-      "${h'}: dev-env-egress is the only unit, system or user, whose configuration names a GitHub secret" =
+      "${h'}: dev-env-egress is the only unit, system or user, whose own options name a GitHub secret (a script in the store is not read: ADR 0099's reader assertion)" =
         naming c.systemd.services == [ "dev-env-egress" ] && naming c.systemd.user.services == [ ];
+      "${h'}: dev-env-egress is the only system unit handed a GitHub secret, a directory above one, a sops generation or the proxy's credentials as a credential or an environment file" =
+        reaching (
+          map (n: c.sops.secrets.${n}.path) githubSecrets
+          ++ [
+            "/run/secrets.d"
+            dev.paths.egress.credentials
+          ]
+        ) c.systemd.services == [ "dev-env-egress" ];
       "${h'}: ${dev.user} is not root and not in root's group" =
         hostUser.uid != 0 && hostUser.group != "root" && !lib.elem "root" hostUser.extraGroups;
       "${h'}: its GitHub sites sign with the two credential files and nothing from the proxy's private directory" =
