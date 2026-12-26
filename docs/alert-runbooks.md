@@ -231,6 +231,17 @@ that skews acer and msi until a hand deploy; msi still works as a slot overnight
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
 
+## FactoryBranchWithoutPr
+
+Fires: for 5 min, a branch under `refs/heads/pool/` of a `--repos` repository holds commits its default branch lacks,
+is the head of no pull request in any state, and its head commit is over 30 min old
+(`factory_pool_branch_without_pr_oldest_seconds`, `factory_pool_branches_without_pr`). A worker pushed and opened no
+PR: one with no gh sat 5 h (#2091). Only pool branches count, so the owner's own branches never fire it. Who acts: the
+coordinator, by opening the PR from the branch, until the outbox relay of #2091 does. A failed or cut read is
+`factory_outcomes_source_failed` or `_truncated` with source `<repo>-branches`. It goes to homelab-improvements.
+First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^pool/'`, then
+`gh pr create --repo sammasak/<repo> --head <branch>` with `Closes #N` of the issue the branch names.
+
 ## FactorySlotStuck
 
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU

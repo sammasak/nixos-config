@@ -18,6 +18,8 @@ CPU query on promtool over real samples; a slot with work and no live claim is b
 or more over 15 min, else stuck; a ready time needs GitHub's MERGEABLE and a repository read as not paused.
 Assignment (#2054): an item but a hold is unassigned while no worker_task_info names it, through the CLI too; the
 free slots per job kind and each slot host's deployed sha; a refusing Prometheus leaves the first two out, never 0.
+Pool branches (#2091): a refs/heads/pool/ branch ahead of main with no PR counts with its age, one with a PR or not
+ahead does not, and a failed query leaves the series out and marks <repo>-branches failed.
 One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
 cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
@@ -65,6 +67,17 @@ FAKE_GH = r'''
 import os, pathlib, re, sys
 args = sys.argv[1:]
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
+if "refs(" in query or "defaultBranchRef" in query:
+    name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
+    f = pathlib.Path(os.environ["FIXTURE_DIR"], name + "-branches.json")
+    shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "head=main" in args
+             and re.search(r"associatedPullRequests\(first: 1\) \{ totalCount \}", query)
+             and re.search(r"compare\(headRef: \$head\) \{ behindCount \}", query))
+    if not f.exists() or ("refs(" in query and not shape):
+        print(f"gh: no branches fixture for {args}", file=sys.stderr)
+        sys.exit(1)
+    sys.stdout.write(f.read_text())
+    sys.exit(0)
 review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
 if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
     print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
@@ -149,6 +162,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
                 "factory_repo_paused", "factory_slot_host_deployed_info"}
+BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -451,6 +465,45 @@ def check_assignment(fo):
           f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
     check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
           f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+
+
+def check_branches(exe, tmp):
+    """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR counts
+    with its head commit's age (the oldest of two), one with a PR in any state and one not ahead do not; a repository
+    with none writes 0 and 0; one whose query fails writes neither and marks <repo>-branches failed; 100 refs with more
+    behind them are truncated."""
+    fx = tmp / "branches-fx"
+    fx.mkdir()
+
+    def ref(name, at, prs, behind):
+        return {"name": name, "target": {"committedDate": at}, "associatedPullRequests": {"totalCount": prs},
+                "compare": {"behindCount": behind}}
+
+    def write(repo, nodes, more=False):
+        data = {"defaultBranchRef": {"name": "main"}, "refs": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}
+        (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}}))
+
+    write("skills", [ref("pool/skills-1", "2026-12-21T07:00:00Z", 0, 2), ref("pool/skills-2", "2026-12-21T11:00:00Z", 0, 1),
+                     ref("pool/skills-3", "2026-12-20T12:00:00Z", 1, 3), ref("pool/skills-4", "2026-12-19T12:00:00Z", 0, 0)])
+    write("herman", [ref("pool/herman-5", "2026-12-19T12:00:00Z", 1, 1)], more=True)
+    state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
+    state.mkdir()
+    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config",
+            more={"FIXTURE_DIR": str(fx)})
+    rows = series(out.read_text() if out.exists() else "")
+    got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
+    failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
+    want = {key("factory_pool_branches_without_pr", repo="skills"): 2,
+            key("factory_pool_branch_without_pr_oldest_seconds", repo="skills"): 5 * 3600,
+            key("factory_pool_branches_without_pr", repo="herman"): 0,
+            key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
+            key(failed, source="skills-branches"): 0, key(truncated, source="skills-branches"): 0,
+            key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
+            key(failed, source="nixos-config-branches"): 1}
+    check(r.returncode == 0 and got == want,
+          f"pool branches without a PR: two ahead of main with none counted, the oldest 5 h old, one with a PR and one "
+          f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
+          f"failed query writes no series and marks it failed ({got}, {r.stderr[-300:]})")
 
 
 def check_state_file(fo, tmp):
@@ -945,12 +998,13 @@ def check_deadline(exe, tmp):
         rcs.append((r.returncode, r.stderr[-200:]))
         texts.append(out.read_text() if out.exists() else None)
     rows = series(texts[0] or "")
-    written = {k.split("{")[0] for k in rows} - MAIN_METRICS
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS
     own = {k for k in rows if k.startswith("factory_outcomes_")}
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
+        | {key(failed, source=f"{s}-branches") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source="flake-lock")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
@@ -1352,6 +1406,7 @@ def main():
         check_state_file(fo, tmp)
         check_run(exe, tmp, src, shas)
         check_deadline(exe, tmp)
+        check_branches(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)

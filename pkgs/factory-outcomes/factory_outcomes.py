@@ -45,6 +45,10 @@ Assignment (nixos-config#2054), only when Prometheus was read: per repository re
 no worker_task_info names by repo and number (unassigned) and the age of the oldest; per job kind of --slots, the free
 slots taking it; and per --slots host with a deploy record its deployed sha, whatever Prometheus said.
 
+Pool branches (nixos-config#2091), per repository: the refs/heads/pool/ branches, the first 100, that hold commits its
+default branch lacks (behindCount of Ref.compare, the branch as base and the default branch as head) and are the head
+of no pull request in any state, their count and the age of the oldest head commit; source <repo>-branches.
+
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
        [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
@@ -123,6 +127,22 @@ ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $sinc
     }
   }
 }"""
+DEFAULT_BRANCH = """query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { defaultBranchRef { name } }
+}"""
+BRANCHES = """query($owner: String!, $name: String!, $head: String!) {
+  repository(owner: $owner, name: $name) {
+    refs(refPrefix: "refs/heads/pool/", first: 100) {
+      pageInfo { hasNextPage }
+      nodes {
+        name
+        target { ... on Commit { committedDate } }
+        associatedPullRequests(first: 1) { totalCount }
+        compare(headRef: $head) { behindCount }
+      }
+    }
+  }
+}"""
 METRICS = {
     "factory_pr_opened_timestamp_seconds": "Unix time the pull request was opened (open, merged or closed).",
     "factory_pr_merged_timestamp_seconds": "Unix time the pull request was merged.",
@@ -159,6 +179,9 @@ METRICS = {
     "none.",
     "factory_free_slots": "Free picker slots that take each job kind.",
     "factory_slot_host_deployed_info": "1 per picker slot host with a deploy record, labelled with its deployed sha.",
+    "factory_pool_branches_without_pr": "Branches under refs/heads/pool/ with commits the default branch lacks and "
+    "no pull request in any state.",
+    "factory_pool_branch_without_pr_oldest_seconds": "Age of the oldest such branch's head commit, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
     "lines or merge comments from its implement claim to the merge.",
@@ -420,6 +443,16 @@ def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict
         else:
             truncated = True
     return list(found.values()), truncated
+
+
+def unopened(owner: str, repo: str) -> tuple[list[float], bool]:
+    """The head commit times of the pool branches ahead of the default branch with no pull request; True when 100 refs
+    did not hold them all."""
+    head = graphql(DEFAULT_BRANCH, owner, repo, None)["defaultBranchRef"]["name"]
+    refs = graphql(BRANCHES, owner, repo, None, f"head={head}")["refs"]
+    heads = [epoch(n["target"]["committedDate"]) for n in refs["nodes"]
+             if n["associatedPullRequests"]["totalCount"] == 0 and (n["compare"] or {}).get("behindCount", 0) > 0]
+    return heads, refs["pageInfo"]["hasNextPage"]
 
 
 def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
@@ -916,6 +949,18 @@ def main(argv: list[str] | None = None) -> int:
                 n = state.counters.get(f"dwell_bucket\t{repo}\t{s}\t{le}", 0.0)
                 out.add("factory_state_dwell_seconds_bucket", n, repo=repo, state=s, le=le)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
+    for repo in a.repos.split(","):
+        try:
+            heads, capped = unopened(a.owner, repo)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+            print(f"factory-outcomes: {repo} branches: {e}", file=sys.stderr)
+            out.add("factory_outcomes_source_failed", 1, source=f"{repo}-branches")
+            continue
+        out.add("factory_outcomes_source_failed", 0, source=f"{repo}-branches")
+        out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-branches")
+        out.add("factory_pool_branches_without_pr", len(heads), repo=repo)
+        out.add("factory_pool_branch_without_pr_oldest_seconds", now.timestamp() - min(heads, default=now.timestamp()),
+                repo=repo)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu).items()):

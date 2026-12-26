@@ -192,7 +192,7 @@ class Run:
         return [c[1:] for c in self.mutations() if c[0] == "ssh"]
 
     def claims(self):
-        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout")]
+        return [(p["slot"], p["item"], p["job"]) for p in self.plan if p.get("do") == "comment" and p["job"] not in ("hold", "free", "unparsed", "timeout", "unlinked")]
 
     def ghwrites(self):
         out = []
@@ -380,6 +380,27 @@ def check_links(tmp):
     r = run(tmp, world, slots=[slot("dev1")])
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#26", "review")],
           f"an issue with a linked open PR is no triage or implement job ({r.claims()}, {r.err[-300:]})")
+
+
+def check_unlinked(tmp):
+    note = ("POST", "repos/o/r/issues/31/comments", "body=Unlinked: no open issue\nAdd Refs #N to the PR body, or name "
+            "the branch pool/r-N, so the picker gives it a job")
+    world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(31, 1, ref="pool/x")]}}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [note] and r.plan == [{"slot": "", "job": "unlinked", "item": "o/r#31",
+                                                                "do": "comment", "body": note[2][5:]}],
+          f"a PR naming no open issue gets one Unlinked: comment ({r.plan}, {r.err[-300:]})")
+    world["comments"] = {"o/r#31": [comment(1, "Unlinked: no open issue")]}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [], f"a PR already told it is unlinked is not told again ({r.ghwrites()})")
+    for ref, body in [("pool/r-20", ""), ("feature/y", "Refs #20")]:
+        world = {"issues": {"o/r": [issue(20, 1)]},
+                 "pulls": {"o/r": [pull(31, 1, ref=ref, body=body)]}}
+        r = run(tmp, world, slots=[], args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [], f"a PR on {ref} with body {body!r} is linked, no Unlinked: ({r.ghwrites()})")
+    world = {"pulls": {"o/r": [pull(31, 1, "agent:pool-hold", ref="pool/x"), pull(32, 1, "needs-owner", ref="pool/x")]}}
+    r = run(tmp, world, slots=[], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [], f"a PR with a stop label gets no Unlinked: ({r.ghwrites()})")
 
 
 def check_two_ticks(tmp):
@@ -1401,7 +1422,7 @@ def main():
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
-        for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
+        for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done):
             test(tmp)

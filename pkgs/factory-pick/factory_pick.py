@@ -440,6 +440,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
         groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
+    groups += [[{"slot": "", "job": "unlinked", "item": it.key, "do": "comment",
+                 "body": f"Unlinked: no open issue\nAdd Refs #N to the PR body, or name the branch "
+                         f"pool/{it.repo.split('/')[1]}-N, so the picker gives it a job"}]
+               for it in items if it.pr and it.key not in linked and not it.labels & STOP
+               and not any(b.startswith("Unlinked:") for _, b in it.comments)]
     taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
         c.slot for c in claims if marked(c.item, c, ("Stuck",)) and not marked(c.item, c, ("Freed",))
         and c is max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)}
