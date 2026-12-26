@@ -530,21 +530,21 @@ with tempfile.TemporaryDirectory() as t:
     fail_main.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [])
     check("a failed eval on main selects every check of the tree",
-          (p.returncode, batched(p.stdout), "flake: 15 of 15 checks' drvPath differ from main's (main's eval failed)"
+          (p.returncode, batched(p.stdout), "flake: a drvPath eval failed, so every check of the 15 is selected"
            in p.stdout, re.search(r"drvPath\)'\] rc=3$", p.stdout, re.M) is not None), (0, every, True, True))
     fail_main.unlink()
     fail_head.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [])
-    check("a failed eval on the tree fails the proof with no check run",
-          (p.returncode, batched(p.stdout), "[devenv tasks run nixos:push-eval]" in p.stdout, "evalboom" in p.stdout,
-           "stopped at the first failure, a selection eval" in p.stdout, p.stdout.splitlines()[-3:-2]),
-          (1, [], False, True, True, ["verdict: FAIL"]))
+    check("a failed eval on the tree selects every check, never a FAIL with no check run",
+          (p.returncode, batched(p.stdout), "[devenv tasks run nixos:push-eval] rc=0" in p.stdout, "evalboom" in p.stdout,
+           "stopped at the first failure" in p.stdout, p.stdout.splitlines()[-3:-2]),
+          (0, every, True, True, False, ["verdict: PASS"]))
     fail_head.unlink()
     hang.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
-    check("a hung eval on the tree is killed at --timeout and fails the proof",
+    check("a hung eval on the tree is killed at --timeout and selects every check",
           (p.returncode, re.search(r"drvPath\)'\] rc=124$", p.stdout, re.M) is not None, batched(p.stdout),
-           p.stdout.splitlines()[-3:-2]), (1, True, [], ["verdict: FAIL"]))
+           p.stdout.splitlines()[-3:-2]), (0, True, every, ["verdict: PASS"]))
     hang.unlink()
     p = prove(tmp, "nixos-config", flakes, [103], [])
     check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),

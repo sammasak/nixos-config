@@ -7,8 +7,8 @@ first, each check a `--rebuild` build (a cache hit is not a run), then nixos:pus
 what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
 host; a cached result on the same
 derivation is the same evidence), flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
-check when main's eval fails; a failed eval on the tree fails the proof, no test check run; each eval bounded by
---timeout). A file selects every check the
+check when either side's eval fails or is killed (main's first; the tree's is then skipped), as one of every check ran out of memory at 8.4 GB on acer-dev1; each
+eval bounded by --timeout). A file selects every check the
 flake-modules file defining it declares (flake-parts' own definition locations, generated names included), and every
 check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
@@ -162,13 +162,15 @@ def mapped(clone: Path, path: str, owners: dict[str, list[str]], drvs: set[str])
 
 def drv_diff(clone: Path, lock: str, timeout: int, attr: str) -> tuple[dict[str, str] | None, dict[str, str] | None]:
     ref = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
-    sides: list[dict[str, str] | None] = []
+    sides: list[dict[str, str]] = []
     for r in (ref, "."):
         cmd = f"timeout -k 30 {timeout} " + DRVS.format(ref=shlex.quote(r), attr=attr)
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, capture_output=True, text=True)
         ok = not p.returncode and p.stdout.lstrip().startswith("{")
         print(f"[{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * (not ok)))
-        sides.append(json.loads(p.stdout) if ok else None)
+        if not ok:
+            return None, None
+        sides.append(json.loads(p.stdout))
     return sides[0], sides[1]
 
 
@@ -195,12 +197,13 @@ def shown(label: str) -> str:
         else f"checks.x86_64-linux.{label}"
 
 
-def moved(clone: Path, lock: str, timeout: int) -> set[str] | None:
+def moved(clone: Path, lock: str, timeout: int, every: set[str]) -> set[str]:
     was, now = drv_diff(clone, lock, timeout, "checks.x86_64-linux")
-    if now is None:
-        return None
-    hit = {n for n, d in now.items() if (was or {}).get(n) != d}
-    print(f"flake: {len(hit)} of {len(now)} checks' drvPath differ from main's" + " (main's eval failed)" * (was is None))
+    if was is None or now is None:
+        print(f"flake: a drvPath eval failed, so every check of the {len(every)} is selected")
+        return every
+    hit = {n for n, d in now.items() if was.get(n) != d}
+    print(f"flake: {len(hit)} of {len(now)} checks' drvPath differ from main's")
     return hit
 
 
@@ -229,8 +232,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     owners: dict[str, list[str]] = {}
     for d in json.loads(p.stdout):
         owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
-    if (drvs := moved(clone, lock, timeout) if set(changed) & set(FLAKE) else set()) is None:
-        return [], [], 1, unknown
+    drvs = moved(clone, lock, timeout, {n for own in owners.values() for n in own}) if set(changed) & set(FLAKE) else set()
     pkgs = package_drvs(clone, lock, timeout) if any(PKG_FILE.fullmatch(f) for f in changed) else set()
     own, other = list[str](), list[str]()
     for f in changed:
