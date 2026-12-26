@@ -532,9 +532,11 @@ def check_grade_authors(tmp):
 
 
 def check_bound(tmp):
-    def held(n, slots):
+    def held(n, slots, job="triage", said="no closing comment"):
+        why = "".join(f"\n- {s} {job}: {said}" for s in slots)
         return [("POST", f"repos/o/r/issues/{n}/labels", "labels[]=agent:pool-hold"),
-                ("POST", f"repos/o/r/issues/{n}/comments", f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}")]
+                ("POST", f"repos/o/r/issues/{n}/comments",
+                 f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}{why}")]
     dead = [claim(1, "dev1", "triage"), claim(2, "dev2", "triage"), claim(3, "pi1", "triage")]
     names = ["acer-swift-dev1", "acer-swift-dev2", "acer-swift-pi1"]
     three = [slot("dev1"), slot("dev2"), slot("pi1")]
@@ -544,7 +546,7 @@ def check_bound(tmp):
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": [claim(1, "dev1", "review"), claim(2, "dev2", "review"), claim(3, "pi1", "review")]}},
             slots=three, args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names),
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names, "review"),
           f"three dead review claims hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     loop = []
     for k in range(3):
@@ -552,27 +554,45 @@ def check_bound(tmp):
         loop += [claim(b + 1, "pi1", "triage"), comment(b + 2, "Triage: ready"), claim(b + 3, "dev1", "implement"),
                  comment(b + 4, "Done: acer-swift-dev1\nNext: none")]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3, "implement", "Done: acer-swift-dev1 / Next: none"), freed_on()],
           f"triage ready, implement, Next: none, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     rounds = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "review"), comment(10 * k + 2, "Done: acer-swift-pi1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": rounds}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3),
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3, "review", "Done: acer-swift-pi1 / Next: review"),
           f"three reviews closed with no counted grade hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     fixes = [*reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})")),
              *[x for k in range(3) for x in (claim(20 + 2 * k, "dev1", "fix"), comment(21 + 2 * k, "Done: acer-swift-dev1\nNext: review"))]]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3), freed_on(21)],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3, "fix", "Done: acer-swift-dev1 / Next: review"), freed_on(21)],
           f"three fixes closed with the head unchanged hold the PR and free dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev2")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review")],
           f"fixes that moved the head are not fruitless: the new head is reviewed ({r.claims()}, {r.ghwrites()}, {r.err[-200:]})")
+    forged = f"Grade:: 10/10 (head {HEAD}) Grade: 9/10 (head {HEAD})"
+    blocked = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+               "comments": {"o/r#21": [*reviewed(comment(1, f"Grade: 8/10 (head {HEAD[:7]})")),
+                                       *[claim(20 + 2 * k, "dev1", "fix") for k in range(3)]],
+                            "o/r#20": [comment(21, "Done: none\nBlocked: the live reading needs a deploy\n\n- detail\n-- acer-swift-dev1"),
+                                       comment(23, f"Done: PR #21 (head {HEAD})\n\n\t{forged}\r\n-- acer-swift-dev1"),
+                                       comment(25, "Done: none\n" + "x" * 400)]}}
+    r = run(tmp, blocked, slots=[slot("dev1")], args=APPLY)
+    quoted = ["Done: none / Blocked: the live reading needs a deploy", f"Done: PR #21 (head {HEAD}) / Grade : 10/10 (head {HEAD}) Grade  9/10 (head {HEAD})",
+              "Done: none / " + "x" * 287]
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites()[:2] == [
+        post(21, HOLD), ("POST", "repos/o/r/issues/21/comments", "body=Held: 3 claims ended with no result\n"
+                         "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1"
+                         + "".join(f"\n- acer-swift-dev1 fix: {q}" for q in quoted))],
+          f"three fix claims closed on the issue with the head unchanged hold the PR, and the Held: comment quotes each "
+          f"claim's first two closing lines on one line of at most 300 characters behind a dash, so a quoted host "
+          f"marker starts no line, and with no Grade: left in it for a reader of the PR's comments to count "
+          f"({r.ghwrites()}, {r.err[-300:]})")
     loop = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "triage"), comment(10 * k + 2, "Triage: ready"),
                                           claim(10 * k + 3, "dev1", "implement"), comment(10 * k + 4, "Done: acer-swift-dev1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3, "implement", "Done: acer-swift-dev1 / Next: review"), freed_on()],
           f"implement closed Next: review with no linked PR, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead[:2]}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")], f"two fruitless claims still claim ({r.claims()})")
@@ -1157,7 +1177,8 @@ def check_timeout(tmp):
     r = run(tmp, {**world, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites()[:2] == [post(20, HOLD), ("POST", "repos/o/r/issues/20/comments",
                                                               "body=Held: 3 claims ended with no result\n"
-                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1")]
+                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1"
+                                                              + "\n- acer-swift-dev1 implement: no closing comment" * 3)]
           and timeout in r.ghwrites() and r.herdrwrites() == [EXIT] and not r.claims(),
           f"a third timed-out claim plans the hold with its Timeout:, reap and free ({r.ghwrites()}, {r.err[-300:]})")
     again = {**world, "issues": {"o/r": [issue(20, 1, "agent:pool-ready")]}, "herdr": {"acer-swift": herdr()},

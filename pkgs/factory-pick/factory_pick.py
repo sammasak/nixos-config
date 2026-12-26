@@ -34,7 +34,7 @@ FRESH = 20 * 60
 TIMEOUT = 90 * 60
 DEADLINE = 150
 EXIT_SEC = 30
-STOP_SEC, SSH_SEC = 90, 30
+STOP_SEC, SSH_SEC, QUOTE = 90, 30, 300
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
@@ -234,14 +234,17 @@ def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
             {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
 
 
+def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str | None:
+    return next((b for i, b in reversed(c.item.comments)
+                 if c.id < i < until and b.startswith("Triage:" if c.job == "triage" else "Done:")), None) or next(
+        (b for i, b in reversed(issue.comments if issue is not None and c.job == "fix" else []) if c.id < i < until
+         and (b.split("\n", 1)[0].rstrip() == "Done: none"
+              or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
+              and (until < math.inf or m.group(2) == c.item.sha))), None)
+
+
 def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
-    prefix = "Triage:" if c.job == "triage" else "Done:"
-    body = next((b for i, b in reversed(c.item.comments) if c.id < i < until and b.startswith(prefix)), None)
-    if body is None and issue is not None and c.job == "fix":
-        body = next((b for i, b in reversed(issue.comments) if c.id < i < until
-                     and (b.split("\n", 1)[0].rstrip() == "Done: none"
-                          or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
-                          and (until < math.inf or m.group(2) == c.item.sha))), None)
+    body = closing(c, until, issue)
     if body is None:
         return None
     lines = [line.rstrip() for line in body.split("\n")] + [""]
@@ -309,25 +312,26 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     def grades(pr: Item, before: float = math.inf) -> list[tuple[int, str]]:
         return [g for c in claims if c.item is pr and c.id < before for g in graded(c)]
 
-    def fruitless(it: Item) -> list[Claim]:
+    def fruitless(it: Item) -> list[tuple[Claim, str | None]]:
         held = max((i for i, b in it.comments if b.startswith("Held: ")), default=0)
         mine = [c for c in claims if c.item is it and c.id > held]
         out = []
         for k, c in enumerate(mine):
             last = k + 1 == len(mine)
+            said = closing(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             try:
                 got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             except Failed:
                 got = None
             if got is None:
                 if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
-                    out.append(c)
+                    out.append((c, said))
             elif c.job == "implement" and (got[2] == "none" or (got[2] == "review" and it.key not in prs)):
-                out.append(c)
+                out.append((c, said))
             elif c.job == "review" and not graded(c):
-                out.append(c)
+                out.append((c, said))
             elif c.job == "fix" and (before := grades(it, c.id)) and it.sha.startswith(before[-1][1]):
-                out.append(c)
+                out.append((c, said))
         return out
 
     def running(it: Item) -> bool:
@@ -405,7 +409,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             ctx = {"slot": "", "job": "hold", "item": it.key}
             groups.append([{**ctx, "do": "label", "label": HOLD},
                            {**ctx, "do": "comment", "body": f"Held: {len(dead)} claims ended with no result\n"
-                                                            f"Slots: {', '.join(d.slot for d in dead)}"}])
+                                                            f"Slots: {', '.join(d.slot for d, _ in dead)}" + "".join(
+                               f"\n- {d.slot} {d.job}: " + (" / ".join(
+                                   [" ".join(x.split()) for x in said.split("\n") if x.strip()][:2]
+                               )[:QUOTE].replace("Grade:", "Grade ") if said else "no closing comment")
+                               for d, said in dead)}])
         timeout = bool(c and got is None and expired(c))
         if timeout:
             got = [] if it.labels & STOP or RUNNING not in it.labels else [READY], [RUNNING], "timeout"

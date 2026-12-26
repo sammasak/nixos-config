@@ -118,7 +118,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
   it. At three fruitless claims on an item since
   its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
-  `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
+  `Held: 3 claims ended with no result` with a `Slots:` line and, per claim, a line `- <slot> <job>: ` followed by
+  `no closing comment` or a quote of its closing comment, such as a worker's `Done: none` and what blocks it: the
+  first two non-empty lines as one line, cut at 300 characters, with `Grade:` written `Grade ` so that no reader of
+  the PR's comments counts a quoted grade. Removing the hold restarts the count after that comment.
 - **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
