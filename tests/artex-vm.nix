@@ -1,6 +1,33 @@
-{ pkgs }:
+{
+  pkgs,
+  asus,
+  rules,
+}:
 let
   inherit (pkgs) lib;
+  deployed = lib.mapAttrs (_: lib.mkForce) (
+    removeAttrs asus.containers.artex [
+      "config"
+      "pkgs"
+      "nixpkgs"
+      "specialArgs"
+      "flake"
+    ]
+  );
+  vmOnly = {
+    virtualisation = {
+      memorySize = 2048;
+      cores = 2;
+      useNixStoreImage = true;
+      writableStore = false;
+    };
+    boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
+    systemd.tmpfiles.rules = [ "f /nix/var/nix/db/db.sqlite 0644 root root" ];
+    services.openssh = {
+      enable = true;
+      openFirewall = false;
+    };
+  };
   asusAddress = "192.168.10.113";
   edgeAddress = "192.168.10.110";
   otherAddress = "192.168.10.235";
@@ -90,6 +117,7 @@ pkgs.testers.runNixOSTest {
             prefixLength = 24;
           }
         ])
+        vmOnly
       ];
       options.sam = {
         profile.hostname = lib.mkOption { type = lib.types.str; };
@@ -99,18 +127,7 @@ pkgs.testers.runNixOSTest {
         sam.profile.hostname = "asus-b460m";
         networking.networkmanager.enable = lib.mkForce false;
         homelab.artex.enable = true;
-        virtualisation = {
-          memorySize = 2048;
-          cores = 2;
-          useNixStoreImage = true;
-          writableStore = false;
-        };
-        boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
-        systemd.tmpfiles.rules = [ "f /nix/var/nix/db/db.sqlite 0644 root root" ];
-        services.openssh = {
-          enable = true;
-          openFirewall = false;
-        };
+        containers.artex = deployed;
         environment.systemPackages = with pkgs; [
           curl
           dig
@@ -168,6 +185,7 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = ''
+    import difflib
     import json
     import re
     from datetime import timedelta
@@ -402,6 +420,23 @@ pkgs.testers.runNixOSTest {
         print("PASS: listening sockets and environment are exactly the expected ones")
 
     with subtest("the table has no set and forwards nothing for artex0"):
+        reviewed = json.loads(${builtins.toJSON (builtins.toJSON rules)})
+        users = {asus.succeed(f"id -u {u}").strip(): u for u in ("root", "artex-ui")}
+
+        def named(m):
+            return "meta skuid { " + ", ".join(
+                users.get(x.strip(), x.strip()) for x in m.group(1).split(",")) + " }"
+
+        loaded, chain = [], None
+        for line in asus.succeed("nft list table inet artex").splitlines():
+            line = " ".join(line.split())
+            if line.startswith("chain "):
+                chain = line.split()[1]
+            elif chain and line and not line.startswith("}"):
+                line = re.sub(r"counter packets \d+ bytes \d+", "counter", line)
+                loaded.append(chain + ": " + re.sub(r"meta skuid \{ ([^}]*) \}", named, line))
+        assert loaded == reviewed, "\n".join(
+            difflib.unified_diff(reviewed, loaded, "reviewed", "loaded", lineterm=""))
         objs = json.loads(asus.succeed("nft -j list table inet artex"))["nftables"]
         assert not [o for o in objs if "set" in o or "map" in o], objs
         forward = [o["rule"]["expr"] for o in objs
