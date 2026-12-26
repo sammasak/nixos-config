@@ -36,5 +36,7 @@ flake-modules/worker-snapshot-check.nix i/repo/.git/HEAD
 # the owner's Codex API key, encrypted once the owner mints it (#1688 assignment 12); the openai site is inert until then
 modules/workers/default.nix ../../secrets/codex/api-key.yaml
 modules/workers/default.nix secrets/codex/api-key.yaml
+# the owner's GitHub token for the slot hosts' proxies, encrypted by the owner after its rule and consumer land (#2090)
+CLAUDE.md github/egress.yaml
 # deleted with dev-init (#1818), named in the dated modernization record as history
 docs/modernization.md flake-modules/templates.nix
