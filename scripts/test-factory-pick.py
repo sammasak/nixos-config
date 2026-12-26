@@ -1466,7 +1466,9 @@ PROTECTED_FILES = [
     "pkgs/factory-pick/package.nix", "scripts/test-factory-pick.py", "scripts/prove-pr.py", "scripts/test-prove-pr.py",
     "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py", "modules/homelab/factory-pick.nix",
     "flake-modules/factory-pick-check.nix", "scripts/glue-ratchet/pkgs/factory-pick/factory_pick.py.allow",
-    "scripts/glue-ratchet/scripts/prove-pr.py.allow", "scripts/glue-ratchet/scripts/test-factory-pick.py.allow"]
+    "scripts/glue-ratchet/scripts/prove-pr.py.allow", "scripts/glue-ratchet/scripts/test-factory-pick.py.allow",
+    "skills/x/run.py", "pkgs/y/SKILL.md", ".agents/config.toml", "flake.nix", "flake.lock", "scripts/gate_probe.py",
+    "pkgs/factory-outcomes/factory_outcomes.py", "modules/homelab/factory-outcomes.nix"]
 
 
 def check_merge(tmp):
@@ -1499,40 +1501,59 @@ def check_merge(tmp):
     check(r.rc == 0 and r.merges() == [merge], f"at the WIP limit a prose-only PR is still merged ({r.merges()}, {r.err[-300:]})")
     self_graded = ready()
     self_graded["comments"][f"{MERGE_REPO}#20"] = [claim(1, "pi2", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
-    for what, w, wip in [
-            ("a 9/10 on an older head", ready(grade=EVIDENCED.replace(HEAD, OLD_HEAD)), None),
-            ("a 9/10 with no Evidence: line", ready(grade=f"Grade: 9/10 (head {HEAD})"), None),
-            ("an 8/10 with Evidence:", ready(grade=EVIDENCED.replace("9/10", "8/10")), None),
+    split = [claim(10, "pi2", "review"), comment(11, f"Grade: 9/10 (head {HEAD})"), comment(12, EVIDENCED.split("\n")[2]),
+             comment(13, "Done: acer-swift-pi2\nNext: review")]
+    for what, w, wip, why in [
+            ("a 9/10 on an older head", ready(grade=EVIDENCED.replace(HEAD, OLD_HEAD)), None, None),
+            ("a 9/10 naming only a 7-hex prefix of the head", ready(grade=EVIDENCED.replace(HEAD, HEAD[:7])), None,
+             "a short head"),
+            ("a 9/10 with no Evidence: line", ready(grade=f"Grade: 9/10 (head {HEAD})"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: line is in another comment", ready(comments=split), None, "no Evidence: line"),
+            ("a 9/10 with an empty Evidence: line", ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: "), None,
+             "no Evidence: line"),
+            ("a 9/10 naming Evidence: mid-line", ready(grade=f"Grade: 9/10 (head {HEAD})\nno Evidence: given"), None,
+             "no Evidence: line"),
+            ("an 8/10 with Evidence:", ready(grade=EVIDENCED.replace("9/10", "8/10")), None, None),
             ("a 9/10 followed by an 8/10 on the head",
-             ready(comments=[*reviewed(comment(1, EVIDENCED)), *reviewed(comment(2, EVIDENCED.replace("9/10", "8/10")))]), None),
-            ("no proof", ready(statuses=[]), None),
-            ("a failed proof", ready(statuses=[status("failure")]), None),
-            ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None),
-            ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None),
-            ("a proof on an older main", ready(statuses=[status(main=OLD_MAIN)]), None),
-            ("a stranger's proof", ready(statuses=[status(user="stranger")]), None),
-            ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None),
-            ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None),
-            ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None),
-            ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None),
-            ("an unlinked PR", {**ready(), "pulls": {MERGE_REPO: [pull(21, 2, ref="feature/x")]}}, None),
-            ("a self-graded PR", self_graded, None),
-            ("a PR GitHub calls unmergeable", ready(pr={"mergeable": False}), None),
-            ("a PR GitHub calls dirty", ready(pr={"mergeable_state": "dirty"}), None),
-            ("a proof carried from another main onto an older main", ready(statuses=[status(main=OLD_MAIN, src=MAIN)]), None),
-            ("a PR whose mergeability GitHub has not computed", ready(pr={"mergeable": None}), None),
-            ("a draft PR", ready(pr={"draft": True}), None),
+             ready(comments=[*reviewed(comment(1, EVIDENCED)), *reviewed(comment(2, EVIDENCED.replace("9/10", "8/10")))]),
+             None, None),
+            ("no proof", ready(statuses=[]), None, "no success proof"),
+            ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
+            ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
+            ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
+            ("a proof on an older main", ready(statuses=[status(main=OLD_MAIN)]), None, "needs proof on new main"),
+            ("a stranger's proof", ready(statuses=[status(user="stranger")]), None, "no success proof"),
+            ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None,
+             "no success proof"),
+            ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None, None),
+            ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None, None),
+            ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
+            ("an unlinked PR", {**ready(), "pulls": {MERGE_REPO: [pull(21, 2, ref="feature/x")]}}, None, None),
+            ("a self-graded PR", self_graded, None, None),
+            ("a PR GitHub calls unmergeable", ready(pr={"mergeable": False}), None, "GitHub reports a conflict"),
+            ("a PR GitHub calls dirty", ready(pr={"mergeable_state": "dirty"}), None, "GitHub reports a conflict"),
+            ("a proof carried from another main onto an older main", ready(statuses=[status(main=OLD_MAIN, src=MAIN)]),
+             None, "needs proof on new main"),
+            ("a PR whose mergeability GitHub has not computed", ready(pr={"mergeable": None}), None, "not computed"),
+            ("a draft PR", ready(pr={"draft": True}), None, "not mergeable"),
             ("a PR whose single read shows another head",
-             ready(moved={f"repos/{MERGE_REPO}/pulls/21": [1, {"head": {"ref": "x", "sha": OLD_HEAD}}]}), None),
-            ("a files list shorter than changed_files", ready(pr={"changed_files": 2}), None),
-            ("a host-changing PR at the WIP limit", ready(), limit),
-            ("a host-changing PR with the WIP count unknown", ready(), False),
-            ("a docs and a module change at the WIP limit", ready(files=("docs/x.md", "modules/x.nix")), limit),
-            ("a rename out of CLAUDE.md", ready(files=({"filename": "docs/y.md", "previous_filename": "CLAUDE.md"},)), None),
-            *[(f"a change to {f}", ready(files=("docs/x.md", f)), None) for f in PROTECTED_FILES]]:
+             ready(moved={f"repos/{MERGE_REPO}/pulls/21": [1, {"head": {"ref": "x", "sha": OLD_HEAD}}]}), None,
+             "not mergeable"),
+            ("a files list shorter than changed_files", ready(pr={"changed_files": 2}), None, "files unread"),
+            ("a host-changing PR at the WIP limit", ready(), limit, "WIP-limited"),
+            ("a host-changing PR with the WIP count unknown", ready(), False, "WIP-limited"),
+            ("a docs and a module change at the WIP limit", ready(files=("docs/x.md", "modules/x.nix")), limit,
+             "WIP-limited"),
+            ("a README outside the repo root and docs at the WIP limit", ready(files=("pkgs/y/README.md",)), limit,
+             "WIP-limited"),
+            ("a rename out of CLAUDE.md", ready(files=({"filename": "docs/y.md", "previous_filename": "CLAUDE.md"},)),
+             None, "a protected file"),
+            *[(f"a change to {f}", ready(files=("docs/x.md", f)), None, "a protected file") for f in PROTECTED_FILES]]:
         r = go(w, wip)
-        check(r.merges() == [] and not [p for p in r.plan if p.get("job") == "merge"],
-              f"{what} is not merged ({r.rc}, {r.merges()}, {r.plan}, {r.err[-200:]})")
+        check(r.rc == 0 and "Traceback" not in r.err and r.merges() == [] and not [
+                  p for p in r.plan if p.get("job") == "merge"] and (why in r.err if why else "graded" not in r.err),
+              f"{what} is not merged, rc 0, refused for {why or 'its grade, link or labels'} ({r.rc}, {r.merges()}, "
+              f"{r.plan}, {r.err[-200:]})")
     carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} ')
     old = [*reviewed(comment(1, EVIDENCED)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]
     r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=old, pr={"mergeable_state": "behind"}),
@@ -1544,13 +1565,14 @@ def check_merge(tmp):
           f"main moved from the proof's main and the graded head is behind: needs proof on new main, one prove job "
           f"carrying that proof, no review, fix or re-grade and nothing asks for a main merge ({r.claims()}, "
           f"{r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
-    for what, statuses in [("a passing proof on the older main", [status(main=OLD_MAIN)]),
-                           ("a failed proof on the older main", [status("failure", main=OLD_MAIN)]),
-                           ("an UNKNOWN proof on the older main", [status("failure", main=OLD_MAIN, unknown=True)])]:
-        w = ready(statuses=statuses)
-        w["comments"][f"{MERGE_REPO}#21"] = old if what.startswith("a failed") or "UNKNOWN" in what else [
-            *old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
-        r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
+    for what, statuses, comments in [
+            ("a passing proof on the older main", [status(main=OLD_MAIN)],
+             [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+            ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
+            ("an UNKNOWN proof on the older main", [status("failure", main=OLD_MAIN, unknown=True)], old),
+            ("a success on the current main with no Prove: naming it, refused for its Evidence:", [status()],
+             reviewed(comment(1, f"Grade: 9/10 (head {HEAD})")))]:
+        r = run(tmp, ready(statuses=statuses, comments=comments), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [], f"{what}: no second prove job on the same main, and no review, fix or proof on a failed "
                             f"one ({r.plan}, {r.err[-200:]})")
     r = go(ready(statuses=[status(src=OLD_MAIN)], pr={"mergeable_state": "behind"}))
@@ -1574,6 +1596,7 @@ def check_merge(tmp):
             ("a label was put on the linked issue", {issues: [1, {"labels": [*labels, {"name": "needs-owner"}]}]}),
             ("a label was taken off the linked issue", {issues: [1, {"labels": []}]}),
             ("the PR was closed", {f"repos/{MERGE_REPO}/pulls/21": [2, {"state": "closed"}]}),
+            ("the PR turned back into a draft", {f"repos/{MERGE_REPO}/pulls/21": [2, {"draft": True}]}),
             ("the linked issue was closed", {issues: [1, {"state": "closed"}]}),
             ("GitHub no longer calls it mergeable", {f"repos/{MERGE_REPO}/pulls/21": [2, {"mergeable": False}]})]:
         r = go(ready(moved=moved))

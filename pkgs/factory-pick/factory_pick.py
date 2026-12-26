@@ -49,9 +49,10 @@ PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=[0-9a-f]{12} )?tre
 PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-context\.md)"
                        r"|(?:.*/)?(?:\.claude|\.agents|\.codex|\.github|\.githooks|skills|agents|secrets)/.*"
                        r"|modules/programs/cli/(?:claude-code|codex|pi)/.*|modules/homelab/finding\.md"
-                       r"|(?:scripts/glue-ratchet/)?(?:pkgs/factory-pick/.*"
-                       r"|scripts/(?:test-factory-pick|prove-pr|test-prove-pr)\.py"
-                       r"|pkgs/nixpkgs-weekly-lane/.*|modules/homelab/factory-pick\.nix"
+                       r"|flake\.(?:nix|lock)"
+                       r"|(?:scripts/glue-ratchet/)?(?:pkgs/(?:factory-pick|factory-outcomes|nixpkgs-weekly-lane)/.*"
+                       r"|scripts/(?:test-factory-pick|prove-pr|test-prove-pr|gate_probe)\.py"
+                       r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
@@ -396,7 +397,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if it.key not in linked:
             return None
         graded = grades(it)
-        on_head = [(g, ev) for g, head, ev in graded if it.sha.startswith(head)]
+        on_head = [(g, ev, head == it.sha) for g, head, ev in graded if it.sha.startswith(head)]
         if not on_head:
             return "review"
         if on_head[-1][0] >= 9:
@@ -410,7 +411,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             m = PROOF.fullmatch(desc)
             passed = bool(m) and state == "success" and not desc.startswith("UNKNOWN")
             fresh, files = bool(m and it.main.startswith(m.group(1))), it.files or []
-            why = [w for w, bad in [("no Evidence: line", not on_head[-1][1]),
+            why = [w for w, bad in [("no Evidence: line", not on_head[-1][1]), ("a short head", not on_head[-1][2]),
                                     ("needs proof on new main", passed and not fresh),
                                     ("no success proof", not passed), ("not mergeable", not it.current),
                                     ("files unread", it.files is None),
