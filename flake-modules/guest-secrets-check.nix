@@ -41,6 +41,28 @@ let
     "token"
     "basic"
   ];
+  naming =
+    units:
+    lib.attrNames (
+      lib.filterAttrs (
+        _: u:
+        lib.hasInfix "github_egress_" (
+          builtins.unsafeDiscardStringContext (
+            builtins.toJSON (
+              map (k: u.${k} or null) [
+                "serviceConfig"
+                "environment"
+                "script"
+                "preStart"
+                "postStart"
+                "preStop"
+                "postStop"
+              ]
+            )
+          )
+        )
+      ) units
+    );
   rootOnly = s: s.owner or null == "root" && s.group or null == "root" && s.mode or null == "0400";
   sealed =
     user: unit:
@@ -226,6 +248,15 @@ let
           ExecStartPre = [ "/bin/dev-env-egress-github-token" ];
         }
       ];
+    "a second unit that loads a GitHub secret, or names one in its script, is named as its reader" =
+      naming {
+        a.serviceConfig.LoadCredential = [ "x:/run/secrets/github_egress_token" ];
+        b.script = "cat /run/credentials/dev-env-egress.service/github_egress_basic";
+        c.serviceConfig.ExecStart = "/bin/true";
+      } == [
+        "a"
+        "b"
+      ];
     "the hosts that sign Codex calls are the three slot hosts, each with a GitHub instance" =
       lib.attrNames keyed == [
         "acer-swift"
@@ -348,6 +379,8 @@ let
         && c.sam.workers.ghHostsFile == null
         && !c.systemd.paths ? dev-env-egress-gh
         && !c.systemd.services ? dev-env-egress-gh;
+      "${h'}: dev-env-egress is the only unit, system or user, whose configuration names a GitHub secret" =
+        naming c.systemd.services == [ "dev-env-egress" ] && naming c.systemd.user.services == [ ];
       "${h'}: ${dev.user} is not root and not in root's group" =
         hostUser.uid != 0 && hostUser.group != "root" && !lib.elem "root" hostUser.extraGroups;
       "${h'}: its GitHub sites sign with the two credential files and nothing from the proxy's private directory" =
