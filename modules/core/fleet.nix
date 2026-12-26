@@ -620,6 +620,11 @@ in
         port = 11541;
         from = [ edge ];
       };
+      artex-metrics = {
+        host = "asus-b460m";
+        port = 11542;
+        from = [ "black-pi" ];
+      };
     }
     // scraped "node-exporter" 9100 (_: true)
     // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null)
