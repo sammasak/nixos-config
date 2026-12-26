@@ -38,6 +38,14 @@ def main():
     assert runtime.is_relative_to(pathlib.Path(tempfile.gettempdir()).resolve())
     assert runtime.is_dir() and not any(runtime.iterdir())
     assert (blueprints / "custom").is_dir()
+    outside = sorted(
+        str(p.relative_to(blueprints))
+        for p in blueprints.rglob("*")
+        if not p.resolve().is_relative_to(blueprints.resolve())
+    )
+    if outside:
+        emit({"outside": outside})
+        raise SystemExit(1)
     runtime.chmod(0o700)
     os.environ.update(
         {

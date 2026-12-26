@@ -7,6 +7,7 @@ let
   authentikConfig = acer.environment.etc."authentik/config.yml".source;
   script = ../scripts/test-authentik-blueprints-apply.py;
   seedName = "zz-seed.yaml";
+  linkName = "zz-link.yaml";
 in
 {
   perSystem =
@@ -40,7 +41,7 @@ in
             }
             ''
               export HOME="$TMPDIR/home" PYTHONDONTWRITEBYTECODE=1 AUTHENTIK_LOG_LEVEL=warning
-              mkdir -p "$HOME" "$TMPDIR/tree" "$TMPDIR/seeded" "$TMPDIR/seeded-runtime"
+              mkdir -p "$HOME" "$TMPDIR/tree" "$TMPDIR/seeded" "$TMPDIR/seeded-runtime" "$TMPDIR/linked" "$TMPDIR/linked-runtime"
               ruff check --isolated --no-cache --select E4,E7,E9,F,B ${script}
               run() {
                 ${python} -I ${script} ${package} "$TMPDIR/$1" ${acer.services.postgresql.package}/bin "$2"
@@ -63,7 +64,19 @@ in
                 cat seeded.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl
+              cp -r "$dir" "$TMPDIR/linked/blueprints"
+              chmod -R u+w "$TMPDIR/linked"
+              ln -s ${seed} "$TMPDIR/linked/blueprints/custom/${linkName}"
+              if run linked-runtime "$TMPDIR/linked/blueprints" > linked.jsonl; then
+                cat tree.jsonl seeded.jsonl linked.jsonl
+                echo "authentik-blueprints-apply: a blueprint symlinked out of the directory passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"outside": ["custom/${linkName}"]}' linked.jsonl || {
+                cat linked.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl
               touch "$out"
             '';
       };
