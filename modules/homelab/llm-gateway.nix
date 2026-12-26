@@ -22,6 +22,7 @@ let
     inherit ((import ./paddock-arms.nix).served) stem;
   };
   piLane = import ./llm-gateway-pi-lane.nix;
+  assistant = import ./llm-gateway-assistant.nix;
   base = builtins.fromTOML (builtins.readFile ./llm-gateway.toml);
   configFile = settingsFormat.generate "llm-gateway.toml" cfg.settings;
   catalog = cfg.settings;
@@ -107,18 +108,23 @@ in
     {
       options.homelab.llmGateway.settings = lib.mkOption {
         inherit (settingsFormat) type;
-        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane, pi-ticket and pi-ticket-free projects when homelab.llmGateway.piLane.enable is.";
+        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane, pi-ticket and pi-ticket-free projects when homelab.llmGateway.piLane.enable is, and the assistant project when homelab.llmGateway.assistant.enable is.";
       };
     }
     {
       options.homelab.llmGateway.piLane.enable =
         lib.mkEnableOption "the pi-lane, pi-ticket and pi-ticket-free projects, which require matching entries in the project-keys secret";
     }
+    {
+      options.homelab.llmGateway.assistant.enable =
+        lib.mkEnableOption "the assistant project, restricted to the local Paddock model, which requires an assistant entry in the project-keys secret";
+    }
   ];
   homelab.llmGateway.settings = lib.mkMerge [
     (lib.mkIf cfg.asus.enable asus)
     base
     (lib.mkIf cfg.piLane.enable piLane.settings)
+    (lib.mkIf cfg.assistant.enable assistant.settings)
   ];
 
   homelab.sqliteBackups.llm-gateway = {
@@ -224,7 +230,13 @@ in
       } need provider (a declared one), id, tier, cost_class (free, prepaid-capped, trial-credit, paid or unknown), enabled and context_window; an enabled one must be free, or prepaid-capped on a provider with billing.";
     }
   ]
+  ++ lib.optional cfg.assistant.enable {
+    assertion = assistant.localCatalog catalog;
+    message = "homelab.llmGateway.assistant.enable requires an enabled tier-3 model on a self-hosted provider (homelab.llmGateway.asus.enable): the gateway refuses a project whose models reach nothing.";
+  }
   ++ piLane.assertions piLane.settings.projects
+  ++ assistant.assertions assistant.settings.projects
+  ++ lib.optionals cfg.assistant.enable (assistant.assertions catalog.projects)
   ++ lib.optionals cfg.piLane.enable (piLane.assertions catalog.projects)
   ++ (import ./llm-gateway-asus.nix { inherit lib; }).gateway {
     inherit base;
