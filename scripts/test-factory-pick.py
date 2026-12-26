@@ -19,8 +19,12 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from gate_probe import check, finish
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-outcomes"))
+from factory_outcomes import Out  # noqa: E402
 
 NOW = "2026-12-22T12:00:00+00:00"
 NOW_TS = 1797940800
@@ -126,12 +130,14 @@ class Prometheus(BaseHTTPRequestHandler):
     world = None
 
     def do_GET(self):
-        work = json.loads(pathlib.Path(type(self).world).read_text()).get("work", {})
+        world = json.loads(pathlib.Path(type(self).world).read_text())
+        name = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+        work = world.get("work" if name == "worker_work_entries" else "locked", {})
         if work == "down":
             self.send_response(500)
             self.end_headers()
             return
-        result = [{"metric": {"__name__": "worker_work_entries", "instance": k.split("/")[0], "job": "node",
+        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node",
                               "node": k.split("/")[0], "slot": k.split("/")[1]}, "value": [1797940800.5, str(v)]}
                   for k, v in work.items()] if isinstance(work, dict) else []
         body = b"garbage" if work == "garbage" else json.dumps(
@@ -163,17 +169,17 @@ def slot(name, kinds=None, host="acer-swift"):
 
 
 def prom(pairs=(), last=NOW_TS):
-    lines = ["# HELP factory_pr_awaiting_live_timestamp_seconds x",
-             "# TYPE factory_pr_awaiting_live_timestamp_seconds gauge"]
-    lines += [f'factory_pr_awaiting_live_timestamp_seconds{{host="{h}",model="m",pr="{p}",repo="{r}",task="none"}} 1'
-              for r, p, h in pairs]
-    lines += ['factory_pr_live_timestamp_seconds{host="acer-swift",model="m",pr="90",repo="x",task="none"} 1',
-              'factory_pr_deployed_timestamp_seconds{host="acer-swift",model="m",pr="91",repo="x",task="none"} 1',
-              'factory_pr_awaiting_live_timestamp_seconds{model="m",pr="92",repo="x",task="none"} 1']
+    out = Out()
+    lab = {"harness": "claude", "model": 'x", pr=', "task": 'a", pr="9\\'}
+    for r, p, h in pairs:
+        out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo=r, pr=p, host=h)
+    out.add("factory_pr_live_timestamp_seconds", 1, **lab, repo="x", pr="90", host="acer-swift", result="pass")
+    out.add("factory_pr_deployed_timestamp_seconds", 1, **lab, repo="x", pr="91", host="acer-swift")
+    out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo="x", pr="92")
+    out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo="x", pr="93", host="")
     if last is not None:
-        lines += ["# TYPE factory_outcomes_last_run_timestamp_seconds gauge",
-                  f"factory_outcomes_last_run_timestamp_seconds {last}"]
-    return "\n".join(lines) + "\n"
+        out.add("factory_outcomes_last_run_timestamp_seconds", float(last))
+    return out.text()
 
 
 class Run:
@@ -529,9 +535,11 @@ def check_grade_authors(tmp):
 
 
 def check_bound(tmp):
-    def held(n, slots):
+    def held(n, slots, job="triage", said="no closing comment"):
+        why = "".join(f"\n- {s} {job}: {said}" for s in slots)
         return [("POST", f"repos/o/r/issues/{n}/labels", "labels[]=agent:pool-hold"),
-                ("POST", f"repos/o/r/issues/{n}/comments", f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}")]
+                ("POST", f"repos/o/r/issues/{n}/comments",
+                 f"body=Held: 3 claims ended with no result\nSlots: {', '.join(slots)}{why}")]
     dead = [claim(1, "dev1", "triage"), claim(2, "dev2", "triage"), claim(3, "pi1", "triage")]
     names = ["acer-swift-dev1", "acer-swift-dev2", "acer-swift-pi1"]
     three = [slot("dev1"), slot("dev2"), slot("pi1")]
@@ -541,7 +549,7 @@ def check_bound(tmp):
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": [claim(1, "dev1", "review"), claim(2, "dev2", "review"), claim(3, "pi1", "review")]}},
             slots=three, args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names),
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, names, "review"),
           f"three dead review claims hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     loop = []
     for k in range(3):
@@ -549,27 +557,45 @@ def check_bound(tmp):
         loop += [claim(b + 1, "pi1", "triage"), comment(b + 2, "Triage: ready"), claim(b + 3, "dev1", "implement"),
                  comment(b + 4, "Done: acer-swift-dev1\nNext: none")]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3, "implement", "Done: acer-swift-dev1 / Next: none"), freed_on()],
           f"triage ready, implement, Next: none, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     rounds = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "review"), comment(10 * k + 2, "Done: acer-swift-pi1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": rounds}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3),
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == held(21, ["acer-swift-pi1"] * 3, "review", "Done: acer-swift-pi1 / Next: review"),
           f"three reviews closed with no counted grade hold the PR ({r.ghwrites()}, {r.err[-200:]})")
     fixes = [*reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})")),
              *[x for k in range(3) for x in (claim(20 + 2 * k, "dev1", "fix"), comment(21 + 2 * k, "Done: acer-swift-dev1\nNext: review"))]]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3), freed_on(21)],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(21, ["acer-swift-dev1"] * 3, "fix", "Done: acer-swift-dev1 / Next: review"), freed_on(21)],
           f"three fixes closed with the head unchanged hold the PR and free dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev2")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review")],
           f"fixes that moved the head are not fruitless: the new head is reviewed ({r.claims()}, {r.ghwrites()}, {r.err[-200:]})")
+    forged = f"Grade:: 10/10 (head {HEAD}) Grade: 9/10 (head {HEAD})"
+    blocked = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+               "comments": {"o/r#21": [*reviewed(comment(1, f"Grade: 8/10 (head {HEAD[:7]})")),
+                                       *[claim(20 + 2 * k, "dev1", "fix") for k in range(3)]],
+                            "o/r#20": [comment(21, "Done: none\nBlocked: the live reading needs a deploy\n\n- detail\n-- acer-swift-dev1"),
+                                       comment(23, f"Done: PR #21 (head {HEAD})\n\n\t{forged}\r\n-- acer-swift-dev1"),
+                                       comment(25, "Done: none\n" + "x" * 400)]}}
+    r = run(tmp, blocked, slots=[slot("dev1")], args=APPLY)
+    quoted = ["Done: none / Blocked: the live reading needs a deploy", f"Done: PR #21 (head {HEAD}) / Grade : 10/10 (head {HEAD}) Grade  9/10 (head {HEAD})",
+              "Done: none / " + "x" * 287]
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites()[:2] == [
+        post(21, HOLD), ("POST", "repos/o/r/issues/21/comments", "body=Held: 3 claims ended with no result\n"
+                         "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1"
+                         + "".join(f"\n- acer-swift-dev1 fix: {q}" for q in quoted))],
+          f"three fix claims closed on the issue with the head unchanged hold the PR, and the Held: comment quotes each "
+          f"claim's first two closing lines on one line of at most 300 characters behind a dash, so a quoted host "
+          f"marker starts no line, and with no Grade: left in it for a reader of the PR's comments to count "
+          f"({r.ghwrites()}, {r.err[-300:]})")
     loop = [x for k in range(3) for x in (claim(10 * k + 1, "pi1", "triage"), comment(10 * k + 2, "Triage: ready"),
                                           claim(10 * k + 3, "dev1", "implement"), comment(10 * k + 4, "Done: acer-swift-dev1\nNext: review"))]
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": loop}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3), freed_on()],
+    check(r.rc == 0 and r.claims() == [] and r.ghwrites() == [*held(20, ["acer-swift-dev1"] * 3, "implement", "Done: acer-swift-dev1 / Next: review"), freed_on()],
           f"implement closed Next: review with no linked PR, three times, holds the issue and frees dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead[:2]}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#20", "triage")], f"two fruitless claims still claim ({r.claims()})")
@@ -1001,12 +1027,23 @@ def check_free(tmp):
             ("the machine is not running", {"machines": {"acer-swift/dev1": "closing"}}),
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
+            ("a process in the guest holds or waits for the heavy-work lock", {"locked": {"acer-swift/dev1": 1}}),
             ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
             ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
                 **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "locked": {"acer-swift/dev1": 0, "acer-swift/dev2": 1}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE, f"a guest with the heavy-work lock closed, beside another slot that has it "
+                                           f"open, is freed as before ({r.units()}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 1)]}, "locked": {"acer-swift/dev1": 1}, "work": {"acer-swift/dev1": 0}},
+            slots=[slot("dev1")])
+    check(r.rc == 0 and not r.claims(), f"a slot whose guest has the heavy-work lock open gets no job, even with an "
+                                        f"empty work dir and no pane ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "locked": "down"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and not r.units() and "worker_heavy_lock_open" in r.err,
+          f"a failing lock query skips every slot, named in the log ({r.rc}, {r.units()}, {r.err[-300:]})")
     triage = {**world, "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}
     r = run(tmp, triage, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()] and not r.claims(),
@@ -1154,7 +1191,8 @@ def check_timeout(tmp):
     r = run(tmp, {**world, "comments": {"o/r#20": dead}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites()[:2] == [post(20, HOLD), ("POST", "repos/o/r/issues/20/comments",
                                                               "body=Held: 3 claims ended with no result\n"
-                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1")]
+                                                              "Slots: acer-swift-dev1, acer-swift-dev1, acer-swift-dev1"
+                                                              + "\n- acer-swift-dev1 implement: no closing comment" * 3)]
           and timeout in r.ghwrites() and r.herdrwrites() == [EXIT] and not r.claims(),
           f"a third timed-out claim plans the hold with its Timeout:, reap and free ({r.ghwrites()}, {r.err[-300:]})")
     again = {**world, "issues": {"o/r": [issue(20, 1, "agent:pool-ready")]}, "herdr": {"acer-swift": herdr()},
@@ -1322,6 +1360,86 @@ def check_waits(tmp, path):
                                 f"step started just before it with each step's wait, and a Stuck: comment ({tick} s)")
 
 
+PROVE_CMD = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' nixos-config 21")
+
+
+def check_prove(tmp):
+    repo, prove = "sammasak/nixos-config", ("--repo", "sammasak/nixos-config", "--prove", "acer-swift")
+
+    def world(comments, grade=9, pulls=None, repo=repo, spaces=None, procs=None):
+        h = herdr()
+        h["spaces"].update(spaces or {})
+        h["procs"].update(procs or {})
+        return {"issues": {repo: [issue(20, 1, "agent:pool-running")]},
+                "pulls": {repo: pulls or [pull(21, 2, ref=f"pool/{repo.split('/')[1]}-20")]},
+                "comments": {f"{repo}#21": [*reviewed(comment(1, f"Grade: {grade}/10 (head {HEAD[:7]})")), *comments]},
+                "herdr": {"acer-swift": h}}
+
+    def proves(r):
+        return [(p["do"], p["host"] if p["do"] == "launch" else p["body"], p.get("pane"), p.get("command"))
+                for p in r.plan if p.get("job") == "prove"]
+
+    want = [("launch", "acer-swift", None, PROVE_CMD), ("comment", f"Prove: acer-swift (head {HEAD})", None, None)]
+    r = run(tmp, world([]), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and proves(r) == want and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove")],
+          f"a head graded 9/10 starts prove-pr.py in a new prove workspace on the --prove host, then posts Prove: with "
+          f"the full head ({proves(r)}, {r.err[-300:]})")
+    r = run(tmp, world([]), slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites() == [
+        ["--machine", "acer-swift", "workspace", "create", "--label", "prove", "--cwd", "/home/lukas", "--no-focus"],
+        ["--machine", "acer-swift", "pane", "run", "w9:p1", PROVE_CMD]]
+        and r.ghwrites() == [("POST", "repos/sammasak/nixos-config/issues/21/comments", f"body=Prove: acer-swift (head {HEAD})")],
+        f"--apply creates the prove workspace, runs the proof in its pane, then posts Prove: on the PR "
+        f"({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, world([], grade=10), slots=[slot("dev1")], args=prove, )
+    check(proves(r) == want, f"10/10 on the head starts the proof too ({proves(r)})")
+    idle = world([], spaces={"w4": "prove"}, procs={"w4:p1": SHELL})
+    r = run(tmp, idle, slots=[slot("dev1")], args=prove)
+    check([x[2] for x in proves(r)] == ["w4:p1", None], f"an idle prove pane is reused ({proves(r)})")
+    busy = world([], spaces={"w4": "prove"}, procs={"w4:p1": [{"argv": ["python3"], "name": "python3", "pid": 3}]})
+    r = run(tmp, busy, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and proves(r) == [] and "prove pane w4:p1" in r.err,
+          f"a busy prove pane starts no second proof and says so ({proves(r)}, {r.err[-300:]})")
+    two = [pull(21, 2, ref="pool/nixos-config-20"), pull(22, 3, ref="pool/nixos-config-20")]
+    w2 = world([], pulls=two)
+    w2["comments"][f"{repo}#22"] = reviewed(comment(5, f"Grade: 9/10 (head {HEAD[:7]})"))
+    r = run(tmp, w2, slots=[slot("dev1")], args=prove)
+    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})"]
+          and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove")],
+          f"one --prove host starts one proof a tick, the oldest PR first ({proves(r)})")
+    for w, args, what in [
+            (world([comment(90, f"Prove: acer-swift (head {HEAD})")]), prove, "a Prove: on this head"),
+            (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nrc pending")]), prove, "a Prove: from another host"),
+            (world([]), ("--repo", repo), "no --prove host"),
+            (world([], grade=8), prove, "a head graded 8/10"),
+            (world([], repo="sammasak/skills"), ("--repo", "sammasak/skills", "--prove", "acer-swift"),
+             "a repository prove-pr.py has no checks for"),
+            (world([], repo="o/nixos-config"), ("--repo", "o/nixos-config", "--prove", "acer-swift"),
+             "another owner's nixos-config"),
+            (world([], pulls=[pull(21, 2, ref="pool/nixos-config-20", sha=HEAD[:7] + "(x")]), prove, "a head that is no sha")]:
+        r = run(tmp, w, slots=[slot("dev1")], args=args)
+        check(r.rc == 0 and proves(r) == [], f"{what} starts no proof ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    r = run(tmp, world([comment(90, f"Re: Prove: acer-swift (head {HEAD})")]), slots=[slot("dev1")], args=prove)
+    check(proves(r) == want, f"a line that only ends in Prove: does not count ({proves(r)}, {r.err[-200:]})")
+    r = run(tmp, {**world([]), "fail": {"herdr": ["pane list"]}}, slots=[slot("dev1")], args=prove)
+    check(r.rc == 1 and proves(r) == [] and "Traceback" not in r.err,
+          f"an unread --prove host starts no proof and fails the pass ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    w = world([])
+    w["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
+    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})"],
+          f"one head gets one proof with two --prove hosts ({proves(r)})")
+    r = run(tmp, w, slots=[slot("dev1")], args=("--repo", repo, "--prove", "msi-ms7758"))
+    check([x[1] for x in proves(r)] == ["msi-ms7758", f"Prove: msi-ms7758 (head {HEAD})"],
+          f"a --prove host with no slot is read and proves ({proves(r)}, {r.err[-200:]})")
+    for c, what in [(comment(90, f"Prove: acer-swift (head {OLD_HEAD})"), "a Prove: on an older head"),
+                    (comment(90, f"Prove: acer-swift (head {HEAD})", user="stranger"), "a stranger's Prove:"),
+                    (comment(90, f"Prove: acer-swift (head {HEAD[:7]})"), "a Prove: with a short head")]:
+        r = run(tmp, world([c]), slots=[slot("dev1")], args=prove)
+        check(proves(r) == want, f"{what} does not count: the head is proved ({proves(r)}, {r.err[-200:]})")
+
+
 def check_unit(tmp, path):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -1380,6 +1498,16 @@ def check_unit(tmp, path):
           and "--review" not in launches[0]["command"] and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
           f"the unit's own command hands a PR graded 8/10 inside a review claim to a slot as a fix, launched on the "
           f"linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
+    check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--prove"] == ["acer-swift"],
+          f"the unit proves on acer alone ({argv})")
+    world["comments"]["sammasak/nixos-config#9"][1] = comment(4, f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: x")
+    r = run(tmp, world, argv=argv)
+    launches = [p for p in r.plan if p.get("do") == "launch"]
+    check(r.rc == 0 and r.claims() == [("acer-swift-prove", "sammasak/nixos-config#9", "prove")] and len(launches) == 1
+          and launches[0]["host"] == "acer-swift" and launches[0]["command"].startswith("flock -n ")
+          and launches[0]["command"].endswith("' nixos-config 9"),
+          f"the unit's own command starts the proof of a PR graded 9/10 on acer ({r.rc}, {r.claims()}, {launches}, "
+          f"{r.err[-300:]})")
 
 def main():
     global EXE, PROM
@@ -1403,7 +1531,7 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free, check_deadline, check_timeout, check_fix_done):
+                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit)

@@ -84,6 +84,8 @@ in
           secret_key = file "secret_key";
         };
         # OIDC only: no login form, no basic auth. No local fallback either: with Authentik down, so is Grafana.
+        "plugin.canvas".as_external = false;
+        feature_toggles.canvasPanelPanZoom = true;
         auth.disable_login_form = true;
         "auth.basic".enabled = false;
         "auth.generic_oauth" = {

@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
-`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/forks.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -19,7 +19,10 @@ by the `monitoring-alert-annotations` check (`flake-modules/monitoring-check.nix
 | `runbook_url` | a heading in a tracked doc of this repo, on `main`; for a kube-prometheus-stack rule, upstream's page for that alert |
 
 The ntfy page (Alertmanager's webhook payload, `modules/homelab/monitoring/alertmanager.nix`) carries `summary`,
-`description` and `Query: <query>`, and a tap opens `runbook_url`; all four also show in Prometheus's alert view. Run a PromQL query at `http://prometheus.fleet.sammasak.dev:9090/graph`.
+`description` and `Query: <query>`, and a tap opens `runbook_url`; all four also show in Prometheus's alert view.
+A `Factory*` alert also carries `dashboard_url` (the factory map or its work item page, filtered to the alert's
+project and state) and `next_action` (who acts, then what they do, with no label template): for these a tap opens
+`dashboard_url` and the page ends in `Runbook: <runbook_url>`; `monitoring-alert-routes` holds both. Run a PromQL query at `http://prometheus.fleet.sammasak.dev:9090/graph`.
 
 ## HostExpectedOff
 
@@ -133,6 +136,20 @@ fire it; no host serving the series does not fire it either.
 First: `nix flake metadata --json | jq .locks.nodes.nixpkgs.locked` on main for the lock's date; if main is fresh, a
 deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the weekly nixpkgs update is stuck.
 
+## ForkBehindUpstream
+
+Fires: a fork we run (`run = true` in `lib/forks.nix`) has `fork_behind_commits` above 0 on its patch branch against
+its parent's default branch, and `fork_last_sync_timestamp_seconds`, the last time the branch is known to have held all
+of upstream, is over 14 days old, for an hour. Lenovo's `fork-metrics.service` (`modules/homelab/fork-metrics.nix`,
+hourly) reads both from GitHub's compare API: while behind, the sync time is the later of the merge base's committer
+time and that of the oldest upstream commit the branch lacks (commit dates are not topological, so this can be older than the true sync and fire early, never late); when not behind, the
+run's own time. A fork the collector could not read has no series and fails the unit (NodeSystemdUnitFailed, also on a
+timeout), so it does not fire this.
+First: `gh api 'repos/sammasak/<fork>/compare/<patch branch>...<parent owner>:<default branch>' --jq '{behind: .ahead_by, ahead: .behind_by}'`
+(the collector's own compare),
+then merge the parent's default branch into the patch branch by a PR on the fork (a merge, never a rebase); a conflict
+gets a ticket naming the patch it hit.
+
 ## FactoryPrReadyToMerge
 
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
@@ -148,12 +165,15 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 ## FactoryNotLiveOnHost
 
-Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
-inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
+Fires: a nixos-config merge after `--await-since` (#2042's merge, 25 Dec) awaits live on a scheduled host its files
+reach (`homelab.deployUnits.hosts` with inside-names probes: acer-swift, black-pi; a merge whose files are all hostless
+or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
-settles it on every host.
+settles it on every host. A merge whose files no host's closure reads (docs, top-level Markdown, tests, fixtures,
+`flake-modules/*-check.nix`, rule tests, ratchet allow files: `HOSTLESS` in `pkgs/factory-outcomes/factory_outcomes.py`)
+awaits live nowhere. It fires once per host with the count of such PRs and the oldest awaiting live there (#2026).
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot) and that host's `.live` entry
 for the PR; then take the reading and post the `Live:` line.
 
@@ -183,6 +203,16 @@ fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
+## FactoryMapSeriesAbsent
+
+Fires: for 15 min at least one of the series the factory map always reads has had no sample at all (`absent()`), so
+its cards and tables say "no data". FactoryOutcomesStale does not cover this: it compares a stamp that exists. All
+eight absent: node-exporter on lenovo is not scraped, or the textfile is gone. Only the `factory_state_*` ones: no
+repository was read whole in the last run. Only `factory_slots`: the slots file or the Prometheus query failed.
+First, coordinator: the alert's query lists the series that are present. Then `systemctl status factory-outcomes
+prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The list of series is held to the map by
+`checks.x86_64-linux.grafana-dashboards`.
+
 ## FactoryPickStale
 
 Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
@@ -210,12 +240,32 @@ factory-pick on lenovo has not claimed it. It also fires while the picker holds 
 (rule 7). It goes to homelab-improvements, not the owner page.
 First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
 
+## FactoryStateUnassigned
+
+Fires: for 10 min, the oldest item in ready (over 15 min), review (over 45 min) or fix (over 60 min) of a picker
+repository has no `worker_task_info` naming it (`factory_state_unassigned_oldest_seconds`) while a picker slot that
+takes that state's job kind (implement, review, fix) is free (`factory_free_slots`). Who acts: the coordinator reads why
+the picker skipped it; the picker is what should have assigned it. The age is the item's time in its state, not
+since its last claim ended. Like FactoryReadyUnclaimed it also fires for ready and fix while the picker holds implement
+and fix back at the WIP limit (rule 7); review is never held. It goes to homelab-improvements, not the owner page.
+First: `journalctl --user -u factory-pick` on lenovo, then the item's last `Slot:` comment.
+
+## FactoryFleetSkew
+
+Fires: for 90 min, the deploy records on lenovo (`/var/lib/deploy/<host>.sha`) of the picker slot hosts name more than
+one sha (`factory_slot_host_deployed_info`). A host with no record is left out. Who acts: the coordinator, by deploying
+origin/main to the host that is behind. msi's deploy timer runs on weekdays 09 to 16:10 only, so a merge after
+that skews acer and msi until a hand deploy; msi still works as a slot overnight on the older sha, which is the hazard.
+It goes to homelab-improvements.
+First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
+
 ## FactorySlotStuck
 
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
-background subagent, counts as busy. It goes to homelab-improvements, not the owner page.
+background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
+(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryNoDelivery
@@ -226,6 +276,26 @@ none) has not risen. A delivery ageing out of the window lowers the count and do
 The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
+
+## FactoryCanScaleUp
+
+Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` or the oldest open ready
+item over 30 min, and `factory:slots_busy:ratio` over 0.8 for a full 2 h of samples) and the host's
+`factory:host_scale_verdict` is 1: its `factory_host_slot_headroom` is at least 1 and its memory pressure (some) is
+under 10 %. Capacity is floor(min(memory budget / peak slot memory, core budget / p95 slot cores)), the budget being the
+host's total less its own services' p95 (`modules/homelab/monitoring/rules/capacity-verdict.yaml`); `resource` names
+the smaller. A slot's cost is the host's costliest slot, by 24 h peak memory (one `nix` evaluation in a slot reaches 8 GiB, #2062)
+and p95 cores, or the fleet's for a host with slots but no reading yet, at least 256 MiB and 0.1 core. Model quota is not read yet. Any host at scale down makes the fleet verdict scale down.
+Info: it reaches no one, it shows on the factory map's Capacity row.
+First: the Capacity row on `/d/factory-map`, then add a slot on that host.
+
+## FactoryOverCommitted
+
+Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when memory pressure (full) stayed over
+5 % for 10 min, `oom` when a slot pool had an OOM kill in the last hour, `heavy-lock` when a heavy-lock waiter waited
+over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
+`factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
+First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
 
 ## LocalLaneRescueHigh
 

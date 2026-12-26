@@ -39,14 +39,14 @@
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
     llm-gateway.flake = false;
 
-    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=a8d52e447eaae3aa6ab1a4270a1dd10426f1612c";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=6fb2fc7cb25f44d4524052eaabc954e028c0bb18";
     herman.flake = false;
 
     pi-harness.url = "git+ssh://git@github.com/sammasak/pi-harness?rev=176ea6c4de2ac31627d37cc5e990533f7a4ef588";
     pi-harness.flake = false;
 
-    artex.url = "git+ssh://git@github.com/sammasak/ARTEX?rev=ab40834567475c449bb34f84a9aa50a6587cb471";
-    artex.flake = false;
+    artex.url = "git+ssh://git@github.com/sammasak/ARTEX?ref=homelab&rev=7bbd1dc42b56cea683bd5163630fb42f29b8282e";
+    artex.inputs.nixpkgs.follows = "nixpkgs";
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
