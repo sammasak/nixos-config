@@ -31,6 +31,8 @@ SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
+REPROVE = 20 * 60
+VERDICTS = {("prove/pr-plus-main", "success"), ("prove/pr-plus-main", "failure")}
 TIMEOUT = 90 * 60
 DEADLINE = 150
 EXIT_SEC = 30
@@ -75,6 +77,7 @@ class Item:
     body: str
     comments: list[tuple[int, str]] = field(default_factory=list)
     times: dict[int, float] = field(default_factory=dict)
+    verdict: bool | None = None
 
     @property
     def key(self) -> str:
@@ -130,6 +133,11 @@ def author(raw: Any) -> Any:
     return user.get("login") if isinstance(user, dict) else None
 
 
+def proves(it: Item) -> list[tuple[int, str]]:
+    line = re.compile(rf"Prove: (\S+) \(head {re.escape(it.sha)}\)")
+    return [(i, m.group(1)) for i, b in it.comments if (m := line.fullmatch(b.split("\n", 1)[0].rstrip()))]
+
+
 def read(repo: str) -> list[Item]:
     raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
@@ -146,6 +154,12 @@ def read(repo: str) -> list[Item]:
             it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
             it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
                         for c in mine}
+            if it.pr and re.fullmatch("[0-9a-f]{40}", it.sha) and proves(it):
+                try:
+                    got = gh_list(f"repos/{repo}/commits/{it.sha}/statuses?per_page=100")
+                    it.verdict = any((s.get("context"), s.get("state")) in VERDICTS for s in got)
+                except Failed as e:
+                    log(f"{it.key}: statuses unread, counted as proved ({e})")
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: an item or comment without its fields ({e})") from e
     return items
@@ -362,9 +376,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if on_head[-1] >= 9:
             if it.repo not in PROVEN or not re.fullmatch("[0-9a-f]{40}", it.sha):
                 return None
-            proved = any(re.fullmatch(rf"Prove: \S+ \(head {it.sha}\)", b.split("\n", 1)[0].rstrip())
-                         for _, b in it.comments)
-            return None if proved else "prove"
+            ids = proves(it)
+            fresh = bool(ids) and now - it.times.get(ids[-1][0], now) < REPROVE
+            return None if ids and (it.verdict is not False or fresh or len(ids) >= 2) else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
@@ -499,7 +513,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                          if kind == "implement" else [])])
     for host in prove:
         h = hosts.get(host)
-        proof = next((it for k, it in pool if k == "prove" and it.key not in taken), None)
+        proof = next((it for k, it in pool if k == "prove" and it.key not in taken
+                      and (not (ids := proves(it)) or ids[-1][1] == host)), None)
         if h is None or proof is None:
             continue
         pane = h.roots.get("prove")

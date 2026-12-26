@@ -62,6 +62,8 @@ if TOOL == "gh":
         pages(world.get("pulls", {}).get(repo, []), query)
     elif parts[3] == "issues" and parts[5:] == ["comments"]:
         pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query)
+    elif parts[3] == "commits" and parts[5:] == ["statuses"]:
+        pages(world.get("statuses", {}).get(parts[4], []), query)
     else:
         sys.exit(2)
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
@@ -1424,6 +1426,30 @@ def check_prove(tmp):
                     (comment(90, f"Prove: acer-swift (head {HEAD[:7]})"), "a Prove: with a short head")]:
         r = run(tmp, world([c]), slots=[slot("dev1")], args=prove)
         check(proves(r) == want, f"{what} does not count: the head is proved ({proves(r)}, {r.err[-200:]})")
+    stale = comment(90, f"Prove: acer-swift (head {HEAD})", at=ago(30))
+    status = [{"context": "prove/pr-plus-main", "state": "pending"}, {"context": "check/x", "state": "success"}]
+    for w, what in [(world([stale]), "no status"), ({**world([stale]), "statuses": {HEAD: status}}, "a pending status")]:
+        r = run(tmp, w, slots=[slot("dev1")], args=prove)
+        check(r.rc == 0 and proves(r) == want, f"a Prove: on the head 30 min old with {what} for prove/pr-plus-main "
+                                               f"proves the head once more ({proves(r)}, {r.err[-200:]})")
+    for w, what in [
+            ({**world([stale]), "statuses": {HEAD: [{"context": "prove/pr-plus-main", "state": "success"}]}}, "a success"),
+            ({**world([stale]), "statuses": {HEAD: [{"context": "prove/pr-plus-main", "state": "failure"}]}}, "a failure"),
+            (world([comment(80, f"Prove: acer-swift (head {HEAD})", at=ago(60)), stale]), "two Prove: lines"),
+            (world([comment(90, f"Prove: acer-swift (head {HEAD})", at=ago(5))]), "a Prove: 5 min old"),
+            ({**world([stale]), "fail": {"gh": ["statuses"]}}, "an unread status")]:
+        r = run(tmp, w, slots=[slot("dev1")], args=prove)
+        check(r.rc == 0 and proves(r) == [], f"{what} on the head starts no second proof ({proves(r)}, {r.err[-200:]})")
+    w = world([stale], spaces={"w4": "prove"}, procs={"w4:p1": [{"argv": ["python3"], "name": "python3", "pid": 3}]})
+    w["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
+    check(r.rc == 0 and proves(r) == [], f"a stale proof still running on acer is not doubled on an idle second "
+                                         f"--prove host ({proves(r)}, {r.err[-200:]})")
+    w = world([stale])
+    w["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w, slots=[slot("dev1")], args=("--prove", "msi-ms7758", *prove))
+    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})"],
+          f"a head is proved once more only on the host of its last Prove: ({proves(r)}, {r.err[-200:]})")
 
 
 def check_unit(tmp, path):

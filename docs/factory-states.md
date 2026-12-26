@@ -263,9 +263,12 @@ Guards:
 - **Unknown is not a pass.** A missing, partial or `unknown` live check leaves the delivery in deployed (rule 6).
 - **The proof starts by itself, and is not required.** When a herman or nixos-config head holds a counted grade of 9 or
   more, the picker runs `scripts/prove-pr.py` from a fresh clone of main in the idle Herdr workspace `prove` on acer
-  (`--prove`), then posts `Prove: <host> (head <sha>)` on the PR; one proof per head, so a proof that ends with no
-  verdict (a conflict, a failed fetch) is the coordinator's to rerun. prove-pr.py posts status `prove/pr-plus-main`
-  on the head. The ruleset on main requires no status, and the picker and exporter do not read it: MISSING.
+  (`--prove`), then posts `Prove: <host> (head <sha>)` on the PR. prove-pr.py posts status `prove/pr-plus-main`
+  on the head. When the newest `Prove:` on the head is over 20 min old and the head has no `prove/pr-plus-main`
+  success or failure, the picker proves it once more, on the host that newest `Prove:` names and only when its prove
+  pane is idle; a head with two `Prove:` lines, or whose status read fails, counts as proved, so a second proof with
+  no verdict is the coordinator's to rerun. The ruleset on main requires no status, and the exporter does not read
+  it: MISSING.
 
 ## D. Improvement (how the factory changes itself)
 
