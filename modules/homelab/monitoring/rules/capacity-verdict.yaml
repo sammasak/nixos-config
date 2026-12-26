@@ -1,0 +1,96 @@
+groups:
+  - name: capacity.budget
+    rules:
+      - record: factory_host_slots_configured
+        expr: count by (node) (worker_up{job="node-exporter"})
+      - record: factory:host_slot_memory_bytes:max24h
+        expr: |
+          clamp_min(
+            max by (node) (slot:memory_working_set_bytes:max24h)
+            or on (node) (factory_host_slots_configured * 0 + on () group_left () max(slot:memory_working_set_bytes:max24h)),
+            268435456
+          )
+      - record: factory:host_slot_cpu_cores:p95_24h
+        expr: |
+          clamp_min(
+            max by (node) (slot:cpu_cores:p95_24h)
+            or on (node) (factory_host_slots_configured * 0 + on () group_left () max(slot:cpu_cores:p95_24h)),
+            0.1
+          )
+      - record: factory:host_memory_budget_bytes
+        expr: clamp_min(node:memory_total_bytes - on (node) node:memory_host_services_bytes:p95_24h, 0)
+      - record: factory:host_cpu_budget_cores
+        expr: clamp_min(node:cpu_cores:count - on (node) node:cpu_host_services_cores:p95_24h, 0)
+      - record: factory:host_slot_capacity:by_resource
+        expr: |
+          label_replace(floor(factory:host_memory_budget_bytes / on (node) factory:host_slot_memory_bytes:max24h), "resource", "memory", "", "")
+          or
+          label_replace(floor(factory:host_cpu_budget_cores / on (node) factory:host_slot_cpu_cores:p95_24h), "resource", "cpu", "", "")
+      - record: factory_host_slot_capacity
+        expr: |
+          (factory:host_slot_capacity:by_resource{resource="memory"} <= on (node) group_left () factory:host_slot_capacity:by_resource{resource="cpu"})
+          or on (node)
+          (factory:host_slot_capacity:by_resource{resource="cpu"} < on (node) group_left () factory:host_slot_capacity:by_resource{resource="memory"})
+      - record: factory_host_slot_headroom
+        expr: factory_host_slot_capacity - on (node) group_left () factory_host_slots_configured
+
+  - name: capacity.verdict
+    rules:
+      - record: factory:host_scale_input
+        expr: |
+          label_replace(node:pressure_memory_some:ratio5m, "input", "psi_memory_some", "", "")
+          or label_replace(min_over_time(node:pressure_memory_full:ratio5m[10m]), "input", "psi_memory_full_10m", "", "")
+          or label_replace(node:slots_oom_kills:increase1h, "input", "slots_oom_kills_1h", "", "")
+          or label_replace(node:heavy_lock_wait_seconds:max1h, "input", "heavy_lock_wait_max1h", "", "")
+      - record: factory:host_overcommitted
+        expr: |
+          label_replace(max by (node) (factory:host_scale_input{input="psi_memory_full_10m"} > 0.05), "resource", "memory", "", "")
+          or label_replace(max by (node) (factory:host_scale_input{input="slots_oom_kills_1h"} > 0), "resource", "oom", "", "")
+          or label_replace(max by (node) (factory:host_scale_input{input="heavy_lock_wait_max1h"} > 1200), "resource", "heavy-lock", "", "")
+      - record: factory:host_scale_verdict
+        expr: |
+          (factory:host_overcommitted{resource="memory"} * 0 - 1)
+          or on (node) (factory:host_overcommitted{resource="oom"} * 0 - 1)
+          or on (node) (factory:host_overcommitted{resource="heavy-lock"} * 0 - 1)
+          or on (node) ((factory_host_slot_headroom < 0) * 0 - 1)
+          or on (node) ((factory_host_slot_headroom >= 1 and on (node) factory:host_scale_input{input="psi_memory_some"} < 0.1) * 0 + 1)
+          or on (node) (factory_host_slot_headroom * 0)
+      - record: factory:slots_busy:ratio
+        expr: sum(factory_slots{job="node-exporter",state="busy"}) / sum(factory_slots{job="node-exporter"})
+      - record: factory:scale_demand
+        expr: |
+          (
+            (factory:issue_to_claim_seconds:p50_24h > 1800 or on () max(factory_state_oldest_seconds{job="node-exporter",state="ready"}) > 1800)
+            and on () min_over_time(factory:slots_busy:ratio[2h]) > 0.8
+            and on () (time() - min_over_time(timestamp(factory:slots_busy:ratio)[2h:1m])) > 6900
+          ) * 0 + 1
+          or on () (factory:slots_busy:ratio * 0)
+      - record: factory:scale_verdict
+        expr: |
+          (min(factory:host_scale_verdict) < 0)
+          or ((max(factory:host_scale_verdict) > 0 and on () factory:scale_demand == 1) * 0 + 1)
+          or (max(factory:host_scale_verdict) * 0)
+
+  - name: capacity.alerts
+    rules:
+      - alert: FactoryCanScaleUp
+        expr: factory:host_scale_verdict == 1 and on () factory:scale_demand == 1
+        for: 15m
+        labels:
+          severity: info
+          team: shipping
+        annotations:
+          summary: "{{ $labels.node }} can carry another slot ({{ $labels.resource }} limits it)"
+          description: "For 15 min the fleet had demand (a ticket waited over 30 min for a slot, at the 24 h median or still open, and slots were over 80 % busy for a full 2 h) while {{ $labels.node }} had room for at least one more slot by its measured slot cost (24 h peak memory, p95 cores), {{ $labels.resource }} the tighter resource, with memory pressure (some) under 10 %. Model quota is not read yet. Read factory_host_slot_headroom and the factory map's Capacity row, then add a slot on that host."
+          query: 'factory_host_slot_headroom{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorycanscaleup"
+      - alert: FactoryOverCommitted
+        expr: factory:host_overcommitted
+        labels:
+          severity: info
+          team: shipping
+        annotations:
+          summary: "{{ $labels.node }} is over-committed on {{ $labels.resource }}"
+          description: "{{ $labels.node }} is over-committed on {{ $labels.resource }} ({{ $value }}): memory is memory pressure (full) over 5 % for 10 min, oom is a kill in a slot pool within the hour, heavy-lock is a heavy-lock wait over 20 min within the hour. Read factory:host_scale_input for that host on the factory map's Capacity row, then hold new work there or remove a slot."
+          query: 'factory:host_scale_input{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryovercommitted"

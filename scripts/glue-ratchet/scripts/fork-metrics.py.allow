@@ -1,0 +1,1 @@
+python	138	#2056	the per-fork drift collector (commits behind and ahead of the parent's default branch, the merge-base committer time) for the forks lib/forks.nix runs; retire when a standard exporter reports a fork's ahead/behind counts against its parent

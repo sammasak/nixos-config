@@ -82,6 +82,7 @@ let
     };
     acer-swift = {
       address = "192.168.10.110";
+      slots = true;
       storeCacheKey = "acer-swift-store-1:iDCzz1UQib6s9pZ818Evy6d8naQ+4jaI6YYZmlGsz5A=";
       quiet = {
         driver = "intel_pstate";
@@ -90,6 +91,7 @@ let
     };
     msi-ms7758 = {
       address = "192.168.10.235";
+      slots = true;
       sleeps = true;
       alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
@@ -102,6 +104,7 @@ let
     };
     asus-b460m = {
       address = "192.168.10.113";
+      slots = true;
       sleeps = true;
       alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
@@ -234,6 +237,11 @@ in
                       };
                     }
                   );
+                };
+                slots = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "The host runs worker slots (services.devEnvironments.instances): cAdvisor serves their cgroups on its cadvisor-<hostName> listener to black-pi's cadvisor scrape job (modules/workers/core/cadvisor.nix); each side asserts the other.";
                 };
                 gpu = mkOption {
                   type = types.nullOr (types.enum [ "nvidia" ]);
@@ -531,6 +539,7 @@ in
     zone = "fleet.${domain}";
     otlpPort = 4318;
     sites = [
+      "artex"
       "auth"
       "grafana"
       "herman"
@@ -606,9 +615,15 @@ in
           "black-pi"
         ];
       };
+      artex-ui = {
+        host = "asus-b460m";
+        port = 11541;
+        from = [ edge ];
+      };
     }
     // scraped "node-exporter" 9100 (_: true)
-    // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null);
+    // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null)
+    // scraped "cadvisor" 9338 (h: h.slots);
     public = [
       {
         port = 22;
@@ -632,6 +647,11 @@ in
           4117
         ]
     ++ [
+      {
+        inherit (config.sam.fleet.listeners.paddock-asus) host port;
+        interface = "artex0";
+        why = "Paddock for ARTEX's container on its veth (modules/homelab/artex.nix); the table inet artex admits the container to this port alone (ADR 0100).";
+      }
       {
         port = 67;
         proto = "udp";

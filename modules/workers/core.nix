@@ -304,6 +304,7 @@ in
     ./core/firewall.nix
     ./core/snapshot.nix
     ./core/metrics.nix
+    ./core/cadvisor.nix
   ];
 
   options.services.devEnvironments = {

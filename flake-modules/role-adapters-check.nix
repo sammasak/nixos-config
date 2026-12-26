@@ -24,7 +24,7 @@ let
           }).home.file
       )
     );
-  guestsOf = os: map (c: c.config) (lib.attrValues os.containers);
+  guestsOf = os: lib.filter (c: c ? sam) (map (c: c.config) (lib.attrValues os.containers));
 in
 {
   perSystem =

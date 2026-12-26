@@ -20,7 +20,7 @@ let
       read -r line 2>/dev/null </proc/"$pid"/stat || break
       read -r _ pid _ <<<"''${line##*) }"
     done
-    wait=''${HEAVY_LOCK_WAIT_MAX:-1800}
+    wait=''${HEAVY_LOCK_WAIT_MAX:-7200}
     exec 9<"$lock"
     began=''${EPOCHREALTIME/./}
     if [ "$wait" = 0 ]; then

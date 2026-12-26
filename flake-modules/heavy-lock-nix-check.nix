@@ -90,6 +90,7 @@
               ok "$(grep -c '^-t heavy-lock waited [1-9][0-9]* s for .*: nix$' "$HEAVY_LOCK.logged")" 1 "a wait is logged once to the journal (logger -t heavy-lock)"
               ok "$(grep -c '^-t heavy-lock gave up after 1 s' "$HEAVY_LOCK.logged")" 2 "each give-up is logged to the journal"
               ok "$(grep -c 'waited 0 s' "$HEAVY_LOCK.logged")" 0 "no wait, no line"
+              ok "$(grep -c 'HEAVY_LOCK_WAIT_MAX:-7200}' ${wrappers}/bin/nix)" 1 "unset, the wait is 7200 s: a slot build outlasts a gate that holds the lock for its whole run (#2073)"
               [ "$failed" = 0 ]
               touch $out
             '';

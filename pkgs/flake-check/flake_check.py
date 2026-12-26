@@ -7,10 +7,10 @@ flake-check due --repo URL --state DIR
     why on stderr when git ls-remote failed. That last run gates only the deferred hosts, on the same head.
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--in-window HOST...
                    --builders FILE] [--lock FILE [--lock-wait S]]
-    one `systemd-run --wait --collect` unit at a time, each holding the flock on FILE (the heavy-work lock) only while
-    it runs and giving it up for a second between units, its wait in the gate-step record's wait_seconds (a wait
-    past S, 21600 by default, is step result=lock-timeout and a red gate), each in heavy.slice under MemoryMax=7G and
-    no swap, as NAME:
+    one `systemd-run --wait --collect` unit at a time, the flock on FILE (the heavy-work lock) taken once, before
+    the first unit, and held until the run ends (nixos-config#2073: taken per unit, each unit queued again behind every
+    waiter), its wait in the first unit's gate-step record's wait_seconds (a wait past S, 21600 by default, is step
+    result=lock-timeout and a red gate), each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
     is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
     PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
@@ -26,7 +26,6 @@ flake-check host --tree DIR --host NAME --system S [--builders FILE]
 from __future__ import annotations
 
 import argparse
-import contextlib
 import fcntl
 import json
 import os
@@ -37,7 +36,6 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 
 UNIT_PROPERTIES = (
@@ -55,6 +53,7 @@ DEFERRED = 3
 LOCK_WAIT = 21600
 LOCK_TIMEOUT = -signal.SIGALRM
 Lock = tuple[str, int]
+HELD: list[int] = []
 
 
 @dataclass
@@ -132,19 +131,19 @@ def expired(signum: int, frame: object) -> None:
     raise TimeoutError
 
 
-@contextlib.contextmanager
-def holding(lock: Lock | None) -> Iterator[float]:
-    if not lock:
-        yield 0.0
-        return
+def take(lock: Lock | None) -> float:
+    """The seconds waited for the flock on lock, taken once and held until this process exits: 0.0 once held, or
+    without a lock; TimeoutError past its wait."""
+    if not lock or HELD:
+        return 0.0
     began = time.monotonic()
-    with open(lock[0]) as f:
-        signal.signal(signal.SIGALRM, expired)
-        signal.alarm(lock[1])
-        fcntl.flock(f, fcntl.LOCK_EX)
-        signal.alarm(0)
-        yield time.monotonic() - began
-    time.sleep(1)
+    fd = os.open(lock[0], os.O_RDONLY | os.O_CLOEXEC)
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(lock[1])
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    signal.alarm(0)
+    HELD.append(fd)
+    return time.monotonic() - began
 
 
 def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
@@ -153,12 +152,12 @@ def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
             "-p", f"User={user}", f"--working-directory={tree}",
             "-E", f"HOME=/home/{user}", "-E", f"PATH={os.environ.get('PATH', '')}", "--", *unit.argv]
     try:
-        with holding(lock) as waited:
-            return subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE if capture else None), waited
+        waited = take(lock)
     except TimeoutError:
         assert lock
         say(f"{unit.name}: gave up after {lock[1]} s waiting for the lock {lock[0]}")
         return subprocess.CompletedProcess(argv, LOCK_TIMEOUT), float(lock[1])
+    return subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE if capture else None), waited
 
 
 def names(unit: Unit, user: str, tree: pathlib.Path, lock: Lock | None) -> list[str] | None:
@@ -196,6 +195,7 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     failed: list[tuple[str, str]] = []
     units: list[Unit] = []
     prepared, waited = systemd_run(prepare, user, state_dir, False, lock)
+    queued = [waited]
     if prepared.returncode == LOCK_TIMEOUT:
         record(owner, "gate-step", gate="nixos-qa", step="prepare", check="", seconds="0", result="lock-timeout",
                head=head, wait_seconds=str(round(waited)))
@@ -227,7 +227,7 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
                seconds=str(round(time.monotonic() - t - waited)),
                result="pass" if ok else "deferred" if later else "lock-timeout" if out.returncode == LOCK_TIMEOUT
-               else "fail", head=head, wait_seconds=str(round(waited)))
+               else "fail", head=head, wait_seconds=str(round(waited + (queued.pop() if queued else 0))))
         if later:
             deferred.append(unit.check)
         elif not ok:

@@ -164,6 +164,9 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
       chmod 0644 public-key && mv secret-key.new secret-key
     ```
 
+  - `slots = true` on its `modules/core/fleet.nix` entry once it runs worker slots: it derives the `cadvisor-<hostName>`
+    listener black-pi's cadvisor job scrapes, and `modules/workers/core/cadvisor.nix` fails evaluation while the fact and
+    the host's `services.devEnvironments.instances` disagree;
   - its `sam.herdr.machines` entry on lenovo: lenovo's evaluation fails while it
     differs from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until it drops it);
   - the `docs/nspawn-workers.md` row (`checks.x86_64-linux.ssh-known-hosts`), its pool columns "not measured yet" until
