@@ -66,7 +66,7 @@ let
     };
     other-fleet-port = {
       got = seeded (artexEnv {
-        ARTEX_LLM_BASE_URL = lib.mkForce "http://192.168.10.113:5000/v1";
+        ARTEX_LLM_BASE_URL = lib.mkForce "${asus.config.sam.fleet.listeners.store-cache-asus-b460m.url}/v1";
       });
       expect = [ url ];
     };
