@@ -1,0 +1,64 @@
+{ config, lib, ... }:
+let
+  acer = config.flake.nixosConfigurations.acer-swift.config;
+  services = acer.systemd.services;
+  package = services.authentik-worker.serviceConfig.WorkingDirectory;
+  python = lib.head (lib.splitString " " services.authentik-migrate.serviceConfig.ExecStart);
+  authentikConfig = acer.environment.etc."authentik/config.yml".source;
+  script = ../scripts/test-authentik-blueprints-apply.py;
+  seedName = "zz-seed.yaml";
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        authentik-blueprints-apply =
+          let
+            seed = pkgs.writeText seedName ''
+              version: 1
+              metadata:
+                name: Seeded unresolved Find
+              entries:
+                - model: authentik_providers_proxy.proxyprovider
+                  identifiers:
+                    name: seeded-unresolved-find
+                  attrs:
+                    name: seeded-unresolved-find
+                    authorization_flow: !Find [authentik_flows.flow, [slug, no-such-flow]]
+                    invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+                    mode: forward_single
+                    external_host: https://seed.invalid
+            '';
+          in
+          pkgs.runCommand "authentik-blueprints-apply"
+            {
+              nativeBuildInputs = [
+                pkgs.ruff
+                pkgs.jq
+              ];
+            }
+            ''
+              export HOME="$TMPDIR/home" PYTHONDONTWRITEBYTECODE=1 AUTHENTIK_LOG_LEVEL=warning
+              mkdir -p "$HOME" "$TMPDIR/tree" "$TMPDIR/seeded" "$TMPDIR/seeded-runtime"
+              ruff check --isolated --no-cache --select E4,E7,E9,F,B ${script}
+              run() {
+                ${python} -I ${script} ${package} "$TMPDIR/$1" ${acer.services.postgresql.package}/bin "$2"
+              }
+              dir=$(jq -er .blueprints_dir ${authentikConfig})
+              run tree "$dir" > tree.jsonl
+              cp -rs "$dir" "$TMPDIR/seeded/blueprints"
+              chmod -R u+w "$TMPDIR/seeded"
+              ln -s ${seed} "$TMPDIR/seeded/blueprints/custom/${seedName}"
+              if run seeded-runtime "$TMPDIR/seeded/blueprints" > seeded.jsonl; then
+                cat tree.jsonl seeded.jsonl
+                echo "authentik-blueprints-apply: the seeded unresolved !Find applied" >&2
+                exit 1
+              fi
+              grep -Fx '{"failed": ["custom/${seedName}"]}' seeded.jsonl
+              cat tree.jsonl seeded.jsonl
+              touch "$out"
+            '';
+      };
+    };
+}
