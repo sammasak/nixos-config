@@ -13,7 +13,7 @@ This starts the review Grafana and writes `<uid>.light.png` and `<uid>.dark.png`
 page at 1920 px wide, plus `index.tsv` (uid, title, file, panels, count of "No data" and error marks). It takes about a
 minute per ten dashboards when the datasources answer.
 
-The review Grafana (`scripts/dashboard-review.py`, `flake-modules/dashboard-review.nix`) is a throwaway process, not a
+The review Grafana (`scripts/dashboard-review.py`, `flake-modules/dashboard-review.nix`, wrapped by `pkgs/dashboard-review/package.nix`) is a throwaway process, not a
 service:
 
 - the dashboards and the two datasources are black-pi's own (`homelab.grafana.dashboards`, the provisioned Prometheus

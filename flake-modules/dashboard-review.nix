@@ -34,19 +34,9 @@ in
       ];
     in
     lib.optionalAttrs (system == "x86_64-linux") {
-      packages.dashboard-review =
-        pkgs.runCommand "dashboard-review"
-          {
-            nativeBuildInputs = [ pkgs.makeWrapper ];
-            meta.mainProgram = "dashboard-review";
-          }
-          ''
-            makeWrapper ${
-              pkgs.python3.withPackages (ps: [ ps.playwright ])
-            }/bin/python3 $out/bin/dashboard-review \
-              --set PLAYWRIGHT_BROWSERS_PATH ${pkgs.playwright-driver.browsers} \
-              --add-flags ${lib.escapeShellArg arguments}
-          '';
+      packages.dashboard-review = pkgs.callPackage ../pkgs/dashboard-review/package.nix {
+        inherit arguments;
+      };
       checks.dashboard-review =
         assert lib.assertMsg (pi.services.grafana.package.version == pkgs.grafana.version)
           "dashboard-review: black-pi runs Grafana ${pi.services.grafana.package.version}, the review Grafana ${pkgs.grafana.version}";
