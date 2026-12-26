@@ -3,10 +3,10 @@ skip and retry decisions; one capped unit per check, host and devenv task, seria
 and no swap, as the owner; the worktree removed only when it exists; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/deploy-due's
 schema and the gate-step and gate records (mode=scheduled); a check's `same-toplevel HOST PATH` passes only when
 check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel); a failed git ls-remote skips with a
-line on stderr; the module stops the check units with the service. With --lock, each unit runs holding the heavy-work
-lock and the lock is free between units, so a review blocked meanwhile runs next, and each gate-step record carries its
-wait_seconds; it waits a second between units, a failed unit frees the lock too, and a lock wait past --lock-wait
-records a lock-timeout step and turns the gate red; ExecStart no longer wraps the whole run in flock. An --in-window host (asus's CUDA closure) while the
+line on stderr; the module stops the check units with the service. With --lock, the runner takes the
+heavy-work lock once and holds it until the run ends (#2073), so a review blocked meanwhile runs after the last unit,
+through a failed unit too, and each gate-step record carries its wait_seconds, 0 after the first; a lock wait past
+--lock-wait records a lock-timeout step and turns the gate red; ExecStart no longer wraps the whole run in flock. An --in-window host (asus's CUDA closure) while the
 builder window's machines file is absent: built only when its dry run fetches everything, else deferred (exit 3,
 result=deferred, green_deferred, deferred=1) and never built here, its same-toplevel claim deferred, not red; with the
 window open, or for a host only evaluated, no dry run; a failed dry run fails the host. A green head with a host
@@ -134,6 +134,18 @@ def runner(flake_check, t, *argv, **env):
     return p.returncode, p.stderr, entries
 
 
+def settled(t, log):
+    """The log once the review FAKE_REVIEW_AFTER started has written its entry (it outlives a run that held the lock
+    to its end), read again for up to 15 s, and half a second more for it to exit and free the lock; the log as given
+    when no review comes."""
+    end = time.time() + 15
+    while time.time() < end and not any(e[0] == "review" for e in log):
+        time.sleep(0.2)
+        log = [json.loads(line) for line in pathlib.Path(t, "log").read_text().splitlines()]
+    time.sleep(0.5)
+    return log
+
+
 def units(log):
     return [next(a.split("=", 1)[1] for a in e[1:] if a.startswith("--unit=")) for e in log if e[0] == "systemd-run"]
 
@@ -200,28 +212,29 @@ def main():
         lock.touch()
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
                               FAKE_LOCK=str(lock), FAKE_REVIEW_AFTER="check-alpha")
+        log = settled(t, log)
         check(rc == 0 and units(log)[:5] == want[:5] and not any(e[0] == "unlocked" for e in log),
               f"--lock: every unit runs while the runner holds the lock ({rc}, {[e for e in log if e[0] == 'unlocked'][:1]}, {err[-300:]!r})")
         review = [e for e in log if e[0] == "review"]
         steps = {s["check"]: s for s in records(log, "gate-step")}
-        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run" and "--unit=check-beta" in e]
-        check(len(review) == 1 and starts and log.index(review[0]) < starts[0],
-              f"--lock: the lock is free between units, so a review blocked during alpha runs before beta ({review})")
-        check(bool(steps) and all("wait_seconds" in s for s in steps.values())
-              and steps.get("alpha", {}).get("wait_seconds") == "0"
-              and int(steps.get("beta", {}).get("wait_seconds", "0")) >= 1,
-              f"--lock: each gate-step record carries its lock wait, beta's the review's hold ({steps})")
+        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run"]
+        check(len(review) == 1 and starts and log.index(review[0]) > starts[-1],
+              f"--lock: the lock is taken once and held across units, so a review blocked during alpha runs after the "
+              f"last unit, not between two ({review})")
+        check(bool(steps) and all(s.get("wait_seconds") == "0" for s in steps.values()),
+              f"--lock: each gate-step record carries its lock wait, 0 on a free lock and after the first unit ({steps})")
         spans = [e[2:] for e in log if e[0] == "span"]
         gaps = [b[0] - a[1] for a, b in zip(spans, spans[1:])]
-        check(len(gaps) >= 4 and min(gaps) >= 0.9,
-              f"--lock: the runner leaves the lock free about a second between units, so a waiter gets it ({gaps})")
+        check(len(gaps) >= 4 and max(gaps) < 0.9,
+              f"--lock: the runner no longer waits a second between units ({gaps})")
 
         sf.unlink(missing_ok=True)
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
                               FAKE_LOCK=str(lock), FAKE_REVIEW_AFTER="check-alpha", FAKE_FAIL="alpha")
+        log = settled(t, log)
         steps = {s["check"]: s for s in records(log, "gate-step")}
         review = [e for e in log if e[0] == "review"]
-        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run" and "--unit=check-beta" in e]
+        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run"]
         with open(lock) as probe:
             try:
                 fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -229,9 +242,22 @@ def main():
             except BlockingIOError:
                 free = False
         check(rc == 0 and steps.get("alpha", {}).get("result") == "fail" and len(review) == 1 and starts
-              and log.index(review[0]) < starts[0] and not any(e[0] == "unlocked" for e in log) and free,
-              f"--lock: a failed check frees the lock too: a review blocked during it runs before the next, and the "
-              f"lock is free after the run ({steps.get('alpha')}, {review}, free={free})")
+              and log.index(review[0]) > starts[-1] and not any(e[0] == "unlocked" for e in log) and free,
+              f"--lock: a failed check keeps the lock for the units after it: a review blocked during it runs after "
+              f"the last, and the lock is free after the run ({steps.get('alpha')}, {review}, free={free})")
+
+        sf.unlink(missing_ok=True)
+        holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time\nf = open(sys.argv[1])\n"
+                                   "fcntl.flock(f, fcntl.LOCK_EX)\nprint(flush=True)\ntime.sleep(2)\n", str(lock)],
+                                  stdout=subprocess.PIPE)
+        holder.stdout.readline()
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock), FAKE_LOCK=str(lock))
+        holder.wait()
+        steps = records(log, "gate-step")
+        waits = [int(s["wait_seconds"]) for s in steps if "wait_seconds" in s]
+        check(rc == 0 and len(waits) >= 4 and waits[0] >= 1 and not any(waits[1:]),
+              f"--lock: a run that queued 2 s behind a holder records the wait on its first step alone, one "
+              f"acquisition ({waits})")
 
         sf.unlink(missing_ok=True)
         with open(lock) as held:
@@ -359,7 +385,7 @@ def main():
           "a stopped or timed-out flake-check.service stops its check units (ExecStopPost; PartOf misses a start timeout)")
     start = module.split("ExecStart = ", 1)[1].split(");", 1)[0]
     check("flock" not in start and '"--lock"' in start and '"/run/work-locks/heavy-work.lock"' in start,
-          "ExecStart does not wrap the whole run in flock; the runner takes the heavy-work lock per unit (--lock)")
+          "ExecStart does not wrap the whole run in flock; the runner takes the heavy-work lock once (--lock)")
     check("unitCaps" not in module and "--unit-cap" not in module,
           "the module sets no per-unit cap: every check unit runs under 7G, one host's evaluation each")
     finish()
