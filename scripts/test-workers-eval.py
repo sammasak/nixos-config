@@ -1032,6 +1032,95 @@ def check_guard(acer, err):
         check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
 
 
+SIGNER = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  lib = flake.inputs.nixpkgs.lib;
+  key = builtins.toFile "github-egress.yaml" "";
+  of = h: workers: (flake.nixosConfigurations.${h}.extendModules { modules = [ { sam.workers = workers; } ]; }).config;
+  wiring = c: let u = c.systemd.services.dev-env-egress.serviceConfig; in {
+    load = u.LoadCredential;
+    pre = u.ExecStartPre or [ ];
+    watch = c.systemd.paths.dev-env-egress-gh.pathConfig.PathChanged or null;
+    secrets = lib.filter (lib.hasPrefix "github_egress_") (builtins.attrNames c.sops.secrets);
+    caddy = builtins.readFile (lib.last (lib.splitString " " u.ExecStart));
+  };
+in {
+  hosts = lib.genAttrs [ "acer-swift" "asus-b460m" "msi-ms7758" ] (h: {
+    sops = wiring (of h { ghTokenFile = key; });
+    home = wiring (of h { ghTokenFile = null; });
+  });
+  both = map (a: a.message) (builtins.filter (a: !a.assertion) (of "acer-swift" { ghTokenFile = key; ghHostsFile = "/home/lukas/.config/gh/hosts.yml"; }).assertions);
+}
+"""
+CREDENTIALS = "/run/credentials/dev-env-egress.service/"
+GITHUB_SECRETS = {f"github_egress_{k}": f"/run/secrets/github_egress_{k}" for k in ("token", "basic")}
+
+
+def recorded(site, cases):
+    """The cases site answers wrongly and what GitHub saw of them, {path: Authorization}."""
+    GitHubRecorder.seen = []
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    try:
+        wrong = site_wrong(site, r"https://(api\.)?github\.com", cases, f"http://127.0.0.1:{upstream.server_port}") if site else ["no site"]
+    finally:
+        upstream.shutdown()
+    return wrong, {p.split("?")[0]: a for p, a in GitHubRecorder.seen}
+
+
+def check_signer():
+    """Each slot host signs GitHub from sam.workers.ghTokenFile's two sops secrets when it is set, read by Caddy from
+    the proxy's own credentials alone, and exactly as before when it is null: acer from its user's gh hosts.yml, msi
+    and asus through acer's listener."""
+    out = run_eval(SIGNER % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    hosts = got.get("hosts", {})
+    check(sorted(hosts) == ["acer-swift", "asus-b460m", "msi-ms7758"],
+          f"acer, asus and msi evaluate with sam.workers.ghTokenFile set and with it null ({out.stderr.strip()[-600:]})")
+    check(any("ghTokenFile" in m and "ghHostsFile" in m for m in got.get("both", [])),
+          f"acer with sam.workers.ghTokenFile and ghHostsFile both set fails an assertion naming the two ({got.get('both')})")
+    for h, v in sorted(hosts.items()):
+        sops, home = v["sops"], v["home"]
+        loaded = dict(l.split(":", 1) for l in sops["load"])
+        read = set(re.findall(r"\{file\.([^}]+)\}", sops["caddy"]))
+        check(GITHUB_SECRETS.items() <= loaded.items() and all(p.startswith("/run/") for p in loaded.values())
+              and sorted(sops["secrets"]) == sorted(GITHUB_SECRETS) and sops["pre"] == [] and sops["watch"] is None
+              and {CREDENTIALS + n for n in GITHUB_SECRETS} <= read
+              and all(f.startswith(CREDENTIALS) and f[len(CREDENTIALS):] in loaded for f in read),
+              f"{h} with ghTokenFile: the proxy loads the two GitHub secrets from /run/secrets and nothing from a home, runs no "
+              f"extraction and watches no file, and its Caddyfile reads only credentials the unit loads ({sops['load']}, {sops['pre']}, {sops['watch']}, {sorted(read)})")
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "github_egress_token").write_text("test-token")
+            pathlib.Path(d, "github_egress_basic").write_text("dGVzdA==")
+            sites = {n: s.replace(CREDENTIALS, d + "/") for n, s in sites_of(sops["caddy"]).items()}
+            wrong, seen = recorded(sites.get("github-dev1", ""), [
+                ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 200),
+                ("GET", "/repos/sammasak/nixos-config/pulls", 200), ("GET", "/x/pub/info/refs?service=git-upload-pack", 200)])
+            push_wrong, pushed = recorded(sites.get("github-push", ""), [
+                ("POST", "/sammasak/nixos-config.git/git-receive-pack", 200), ("POST", "/repos/sammasak/nixos-config/pulls", 200)])
+        check(not wrong and not push_wrong
+              and seen == {"/sammasak/nixos-config/info/refs": "Basic dGVzdA==", "/repos/sammasak/nixos-config/pulls": "token test-token",
+                           "/x/pub/info/refs": None}
+              and pushed == {"/sammasak/nixos-config.git/git-receive-pack": "Basic dGVzdA==", "/repos/sammasak/nixos-config/pulls": "token test-token"},
+              f"{h} with ghTokenFile: dev1's site and the push site sign a listed repository's git with the basic credential and its "
+              f"REST with the token credential, and another repository's fetch with nothing ({wrong}, {push_wrong}, {seen}, {pushed})")
+        loaded = dict(l.split(":", 1) for l in home["load"])
+        dev1 = sites_of(home["caddy"]).get("github-dev1", "")
+        if h == "acer-swift":
+            hosts_yml = "/home/lukas/.config/gh/hosts.yml"
+            check(loaded.get("gh-hosts.yml") == hosts_yml and len(home["pre"]) == 1 and home["pre"][0].endswith("/bin/dev-env-egress-github-token")
+                  and home["watch"] == hosts_yml and "{file./tmp/github-token}" in dev1 and "{file./tmp/github-token.basic}" in dev1,
+                  f"acer without ghTokenFile signs as before: its user's gh hosts.yml as a credential, extracted at start into the "
+                  f"proxy's private directory and watched for a new login ({home['load']}, {home['pre']}, {home['watch']})")
+        else:
+            check("gh-hosts.yml" not in loaded and home["pre"] == [] and home["watch"] is None
+                  and re.findall(r"reverse_proxy (\S+)", dev1) == [f"http://{ACER_LAN}:4190"],
+                  f"{h} without ghTokenFile holds no GitHub token as before: every call of dev1 goes to acer's listener ({home['load']}, {home['pre']}, {re.findall(r'reverse_proxy (.+)', dev1)})")
+        check(not GITHUB_SECRETS.keys() & loaded.keys() and home["secrets"] == [] and CREDENTIALS + "github_egress" not in home["caddy"],
+              f"{h} without ghTokenFile declares, loads and reads no GitHub sops secret ({home['load']}, {home['secrets']})")
+
+
 HOST_GUARD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
@@ -1093,6 +1182,7 @@ def main():
     check_idle_restart()
     check_host_guard()
     check_token_routes()
+    check_signer()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")
 

@@ -34,6 +34,24 @@ let
       )
     );
   sourceOf = lc: lib.concatStringsSep ":" (lib.tail (lib.splitString ":" lc));
+  nameOf = lc: lib.head (lib.splitString ":" lc);
+  bindsOk = roots: lib.all (b: b.hostPath != null && !lib.any (overlaps b.hostPath) roots);
+  githubSecrets = map (k: "github_egress_${k}") githubKeys;
+  githubKeys = [
+    "token"
+    "basic"
+  ];
+  rootOnly = s: s.owner or null == "root" && s.group or null == "root" && s.mode or null == "0400";
+  sealed =
+    user: unit:
+    unit.DynamicUser or false
+    && !lib.elem (unit.User or "") [
+      user
+      "root"
+    ]
+    && !unit ? EnvironmentFile
+    && unit.ExecStartPre or [ ] == [ ]
+    && lib.all (lc: lib.hasPrefix "/run/" (sourceOf lc)) (unit.LoadCredential or [ ]);
   pathOf = m: lib.head (lib.splitString ":" m);
 
   hostFacts =
@@ -77,9 +95,7 @@ let
           );
         in
         {
-          "${h}: ${n} binds no host secret or credential path" = lib.all (
-            b: b.hostPath != null && !lib.any (overlaps b.hostPath) hostRoots
-          ) binds;
+          "${h}: ${n} binds no host secret or credential path" = bindsOk hostRoots binds;
           "${h}: ${n} mounts nothing at /run/secrets or /run/credentials" = lib.all (
             p: !lib.any (overlaps p) guestRoots
           ) (map (b: b.guest) binds ++ map pathOf ct.tmpfs ++ lib.attrNames g.fileSystems);
@@ -128,9 +144,14 @@ let
       "${h}: dev-env-egress loads exactly the egress secrets its instances declare, each from its own source" =
         declared != [ ]
         && loaded == declared
-        && lib.all (
-          lc: toString (sourceOf lc) == toString ((credentials c).${lib.head (lib.splitString ":" lc)} or "")
-        ) loaded;
+        && lib.all (lc: toString (sourceOf lc) == toString ((credentials c).${nameOf lc} or "")) loaded;
+      "${h}: GitHub's token is the two secrets of sam.workers.ghTokenFile, or no sops secret and no credential of that name" =
+        lib.all (
+          n:
+          c.sops.secrets ? ${n} == (c.sam.workers.ghTokenFile != null)
+          && lib.elem n (map nameOf loaded) == c.sops.secrets ? ${n}
+        ) githubSecrets
+        && !(c.sam.workers.ghTokenFile != null && lib.elem "gh-hosts.yml" (map nameOf loaded));
     }
     // lib.concatMapAttrs (_: guestFacts) dev.instances;
 
@@ -149,6 +170,71 @@ let
         "--load-credential=check:/run/agents/agent1/../../secrets/llm_gateway_pi_key"
         "--set-credential=check:x"
       ];
+    "a bind of a GitHub secret, the proxy's credentials, a directory above them or no host path is refused" =
+      !lib.any (b: bindsOk (guestRoots ++ [ "/run/secrets.d/1/github_egress_token" ]) [ b ]) [
+        { hostPath = "/run/secrets/github_egress_token"; }
+        { hostPath = "/run/secrets.d/1"; }
+        { hostPath = "/run/credentials/dev-env-egress.service"; }
+        { hostPath = "/run"; }
+        { hostPath = null; }
+      ];
+    "a secret its owner, its group or anyone but root could read is refused" =
+      !lib.any rootOnly [
+        {
+          owner = "lukas";
+          group = "root";
+          mode = "0400";
+        }
+        {
+          owner = "root";
+          group = "users";
+          mode = "0400";
+        }
+        {
+          owner = "root";
+          group = "root";
+          mode = "0440";
+        }
+        { }
+      ];
+    "a proxy that runs as the host user or root, reads an environment file or a home, or copies its credentials out first is refused" =
+      sealed "lukas" {
+        DynamicUser = true;
+        User = "dev-env-egress";
+        LoadCredential = [ "github_egress_token:/run/secrets/github_egress_token" ];
+      }
+      && !lib.any (sealed "lukas") [
+        {
+          DynamicUser = true;
+          User = "lukas";
+        }
+        {
+          DynamicUser = true;
+          User = "root";
+        }
+        { User = "dev-env-egress"; }
+        {
+          DynamicUser = true;
+          EnvironmentFile = "/run/secrets/github_egress_token";
+        }
+        {
+          DynamicUser = true;
+          LoadCredential = [ "gh-hosts.yml:/home/lukas/.config/gh/hosts.yml" ];
+        }
+        {
+          DynamicUser = true;
+          ExecStartPre = [ "/bin/dev-env-egress-github-token" ];
+        }
+      ];
+    "the hosts that sign Codex calls are the three slot hosts, each with a GitHub instance" =
+      lib.attrNames keyed == [
+        "acer-swift"
+        "asus-b460m"
+        "msi-ms7758"
+      ]
+      && lib.all (
+        c: lib.any (i: i.egress.github.repos != [ ]) (lib.attrValues c.services.devEnvironments.instances)
+      ) (lib.attrValues keyed);
   }
   // lib.concatMapAttrs hostFacts hosts
   // lib.concatMapAttrs inertFacts config.flake.nixosConfigurations
@@ -162,6 +248,8 @@ let
     llm_gateway_pi_key = c.sops.secrets.llm_gateway_pi_key.path or null;
     ntfy_publish_token = c.sops.secrets."ntfy/publish_token".path or null;
     "gh-hosts.yml" = c.sam.workers.ghHostsFile;
+    github_egress_token = c.sops.secrets.github_egress_token.path or null;
+    github_egress_basic = c.sops.secrets.github_egress_basic.path or null;
     pi_lane_key = "/run/agents-lane/pi-lane-key";
     pi_ticket_key = "/run/agents-lane/pi-ticket-key";
     pi_ticket_prepare_key = "/run/agents-lane/pi-ticket-key";
@@ -186,12 +274,20 @@ let
         );
     };
   codexKey = builtins.toFile "codex-api-key.yaml" "codex_api_key: not-a-key\n";
+  egressKey = builtins.toFile "github-egress.yaml" "";
   keyed =
     lib.mapAttrs
       (
         h: _:
         (config.flake.nixosConfigurations.${h}.extendModules {
-          modules = [ { sam.workers.codexKeyFile = codexKey; } ];
+          modules = [
+            {
+              sam.workers = {
+                codexKeyFile = codexKey;
+                ghTokenFile = egressKey;
+              };
+            }
+          ];
         }).config
       )
       (
@@ -221,11 +317,47 @@ let
   keyedFacts =
     h: c:
     let
-      h' = "${h} with a Codex key";
+      h' = "${h} with a Codex key and a GitHub egress secret";
       failing = map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
       secret = c.sops.secrets.codex_api_key or { };
+      dev = c.services.devEnvironments;
+      unit = c.systemd.services.dev-env-egress.serviceConfig;
+      hostUser = c.users.users.${dev.user};
+      signs =
+        text:
+        lib.all (n: lib.hasInfix "{file.${dev.paths.egress.credentials}/${n}}" text) githubSecrets
+        && !lib.hasInfix "{file.${dev.paths.egress.private}" text;
     in
     {
+      "${h'}: the GitHub token and its basic form are decrypted from sam.workers.ghTokenFile's token and basic, root's alone at their default paths, and restart the proxy" =
+        lib.all (
+          k:
+          let
+            s = c.sops.secrets."github_egress_${k}" or { };
+          in
+          s.sopsFile or null == egressKey
+          && s.key or null == k
+          && rootOnly s
+          && s.path or null == "/run/secrets/github_egress_${k}"
+          && s.restartUnits or [ ] == [ "dev-env-egress.service" ]
+        ) githubKeys;
+      "${h'}: the proxy loads them as its own credentials, runs as neither ${dev.user} nor root, and reads no home, environment file, extracted copy or gh hosts.yml" =
+        sealed dev.user unit
+        && lib.all (n: lib.elem n (map nameOf (unit.LoadCredential or [ ]))) githubSecrets
+        && unit.ProtectHome or null == true
+        && c.sam.workers.ghHostsFile == null
+        && !c.systemd.paths ? dev-env-egress-gh
+        && !c.systemd.services ? dev-env-egress-gh;
+      "${h'}: ${dev.user} is not root and not in root's group" =
+        hostUser.uid != 0 && hostUser.group != "root" && !lib.elem "root" hostUser.extraGroups;
+      "${h'}: its GitHub sites sign with the two credential files and nothing from the proxy's private directory" =
+        signs (
+          dev.egress.github.site {
+            name = "dev1";
+            egress.github.repos = [ "o/r" ];
+          }
+        )
+        && signs dev.egressSites;
       "${h'}: every assertion holds${lib.concatMapStrings (m: " -- ${m}") failing}" = failing == [ ];
       "${h'}: codex_api_key is decrypted from sam.workers.codexKeyFile and restarts the proxy" =
         secret.sopsFile or null == codexKey && secret.restartUnits or [ ] == [ "dev-env-egress.service" ];

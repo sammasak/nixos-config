@@ -77,7 +77,9 @@ in
     };
     workers = {
       slots = 2;
-      ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
+      ghHostsFile = lib.mkIf (
+        config.sam.workers.ghTokenFile == null
+      ) "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
     };
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "claude-code-skills"
