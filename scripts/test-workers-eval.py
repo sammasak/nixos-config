@@ -1,5 +1,7 @@
 """acer's egress proxy routes run through a real Caddy, its push filter, and its guard ruleset through `nft -c`, all read
-from acer's configuration. Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, caddy, nft and unshare on PATH."""
+from acer's configuration; each slot host's own GitHub site (127.0.0.1) run with that host's filter and push site, and its
+guard's uid rule loaded in a private network namespace. Run it as `devenv tasks run nixos:workers-eval-test`: that puts
+nix, caddy, nft and unshare on PATH."""
 import json
 import os
 import pathlib
@@ -166,16 +168,11 @@ let
 in {
   caddy = builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " acer.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   repos = acer.sam.agents.repos;
-  listeners = builtins.mapAttrs (_: l: { inherit (l) host port from; }) acer.sam.fleet.listeners;
-  fleet = let l = acer.sam.fleet.listeners.github-egress; in {
-    inherit (l) from url;
-    addresses = lib.genAttrs l.from (h: [ acer.sam.fleet.hosts.${h}.address ] ++ acer.sam.fleet.hosts.${h}.extraAddresses);
-  };
-  msiCaddy = builtins.readFile (lib.last (lib.splitString " " flake.nixosConfigurations.msi-ms7758.config.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   ntfyPort = acer.sam.fleet.ntfy.port;
   filter = {
     inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory;
     RuntimeDirectoryPreserve = sc.RuntimeDirectoryPreserve or null;
+    listen = builtins.elemAt split 1;
     push = builtins.elemAt split 2;
     slots = builtins.fromJSON (builtins.readFile (builtins.elemAt split 3));
     textfile = flake.inputs.nixpkgs.lib.last split;
@@ -304,80 +301,10 @@ def caddy_wrong(caddyfile):
     veth, push, loop = re.compile(r"bind 10\.233\.[0-9]{1,3}\.1"), "bind unix//run/dev-env-egress-push/push.sock", "bind 127.0.0.1"
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
-             and not (b[0] == "http://:4190 {" and "".join(b[1:2]) == "log github-fleet")
              and not (re.fullmatch(r"http://:(4100|4102|4108|4110|4117) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
-             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112|4114|4115) \{", b[0]) and "".join(b[1:2]) == loop)]
+             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4102|4110|4112|4114|4115) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
-
-
-ACER_LAN = "192.168.10.110"
-FLEET_FROM = ["asus-b460m", "msi-ms7758"]
-
-
-def listeners_wrong(listeners):
-    if not listeners:
-        return ["no listeners"]
-    got = {n: l for n, l in listeners.items() if l.get("host") == "acer-swift" and (l.get("port") == 4190 or "github" in n.lower())}
-    return [] if got == {"github-egress": {"host": "acer-swift", "port": 4190, "from": FLEET_FROM}} else [json.dumps(got, sort_keys=True)]
-
-
-def check_fleet_site(site, fleet):
-    addrs = fleet.get("addresses", {})
-    callers = " ".join(a for h in fleet.get("from", []) for a in addrs[h])
-    check(fleet.get("from") == FLEET_FROM and f"@outside not remote_ip {callers}\n" in site
-          and "header_up X-Pool-Slot {http.request.header.X-Pool-Slot}\n" in site and "{pool_slot}" not in site
-          and all(f"remote_ip {' '.join(addrs.get(h, ['none']))}\n" in site and f"header_regexp X-Pool-Slot ^{h}-dev[1-9][0-9]{{0,2}}$\n" in site
-                  for h in FLEET_FROM),
-          f"acer's github-fleet site admits msi's and asus's addresses alone, each naming a slot of its own host, and names the filter slot by that header ({fleet})")
-    outside = site_wrong(site, r"https://(api\.)?github\.com", [("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", False),
-                                                               ("POST", "/repos/sammasak/nixos-config/pulls", False),
-                                                               ("GET", "/x/pub/info/refs?service=git-upload-pack", False)])
-    check(outside == [], f"acer's github-fleet site refuses a caller off its callers' addresses ({outside})")
-    open_site = site.replace(f"@outside not remote_ip {callers}\n", f"@outside not remote_ip {callers} 127.0.0.1\n")
-
-    def called_from(h):
-        return open_site.replace(f"remote_ip {' '.join(addrs.get(h, ['none']))}\n", "remote_ip 127.0.0.1\n")
-
-    local = called_from("msi-ms7758")
-    filtered_slot("acer's github-fleet, called from msi's address,", local, r"https://(api\.)?github\.com", {"X-Pool-Slot": "msi-ms7758-dev2"})
-    GitHubRecorder.seen, GitHubRecorder.slots = [], []
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    pulls = "/repos/sammasak/nixos-config/pulls"
-    try:
-        to = f"http://127.0.0.1:{upstream.server_port}"
-        wrong = site_wrong(re.sub(r"unix/\S+", f"127.0.0.1:{upstream.server_port}", local), r"https://(api\.)?github\.com",
-                           [("POST", pulls, 200, {"X-Pool-Slot": "msi-ms7758-dev2"}, 2)]
-                           + [("POST", pulls, 403, h, 2) for h in ({}, {"X-Pool-Slot": "dev1"}, {"X-Pool-Slot": "asus-b460m-dev2"},
-                                                                  {"X-Pool-Slot": "msi-ms7758-dev0"}, {"X-Pool-Slot": "msi-ms7758-dev2x"},
-                                                                  {"X-Pool-Slot": "msi-ms7758"})]
-                           + [("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 403)], to)
-        wrong += site_wrong(re.sub(r"unix/\S+", f"127.0.0.1:{upstream.server_port}", called_from("asus-b460m")),
-                            r"https://(api\.)?github\.com", [("POST", pulls, 403, {"X-Pool-Slot": "msi-ms7758-dev2"}, 2)], to)
-    finally:
-        upstream.shutdown()
-    check(wrong == [] and GitHubRecorder.slots == ["msi-ms7758-dev2"],
-          f"a pull request from msi's address naming msi-ms7758-dev2 reaches the filter as that slot; no slot, another host's, a bare or malformed one, or msi's slot from asus's address is refused ({wrong}, {GitHubRecorder.slots})")
-
-
-def check_forward_site(site, url):
-    GitHubRecorder.seen, GitHubRecorder.slots = [], []
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    auth = {"Authorization": "token held-by-the-host", "X-Pool-Slot": "acer-swift-dev1"}
-    try:
-        wrong = site_wrong(site, re.escape(url), [
-            ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 200, auth, 2),
-            ("POST", "/sammasak/nixos-config/git-receive-pack", 200, auth, 2), ("POST", "/repos/sammasak/nixos-config/pulls", 200, auth, 2),
-            ("GET", "/x/pub/info/refs?service=git-upload-pack", 200), ("GET", "/sammasak/../x/info/refs", False),
-            ("GET", "/sammasak%2fx/info/refs", False), ("GET", "/sammasak//x/info/refs", False),
-        ], f"http://127.0.0.1:{upstream.server_port}") if site else ["no github-dev1 site"]
-    finally:
-        upstream.shutdown()
-    check(wrong == [] and re.findall(r"reverse_proxy (\S+)", site) == [url] and len(GitHubRecorder.seen) == 4
-          and all(a is None for _, a in GitHubRecorder.seen) and GitHubRecorder.slots == ["msi-ms7758-dev1"] * 4,
-          f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, as slot msi-ms7758-dev1 whatever the guest names, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen}, {GitHubRecorder.slots})")
 
 
 IDLE_TREE = ["system.slice/run-wrappers.mount", "user.slice/user-1000.slice/user@1000.service/init.scope",
@@ -434,11 +361,11 @@ def check_push_filter():
     acer = json.loads(out.stdout) if out.returncode == 0 else {}
     f = acer.get("filter", {})
     slots = f.get("slots", {})
-    check(slots and all(v == {"repos": acer.get("repos"), **({"fleet": True} if n in FLEET_FROM else {})}
-                        and (n in FLEET_FROM or n.startswith("acer-swift-")) for n, v in slots.items())
+    check(slots and all(v == {"repos": acer.get("repos"), "branches": PANE_BRANCHES if n == "acer-swift-host" else ["pool"]}
+                        and n.startswith("acer-swift-") for n, v in slots.items()) and "acer-swift-host" in slots
           and f.get("User") == acer.get("egressUser") == "dev-env-egress" and f.get("DynamicUser") is True
           and acer.get("egressDynamic") is True and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"],
-          f"acer's filter reads each agent's repositories with no network, as the proxy's dynamic user dev-env-egress, so the socket pair shares one uid and lukas owns neither ({f or out.stderr.strip()[-300:]})")
+          f"acer's filter reads each slot's repositories and branch prefixes, pool alone for a guest and pool, fix, feat, dash and docs for the host's own site, with no network, as the proxy's dynamic user dev-env-egress, so the sockets share one uid and lukas owns none ({f or out.stderr.strip()[-300:]})")
     ticket = acer.get("ticket1", {})
     sites = sites_of(acer.get("caddy", ""))
     lane_ticket = sites.get("lane-ticket1", "")
@@ -503,12 +430,15 @@ def check_push_filter():
           f"no DynamicUser unit on the egress path preserves its runtime directories: systemd would put them under "
           f"/run/private (root 0700), out of the other unit's and node-exporter's reach ({preserved})")
     sites = sites_of(acer.get("caddy", ""))
-    check(set(FLEET_FROM) <= set(slots), f"acer's filter holds msi's and asus's forwarded calls as slots of their own ({sorted(slots)})")
-    check_fleet_site(sites.get("github-fleet", ""), acer.get("fleet", {}))
-    check_forward_site(sites_of(acer.get("msiCaddy", "")).get("github-dev1", ""), acer.get("fleet", {}).get("url", "none"))
-    for slot in (n for n in slots if n not in FLEET_FROM):
+    check(f.get("listen") == "/run/exec-pool-push-filter" and "X-Pool-Slot" not in acer.get("caddy", ""),
+          f"acer's filter listens in its own runtime directory, one socket per slot, and no site names a slot by a header ({f.get('listen')})")
+    for slot in slots:
         n = slot.removeprefix("acer-swift-")
         site = sites.get(f"github-{n}", "")
+        check(set(re.findall(r"unix/(\S+)", site)) == {f"/run/exec-pool-push-filter/{slot}.sock"},
+              f"{n}'s site proxies to the filter's socket of {slot} and to no other socket ({sorted(set(re.findall(r'unix/(.+)', site)))})")
+        if n == "host":
+            continue
         if n == "ticket1":
             with tempfile.TemporaryDirectory() as t:
                 stub = re.sub(r"unix/\S+", f"unix/{t}/filter.sock", site)
@@ -517,10 +447,10 @@ def check_push_filter():
                          + [("GET", "/repos/sammasak/nixos-config/issues", False), ("POST", "/graphql", False),
                             ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 502)])
                 wrong = site_wrong(stub, r"https://(api\.)?github\.com", cases) if site else ["no site"]
-                check(not wrong and "header_up X-Pool-Slot acer-swift-ticket1\n" in site and site.find("handle @receive {") < site.find("handle @git {"),
+                check(not wrong and site.find("handle @receive {") < site.find("handle @git {"),
                       f"ticket1 can fetch and use the pool push filter while REST and GraphQL are denied ({wrong})")
             continue
-        check(f"header_up X-Pool-Slot {slot}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
+        check(site.find("handle @receive {") < site.find("handle @git {")
               and -1 < site.find("handle @pulls {") < site.find("handle @read {")
               and -1 < site.find("handle @pullEdit {") < site.find("handle @read {") and "@write" not in site,
               f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {slot}, ahead of its git and read routes, and has no direct write route")
@@ -530,16 +460,9 @@ def check_push_filter():
     check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
           f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
     check_ntfy_site(sites.get("ntfy-host", ""), acer.get("ntfyPort"))
-    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind " + ACER_LAN + ":4190\n  log github-fleet\n}\n", "http://:4191 {\n  log github-fleet\n}\n", "http://:4190 {\n  log github-x\n}\n",
-                                           "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
-                                           "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n",
-                                           "http://127.0.0.1:4102 {\n  bind 127.0.0.1\n  log github-host\n}\n"]
-    check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, the github-fleet site on :4190 with no bind, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway and ntfy sites (hostEgress) on 127.0.0.1, no other bind; a site bound to acer's LAN address on 4190, github-fleet on another port or another site on :4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
-    ls = acer.get("listeners", {})
-    check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p, "from": f}})
-                                          for n, p, f in [("x", 4190, []), ("github-egress", 4191, FLEET_FROM), ("github-egress", 4190, FLEET_FROM + ["lenovo-21CB001PMX"])]),
-          f"acer's one GitHub fleet listener is github-egress on 4190, admitting asus-b460m and msi-ms7758 alone; another on 4190, it on 4191 or lenovo among its callers is caught ({listeners_wrong(ls)})")
+    caddy = acer.get("caddy", "")
+    check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in CADDY_SEEDS),
+          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway, ntfy and github sites (hostEgress) on 127.0.0.1, no other bind; a site on every address, an egress port or the host's github site on the LAN address, a guest's unix socket or a loopback site with no bind is caught ({caddy_wrong(caddy)})")
     check_guard(acer, out.stderr.strip()[-300:])
     check_guest_ip(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])})
     check_otel(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])}, sites)
@@ -723,7 +646,7 @@ def check_agent_stop(u):
           f"stop whose park cannot push exits the container with 1 and fails, without powering off (exit {rc}, systemctl {systemctl(log)}, {len(pushes(log))} pushes)")
 
 
-def filtered_slot(what, site, upstream_re, slot=None):
+def filtered_slot(what, site, upstream_re):
     GitHubRecorder.seen, GitHubRecorder.overrides = [], []
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
@@ -754,7 +677,6 @@ def filtered_slot(what, site, upstream_re, slot=None):
                                   ("POST", "/repos/sammasak/nixos-config/check-suites", False),
                                   ("GET", "/repos/sammasak/nixos-config/pulls?override", True,
                                    {"X-HTTP-Method-Override": "PATCH"}, 2)])
-            cases = [(m, p, a, {**(slot or {}), **(more[0] if more else {})}, 2) for m, p, a, *more in cases]
             wrong = site_wrong(local, upstream_re, cases, f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
@@ -811,19 +733,27 @@ def check_github_proxy(site):
 
 
 class GitHubRecorder(http.server.BaseHTTPRequestHandler):
-    """GitHub as the site's upstream: each path that reached it and the Authorization it carried, and each method
-    override header that reached it."""
+    """GitHub as the site's upstream: each path that reached it and the Authorization it carried, each body, and each
+    method override header that reached it. It answers any origin, as GitHub's API does."""
     seen = []
     overrides = []
-    slots = []
+    bodies = []
 
     def answer(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = b""
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            while (n := int(self.rfile.readline().split(b";")[0], 16)) > 0:
+                body += self.rfile.read(n)
+                self.rfile.readline()
+            self.rfile.readline()
+        else:
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         GitHubRecorder.seen.append((self.path, self.headers.get("Authorization")))
-        GitHubRecorder.slots += self.headers.get_all("X-Pool-Slot") or []
+        GitHubRecorder.bodies.append(body)
         GitHubRecorder.overrides += self.headers.get_all("X-HTTP-Method-Override") or []
         self.send_response(200)
         self.send_header("Content-Length", "0")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = do_HEAD = answer
@@ -1032,6 +962,379 @@ def check_guard(acer, err):
         check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
 
 
+SIGNER = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  lib = flake.inputs.nixpkgs.lib;
+  failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  wiring = c: let
+    dev = c.services.devEnvironments;
+    u = c.systemd.services.dev-env-egress.serviceConfig;
+    filter = lib.splitString " " c.systemd.services.exec-pool-push-filter.serviceConfig.ExecStart;
+    egressUnits = names: lib.filter (lib.hasPrefix "dev-env-egress") (builtins.attrNames names);
+  in {
+    load = u.LoadCredential;
+    order = { inherit (c.systemd.services.dev-env-egress) requires after; };
+    guardAlert = c.systemd.services.dev-environments-firewall.onFailure;
+    pre = u.ExecStartPre or [ ];
+    services = egressUnits c.systemd.services;
+    paths = egressUnits c.systemd.paths;
+    secrets = lib.filter (lib.hasPrefix "github_egress_") (builtins.attrNames c.sops.secrets);
+    caddy = builtins.readFile (lib.last (lib.splitString " " u.ExecStart));
+    failing = failing c;
+    filter = {
+      exe = builtins.head filter;
+      text = builtins.readFile (builtins.head filter);
+      slots = builtins.fromJSON (builtins.readFile (builtins.elemAt filter 3));
+    };
+    guard = c.systemd.services.dev-environments-firewall.script;
+    inherit (dev) uid;
+    inherit (dev.egress.github) port;
+    repos = c.sam.workers.repos;
+  };
+  seeded = flake.nixosConfigurations.acer-swift.extendModules { modules = [ {
+    sam.workers.ghTokenFile = null;
+    sam.fleet.listeners.github-egress = { host = "acer-swift"; port = 4190; from = [ "msi-ms7758" ]; };
+    services.devEnvironments.instances.host = { };
+    sam.fleet.listeners.gh-sign = { host = "acer-swift"; port = 4102; from = [ "msi-ms7758" ]; };
+    services.devEnvironments.egress.ntfy.secrets = {
+      gh-hosts = "/home/lukas/.config/gh/hosts.yml";
+      gh-runtime = "/run/user/1000/gh/hosts.yml";
+      gh-climb = "/run/secrets/../../home/lukas/.config/gh/hosts.yml";
+    };
+  } ]; };
+  slotHosts = [ "acer-swift" "asus-b460m" "msi-ms7758" ];
+  absent = lib.filter (h: flake.nixosConfigurations.${h}.config.sam.workers.ghTokenFile == null) slotHosts;
+in if absent != [ ] then { inherit absent; } else {
+  hosts = lib.genAttrs slotHosts (h: wiring flake.nixosConfigurations.${h}.config);
+  seeded = failing seeded.config;
+}
+"""
+CREDENTIALS = "/run/credentials/dev-env-egress.service/"
+GITHUB_SECRETS = {f"github_egress_{k}": f"/run/secrets/github_egress_{k}" for k in ("token", "basic")}
+PANE_BRANCHES = ["pool", "fix", "feat", "dash", "docs"]
+CADDY_SEEDS = ["http://:4190 {\n  log github-fleet\n}\n", "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
+               "http://:4102 {\n  bind 192.168.10.110\n  log github-host\n}\n", "http://127.0.0.1:4102 {\n  log github-host\n}\n",
+               "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n"]
+SEEDED = {"the GitHub secret file absent": ("secrets/github/egress.yaml", "owner"),
+          "a github-egress fleet listener": ("sam.fleet.listeners", "github-egress"),
+          "an instance named host": ("instances.host",),
+          "a fleet listener under another name on the proxy's GitHub port": ("sam.fleet.listeners gh-sign:", "acer-swift"),
+          "a credential read from a home": ("gh-hosts is /home/lukas/.config/gh/hosts.yml", "/run/secrets/"),
+          "a credential read from the host user's runtime directory": ("gh-runtime is /run/user/1000/gh/hosts.yml", "/run/secrets/"),
+          "a credential path that climbs out of /run/secrets": ("gh-climb is /run/secrets/../../home/lukas/.config/gh/hosts.yml", "/run/secrets/")}
+CREDENTIAL_ROOTS = ("/run/secrets/", "/run/agents-lane/")
+GUARD_UNIT = "dev-environments-firewall.service"
+GUARD_PROBE = r"""
+import fcntl, json, socket, struct, subprocess, sys
+nft, port, uid = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+rules = sys.stdin.read()
+fcntl.ioctl(socket.socket(), 0x8914, struct.pack("16sH", b"lo", 1))
+listener = socket.socket()
+listener.bind(("127.0.0.1", port))
+listener.listen()
+def reached():
+    try:
+        socket.create_connection(("127.0.0.1", port), 2).close()
+        return True
+    except OSError:
+        return False
+out = [reached()]
+for text in (rules, rules.replace(f"meta skuid != {uid} ", "meta skuid != 0 ")):
+    subprocess.run([nft, "-f", "-"], input=text, text=True, check=True)
+    out.append(reached())
+print(json.dumps(out))
+"""
+
+
+def recorded(site, cases):
+    """The cases site answers wrongly and what GitHub saw of them, {path: Authorization}."""
+    GitHubRecorder.seen = []
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    try:
+        wrong = site_wrong(site, r"https://(api\.)?github\.com", cases, f"http://127.0.0.1:{upstream.server_port}") if site else ["no site"]
+    finally:
+        upstream.shutdown()
+    return wrong, {p.split("?")[0]: a for p, a in GitHubRecorder.seen}
+
+
+def pkt(*refs, new="1" * 40):
+    """A receive-pack request's commands setting refs to new: created, or deleted when new is all zero."""
+    lines = b""
+    for i, ref in enumerate(refs):
+        update = f"{'1' * 40 if new == '0' * 40 else '0' * 40} {new} {ref}".encode() + (b"\x00 report-status" if i == 0 else b"") + b"\n"
+        lines += b"%04x%s" % (len(update) + 4, update)
+    return lines + b"0000"
+
+
+def wait_listening(what, proc, log, connect):
+    deadline = time.monotonic() + 30
+    while True:
+        if proc.poll() is not None:
+            return f"{what} exited {proc.returncode}: {pathlib.Path(log).read_text()[-300:]}"
+        try:
+            connect()
+            return None
+        except OSError:
+            if time.monotonic() > deadline:
+                return f"{what} did not listen within 30 s"
+            time.sleep(0.1)
+
+
+def unix_connect(path):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(path)
+
+
+def pane_calls(host, v, calls):
+    """host's own GitHub site and its push site, as rendered, in one Caddy with the host's filter between them, started
+    from the unit's own program on the host's slot names; GitHub is a recorder and the two credentials are files of a
+    temp dir. For each (method, path, body, headers) of calls: its status, what reached GitHub of it, as
+    [(path, Authorization, body)], and the Access-Control-Allow-Origin it answered with; then whether 127.0.0.2,
+    another address of this machine, reaches the site."""
+    sites = sites_of(v["caddy"])
+    pane, push = sites.get("github-host", ""), sites.get("github-push", "")
+    if not pane or not push or pane.split("\n")[1].strip() != "bind 127.0.0.1":
+        return f"no github-host site bound to 127.0.0.1 alone, or no push site ({sorted(sites)})", None
+    GitHubRecorder.seen, GitHubRecorder.bodies = [], []
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    procs = []
+    with tempfile.TemporaryDirectory() as d:
+        pathlib.Path(d, "github_egress_token").write_text("test-token")
+        pathlib.Path(d, "github_egress_basic").write_text("dGVzdA==")
+        pathlib.Path(d, "filter").mkdir()
+        pathlib.Path(d, "slots.json").write_text(json.dumps(v["filter"]["slots"]))
+
+        def local(site):
+            site = re.sub(r"https://(api\.)?github\.com", f"http://127.0.0.1:{upstream.server_port}", site)
+            return site.replace("/run/exec-pool-push-filter/", f"{d}/filter/").replace("/run/dev-env-egress-push/", f"{d}/").replace(CREDENTIALS, f"{d}/")
+
+        conf = pathlib.Path(d, "Caddyfile")
+        conf.write_text("{\n admin off\n auto_https off\n}\n" + f"http://127.0.0.1:{port} {{{local(pane)}" + f"http:// {{{local(push)}")
+        try:
+            with open(f"{d}/filter.err", "w") as err:
+                procs.append(subprocess.Popen([v["filter"]["exe"], f"{d}/filter", f"{d}/push.sock", f"{d}/slots.json", f"{d}/prom"],
+                                              stdout=subprocess.DEVNULL, stderr=err))
+            with open(f"{d}/caddy.err", "w") as err:
+                procs.append(subprocess.Popen([shutil.which("caddy"), "run", "--adapter", "caddyfile", "--config", str(conf)],
+                                              stdout=subprocess.DEVNULL, stderr=err, env=dict(os.environ, HOME=d)))
+            down = (wait_listening("the filter", procs[0], f"{d}/filter.err", lambda: unix_connect(f"{d}/filter/{host}-host.sock"))
+                    or wait_listening("caddy", procs[1], f"{d}/caddy.err", lambda: socket.create_connection(("127.0.0.1", port), 0.2).close())
+                    or wait_listening("caddy's push site", procs[1], f"{d}/caddy.err", lambda: unix_connect(f"{d}/push.sock")))
+            if down:
+                return down, None
+            out = []
+            for method, path, body, headers in calls:
+                before = len(GitHubRecorder.seen)
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                conn.request(method, path, body=json.dumps(body).encode() if isinstance(body, dict | list) else body, headers=headers)
+                resp = conn.getresponse()
+                resp.read()
+                conn.close()
+                out.append((resp.status, [(p.split("?")[0], a, b) for (p, a), b in zip(GitHubRecorder.seen[before:], GitHubRecorder.bodies[before:])],
+                            resp.getheader("Access-Control-Allow-Origin")))
+            try:
+                socket.create_connection(("127.0.0.2", port), 2).close()
+                elsewhere = True
+            except OSError:
+                elsewhere = False
+            return out, elsewhere
+        finally:
+            for proc in procs:
+                proc.terminate()
+                proc.wait(5)
+            upstream.shutdown()
+
+
+def check_host_pane(host, v):
+    """The write path of a host pane (#2090): the host user's pushes to pool/, fix/, feat/, dash/ and docs/ branches of
+    the listed repositories, their pull requests and comments, fetches and REST reads, signed by the host's proxy;
+    everything else is refused before GitHub, a browser of the host user's included: a request with an Origin or a
+    Sec-Fetch-Site header, and a push that is not of git's own content type."""
+    slot, repo = f"{host}-host", (v.get("repos") or ["none/none"])[0]
+    slots = v["filter"]["slots"]
+    check(slots.get(slot) == {"repos": v.get("repos"), "branches": PANE_BRANCHES} and v["filter"]["text"].startswith("#!")
+          and all(s["branches"] == ["pool"] for n, s in slots.items() if n != slot) and len(slots) > 1,
+          f"{host}'s filter holds its host site to the fleet's repositories under pool, fix, feat, dash and docs, and every guest slot to pool ({slots})")
+    git, api = f"/{repo}", f"/repos/{repo}"
+    J, P = {"Content-Type": "application/json"}, {"Content-Type": "application/x-git-receive-pack-request"}
+    basic, token = "Basic dGVzdA==", "token test-token"
+    pr = {"base": "main", "title": "t", "draft": True}
+    push, feat, readme = f"{git}.git/git-receive-pack", pkt("refs/heads/feat/x"), f"{api}/contents/README.md"
+    page = {"Origin": "https://evil.example"}
+    passes = [
+        ("fetches a listed repository's refs", "GET", f"{git}/info/refs?service=git-upload-pack", None, {}, (f"{git}/info/refs", basic)),
+        ("fetches its objects", "POST", f"{git}.git/git-upload-pack", b"0000", {}, (f"{git}.git/git-upload-pack", basic)),
+        ("reads its push advertisement", "GET", f"{git}/info/refs?service=git-receive-pack", None, {}, (f"{git}/info/refs", basic)),
+        ("reads its pull requests over REST, its own Authorization replaced", "GET", f"{api}/pulls?state=open", None, {"Authorization": "token mine"}, (f"{api}/pulls", token)),
+        ("reads an issue over REST", "GET", f"{api}/issues/5", None, {}, (f"{api}/issues/5", token)),
+        ("edits a pull request's title", "PATCH", f"{api}/pulls/5", {"title": "t2"}, J, (f"{api}/pulls/5", token)),
+    ] + [(f"pushes refs/heads/{b}/x-1", "POST", f"{git}.git/git-receive-pack", pkt(f"refs/heads/{b}/x-1"), P, (f"{git}.git/git-receive-pack", basic)) for b in PANE_BRANCHES
+    ] + [(f"opens a draft pull request from {b}/x-1", "POST", f"{api}/pulls", {**pr, "head": f"{b}/x-1"}, J, (f"{api}/pulls", token)) for b in PANE_BRANCHES]
+    comment = ("POST", f"{api}/issues/5/comments", {"body": "Grade: 9/10 (head 0123456)\nEvidence: python3 t.py passed"}, J)
+    refused = [
+        ("a push to main", "POST", f"{git}.git/git-receive-pack", pkt("refs/heads/main"), P),
+        ("a push to a tag", "POST", f"{git}.git/git-receive-pack", pkt("refs/tags/v1"), P),
+        ("a push to a prefix off its list", "POST", f"{git}.git/git-receive-pack", pkt("refs/heads/feature/x"), P),
+        ("a push to feat/x beside main", "POST", f"{git}.git/git-receive-pack", pkt("refs/heads/feat/x", "refs/heads/main"), P),
+        ("a deletion of feat/x", "POST", f"{git}.git/git-receive-pack", pkt("refs/heads/feat/x", new="0" * 40), P),
+        ("a push to feat/x of a repository off the list", "POST", "/x/pub.git/git-receive-pack", pkt("refs/heads/feat/x"), P),
+        ("a pull request from main", "POST", f"{api}/pulls", {**pr, "head": "main"}, J),
+        ("a pull request from a fork's feat/x", "POST", f"{api}/pulls", {**pr, "head": "other:feat/x"}, J),
+        ("a pull request whose head is in a repository off the list", "POST", f"{api}/pulls", {**pr, "head": "feat/x", "head_repo": "x/pub"}, J),
+        ("a pull request in a repository off the list", "POST", "/repos/x/pub/pulls", {**pr, "head": "feat/x"}, J),
+        ("a pull request closed or retargeted by an edit", "PATCH", f"{api}/pulls/5", {"state": "closed", "base": "x"}, J),
+        ("a merge", "PUT", f"{api}/pulls/5/merge", {"merge_method": "squash"}, J),
+        ("a branch merge", "POST", f"{api}/merges", {"base": "main", "head": "feat/x"}, J),
+        ("a branch update", "PUT", f"{api}/pulls/5/update-branch", {}, J),
+        ("a review", "POST", f"{api}/pulls/5/reviews", {"event": "APPROVE"}, J),
+        ("a reviewer request", "POST", f"{api}/pulls/5/requested_reviewers", {"reviewers": ["o"]}, J),
+        ("a review comment", "POST", f"{api}/pulls/5/comments", {"body": "b"}, J),
+        ("a GraphQL pull request", "POST", "/graphql", {"query": "mutation { createPullRequest }"}, J),
+        ("a GraphQL comment", "POST", "/graphql", {"query": "mutation { addComment }"}, J),
+        ("a GraphQL merge, auto-merge or merge queue entry", "POST", "/graphql", {"query": "mutation { enablePullRequestAutoMerge mergePullRequest enqueuePullRequest }"}, J),
+        ("a GraphQL query", "POST", "/graphql", {"query": "query { viewer { login } }"}, J),
+        ("a GraphQL read by GET", "GET", "/graphql?query=%7Bviewer%7Blogin%7D%7D", None, {}),
+        ("a label on an issue", "POST", f"{api}/issues/5/labels", {"labels": ["bug"]}, J),
+        ("an issue's labels replaced", "PUT", f"{api}/issues/5/labels", {"labels": ["bug"]}, J),
+        ("an issue's label removed", "DELETE", f"{api}/issues/5/labels/bug", None, {}),
+        ("a new repository label", "POST", f"{api}/labels", {"name": "x"}, J),
+        ("a repository label edited", "PATCH", f"{api}/labels/approved", {"new_name": "x"}, J),
+        ("a new issue, which could carry labels", "POST", f"{api}/issues", {"title": "t", "labels": ["approved"]}, J),
+        ("an issue edit", "PATCH", f"{api}/issues/5", {"state": "closed"}, J),
+        ("an assignment", "POST", f"{api}/issues/5/assignees", {"assignees": ["o"]}, J),
+        ("a comment's edit", "PATCH", f"{api}/issues/comments/9", {"body": "b"}, J),
+        ("a comment's deletion", "DELETE", f"{api}/issues/comments/9", None, {}),
+        ("a comment forging a slot's signature", "POST", f"{api}/issues/5/comments", {"body": f"x\n-- {host}-dev1"}, J),
+        ("a comment forging its own signature", "POST", f"{api}/issues/5/comments", {"body": f"x\n-- {slot}"}, J),
+        ("a comment with a marker only the picker writes", "POST", f"{api}/issues/5/comments", {"body": "Live: PASS (abc1234) acer"}, J),
+        ("a comment in a repository off the list", "POST", "/repos/x/pub/issues/5/comments", {"body": "b"}, J),
+        ("a ruleset read", "GET", f"{api}/rulesets", None, {}),
+        ("a ruleset", "POST", f"{api}/rulesets", {"name": "x"}, J),
+        ("a branch protection", "PUT", f"{api}/branches/main/protection", {}, J),
+        ("a repository setting", "PATCH", api, {"private": False}, J),
+        ("a repository deletion", "DELETE", api, None, {}),
+        ("a collaborator", "PUT", f"{api}/collaborators/x", {}, J),
+        ("a deploy key", "POST", f"{api}/keys", {"key": "k"}, J),
+        ("a webhook", "POST", f"{api}/hooks", {}, J),
+        ("an Actions secret", "PUT", f"{api}/actions/secrets/X", {}, J),
+        ("a release", "POST", f"{api}/releases", {"tag_name": "v1"}, J),
+        ("a file by the contents API", "PUT", f"{api}/contents/x", {"content": ""}, J),
+        ("a ref by the refs API", "POST", f"{api}/git/refs", {"ref": "refs/heads/feat/x", "sha": "1" * 40}, J),
+        ("a ref moved by the refs API", "PATCH", f"{api}/git/refs/heads/main", {"sha": "1" * 40, "force": True}, J),
+        ("a ref deleted by the refs API", "DELETE", f"{api}/git/refs/heads/feat/x", None, {}),
+        ("a workflow dispatch", "POST", f"{api}/actions/workflows/ci.yml/dispatches", {"ref": "main"}, J),
+        ("a commit status", "POST", f"{api}/statuses/" + "0" * 40, {"state": "success"}, J),
+        ("a read of a repository off the list", "GET", "/repos/x/pub", None, {}),
+        ("the user's own account", "GET", "/user", None, {}),
+        ("an encoded dot segment", "GET", f"{api}/%2e%2e/pulls", None, {}),
+        ("a dot segment", "GET", f"{api}/./pulls", None, {}),
+        ("a doubled slash", "GET", f"{api}//pulls", None, {}),
+        ("a parent segment from a repository off the list into a listed one", "GET", f"/x/pub/../{repo.split('/')[1]}/info/refs?service=git-upload-pack", None, {}),
+        ("a web page's push, posted as text/plain without a preflight", "POST", push, feat, {"Content-Type": "text/plain", **page, "Sec-Fetch-Site": "cross-site"}),
+        ("a push of git's content type with an Origin", "POST", push, feat, {**P, **page}),
+        ("a push of git's content type with an Origin of null", "POST", push, feat, {**P, "Origin": "null"}),
+        ("a push of git's content type that a browser fetched (Sec-Fetch-Site)", "POST", push, feat, {**P, "Sec-Fetch-Site": "same-origin"}),
+        ("a push posted as text/plain by no browser", "POST", push, feat, {"Content-Type": "text/plain"}),
+        ("a push posted as a form", "POST", push, feat, {"Content-Type": "application/x-www-form-urlencoded"}),
+        ("a push with no Content-Type", "POST", push, feat, {}),
+        ("a web page's read of a listed repository's file (Origin)", "GET", readme, None, page),
+        ("a browser's read of it from a typed address (Sec-Fetch-Site: none)", "GET", readme, None, {"Sec-Fetch-Site": "none"}),
+        ("a web page's comment", "POST", f"{api}/issues/5/comments", {"body": "b"}, {**J, **page}),
+    ]
+    got, elsewhere = pane_calls(host, v, [c[1:5] for c in passes] + [comment] + [c[1:] for c in refused])
+    if elsewhere is None:
+        check(False, f"{host}'s host site, filter and push site run ({got})")
+        return
+    for (what, *_, want), (status, reached, cors) in zip(passes, got):
+        check(status == 200 and [r[:2] for r in reached] == [want] and cors is None,
+              f"{host}'s host user {what}: {want[0]} reaches GitHub once, signed {want[1].split()[0]}, and the answer names no "
+              f"origin a web page could read it from ({status}, {[r[:2] for r in reached]}, {cors})")
+    status, reached, _ = got[len(passes)]
+    sent = [json.loads(b) for _, _, b in reached]
+    check(status == 200 and [r[:2] for r in reached] == [(comment[1], token)] and sent == [{"body": f"{comment[2]['body']}\n\n-- {slot}"}],
+          f"{host}'s host user comments on an issue or pull request, a grade too: it reaches GitHub once, signed with the token and the last line -- {slot} ({status}, {sent})")
+    for (what, *_), (status, reached, _) in zip(refused, got[len(passes) + 1:]):
+        check(status == 403 and reached == [], f"{host}'s host site refuses {what}: 403, nothing reaches GitHub ({status}, {[r[:2] for r in reached]})")
+    check(elsewhere is False, f"{host}'s host site listens on 127.0.0.1 alone: another address of the machine is refused its port, so no guest or LAN address reaches it ({elsewhere})")
+
+
+def check_pane_guard(host, v):
+    """host's guard ruleset loaded by GUARD_PROBE in a private user and network namespace, where the probe is uid 0, not
+    the host user: whether it reaches a listener on 127.0.0.1 at the GitHub site's port before any rule, under the
+    ruleset, and under the ruleset with uid 0 admitted in the host user's place."""
+    ruleset = (v.get("guard") or "").partition("<<'EOF'\n")[2].partition("\nEOF")[0]
+    rule = re.search(r"ip daddr 127\.0\.0\.1 tcp dport \{ ([0-9, ]+) \} meta skuid != ([0-9]+) reject", ruleset)
+    check(rule is not None and str(v.get("port")) in rule[1].split(", ") and rule[2] == str(v.get("uid")) != "0",
+          f"{host}'s guard rejects 127.0.0.1:{v.get('port')} from any uid but its user's {v.get('uid')} ({rule and rule[0]})")
+    nft, unshare = shutil.which("nft"), shutil.which("unshare")
+    res = subprocess.run([unshare, "-rn", sys.executable, "-c", GUARD_PROBE, nft, str(v.get("port")), str(v.get("uid"))],
+                         input=ruleset, capture_output=True, text=True)
+    got = json.loads(res.stdout) if res.returncode == 0 else res.stderr.strip()[-300:]
+    check(got == [True, False, True],
+          f"{host}'s guard, loaded in a private network namespace: a process of another uid is refused 127.0.0.1:{v.get('port')}, and reaches it "
+          f"once the same ruleset admits its uid instead, so the uid rule alone refuses it ({got})")
+
+
+def check_signer():
+    """Each slot host signs GitHub from the two sops secrets of sam.workers.ghTokenFile, read by Caddy from the proxy's
+    own credentials alone: no home, no extraction, no path unit, no fleet listener, no forwarding site."""
+    out = run_eval(SIGNER % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    if got.get("absent"):
+        check(False, f"{', '.join(got['absent'])}: sam.workers.ghTokenFile is null, secrets/github/egress.yaml is not in the tree: the owner "
+              "creates it with sops, keys `token` and `basic` (base64 of `x-access-token:` and the token), for the recipients of "
+              "its rule in secrets/.sops.yaml; no slot host's proxy evaluates without it, so nothing else was checked")
+        return False
+    hosts = got.get("hosts", {})
+    check(sorted(hosts) == ["acer-swift", "asus-b460m", "msi-ms7758"], f"acer, asus and msi evaluate as committed ({out.stderr.strip()[-600:]})")
+    seeded = got.get("seeded", [])
+    for what, marks in SEEDED.items():
+        check(any(all(m in message for m in marks) for message in seeded),
+              f"acer with {what} fails an assertion naming {' and '.join(marks)} ({[m for m in seeded if marks[0] in m]})")
+    for h, v in sorted(hosts.items()):
+        loaded = dict(l.split(":", 1) for l in v["load"])
+        read = set(re.findall(r"\{file\.([^}]+)\}", v["caddy"]))
+        check(v["failing"] == [], f"{h} as committed fails no assertion ({v['failing']})")
+        check(GITHUB_SECRETS.items() <= loaded.items() and all(p.startswith(CREDENTIAL_ROOTS) and ".." not in p.split("/") for p in loaded.values())
+              and sorted(v["secrets"]) == sorted(GITHUB_SECRETS) and v["pre"] == [] and v["services"] == ["dev-env-egress"] and v["paths"] == []
+              and {CREDENTIALS + n for n in GITHUB_SECRETS} <= read
+              and all(f.startswith(CREDENTIALS) and f[len(CREDENTIALS):] in loaded for f in read),
+              f"{h}: the proxy loads the two GitHub secrets from /run/secrets and nothing from outside {' and '.join(CREDENTIAL_ROOTS)}, runs no extraction, has no "
+              f"path or second unit, and its Caddyfile reads only credentials the unit loads ({v['load']}, {v['pre']}, {v['services']}, {v['paths']}, {sorted(read)})")
+        check(GUARD_UNIT in v["order"]["requires"] and GUARD_UNIT in v["order"]["after"] and v["guardAlert"] == ["dev-env-alert@%n.service"],
+              f"{h}: the proxy requires the guard that keeps its 127.0.0.1 sites to the host user and starts after it, so it never "
+              f"listens without the uid rule, and a guard that fails pages ({v['order']}, {v['guardAlert']})")
+        targets = set(re.findall(r"reverse_proxy (\S+)", "".join(s for n, s in sites_of(v["caddy"]).items() if n.startswith("github-"))))
+        check(caddy_wrong(v["caddy"]) == [] and "4190" not in v["caddy"] and "X-Pool-Slot" not in v["caddy"]
+              and targets and all(re.fullmatch(r"https://(api\.)?github\.com|unix//run/exec-pool-push-filter/" + re.escape(h) + r"-[a-z0-9-]+\.sock", t) for t in targets),
+              f"{h}: its Caddyfile holds only the sites and binds a proxy may have, and its GitHub sites call GitHub and this host's "
+              f"own filter sockets alone, no other host and no slot header ({caddy_wrong(v['caddy'])}, {sorted(targets)})")
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "github_egress_token").write_text("test-token")
+            pathlib.Path(d, "github_egress_basic").write_text("dGVzdA==")
+            sites = {n: s.replace(CREDENTIALS, d + "/") for n, s in sites_of(v["caddy"]).items()}
+            wrong, seen = recorded(sites.get("github-dev1", ""), [
+                ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 200),
+                ("GET", "/repos/sammasak/nixos-config/pulls", 200), ("GET", "/x/pub/info/refs?service=git-upload-pack", 200)])
+            push_wrong, pushed = recorded(sites.get("github-push", ""), [
+                ("POST", "/sammasak/nixos-config.git/git-receive-pack", 200), ("POST", "/repos/sammasak/nixos-config/pulls", 200)])
+        check(not wrong and not push_wrong
+              and seen == {"/sammasak/nixos-config/info/refs": "Basic dGVzdA==", "/repos/sammasak/nixos-config/pulls": "token test-token",
+                           "/x/pub/info/refs": None}
+              and pushed == {"/sammasak/nixos-config.git/git-receive-pack": "Basic dGVzdA==", "/repos/sammasak/nixos-config/pulls": "token test-token"},
+              f"{h}: dev1's site and the push site sign a listed repository's git with the basic credential and its "
+              f"REST with the token credential, and another repository's fetch with nothing ({wrong}, {push_wrong}, {seen}, {pushed})")
+        check_host_pane(h, v)
+        check_pane_guard(h, v)
+    return True
+
+
 HOST_GUARD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
@@ -1047,6 +1350,8 @@ def check_host_guard():
     out = run_eval(HOST_GUARD % {"root": json.dumps(ROOT)})
     hosts = json.loads(out.stdout) if out.returncode == 0 else {}
     check(set(hosts) == {"lenovo", "acer-swift"}, f"lenovo's and acer's host guards evaluate ({out.stderr.strip()[-300:]})")
+    check(4102 in hosts.get("acer-swift", {}).get("ports", []) and 4102 not in hosts.get("lenovo", {}).get("ports", [4102]),
+          f"acer, a slot host, serves its user the GitHub site on 127.0.0.1:4102; lenovo, which has no slots, does not ({ {n: h.get('ports') for n, h in hosts.items()} })")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     for name, h in sorted(hosts.items()):
         ruleset = (h.get("guard") or "").partition("<<'EOF'\n")[2].partition("\nEOF")[0]
@@ -1068,6 +1373,8 @@ def check_host_guard():
 
 def main():
     require_tools()
+    if not check_signer():
+        return finish()
     out = run_eval(GITHUB % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"acer-swift with egress.github instances in place of its slots fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")

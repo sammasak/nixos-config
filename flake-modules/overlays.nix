@@ -39,10 +39,8 @@ let
           src = inputs.pi-harness;
           inherit (inputs.pi-harness) rev;
         };
-        artex = final.callPackage ../pkgs/artex/package.nix {
-          src = inputs.artex;
-          inherit (inputs.artex) rev;
-        };
+        openWebui = final.callPackage ../pkgs/open-webui { };
+        artex = inputs.artex.packages.${final.stdenv.hostPlatform.system}.default;
         piOffload = final.callPackage ../pkgs/pi-offload/package.nix {
           src = inputs.devenv-platform;
         };

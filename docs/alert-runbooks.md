@@ -19,7 +19,10 @@ by the `monitoring-alert-annotations` check (`flake-modules/monitoring-check.nix
 | `runbook_url` | a heading in a tracked doc of this repo, on `main`; for a kube-prometheus-stack rule, upstream's page for that alert |
 
 The ntfy page (Alertmanager's webhook payload, `modules/homelab/monitoring/alertmanager.nix`) carries `summary`,
-`description` and `Query: <query>`, and a tap opens `runbook_url`; all four also show in Prometheus's alert view. Run a PromQL query at `http://prometheus.fleet.sammasak.dev:9090/graph`.
+`description` and `Query: <query>`, and a tap opens `runbook_url`; all four also show in Prometheus's alert view.
+A `Factory*` alert also carries `dashboard_url` (the factory map or its work item page, filtered to the alert's
+project and state) and `next_action` (who acts, then what they do, with no label template): for these a tap opens
+`dashboard_url` and the page ends in `Runbook: <runbook_url>`; `monitoring-alert-routes` holds both. Run a PromQL query at `http://prometheus.fleet.sammasak.dev:9090/graph`.
 
 ## HostExpectedOff
 
@@ -119,7 +122,7 @@ and `journalctl -u flake-check -n 50`.
 
 ## FlakeCheckTimerSilent
 
-Fires: `flake-check.timer` has not fired for 18 hours, four of its 4-hourly triggers (it fires whether or not main
+Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
@@ -213,6 +216,16 @@ fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
 
+## FactoryMapSeriesAbsent
+
+Fires: for 15 min at least one of the series the factory map always reads has had no sample at all (`absent()`), so
+its cards and tables say "no data". FactoryOutcomesStale does not cover this: it compares a stamp that exists. All
+eight absent: node-exporter on lenovo is not scraped, or the textfile is gone. Only the `factory_state_*` ones: no
+repository was read whole in the last run. Only `factory_slots`: the slots file or the Prometheus query failed.
+First, coordinator: the alert's query lists the series that are present. Then `systemctl status factory-outcomes
+prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The list of series is held to the map by
+`checks.x86_64-linux.grafana-dashboards`.
+
 ## FactoryPickStale
 
 Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
@@ -259,12 +272,24 @@ that skews acer and msi until a hand deploy; msi still works as a slot overnight
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
 
+## FactoryBranchWithoutPr
+
+Fires: for 5 min, a branch under `refs/heads/pool/` of a `--repos` repository holds commits its default branch lacks,
+is the head of no pull request (any state) at its tip commit, and its head commit is over 30 min old
+(`factory_pool_branch_without_pr_oldest_seconds`, `factory_pool_branches_without_pr`). A worker pushed and opened no
+PR: one with no gh sat 5 h (#2091). Only pool branches count, so the owner's own branches never fire it. Who acts: the
+coordinator, by opening the PR from the branch, until the outbox relay of #2091 does. A failed or cut read is
+`factory_outcomes_source_failed` or `_truncated` with source `<repo>-branches`. It goes to homelab-improvements.
+First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^pool/'`, then
+`gh pr create --repo sammasak/<repo> --head <branch>` with `Closes #N` of the issue the branch names.
+
 ## FactorySlotStuck
 
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
-background subagent, counts as busy. It goes to homelab-improvements, not the owner page.
+background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
+(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryNoDelivery
@@ -275,6 +300,26 @@ none) has not risen. A delivery ageing out of the window lowers the count and do
 The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
+
+## FactoryCanScaleUp
+
+Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` or the oldest open ready
+item over 30 min, and `factory:slots_busy:ratio` over 0.8 for a full 2 h of samples) and the host's
+`factory:host_scale_verdict` is 1: its `factory_host_slot_headroom` is at least 1 and its memory pressure (some) is
+under 10 %. Capacity is floor(min(memory budget / peak slot memory, core budget / p95 slot cores)), the budget being the
+host's total less its own services' p95 (`modules/homelab/monitoring/rules/capacity-verdict.yaml`); `resource` names
+the smaller. A slot's cost is the host's costliest slot, by 24 h peak memory (one `nix` evaluation in a slot reaches 8 GiB, #2062)
+and p95 cores, or the fleet's for a host with slots but no reading yet, at least 256 MiB and 0.1 core. Model quota is not read yet. Any host at scale down makes the fleet verdict scale down.
+Info: it reaches no one, it shows on the factory map's Capacity row.
+First: the Capacity row on `/d/factory-map`, then add a slot on that host.
+
+## FactoryOverCommitted
+
+Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when memory pressure (full) stayed over
+5 % for 10 min, `oom` when a slot pool had an OOM kill in the last hour, `heavy-lock` when a heavy-lock waiter waited
+over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
+`factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
+First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
 
 ## LocalLaneRescueHigh
 

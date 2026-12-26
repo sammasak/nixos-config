@@ -26,7 +26,6 @@ Append; move a line to fixed when its change lands.
 - Task prompts said "read CLAUDE.md" for repos that have none (herman, devenv-platform); the coordinator's brief should say "the repo's entry doc".
 - The `playwright-login` MCP server fails in an environment (`ENOENT .../claude-playwright-login/state.json`); one Playwright MCP with an isolated context per device works. Either seed the state file or drop that server from the guest.
 - Playwright MCP screenshots resolve `filename` against the agent's start directory (the home), not the repo; files had to be moved.
-- msi sets no `ghHostsFile` (its user has no gh login), so its guests hold the SSH key, not the proxy, and the agent cannot read issues or open PRs there: the issue text is copied in and the PR opened from lenovo.
 - Declaring an environment is a nixos-config commit, and every push runs the full `nixos:qa` (about 20 minutes, only safe from msi). Too slow for routine add/remove; instances are deployed from uncommitted edits meanwhile.
 - A second `exit` in an environment's pane (from the shell left after the agent quits) returns the pane to the host shell.
 - Codex is not signed in on acer or msi.
@@ -35,7 +34,7 @@ Append; move a line to fixed when its change lands.
 - skills `skills:test` runs its suites in parallel: run suites one at a time in an environment.
 - skopeo and buildah are on PATH only inside `devenv shell` (by design, note only).
 - Herdr's `agent prompt` with a multi-line prompt is untested: the shell layer keeps the newlines, whether Herdr types them as Enter is not known.
-- The host user's uid is assumed 1000 (mutableUsers, no declared uid); `clientKey` and `ghHostsFile` are home files whose existence only shows at container start. Not declared fleet-wide: black-pi's user is uid 1001.
+- The host user's uid is assumed 1000 (mutableUsers, no declared uid); `clientKey` is a home file whose existence only shows at container start. Not declared fleet-wide: black-pi's user is uid 1001.
 - Owner decision: msi environments and any instance without `egress.github.repos` still hold the user's GitHub ssh key (msi has no gh token), so an agent can push to nixos-config `main`. Mitigation: branch protection on `main`, or a scoped key. With `egress.github.repos` (acer) neither.
 - acer still has `/nix/var/nix/{profiles,gcroots}/per-container/worker-1` from the old naming (the cleanup loop that removed msi's is gone): `sudo rm -rf /nix/var/nix/profiles/per-container/worker-1 /nix/var/nix/gcroots/per-container/worker-1`.
 - First `devenv shell` in a new environment is 25 to 32 s of evaluation. Seeding a new home's `~/.cache/nix` from the host user's was not done: copying the live sqlite fetcher cache can corrupt it, and the cost looks like devenv's per-repo evaluation, not fetching. The empty `flake-registry` only removes the global registry fetch.
@@ -85,6 +84,7 @@ Append; move a line to fixed when its change lands.
 
 ## Fixed
 
+- 2026-12-26 An agent on msi could not read issues or open PRs: msi held no GitHub token. Every slot host's proxy signs from the sops secret of `sam.workers.ghTokenFile` (#2090), msi's and asus's too, and a pane on the host itself has the proxy's own site on `127.0.0.1:4102`; the home gh login option is removed.
 - 2026-11-12 The restart notice was tied to the session surface starting with a transcript, not to the guest restarting: a retry of the surface, or a restart of it alone, told a live agent its processes were killed. It is sent once per start of `container@<name>` (the unit's `InvocationID`, recorded in the host user's runtime directory after the send). A resume after a host reboot or unpause still gets it once.
 - 2026-11-12 Pause failed twice on acer and rolled back: a changed container unit stopped through `PartOf` is unloaded, so switch-to-configuration fails on GetUnit ("Unit container@push.service not loaded") and would otherwise restart it; then the adapter left a stub `container@<name>` unit (the egress `Wants` only) that could not start ("bad unit file setting"). A paused instance now declares no container and no unit. Verified on acer: its units gone, the slice's `memory.low` 0, home, profiles and gcroots kept; the unpause started the container, proxy and session with the transcript intact.
 - 2026-11-12 Nothing alerted when an environment host went wrong. Now ntfy hears (`sam.workers.ntfyUrl`, on for msi and acer) of a failed `container@<name>` or egress proxy at once, of a kernel kill in the pool within 2 minutes, and of under 10G free on the state directory or `/nix` within 2 minutes, then hourly; a failed send is retried.

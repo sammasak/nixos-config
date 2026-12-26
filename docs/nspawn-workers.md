@@ -30,10 +30,10 @@ when something starts `container@<name>`.
 
 `dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2): the same
 `headlessAgents` as `agent1`, `egress.github.repos` from the fleet list `sam.workers.repos`, a 2G reserve, `shell = true`
-and no `agent` unit. msi and asus hold no GitHub token (no `ghHostsFile`): their proxy's GitHub site forwards every
-call to acer's fleet listener `github-egress` (port 4190, admitting msi and asus alone, by firewall and `remote_ip`),
-which signs it with acer's token and sends pushes, pull requests and issue writes through acer's push filter as
-its slot `<host>-dev<n>` (X-Pool-Slot: acer's own as `acer-swift-dev<n>`, a forwarded one as msi's or asus's proxy names it, refused unless it names a dev slot of the calling address's host); the filter signs each guest issue comment and new issue with a last line `-- <host>-<slot>`, and a guest pull request edit carries only title and body. Start one with `systemctl start container@dev<n>` on its host. The
+and no `agent` unit. Every slot host signs its own GitHub calls with the sops secrets of `sam.workers.ghTokenFile`
+(below) and sends pushes, pull requests and issue writes through its own push filter, each slot's site to the
+filter's socket of that slot, `/run/exec-pool-push-filter/<host>-dev<n>.sock`: the socket names the slot, no header
+does, and no host calls another's proxy. The filter signs each guest issue comment and new issue with a last line `-- <host>-<slot>`, and a guest pull request edit carries only title and body. Start one with `systemctl start container@dev<n>` on its host. The
 pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
 then in that pane, for issue `N` of `OWNER/REPO`,
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "exec worker-start \$argv[1] \$argv[2] -- claude --dangerously-skip-permissions" "$@"' bash OWNER/REPO N`
@@ -118,7 +118,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
   it. At three fruitless claims on an item since
   its latest `Held: ` comment, the item is never claimed again: the pass adds `agent:pool-hold` and posts
-  `Held: 3 claims ended with no result` with a `Slots:` line. Removing the hold restarts the count after that comment.
+  `Held: 3 claims ended with no result` with a `Slots:` line and, per claim, a line `- <slot> <job>: ` followed by
+  `no closing comment` or a quote of its closing comment, such as a worker's `Done: none` and what blocks it: the
+  first two non-empty lines as one line, cut at 300 characters, with `Grade:` written `Grade ` so that no reader of
+  the PR's comments counts a quoted grade. Removing the hold restarts the count after that comment.
 - **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
@@ -495,9 +498,11 @@ Work leaves an environment only by `git push` from inside it.
   `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`. On a `nativeOtel` host, `otel` passes a claude instance's
   `POST /v1/metrics` and `/v1/logs` to the host's native-otel-relay stamped `X-Otel-Worker: <name>`, so the guest's
   Claude Code and Codex export to `http://10.233.<i>.1:4117` with no token.
-  With `egress.github.repos`, `github` adds the host user's gh token
-  (read from `hosts.yml` at each proxy start) to git smart-HTTP and
+  With `egress.github.repos`, `github` adds the owner's GitHub token to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.
+  The token is the `token` and `basic` secrets of `sam.workers.ghTokenFile` (the owner's sops file, ADR 0099),
+  root's alone under `/run/secrets` and read by Caddy only as the proxy unit's credentials: every slot host signs its
+  own calls, and no home is read. Without the file a host with a GitHub site fails its evaluation, naming it.
   It also refuses the repository's administration and any URI with an encoded slash, backslash, dot or
   percent, `..` or `//`. Git reaches it through `10.233.<i>.1:4102` (`insteadOf` for `https://github.com/`,
   `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` at the guest's
@@ -509,4 +514,27 @@ Work leaves an environment only by `git push` from inside it.
   The root oneshot `agents-lane-key` extracts both keys for host signing. Each guest has a dummy key.
   Requests are in `journalctl -u dev-env-egress`, logger
   `<service>-<name>`. A rotated token restarts the proxy: sops restarts it for
-  the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.
+  the Claude login and the `ghTokenFile` secrets.
+- The host user's own GitHub site (#2090). On a host with `sam.workers.slots`, the same proxy serves
+  `http://127.0.0.1:4102` to the host user alone (the guard's uid rule, as for the other `hostEgress` sites; bound to
+  127.0.0.1, so no guest and no LAN address reaches it), for a pane that works on the host with no token and no gh
+  login. It is the guests' site with two differences: its pushes create or move `refs/heads/pool/*`, `fix/*`, `feat/*`,
+  `dash/*` and `docs/*` branches (the filter's slot `<host>-host`), and of an issue's routes it passes comments alone.
+  So, for a repository of `sam.workers.repos`:
+  - fetch or push a branch: `git push http://127.0.0.1:4102/<owner>/<repo>.git HEAD:refs/heads/feat/<name>`
+    (the URL as given, or as a remote; no `insteadOf` is set for the host user);
+  - open a pull request, draft or not: `curl -sS -H 'Content-Type: application/json' -d '{"title":"...","head":"feat/<name>","base":"main","draft":true}' http://127.0.0.1:4102/repos/<owner>/<repo>/pulls`;
+  - comment on a pull request or an issue `<n>`: `curl -sS -H 'Content-Type: application/json' -d '{"body":"..."}' http://127.0.0.1:4102/repos/<owner>/<repo>/issues/<n>/comments`
+    (the filter adds the last line `-- <host>-host`);
+  - read: `curl -sS http://127.0.0.1:4102/repos/<owner>/<repo>/pulls/<n>`; edit a pull request's title or body by `PATCH`.
+
+  Refused, as for a guest: `main`, tags, deletions, merges, reviews, labels, rulesets and every other administration
+  path, releases, contents, the refs API, workflows, other repositories and all of `/graphql`. So `gh pr create`,
+  `gh pr comment` and `gh pr ready` do not work through it (each is GraphQL): a draft is marked ready, and a PR is
+  merged, from a host with a login. `gh` itself is not pointed at the site.
+
+  Refused on this site alone, because the host user's browser passes the uid rule too: any request with an `Origin`
+  or a `Sec-Fetch-Site` header, so the site cannot be opened or called from a browser, and a push whose
+  `Content-Type` is not git's own (`application/x-git-receive-pack-request`; a hand-made `curl` push must set it).
+  `dev-env-egress.service` requires `dev-environments-firewall.service` and starts after it: with the guard stopped
+  or failed the proxy is down, the guests' sites with it, and the guard's failure pages.

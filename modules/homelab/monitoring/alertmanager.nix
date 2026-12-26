@@ -28,6 +28,8 @@ let
     "{{ if gt (len .Alerts) 4 }}\n  … {{ len .Alerts }} in all{{ end }}"
     "{{ with .CommonAnnotations.query }}\nQuery: "
     ''{{ printf "%.600s" . }}{{ end }}''
+    "{{ if and .CommonAnnotations.dashboard_url .CommonAnnotations.runbook_url }}\nRunbook: "
+    "{{ .CommonAnnotations.runbook_url }}{{ end }}"
   ];
   ntfyReceiver = name: url: {
     inherit name;
@@ -51,7 +53,7 @@ let
               "[information_source]"
               "[warning]";
           priority = bySeverity "1" "4" "3" "1" "3";
-          click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
+          click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.dashboard_url }}{{ .CommonAnnotations.dashboard_url }}{{ else if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
           inherit message;
         };
       }

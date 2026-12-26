@@ -1,0 +1,172 @@
+agent-harness.json: API errors by model and status (incl. retries exhausted)
+agent-harness.json: API requests (range)
+agent-harness.json: By host / worker (range)
+agent-harness.json: By repository (range)
+agent-harness.json: Codex activity by model and type (Prometheus, 2d retention; undercounts short runs, totals are in the usage report)
+agent-harness.json: Compactions (range)
+agent-harness.json: Compactions per day
+agent-harness.json: Est. cost (range, list price)
+agent-harness.json: Est. cost per day by model (list price)
+agent-harness.json: Est. cost per day by query source (main / subagent / other)
+agent-harness.json: Hooks by name (range): executions, p95, blocking, errors
+agent-harness.json: Live cost rate by query source (Prometheus, 2d retention)
+agent-harness.json: Request duration p50 / p95 by model
+agent-harness.json: Skill uses by skill and trigger (30d)
+agent-harness.json: Subagents by type (range)
+agent-harness.json: Time to first token p50 / p95 by model
+agent-harness.json: Tokens (range, all types)
+agent-harness.json: Tokens per day by model and type
+agent-harness.json: Tool calls and success rate by tool (range)
+agent-harness.json: Top sessions by est. cost (range; empty session = host not yet sending session.id)
+agent-harness.json: pi tokens per day by model
+agent-harness.json: pi turns per day by model (pi-offload, Loki job=pi-agent)
+dark-factory.json: Claude 429 api_errors by host (lenovo only)
+dark-factory.json: Claude cost by model (lenovo only)
+dark-factory.json: Claude sessions by host (lenovo only)
+dark-factory.json: Claude subagents by agent_type and model (lenovo only)
+dark-factory.json: Claude tokens by model and query_source (lenovo only)
+dark-factory.json: Deploys by node and result
+dark-factory.json: Escapes
+dark-factory.json: Gate step seconds
+dark-factory.json: Gates by result
+dark-factory.json: Gateway requests by project, model and outcome
+dark-factory.json: Gateway tokens by model
+dark-factory.json: Hours per class and state in the last 14 days (unlabelled left out)
+dark-factory.json: Local (asus-paddock) share of gateway tokens
+dark-factory.json: Offloads by status and model
+dark-factory.json: Offloads green on the first round
+dark-factory.json: Open issues by state
+dark-factory.json: PRs merged, last 7 d
+dark-factory.json: Paddock generated tokens by model and origin
+dark-factory.json: Pi runs by provenance_via
+dark-factory.json: Pi runs passed
+dark-factory.json: Returns from ready to running per issue that ran, last 14 days (not review rounds)
+dark-factory.json: Review rounds per PR
+dark-factory.json: Reviews passed on the first verdict
+dark-factory.json: Triage verdicts corrected in the last 14 days (class swapped, ready to hold), by repo
+dns.json: AdGuard warnings and errors
+dns.json: Average processing time
+dns.json: Filtering
+dns.json: Queries this hour
+edge.json: Availability over the range
+edge.json: Certificate renewals (ACME, every host)
+edge.json: HTTP status now
+edge.json: In flight, by server
+edge.json: Sign-in stage p95 (range)
+edge.json: Up and down over time
+fleet.json: Asleep as planned
+fleet.json: Deploys (just deploy from lenovo, by flake attribute)
+fleet.json: Down unexpectedly
+fleet.json: Up
+fleet.json: Who was up, asleep or down
+gpu.json: NVIDIA driver errors (Xid)
+gpu.json: Temperature and fan
+gpu.json: Utilisation and fan
+gpu.json: VRAM
+gpu.json: VRAM used
+host-logs.json: Error-like lines
+host-logs.json: Journal collector (alloy) warnings and errors
+host-logs.json: Noisiest units (range)
+hosts.json: CPU and memory
+hosts.json: CPU busy
+hosts.json: Disk I/O
+hosts.json: Load 5m per core
+hosts.json: Memory used
+hosts.json: Network (physical interfaces)
+hosts.json: OOM kills (range)
+hosts.json: Root filesystem used
+hosts.json: Uptime
+llm-gateway.json: Answered requests per project and tier
+llm-gateway.json: Attributed HTTP requests by project / requested / physical model / outcome
+llm-gateway.json: Attributed upstream attempts and p95 latency
+llm-gateway.json: Failed-over attempts (range)
+llm-gateway.json: Free quota left today per quota group (0 = provider-blocked; 1 = no daily limit configured)
+llm-gateway.json: GPU energy per output token (GPU board estimate, not whole host)
+llm-gateway.json: GPU memory: used, total and headroom
+llm-gateway.json: GPU utilisation, temperature, power, thermal and power-cap throttling
+llm-gateway.json: Gateway up
+llm-gateway.json: Gemini thought signatures (dummy = fallback)
+llm-gateway.json: Interactive reserve left (groups with a daily limit)
+llm-gateway.json: Model state history
+llm-gateway.json: Model state now (ready / paced / cooling / spent / blocked)
+llm-gateway.json: Model-emitted tool calls (not confirmed tool executions)
+llm-gateway.json: NVIDIA driver errors (Xid) on GPU hosts
+llm-gateway.json: Observed input/output tokens by usage source
+llm-gateway.json: Open to batch projects
+llm-gateway.json: Project tokens today / daily budget
+llm-gateway.json: Provider-reported cached input tokens (absent when not reported)
+llm-gateway.json: Refusals by project and reason (rpm, daily_tokens, interactive_reserve, model_not_allowed, unavailable)
+llm-gateway.json: Refused (nothing ready, 429)
+llm-gateway.json: Requests (range)
+llm-gateway.json: Requests by project / answering model / outcome
+llm-gateway.json: Requests by provider
+llm-gateway.json: Response body dispositions (complete / partial / failed)
+llm-gateway.json: Time to first byte p50 / p95 by model
+llm-gateway.json: Tokens per model (prompt + completion)
+llm-gateway.json: Tokens per project and quota group (1h)
+llm-gateway.json: Upstream attempts by model and result (non-ok = failover)
+llm.json: Model responses by physical model
+llm.json: Tokens per model
+loki-ingestion.json: Active streams
+loki-ingestion.json: Distributor bytes received (5m rate)
+loki-ingestion.json: Distributor lines received (5m rate)
+loki-ingestion.json: Loki ingester rate (lines/s)
+loki-ingestion.json: Loki storage: chunks in memory / on disk
+monitoring-stack.json: Head series
+monitoring-stack.json: Log records in: accepted, refused, failed
+monitoring-stack.json: Metric points in: accepted, refused, failed
+monitoring-stack.json: Rule evaluation failures (range)
+monitoring-stack.json: Rule group duration
+monitoring-stack.json: Samples appended per second
+monitoring-stack.json: Scrape time per job (slowest target)
+monitoring-stack.json: WAL corruptions (range)
+pi-agents.json: Check results
+pi-agents.json: Model responses by physical model
+pi-agents.json: Pi tokens (24h)
+pi-agents.json: Router refusals (24h)
+pi-agents.json: Run duration p95 (24h)
+pi-agents.json: Run traces (events)
+pi-agents.json: Runs (24h)
+pi-agents.json: Runs by status
+pi-agents.json: Runs in progress (3h)
+pi-agents.json: SDLC loop: autofix vs Pi packets, stuck, regressions, budget stops
+pi-agents.json: SDLC loop: red evaluations by stage
+pi-agents.json: Tokens per model
+pi-agents.json: Tool error ratio by tool (time range)
+pi-agents.json: Tool errors (24h)
+platform-health.json: Alerts firing now
+platform-health.json: Always-loaded instruction bytes
+platform-health.json: Assertions and system.checks per host (gate's latest)
+platform-health.json: Checks shown to run for a deploy (scripts/system-checks.sh)
+platform-health.json: Comment lint (nixos-lint-comments step)
+platform-health.json: Deploy seconds
+platform-health.json: Deploys by node and result
+platform-health.json: Distinct alerts fired
+platform-health.json: Failed steps
+platform-health.json: First-pass rate (passes on round 1)
+platform-health.json: Gate pass rate
+platform-health.json: Gate runs by host and result
+platform-health.json: Per day
+platform-health.json: Review turnaround (median seconds per round, by repo)
+platform-health.json: Rollbacks
+platform-health.json: Rounds to a pass by repo (median and 90th percentile)
+platform-health.json: Seconds per step
+shipping.json: Age of open actionable issues
+shipping.json: Collector: GitHub token (0 = public repos only)
+shipping.json: Collector: hours since the stalest section
+shipping.json: Commits on main not deployed, per host
+shipping.json: Deploys, last 7 d, by result
+shipping.json: Each policy value beside the metric it is tuned by
+shipping.json: Escapes
+shipping.json: Escapes by kind, last 7 d
+shipping.json: Failed gate steps, last 7 d
+shipping.json: First-pass review rate
+shipping.json: Issues opened vs closed, last 24 h
+shipping.json: Merge-to-deploy lag per host
+shipping.json: Net issues, last 7 d (opened - closed, every repo incl. parked and archived)
+shipping.json: Open actionable issues by label
+shipping.json: Open actionable issues by repo
+shipping.json: Open issues by class
+shipping.json: PR lead time, earliest own commit to merge (PRs merged in 7 d)
+shipping.json: PRs merged, last 7 d
+shipping.json: Review rounds per reviewed PR

@@ -14,24 +14,35 @@ let
   user = profile.username;
   inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
-  signed = cfg.ghHostsFile != null;
-  ghFleet = config.sam.fleet.listeners.github-egress;
   hostName = config.networking.hostName;
-  forwarded = !signed && lib.elem hostName ghFleet.from;
-  servesFleet = signed && ghFleet.host == hostName;
-  fleetAddresses =
-    h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses;
-  fleetSlots = map (h: {
-    name = h;
-    fleet = true;
+  pane = {
+    name = "host";
     egress.github = { inherit (cfg) repos; };
-  }) (lib.optionals servesFleet ghFleet.from);
-  slotId = i: i.slot or "${hostName}-${i.name}";
-  refsHeld = lib.optionals signed (lib.filter onGithub (lib.attrValues dev.instances) ++ fleetSlots);
+  };
+  isPane = i: i.name == pane.name;
+  branches =
+    i:
+    [ "pool" ]
+    ++ lib.optionals (isPane i) [
+      "fix"
+      "feat"
+      "dash"
+      "docs"
+    ];
+  slotId = i: "${hostName}-${i.name}";
+  refsHeld =
+    lib.filter onGithub (lib.attrValues dev.instances)
+    ++ lib.optional (lib.elem "github" dev.hostEgress) pane;
   slotNames = map (n: "dev${toString n}") (lib.range 1 cfg.slots);
   shells = lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
-  filterSocket = "/run/exec-pool-push-filter/filter.sock";
+  proxyListeners = lib.attrNames (
+    lib.filterAttrs (
+      _: l: l.host == hostName && lib.elem l.port (lib.mapAttrsToList (_: s: s.port) dev.egress)
+    ) config.sam.fleet.listeners
+  );
+  filterSockets = "/run/exec-pool-push-filter";
+  toFilter = i: "reverse_proxy unix/${filterSockets}/${slotId i}.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
   pushSocket = "/run/dev-env-egress-push/push.sock";
   egressUser = "dev-env-egress";
@@ -45,44 +56,34 @@ let
         path_regexp (?i)^/repos/${repoRegex i.egress.github.repos}/pulls/?$
         method POST
       }
-      # msi's forward would otherwise pass another repository's to acer, which holds them to its own list alone
-      @otherPulls {
-        path_regexp (?i)^/repos/[^/]+/[^/]+/pulls/?$
-        method POST
-      }
       handle @receive {
-        reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${slotId i}
+        ${toFilter i} {
           flush_interval -1
         }
       }
       handle @pulls {
-        reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${slotId i}
-        }
+        ${toFilter i}
       }
       @pullEdit {
         path_regexp (?i)${pullPath (repoRegex i.egress.github.repos)}
         method PATCH
       }
-      handle @otherPulls {
-        respond 403
-      }
       handle @pullEdit {
-        reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${slotId i}
-        }
+        ${toFilter i}
       }
       ${graphqlRoute}
-      ${issuesRoute (repoRegex i.egress.github.repos) (slotId i)}
+      ${issuesRoute i}
     '';
   pullPath = repos: "^/repos/${repos}/pulls/[0-9]+/?$";
   issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/(labels|comments|assignees))?)?/?$";
-  issuesRoute = repos: slot: ''
+  commentsPath = repos: "^/repos/${repos}/issues/[0-9]+/comments/?$";
+  issuesRoute = i: ''
     # an issue's labels: an authorizing one is the owner's alone (nixos-config#1224), so the filter reads them
     @issues {
-      path_regexp (?i)${issuesPath repos}
-      method POST PATCH
+      path_regexp (?i)${
+        (if isPane i then commentsPath else issuesPath) (repoRegex i.egress.github.repos)
+      }
+      method ${if isPane i then "POST" else "POST PATCH"}
     }
     @repoLabels {
       path_regexp (?i)^/repos/[^/]+/[^/]+/labels(/.*)?$
@@ -92,11 +93,7 @@ let
       respond 403
     }
     handle @issues {
-      ${''
-        reverse_proxy unix/${filterSocket} {
-          header_up X-Pool-Slot ${slot}
-        }
-      ''}
+      ${toFilter i}
     }
   '';
   graphqlRoute = ''
@@ -104,7 +101,8 @@ let
       respond 403
     }
   '';
-  githubToken = "${dev.paths.egress.private}/github-token";
+  githubSecrets = lib.genAttrs [ "token" "basic" ] (key: "github_egress_${key}");
+  githubAuth = lib.mapAttrs (_: n: "${dev.paths.egress.credentials}/${n}") githubSecrets;
   githubRewrite = hostAddress: {
     "http://${hostAddress}:${toString dev.egress.github.port}/".insteadOf = [
       "https://github.com/"
@@ -134,6 +132,17 @@ let
         path_regexp ^/repos/[^/]+/[^/]+/?$
         method PATCH PUT DELETE
       }
+      ${lib.optionalString (isPane i) ''
+        @origin header Origin *
+        @fetch header Sec-Fetch-Site *
+        handle @origin {
+          respond 403
+        }
+        handle @fetch {
+          respond 403
+        }
+        header -Access-Control-Allow-Origin
+      ''}
       handle @odd {
         respond 403
       }
@@ -172,7 +181,7 @@ let
         method POST
       }
       handle @git {
-        ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
+        ${upstream "https://github.com" "Basic {file.${githubAuth.basic}}"}
       }
       handle @publicRefs {
         ${unsigned}
@@ -181,52 +190,13 @@ let
         ${unsigned}
       }
       handle @read {
-        ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+        ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
       }
 
       handle {
         respond 403
       }
     '';
-  forwardSite = i: ''
-    ${oddMatcher}
-    handle @odd {
-      respond 403
-    }
-    handle {
-      reverse_proxy ${ghFleet.url} {
-        header_up -Authorization
-        header_up -Cookie
-        header_up X-Pool-Slot ${slotId i}
-        flush_interval -1
-      }
-    }
-  '';
-  fleetSite = ''
-    http://:${toString ghFleet.port} {
-      log github-fleet
-      @outside not remote_ip ${toString (lib.concatMap fleetAddresses ghFleet.from)}
-      handle @outside {
-        respond 403
-      }
-      @unnamed {
-        ${lib.concatMapStrings (h: ''
-          not {
-            remote_ip ${toString (fleetAddresses h)}
-            header_regexp X-Pool-Slot ^${lib.escapeRegex h}-dev[1-9][0-9]{0,2}$
-          }
-        '') ghFleet.from}
-      }
-      handle @unnamed {
-        respond 403
-      }
-      ${githubSite {
-        name = "fleet";
-        slot = "{http.request.header.X-Pool-Slot}";
-        egress.github = { inherit (cfg) repos; };
-      }}
-    }
-  '';
   refuseOddPath = ''
     @odd vars_regexp {http.request.orig_uri} ^[^?]*(%|//|\\|/\.\.?(/|\?|$))
     handle @odd {
@@ -242,6 +212,7 @@ let
   '';
   headless = a: i: lib.elem a i.headlessAgents;
   codexKey = ../../secrets/codex/api-key.yaml;
+  egressKey = ../../secrets/github/egress.yaml;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
       lib.filterAttrs (
@@ -258,21 +229,6 @@ let
       flush_interval -1
     }
   '';
-  githubTokenFromHosts = pkgs.writeShellApplication {
-    name = "dev-env-egress-github-token";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.gawk
-    ];
-    text = ''
-      tok=$(awk '/^[^ ]/ { gh = $0 == "github.com:" } gh && sub(/^ +oauth_token: */, "") { print; exit }' "$CREDENTIALS_DIRECTORY/gh-hosts.yml")
-      [[ -n $tok ]] || echo "no github.com oauth_token in the gh hosts.yml (a keyring login?): GitHub calls go unsigned" >&2
-      umask 077
-      printf '%s' "$tok" > ${githubToken}
-      printf 'x-access-token:%s' "$tok" | base64 -w0 > ${githubToken}.basic
-    '';
-  };
-
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
     runtimeInputs = [
@@ -339,7 +295,21 @@ let
         (pkgs.callPackage ../../pkgs/worker-start/package.nix {
           prompts = "${skillsSrc}/skills/factory-loop/prompts";
         })
+        (pkgs.callPackage ../../pkgs/guest-probe/package.nix { })
       ];
+      environment.etc."guest-probe.json".text = builtins.toJSON {
+        host = devEnvironment.hostAddress;
+        github_port = dev.egress.github.port;
+        inherit (cfg) repos;
+        gateway = [ config.sam.fleet.gateway ];
+        lan = lib.mapAttrsToList (_: h: h.address) (
+          lib.filterAttrs (_: h: h.power == null && !h.sleeps) config.sam.fleet.hosts
+        );
+        public = [
+          "1.1.1.1"
+          "140.82.121.4"
+        ];
+      };
       networking.firewall.enable = false;
       programs = {
         ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
@@ -392,7 +362,7 @@ let
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];
           example = [ "sammasak/nixos-config" ];
-          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST, signed with the token of sam.workers.ghHostsFile; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter). Any other repository is a git fetch alone, unsigned, so only a public one answers. On a host without ghHostsFile that calls sam.fleet.listeners.github-egress the list is unused: every call goes to that listener, whose host holds it to its own sam.workers.repos and push filter, as a slot named after the calling host.";
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST, signed with the token of sam.workers.ghTokenFile; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter). Any other repository is a git fetch alone, unsigned, so only a public one answers.";
         };
       };
       shell = mkOption {
@@ -417,7 +387,7 @@ in
     slots = mkOption {
       type = types.ints.unsigned;
       default = 0;
-      description = "How many interactive claude instances dev1..devN the host declares, each with a 2G reserve, egress.github.repos from sam.workers.repos and a shell for the host user.";
+      description = "How many interactive claude instances dev1..devN the host declares, each with a 2G reserve, egress.github.repos from sam.workers.repos and a shell for the host user. With any, the host user also gets the proxy's GitHub site on 127.0.0.1 (services.devEnvironments.hostEgress): fetches and REST reads of sam.workers.repos, pushes that create or move only `refs/heads/{pool,fix,feat,dash,docs}/*` branches, pull requests from those and comments, nothing else (docs/nspawn-workers.md).";
     };
     repos = mkOption {
       type = types.listOf types.str;
@@ -433,12 +403,13 @@ in
         "paddock"
         "pi-harness"
       ];
-      description = "The fleet's GitHub repositories, OWNER/REPO, a worker fetches from and pushes its pool/<id> branch to.";
+      description = "The fleet's GitHub repositories, OWNER/REPO, a worker fetches from and pushes its pool/<id> branch to, and a slot host's user reaches through the proxy's own GitHub site.";
     };
-    ghHostsFile = mkOption {
-      type = types.nullOr types.externalPath;
-      default = null;
-      description = "The host user's gh `hosts.yml`, whose token the proxy signs egress.github calls with; null when the host user has no gh login.";
+    ghTokenFile = mkOption {
+      type = types.nullOr types.path;
+      default = if builtins.pathExists egressKey then egressKey else null;
+      defaultText = lib.literalExpression "secrets/github/egress.yaml once it exists, else null";
+      description = "The sops file whose `token`, and `basic` (base64 of `x-access-token:` and that token), the proxy signs egress.github calls with, as credentials of its own unit. Null while the owner has not committed it: a host with a GitHub site then fails its evaluation.";
     };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
@@ -470,7 +441,10 @@ in
         memory.reserved = "2G";
         shell = true;
       });
-      hostEgress = lib.mkIf config.sam.profile.devTools [ "ntfy" ];
+      hostEgress = lib.mkMerge [
+        (lib.mkIf config.sam.profile.devTools [ "ntfy" ])
+        (lib.mkIf (cfg.slots > 0) [ "github" ])
+      ];
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
@@ -481,49 +455,47 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
         ''
       );
-      egressSites =
-        lib.optionalString (refsHeld != [ ]) ''
-          http:// {
-            bind unix/${pushSocket}
-            log github-push
-            ${oddMatcher}
-            @push {
-              path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
-              method POST
-            }
-            @pulls {
-              path_regexp ^/repos/${heldRepos}/pulls/?$
-              method POST
-            }
-            @pullEdit {
-              path_regexp (?i)${pullPath heldRepos}
-              method PATCH
-            }
-            @issues {
-              path_regexp (?i)${issuesPath heldRepos}
-              method POST PATCH
-            }
-            handle @odd {
-              respond 403
-            }
-            handle @push {
-              ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
-            }
-            handle @pulls {
-              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-            }
-            handle @pullEdit {
-              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-            }
-            handle @issues {
-              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-            }
-            handle {
-              respond 403
-            }
+      egressSites = lib.optionalString (refsHeld != [ ]) ''
+        http:// {
+          bind unix/${pushSocket}
+          log github-push
+          ${oddMatcher}
+          @push {
+            path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
+            method POST
           }
-        ''
-        + lib.optionalString servesFleet fleetSite;
+          @pulls {
+            path_regexp ^/repos/${heldRepos}/pulls/?$
+            method POST
+          }
+          @pullEdit {
+            path_regexp (?i)${pullPath heldRepos}
+            method PATCH
+          }
+          @issues {
+            path_regexp (?i)${issuesPath heldRepos}
+            method POST PATCH
+          }
+          handle @odd {
+            respond 403
+          }
+          handle @push {
+            ${upstream "https://github.com" "Basic {file.${githubAuth.basic}}"}
+          }
+          handle @pulls {
+            ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
+          }
+          handle @pullEdit {
+            ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
+          }
+          handle @issues {
+            ${upstream "https://api.github.com" "token {file.${githubAuth.token}}"}
+          }
+          handle {
+            respond 403
+          }
+        }
+      '';
       egress = {
         anthropic = {
           for = headless "claude";
@@ -677,11 +649,12 @@ in
         };
         github = {
           for = onGithub;
-          site = if signed then githubSite else forwardSite;
+          site = i: githubSite (if isPane i then pane else i);
           port = 4102;
-          secrets = lib.optionalAttrs (!forwarded) { "gh-hosts.yml" = cfg.ghHostsFile; };
-          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set, and the host does not call sam.fleet.listeners.github-egress.";
-          prepare = lib.optional signed (lib.getExe githubTokenFromHosts);
+          secrets = lib.mapAttrs' (
+            _: n: lib.nameValuePair n (config.sops.secrets.${n}.path or null)
+          ) githubSecrets;
+          missing = "sam.workers: this host's proxy signs GitHub calls (its instances' egress.github.repos, its own 127.0.0.1 site) with the sops secrets of sam.workers.ghTokenFile, and secrets/github/egress.yaml is not in the tree: the owner creates it with sops, keys `token` and `basic` (base64 of `x-access-token:` and the token), for the recipients of its rule in secrets/.sops.yaml.";
           guest.env = {
             GH_TOKEN = "held-by-the-host";
             GH_CONFIG_DIR = "${home}/.config/gh";
@@ -740,22 +713,23 @@ in
           User = egressUser;
         };
         services.exec-pool-push-filter = {
-          description = "Holds the instances' git pushes to refs/heads/pool/ branches";
+          description = "Holds each slot's git pushes to the branches under its prefixes, pool for an instance";
           wantedBy = [ "multi-user.target" ];
           before = [ "dev-env-egress.service" ];
           onFailure = lib.optional (dev.alert != null) "dev-env-alert@%n.service";
           serviceConfig = {
             ExecStart = "${
               lib.getExe (pkgs.callPackage ../../pkgs/exec-pool-push-filter/package.nix { })
-            } ${filterSocket} ${pushSocket} ${
+            } ${filterSockets} ${pushSocket} ${
               pkgs.writeText "exec-pool-push-filter-slots.json" (
                 builtins.toJSON (
                   lib.listToAttrs (
                     map (
                       i:
-                      lib.nameValuePair (if i.fleet or false then i.name else slotId i) (
-                        { inherit (i.egress.github) repos; } // lib.optionalAttrs (i.fleet or false) { fleet = true; }
-                      )
+                      lib.nameValuePair (slotId i) {
+                        inherit (i.egress.github) repos;
+                        branches = branches i;
+                      }
                     ) refsHeld
                   )
                 )
@@ -764,7 +738,7 @@ in
             DynamicUser = true;
             User = egressUser;
             RuntimeDirectory = [
-              (baseNameOf (dirOf filterSocket))
+              (baseNameOf filterSockets)
               (baseNameOf filterMetrics)
             ];
             Restart = "always";
@@ -788,17 +762,6 @@ in
             SystemCallFilter = [ "@system-service" ];
             MemoryMax = "128M";
           };
-        };
-      })
-      (lib.mkIf (refsHeld != [ ]) {
-        services.dev-env-egress-gh = {
-          serviceConfig.Type = "oneshot";
-          enableStrictShellChecks = true;
-          script = "${config.systemd.package}/bin/systemctl try-restart dev-env-egress.service";
-        };
-        paths.dev-env-egress-gh = {
-          wantedBy = [ "multi-user.target" ];
-          pathConfig.PathChanged = cfg.ghHostsFile;
         };
       })
     ];
@@ -826,6 +789,18 @@ in
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
+      (lib.mkIf (cfg.ghTokenFile != null && refsHeld != [ ]) (
+        lib.mapAttrs' (
+          key: n:
+          lib.nameValuePair n {
+            inherit key;
+            sopsFile = cfg.ghTokenFile;
+            owner = "root";
+            mode = "0400";
+            restartUnits = [ "dev-env-egress.service" ];
+          }
+        ) githubSecrets
+      ))
       (lib.mkIf (lib.elem "gateway" dev.hostEgress) {
         llm_gateway_pi_key = {
           sopsFile = ../../secrets/claude/llm-gateway.yaml;
@@ -842,6 +817,14 @@ in
     ];
 
     assertions = [
+      {
+        assertion = !config.sam.fleet.listeners ? github-egress;
+        message = "sam.fleet.listeners has a github-egress entry: every slot host signs its own GitHub calls from sam.workers.ghTokenFile, and none serves them to another host (ADR 0099).";
+      }
+      {
+        assertion = proxyListeners == [ ];
+        message = "sam.fleet.listeners ${toString proxyListeners}: a port of services.devEnvironments.egress on ${hostName}, where the proxy answers its own instances and its own user, never another host (ADR 0099).";
+      }
       {
         assertion =
           config.sam.herdr.machines != [ ] -> sameHosts (map (m: m.target) config.sam.herdr.machines);

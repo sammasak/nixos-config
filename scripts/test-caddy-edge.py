@@ -31,6 +31,7 @@ config = json.loads(subprocess.run([P["caddy"], "adapt", "--config", P["configFi
 
 authentik = "127.0.0.1:9000"
 backends = {
+    "artex": P["artexUi"],
     "auth": authentik,
     "grafana": f"{fleet['black-pi']}:3000",
     "llm-gateway": "127.0.0.1:8081",
@@ -138,7 +139,7 @@ for name, backend in backends.items():
     steps = list(flatten(route["handle"]))
     proxied = [i for i, (h, _) in enumerate(steps) if backend in dials(h) and not is_forward_auth(h)]
     check(len(proxied) == 1, f"{name} proxies to {backend}")
-    if name == "grafana":
+    if name in ("grafana", "artex"):
         auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
         check(len(auth) == 1 and proxied and auth[0] < proxied[0],
               f"{name} runs forward_auth, unconditionally, before its backend")

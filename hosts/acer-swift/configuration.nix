@@ -75,10 +75,7 @@ in
           "nix-daemon's builds, which fail and are retried, never the host's services";
       };
     };
-    workers = {
-      slots = 2;
-      ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
-    };
+    workers.slots = 2;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "claude-code-skills"
       "knowledge"

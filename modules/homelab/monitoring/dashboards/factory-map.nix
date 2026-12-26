@@ -1,6 +1,6 @@
 { lib }:
 let
-  look = import ./factory-look.nix;
+  look = import ./factory-look.nix { inherit lib; };
   inherit (look) ink status prom;
 
   job = ''job="node-exporter"'';
@@ -17,8 +17,25 @@ let
     ''histogram_quantile(0.5, sum by (le) (increase(factory_state_dwell_seconds_bucket{${mine},state="${state}"}[24h])))'';
   undeployed = "(${awaiting} unless on (repo, pr, host) ${deployed})";
   unread = "(${awaiting} and on (repo, pr, host) ${deployed})";
-  fresh = "(time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200)";
-  zeroWhenFresh = expr: "((${expr}) or vector(0)) and on () ${fresh}";
+  inherit (look) fresh guard;
+  orZero = expr: "(${expr}) or on () vector(0)";
+  orNone = expr: "(${expr}) or on () vector(NaN)";
+  present = "count(factory_state_items{${mine}})";
+  nanNone = {
+    type = "special";
+    options = {
+      match = "nan";
+      result = {
+        text = "none";
+        index = 1;
+      };
+    };
+  };
+  slotStates = [
+    "busy"
+    "free"
+    "stuck"
+  ];
 
   card = {
     width = 200;
@@ -26,10 +43,11 @@ let
     gapY = 36;
     head = 62;
     line = 18;
+    next = 16;
     foot = 10;
     top = 30;
   };
-  heightOf = rows: card.head + rows * card.line + card.foot;
+  heightOf = rows: card.head + rows * card.line + card.next + card.foot;
 
   minutes =
     limit:
@@ -91,29 +109,35 @@ let
         {
           expr = "sum by (state) (factory_state_items{${mine}})";
           legend = "{{state}} items";
+          states = look.workItemOrder;
         }
         {
           expr = "sum by (state) (factory_state_items{${mine}}) - sum by (state) (factory_state_unassigned_items{${mine}})";
           legend = "{{state}} assigned";
+          states = look.workItemOrder;
         }
         {
           expr = "max by (state) (factory_state_oldest_seconds{${mine}})";
           legend = "{{state}} oldest";
+          states = look.workItemOrder;
         }
         {
           expr = "max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})";
           legend = "{{state}} load";
+          states = look.workItemOrder;
         }
         {
           expr = "round(sum by (state) (increase(factory_state_dwell_seconds_count{${mine}}[24h])))";
           legend = "{{state}} left";
+          states = look.workItemOrder;
         }
         {
           expr = "histogram_quantile(0.5, sum by (state, le) (increase(factory_state_dwell_seconds_bucket{${mine}}[24h])))";
           legend = "{{state}} median";
+          states = look.workItemOrder;
         }
         {
-          expr = ''sum(factory_issues{${mine},state="unlabelled"})'';
+          expr = orZero ''sum(factory_issues{${mine},state="unlabelled"})'';
           legend = "untriaged items";
         }
         {
@@ -150,6 +174,7 @@ let
             col = 0;
             row = 0;
             title = "New, not sorted";
+            next = "Coordinator triages it";
             limit = "60 min";
             count = "untriaged items";
             rows = [
@@ -171,6 +196,7 @@ let
               col = 1;
               row = 0;
               title = "Ready for a worker";
+              next = "Picker gives it to a free slot";
               limit = "15 min";
               to = [ (main "running" right left) ];
             }
@@ -182,6 +208,7 @@ let
               col = 2;
               row = 0;
               title = "Being built";
+              next = "Slot opens its change";
               limit = "75 min";
               to = [
                 (main "review" right left)
@@ -196,6 +223,7 @@ let
               col = 3;
               row = 0;
               title = "Waiting for review";
+              next = "Picker starts a reviewer";
               limit = "45 min";
               to = [
                 (main "mergeable" right left)
@@ -210,6 +238,7 @@ let
               col = 4;
               row = 0;
               title = "Approved to merge";
+              next = "Coordinator merges it";
               limit = "30 min";
               to = [
                 (main "merged_not_live" right left)
@@ -224,6 +253,7 @@ let
               col = 5;
               row = 0;
               title = "Merged, not yet live";
+              next = "Coordinator deploys, reads live";
               limit = "90 min";
               to = [ (main "completed" right left) ];
             }
@@ -261,6 +291,7 @@ let
               col = 1;
               row = 1;
               title = "On hold";
+              next = "Coordinator releases or drops";
               limit = "7 days";
               rows = flow "hold";
               to = [
@@ -274,6 +305,7 @@ let
             col = 2;
             row = 1;
             title = "Change with no issue";
+            next = "Coordinator links an issue";
             limit = "15 min";
             to = [ (detour "review" (corner 1 1) (corner (-1) (-1))) ];
           }
@@ -284,6 +316,7 @@ let
               col = 3;
               row = 1;
               title = "Needs a fix";
+              next = "Slot pushes a fixed commit";
               limit = "60 min";
               to = [ (detour "review" (corner 0.4 1) (corner 0.4 (-1))) ];
             }
@@ -305,6 +338,7 @@ let
         {
           expr = "sum by (state) (factory_slots{${job}})";
           legend = "{{state}} slots";
+          states = slotStates;
         }
         {
           expr = ''sum(factory_slots{${job},state="stuck"})'';
@@ -317,6 +351,7 @@ let
           col = 1;
           row = 0;
           title = "Free";
+          next = "Picker gives it the next job";
           limit = "15 min";
           to = [
             (main "working" right left)
@@ -336,6 +371,7 @@ let
           col = 2;
           row = 0;
           title = "Working";
+          next = "Slot finishes its job";
           limit = "90 min";
           to = [
             (main "exiting" bottom top)
@@ -355,6 +391,7 @@ let
           col = 2;
           row = 1;
           title = "Finishing";
+          next = "Picker closes the session";
           limit = "15 min";
           to = [
             (main "closing" left right)
@@ -365,6 +402,7 @@ let
           col = 0;
           row = 0;
           title = "Host off";
+          next = "Coordinator checks the host";
           limit = "15 min";
           to = [
             (detour "free" (corner 1 (-0.4)) (corner (-1) (-0.4)))
@@ -375,6 +413,7 @@ let
           col = 3;
           row = 0;
           title = "Lost its session";
+          next = "Picker times it out at 90 min";
           limit = "90 min";
         }
         {
@@ -382,6 +421,7 @@ let
           col = 1;
           row = 1;
           title = "Cleaning up";
+          next = "Picker resets the slot";
           limit = "33 min";
           to = [
             (main "free" top bottom)
@@ -393,6 +433,7 @@ let
           col = 0;
           row = 1;
           title = "Stuck";
+          next = "Coordinator runs worker-reset";
           limit = "30 min";
           count = "stuck slots";
           status = "stuck alarm";
@@ -415,27 +456,27 @@ let
       dive = _: "/d/dark-factory";
       targets = [
         {
-          expr = zeroWhenFresh "count(${undeployed})";
+          expr = orZero "count(${undeployed})";
           legend = "merged items";
         }
         {
-          expr = "time() - min(${undeployed})";
+          expr = orNone "time() - min(${undeployed})";
           legend = "merged oldest";
         }
         {
-          expr = "((time() - min(${undeployed})) / ${toString (90 * 60)}) or on () (vector(0) and on () ${fresh})";
+          expr = orZero "(time() - min(${undeployed})) / ${toString (90 * 60)}";
           legend = "merged load";
         }
         {
-          expr = zeroWhenFresh "count(${unread})";
+          expr = orZero "count(${unread})";
           legend = "deployed items";
         }
         {
-          expr = "time() - min(${unread})";
+          expr = orNone "time() - min(${unread})";
           legend = "deployed oldest";
         }
         {
-          expr = "((time() - min(${unread})) / ${toString (90 * 60)}) or on () (vector(0) and on () ${fresh})";
+          expr = orZero "(time() - min(${unread})) / ${toString (90 * 60)}";
           legend = "deployed load";
         }
         {
@@ -443,7 +484,7 @@ let
           legend = "live items";
         }
         {
-          expr = mergeToLive;
+          expr = orNone mergeToLive;
           legend = "live median";
         }
       ];
@@ -453,6 +494,7 @@ let
           col = 0;
           row = 0;
           title = "Waiting for deploy";
+          next = "Coordinator starts the deploy";
           limit = "90 min";
           count = "merged items";
           status = "merged load";
@@ -474,6 +516,7 @@ let
           col = 1;
           row = 0;
           title = "Deployed, not checked";
+          next = "Coordinator reads it live";
           limit = "90 min";
           count = "deployed items";
           status = "deployed load";
@@ -510,6 +553,7 @@ let
           col = 0;
           row = 1;
           title = "Deploy failed";
+          next = "Timer retries the deploy";
           limit = "none";
           to = [ (detour "staged" right left) ];
         }
@@ -518,6 +562,7 @@ let
           col = 1;
           row = 1;
           title = "Waiting for a reboot";
+          next = "Coordinator reboots the host";
           limit = "2 h";
           to = [ (detour "deployed" top bottom) ];
         }
@@ -526,6 +571,7 @@ let
           col = 2;
           row = 1;
           title = "Failed its live check";
+          next = "Coordinator reverts or fixes";
           limit = "60 min";
           to = [
             (detour "live" top bottom)
@@ -555,6 +601,7 @@ let
           col = 0;
           row = 0;
           title = "Proposed";
+          next = "Coordinator releases or drops";
           limit = "24 h";
           to = [
             (main "released" right left)
@@ -567,6 +614,7 @@ let
           col = 1;
           row = 0;
           title = "In work";
+          next = "Picker hands it to a slot";
           limit = "none";
           to = [
             (main "delivered" right left)
@@ -578,6 +626,7 @@ let
           col = 2;
           row = 0;
           title = "Awaiting its reading";
+          next = "Coordinator reads it again";
           limit = "24 h";
           to = [
             (main "kept" right left)
@@ -603,6 +652,7 @@ let
           col = 1;
           row = 1;
           title = "On hold";
+          next = "Coordinator releases it";
           limit = "none";
           to = [
             (detour "released" (corner 0.4 1) (corner 0.4 (-1)))
@@ -614,6 +664,7 @@ let
           col = 2;
           row = 1;
           title = "Being reverted";
+          next = "Coordinator merges the revert";
           limit = "24 h";
           to = [ (detour "reverted" right left) ];
         }
@@ -766,7 +817,7 @@ let
             if r.limit or false then
               fixed n.limit
             else if r ? field then
-              bound r.field "none"
+              bound r.field "no data"
             else
               fixed r.fixed;
           quiet = !(r ? field) && !(r.limit or false);
@@ -802,6 +853,11 @@ let
             ]
         )
       ) rows
+    )
+    ++ lib.optional (n ? next) (
+      text "${id} next" (place (x + 14) (
+        y + card.head + m.rows * card.line
+      ) inner card.next) 10 ink.secondary "left" (fixed n.next)
     )
     ++ [
       (
@@ -891,6 +947,7 @@ let
     let
       m = machines.${key};
       width = m.columns * card.width + (m.columns - 1) * card.gapX;
+      written = if m.targets != [ ] then 180 else 0;
     in
     {
       type = "canvas";
@@ -898,17 +955,32 @@ let
       description = m.line;
       datasource = prom;
       gridPos = grid;
-      targets = lib.imap0 (i: t: {
-        datasource = prom;
-        refId = "Q${toString i}";
-        inherit (t) expr;
-        legendFormat = t.legend;
-        instant = true;
-        range = false;
-      }) m.targets;
+      targets =
+        lib.imap0
+          (i: t: {
+            datasource = prom;
+            refId = "Q${toString i}";
+            expr =
+              if t.raw or false then
+                t.expr
+              else
+                guard (if t ? states then look.marksBy "state" t.states else look.staleMark) t.expr;
+            legendFormat = t.legend;
+            instant = true;
+            range = false;
+          })
+          (
+            m.targets
+            ++ lib.optional (m.targets != [ ]) {
+              expr = look.age;
+              legend = "data age";
+              raw = true;
+            }
+          );
       fieldConfig = {
         defaults = {
           color.mode = "thresholds";
+          mappings = [ look.staleMapping ];
           thresholds = {
             mode = "absolute";
             steps = [
@@ -920,6 +992,29 @@ let
           };
         };
         overrides = [
+          {
+            matcher = {
+              id = "byName";
+              options = "data age";
+            };
+            properties = [
+              {
+                id = "unit";
+                value = "s";
+              }
+              {
+                id = "decimals";
+                value = 0;
+              }
+              {
+                id = "thresholds";
+                value = {
+                  mode = "absolute";
+                  steps = look.ageSteps;
+                };
+              }
+            ];
+          }
           {
             matcher = {
               id = "byRegexp";
@@ -966,6 +1061,7 @@ let
                       };
                     };
                   }
+                  look.staleMapping
                 ];
               }
             ];
@@ -1011,6 +1107,7 @@ let
                       };
                     };
                   }
+                  look.staleMapping
                 ];
               }
             ];
@@ -1043,7 +1140,16 @@ let
           };
           elements = [
             (text "${key} name" (place 0 0 130 22) 15 ink.primary "left" (fixed m.title))
-            (text "${key} line" (place 130 1 (width - 130) 22) 12 ink.secondary "left" (fixed m.line))
+            (text "${key} line" (place 130 1 (width - 130 - written) 22) 12 ink.secondary "left" (fixed m.line))
+          ]
+          ++ lib.optionals (m.targets != [ ]) [
+            (text "${key} written label" (place (width - 176) 1 96 22) 11 ink.dim "right" (
+              fixed "Data written"
+            ))
+            (lib.recursiveUpdate (text "${key} written" (place (width - 74) 1 74 22) 11 ink.secondary "left" (
+              bound "data age" "no data"
+            )) { config.color.field = "data age"; })
+            (text "${key} written ago" (place (width - 30) 1 30 22) 11 ink.dim "left" (fixed "ago"))
           ]
           ++ lib.concatMap (nodeElements key m) m.nodes
           ++ lib.optionals (m ? legend) (legendElements key m);
@@ -1051,8 +1157,10 @@ let
       };
     };
 
-  tile =
-    title: description: grid: unit: expr: extra:
+  tile = tileWith (guard look.staleMark);
+  rawTile = tileWith (expr: expr);
+  tileWith =
+    wrap: title: description: grid: unit: expr: extra:
     lib.recursiveUpdate {
       type = "stat";
       title = "";
@@ -1063,7 +1171,7 @@ let
         {
           datasource = prom;
           refId = "A";
-          inherit expr;
+          expr = wrap expr;
           instant = true;
           range = false;
         }
@@ -1073,6 +1181,7 @@ let
           inherit unit;
           displayName = title;
           noValue = "no data";
+          mappings = [ look.staleMapping ];
           color.mode = "thresholds";
           thresholds = {
             mode = "absolute";
@@ -1113,6 +1222,18 @@ let
       ;
   };
   alarm = steps: { fieldConfig.defaults.thresholds.steps = steps; };
+  dataAge =
+    at:
+    rawTile "Data age"
+      "Time since the exporter last read GitHub and the hosts. Past 20 min every number on this page reads stale instead of its old value."
+      at
+      "s"
+      look.age
+      (
+        lib.recursiveUpdate (alarm look.ageSteps) {
+          fieldConfig.defaults.decimals = 0;
+        }
+      );
   step = color: value: { inherit color value; };
 
   overLimit = lib.concatStringsSep " or " [
@@ -1192,17 +1313,18 @@ let
               (step status.over seconds)
             ];
           })
-          (prop "mappings" [
-            {
-              type = "value";
-              options."0" = {
-                text = "none";
-                color = status.empty;
-                index = 0;
-              };
-            }
-          ])
+
           (prop "links" [ (projectLink n) ])
+        ];
+        mappings = [
+          {
+            type = "value";
+            options."0" = {
+              text = "none";
+              color = status.empty;
+              index = 0;
+            };
+          }
         ];
       }
     ]
@@ -1222,19 +1344,20 @@ let
       properties = [
         (prop "displayName" "Live, 24 h")
         (prop "description" "Merged changes that passed a check on a host in the last 24 hours. Only the repository the hosts deploy from is followed to live; the others are done at merge.")
-        (prop "mappings" [
-          {
-            type = "special";
-            options = {
-              match = "null";
-              result = {
-                text = "not followed";
-                color = ink.dim;
-                index = 0;
-              };
+
+      ];
+      mappings = [
+        {
+          type = "special";
+          options = {
+            match = "null";
+            result = {
+              text = "not followed";
+              color = ink.dim;
+              index = 0;
             };
-          }
-        ])
+          };
+        }
       ];
     }
     {
@@ -1254,37 +1377,170 @@ let
             (step status.over (3 * 86400))
           ];
         })
-        (prop "mappings" [
-          {
-            type = "value";
-            options."0" = {
-              text = "pinned";
-              color = status.empty;
-              index = 0;
+
+      ];
+      mappings = [
+        {
+          type = "value";
+          options."0" = {
+            text = "pinned";
+            color = status.empty;
+            index = 0;
+          };
+        }
+        {
+          type = "special";
+          options = {
+            match = "null";
+            result = {
+              text = "deploys itself";
+              color = ink.dim;
+              index = 1;
             };
-          }
-          {
-            type = "special";
-            options = {
-              match = "null";
-              result = {
-                text = "deploys itself";
-                color = ink.dim;
-                index = 1;
-              };
-            };
-          }
-        ])
+          };
+        }
       ];
     }
   ];
+  alertActions =
+    let
+      lines = chunk: map lib.trim (lib.splitString "\n" chunk);
+      action = chunk: lib.findFirst (lib.hasPrefix "next_action: ") null (lines chunk);
+    in
+    lib.listToAttrs (
+      lib.concatMap (
+        chunk:
+        lib.optional (action chunk != null) (
+          lib.nameValuePair (lib.head (lines chunk)) (
+            lib.removeSuffix "\"" (lib.removePrefix "next_action: \"" (action chunk))
+          )
+        )
+      ) (lib.tail (lib.splitString "- alert: " (builtins.readFile ../rules/factory.yaml)))
+    );
+  firing = ''{alertname=~"Factory.+",repo=~"$repo|"}'';
+  grouped =
+    op:
+    ''label_replace(${op} by (alertname, repo, state) ((time() - ALERTS_FOR_STATE${firing}) and ignoring (alertstate) ALERTS{alertname=~"Factory.+",alertstate="firing"}), "action", "$1", "alertname", "(.+)")'';
+  openAlerts = {
+    type = "table";
+    title = "Open alerts";
+    description = "Factory alerts firing now, one row per alert, project and state: how many fire, how long the oldest has been active, and the one next action with who takes it, from the alert's own next_action. Alerts with no project stay listed whatever the Project menu says.";
+    datasource = prom;
+    gridPos = grid 0 2 24 5;
+    targets = [
+      (perRepo "A" (grouped "count"))
+      (perRepo "B" (grouped "max"))
+    ];
+    transformations = [
+      { id = "merge"; }
+      {
+        id = "organize";
+        options = {
+          excludeByName.Time = true;
+          indexByName = {
+            alertname = 0;
+            action = 1;
+            "Value #A" = 2;
+            "Value #B" = 3;
+            repo = 4;
+            state = 5;
+          };
+        };
+      }
+    ];
+    fieldConfig = {
+      defaults = {
+        unit = "none";
+        noValue = "no Factory alert is firing";
+        color.mode = "thresholds";
+        thresholds = {
+          mode = "absolute";
+          steps = [ (step ink.primary null) ];
+        };
+        custom = {
+          align = "auto";
+          cellOptions.type = "auto";
+        };
+      };
+      overrides = [
+        (byName "alertname" [
+          (prop "displayName" "Alert")
+          (prop "custom.minWidth" 210)
+          (prop "links" [
+            {
+              title = "Open the alert runbooks";
+              url = "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md";
+              targetBlank = true;
+            }
+          ])
+        ])
+        (byName "action" [
+          (prop "displayName" "Next action")
+          (prop "custom.minWidth" 620)
+          (prop "custom.cellOptions" {
+            type = "auto";
+            wrapText = true;
+          })
+          (prop "mappings" [
+            {
+              type = "value";
+              options = lib.listToAttrs (
+                lib.imap0 (
+                  i: name:
+                  lib.nameValuePair name {
+                    text = alertActions.${name};
+                    index = i;
+                  }
+                ) (lib.attrNames alertActions)
+              );
+            }
+          ])
+        ])
+        (byName "Value #A" [
+          (prop "displayName" "Firing")
+          (prop "description" "How many alerts of this kind fire for this project and state: one per host for changes that are not live.")
+        ])
+        (byName "Value #B" [
+          (prop "displayName" "Longest")
+          (prop "description" "How long the oldest of them has been active.")
+          (prop "unit" "s")
+          (prop "decimals" 0)
+        ])
+        (byName "repo" [ (prop "displayName" "Project") ])
+        (byName "state" [
+          (prop "displayName" "State")
+          (prop "links" [
+            {
+              title = "Open this state for this project";
+              url = "/d/factory-work-item?var-state=\${__value.raw}&var-repo=\${__data.fields.repo}";
+            }
+          ])
+        ])
+      ];
+    };
+    options = {
+      showHeader = true;
+      cellHeight = "sm";
+      footer.show = false;
+      sortBy = [
+        {
+          displayName = "Longest";
+          desc = true;
+        }
+      ];
+    };
+  };
   byProject = {
     type = "table";
     title = "By project";
-    description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository.";
+    description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository. A repository the exporter could not read has no row.";
     datasource = prom;
-    gridPos = grid 0 12 24 8;
-    targets = map (c: perRepo (lib.removePrefix "Value #" c.field) c.expr) projectColumns;
+    gridPos = grid 0 18 24 8;
+    targets =
+      map (
+        c: perRepo (lib.removePrefix "Value #" c.field) (guard "-2 + ${everyRepo}" c.expr)
+      ) projectColumns
+      ++ [ (perRepo "AGE" "(${everyRepo}) + on () group_left () ${look.age}") ];
     transformations = [
       { id = "merge"; }
       {
@@ -1296,7 +1552,9 @@ let
         options = {
           excludeByName.Time = true;
           indexByName = lib.listToAttrs (
-            lib.imap0 (i: f: lib.nameValuePair f i) ([ "repo" ] ++ map (c: c.field) projectColumns)
+            lib.imap0 (i: f: lib.nameValuePair f i) (
+              [ "repo" ] ++ map (c: c.field) projectColumns ++ [ "Value #AGE" ]
+            )
           );
         };
       }
@@ -1327,7 +1585,199 @@ let
           ])
         ])
       ]
-      ++ map (c: byName c.field c.properties) projectColumns;
+      ++ map (
+        c:
+        byName c.field (c.properties ++ [ (prop "mappings" (c.mappings or [ ] ++ [ look.staleMapping ])) ])
+      ) projectColumns
+      ++ [
+        (byName "Value #AGE" [
+          (prop "displayName" "Data age")
+          (prop "description" "Time since the exporter last wrote this repository's numbers. Past 20 min the row reads stale.")
+          (prop "unit" "s")
+          (prop "decimals" 0)
+          (prop "custom.cellOptions" { type = "color-text"; })
+          (prop "thresholds" {
+            mode = "absolute";
+            steps = look.ageSteps;
+          })
+        ])
+      ];
+    };
+    options = {
+      showHeader = true;
+      cellHeight = "sm";
+      footer.show = false;
+    };
+  };
+
+  verdictMappings = [
+    {
+      type = "value";
+      options."-1" = {
+        text = "Scale down";
+        color = status.over;
+        index = 0;
+      };
+    }
+    {
+      type = "value";
+      options."0" = {
+        text = "Hold";
+        color = ink.primary;
+        index = 1;
+      };
+    }
+    {
+      type = "value";
+      options."1" = {
+        text = "Scale up";
+        color = status.ok;
+        index = 2;
+      };
+    }
+  ];
+  hostInput = input: ''max by (node) (factory:host_scale_input{input="${input}"})'';
+  capacityColumns = [
+    {
+      field = "Value #CONF";
+      expr = "max by (node) (factory_host_slots_configured)";
+      properties = [
+        (prop "displayName" "Slots configured")
+        (prop "description" "Worker slots this host is set up to run.")
+        (prop "decimals" 0)
+      ];
+    }
+    {
+      field = "Value #CAP";
+      expr = "max by (node) (factory_host_slot_capacity)";
+      properties = [
+        (prop "displayName" "Capacity now")
+        (prop "description" "Worker slots this host could carry now: its memory and cores less the p95 of its own services, divided by the cost of one slot (its 24 h peak memory, its p95 cores), whichever is smaller.")
+        (prop "decimals" 0)
+      ];
+    }
+    {
+      field = "Value #HEAD";
+      expr = "max by (node) (factory_host_slot_headroom)";
+      properties = [
+        (prop "displayName" "Headroom")
+        (prop "description" "Capacity now minus slots configured. Below zero, the host runs more slots than it can carry.")
+        (prop "decimals" 0)
+        (prop "custom.cellOptions" { type = "color-text"; })
+        (prop "thresholds" {
+          mode = "absolute";
+          steps = [
+            (step status.over null)
+            (step ink.primary 0)
+          ];
+        })
+      ];
+    }
+    {
+      field = "Value #VERDICT";
+      expr = "max by (node, resource) (factory:host_scale_verdict)";
+      properties = [
+        (prop "displayName" "Verdict")
+        (prop "description" "What this host's readings say: add slots, keep them, or remove some.")
+        (prop "mappings" verdictMappings)
+        (prop "custom.cellOptions" { type = "color-text"; })
+      ];
+    }
+    {
+      field = "Value #PSI";
+      expr = hostInput "psi_memory_some";
+      properties = [
+        (prop "displayName" "PSI memory some")
+        (prop "description" "Share of time at least one task on this host waited for memory.")
+        (prop "unit" "percentunit")
+      ];
+    }
+    {
+      field = "Value #PSIFULL";
+      expr = hostInput "psi_memory_full_10m";
+      properties = [
+        (prop "displayName" "PSI memory full 10 min")
+        (prop "description" "Share of the last 10 minutes in which every task on this host waited for memory.")
+        (prop "unit" "percentunit")
+      ];
+    }
+    {
+      field = "Value #OOM";
+      expr = hostInput "slots_oom_kills_1h";
+      properties = [
+        (prop "displayName" "Guest OOM kills 1 h")
+        (prop "description" "Processes the kernel killed for lack of memory inside this host's worker slots in the last hour.")
+        (prop "decimals" 0)
+      ];
+    }
+    {
+      field = "Value #LOCK";
+      expr = hostInput "heavy_lock_wait_max1h";
+      properties = [
+        (prop "displayName" "Heavy-lock wait max 1 h")
+        (prop "description" "Longest wait in the last hour for the lock that lets one heavy build run at a time on this host.")
+        (prop "unit" "s")
+        (prop "decimals" 0)
+      ];
+    }
+  ];
+  byHost = {
+    type = "table";
+    title = "Capacity by host";
+    description = "One row per host: slots configured, how many it could carry now and which resource limits it, the host's verdict and the readings behind it. A missing reading shows as no data, never as zero.";
+    datasource = prom;
+    gridPos = grid 0 51 24 7;
+    targets = map (c: perRepo (lib.removePrefix "Value #" c.field) c.expr) capacityColumns;
+    transformations = [
+      { id = "merge"; }
+      {
+        id = "sortBy";
+        options.sort = [ { field = "node"; } ];
+      }
+      {
+        id = "organize";
+        options = {
+          excludeByName.Time = true;
+          indexByName = lib.listToAttrs (
+            lib.imap0 (i: f: lib.nameValuePair f i) (
+              [
+                "node"
+                "Value #CONF"
+                "Value #CAP"
+                "Value #HEAD"
+                "resource"
+              ]
+              ++ map (c: c.field) (lib.drop 3 capacityColumns)
+            )
+          );
+        };
+      }
+    ];
+    fieldConfig = {
+      defaults = {
+        unit = "none";
+        noValue = "no data";
+        color.mode = "thresholds";
+        thresholds = {
+          mode = "absolute";
+          steps = [ (step ink.primary null) ];
+        };
+        custom = {
+          align = "auto";
+          cellOptions.type = "auto";
+        };
+      };
+      overrides = [
+        (byName "node" [
+          (prop "displayName" "Host")
+          (prop "custom.minWidth" 130)
+        ])
+        (byName "resource" [
+          (prop "displayName" "Limiting resource")
+          (prop "description" "What decides the verdict: memory or cpu when it is the capacity, or the over-commit reason (memory, oom, heavy-lock) when the verdict is scale down.")
+        ])
+      ]
+      ++ map (c: byName c.field c.properties) capacityColumns;
     };
     options = {
       showHeader = true;
@@ -1387,17 +1837,17 @@ in
   panels = lib.imap1 (i: p: p // { id = i; }) (
     [
       (tile "Factory health"
-        "Healthy when the exporter is fresh, no work item state is over its limit and no worker slot is stuck."
+        "Healthy when no work item state is over its limit and no worker slot is stuck. Stale when the exporter last wrote over 20 min ago; no data when its series are gone."
         (grid 0 0 6 2)
         "none"
-        "((${problems}) and on () ${fresh}) or on () vector(-1)"
+        "(${problems}) and on () ${present}"
         {
           options.colorMode = "background_solid";
           fieldConfig.defaults.mappings = [
             {
               type = "value";
-              options."-1" = {
-                text = "No fresh data";
+              options."-2" = {
+                text = "Stale data";
                 color = status.empty;
                 index = 0;
               };
@@ -1429,7 +1879,7 @@ in
         "Work item states whose oldest item has waited longer than the state's limit."
         (grid 6 0 3 2)
         "none"
-        (zeroWhenFresh "count(${overLimit})")
+        "(${orZero "count(${overLimit})"}) and on () ${present}"
         (alarm [
           (step ink.primary null)
           (step status.over 1)
@@ -1466,40 +1916,25 @@ in
         3
         2
       ) "none" liveCount { })
-      (tile "Data age"
-        "Time since the exporter last read GitHub and the hosts. Numbers older than 20 min are not trusted."
-        (grid 21 0 3 2)
-        "s"
-        "time() - max(factory_outcomes_last_run_timestamp_seconds{${job}})"
-        (
-          lib.recursiveUpdate
-            (alarm [
-              (step ink.primary null)
-              (step status.near 600)
-              (step status.over 1200)
-            ])
-            {
-              fieldConfig.defaults.decimals = 0;
-            }
-        )
-      )
-      (canvas "work-item" (grid 0 2 24 10))
+      (dataAge (grid 21 0 3 2))
+      openAlerts
+      (canvas "work-item" (grid 0 7 24 11))
       byProject
-      (canvas "slot" (grid 0 20 12 8))
-      (canvas "delivery" (grid 12 20 12 8))
-      (canvas "improvement" (grid 0 28 12 8))
+      (canvas "slot" (grid 0 26 12 9))
+      (canvas "delivery" (grid 12 26 12 9))
+      (canvas "improvement" (grid 0 35 12 9))
       {
         type = "text";
         title = "How to read this page";
-        gridPos = grid 12 28 12 8;
+        gridPos = grid 12 35 12 9;
         options = {
           mode = "markdown";
           content = ''
             The dark factory turns issues into changes that are live on the homelab, with no person in the loop for routine work. Four machines describe it. Each card on this page is one state of one machine.
 
-            A card shows how many are in the state now, how many of them a worker holds (Assigned, n of m), how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
+            A card shows how many are in the state now, how many of them a worker holds (Assigned, n of m), how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. The last line of a card names who acts next and what they do; a card with no such line is an end state. The Open alerts table at the top lists the Factory alerts firing now with the same kind of line, and a notification for one of them opens this page. A card that is only an outline has no measurement yet; it is never shown as zero. Every machine, table and row of tiles says how long ago its data was written. When that is over 20 min, a number reads **stale** instead of its old value; when the series is gone it reads **no data**.
 
-            The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side.
+            The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side. The Capacity row at the bottom says, per host and for the fleet, whether to add worker slots, keep them or remove some, and which reading decided it.
 
             Select a card to open the page behind it, or start at the [work item deep dive](/d/factory-work-item). The states, limits and arrows come from [docs/factory-states.md](https://github.com/sammasak/nixos-config/blob/main/docs/factory-states.md); a check fails when this page and that document disagree.
           '';
@@ -1509,30 +1944,44 @@ in
         type = "row";
         title = "The last 24 hours";
         collapsed = false;
-        gridPos = grid 0 36 24 1;
+        gridPos = grid 0 44 24 1;
         panels = [ ];
       }
     ]
-    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 37 4 3) "s" f.expr { }) flow
+    ++ lib.imap0 (
+      i: f:
+      tile f.title f.description (grid (i * 3) 45 3 3) "s" (orNone f.expr) {
+        fieldConfig.defaults.mappings = [
+          nanNone
+          look.staleMapping
+        ];
+      }
+    ) flow
     ++ [
       (tile "Unattended merges"
         "Share of merges in 24 h that needed no comment from a person between the worker's claim and the merge."
-        (grid 20 37 4 3)
+        (grid 15 45 5 3)
         "percentunit"
-        "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)"
-        { }
+        (orNone "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)")
+        {
+          fieldConfig.defaults.mappings = [
+            nanNone
+            look.staleMapping
+          ];
+        }
       )
+      (dataAge (grid 20 45 4 3))
       {
         type = "state-timeline";
         title = "Was each work item state within its limit?";
-        description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it.";
+        description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it. A gap: the exporter's data was over 20 min old or missing then.";
         datasource = prom;
-        gridPos = grid 0 40 24 9;
+        gridPos = grid 0 48 24 9;
         targets = [
           {
             datasource = prom;
             refId = "A";
-            expr = "max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})";
+            expr = "(max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})) and on () ${fresh}";
             legendFormat = "{{state}}";
             range = true;
             instant = false;
@@ -1577,6 +2026,49 @@ in
           tooltip.mode = "single";
         };
       }
+      {
+        type = "row";
+        title = "Capacity";
+        collapsed = false;
+        gridPos = grid 0 48 24 1;
+        panels = [ ];
+      }
+      (tile "Fleet verdict"
+        "Whether the fleet should add worker slots, keep them, or remove some, from every host's memory and CPU readings and the queue."
+        (grid 0 49 8 2)
+        "none"
+        "factory:scale_verdict"
+        {
+          fieldConfig.defaults.mappings = verdictMappings;
+        }
+      )
+      (tile "Demand" "Whether tickets are waiting while the worker slots are busy." (grid 8 49 8 2) "none"
+        "factory:scale_demand"
+        {
+          fieldConfig.defaults.mappings = [
+            {
+              type = "value";
+              options."0" = {
+                text = "No waiting work";
+                color = ink.primary;
+                index = 0;
+              };
+            }
+            {
+              type = "value";
+              options."1" = {
+                text = "Tickets wait";
+                color = status.near;
+                index = 1;
+              };
+            }
+          ];
+        }
+      )
+      (tile "Slots busy" "Share of the fleet's worker slots that are working now." (grid 16 49 8
+        2
+      ) "percentunit" "factory:slots_busy:ratio" { })
+      byHost
     ]
   );
 }

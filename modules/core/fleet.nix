@@ -539,6 +539,7 @@ in
     zone = "fleet.${domain}";
     otlpPort = 4318;
     sites = [
+      "artex"
       "auth"
       "grafana"
       "herman"
@@ -597,14 +598,6 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
-      github-egress = {
-        host = "acer-swift";
-        port = 4190;
-        from = [
-          "asus-b460m"
-          "msi-ms7758"
-        ];
-      };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {
         host = "asus-b460m";
@@ -613,6 +606,16 @@ in
           "acer-swift"
           "black-pi"
         ];
+      };
+      artex-ui = {
+        host = "asus-b460m";
+        port = 11541;
+        from = [ edge ];
+      };
+      artex-metrics = {
+        host = "asus-b460m";
+        port = 11542;
+        from = [ "black-pi" ];
       };
     }
     // scraped "node-exporter" 9100 (_: true)
@@ -641,6 +644,11 @@ in
           4117
         ]
     ++ [
+      {
+        inherit (config.sam.fleet.listeners.paddock-asus) host port;
+        interface = "artex0";
+        why = "Paddock for ARTEX's container on its veth (modules/homelab/artex.nix); the table inet artex admits the container to this port alone (ADR 0100).";
+      }
       {
         port = 67;
         proto = "udp";
