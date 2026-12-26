@@ -64,7 +64,7 @@ to the store and to its own per-container roots, within the daemon's bounds.
 | `/nix/var/nix/daemon-socket` | `ro` directory | `socket` is `srw-rw-rw-` root; `NIX_REMOTE=daemon`, `nix store info` connects: `Store URL: daemon`, **`Trusted: 1`** |
 | `/nix/var/nix/gcroots`, `/nix/var/nix/profiles` | `rw` | host dirs `per-container/nc201`; empty here (no `auto` roots yet) |
 | `/home/lukas` | `rw` | host `/var/lib/workers/nc201/home` |
-| `/var/lib/host-credentials/{id_ed25519,id_ed25519.pub,gh-hosts.yml}` and the credentials dir's `claude_oauth_token`, `ssh_host_ed25519_key`, client `.pub` | `ro` | host user's GitHub ssh key, gh token, Claude OAuth token, the environments' ssh host key (`core.nix:90-92`) |
+| `/var/lib/host-credentials/{id_ed25519,id_ed25519.pub}` and its gh login file (removed, #2090) and the credentials dir's `claude_oauth_token`, `ssh_host_ed25519_key`, client `.pub` | `ro` | host user's GitHub ssh key, gh token, Claude OAuth token, the environments' ssh host key (`core.nix:90-92`) |
 
 Also observed: the guest's own `nix config show` has `trusted-users = root root lukas`, `require-sigs`, `sandbox` (its `max-jobs = 16` is the guest's client setting; the host daemon's bound is 2 jobs of 2 cores, `hosts/lenovo-21CB001PMX/configuration.nix:75`);
 the store has 134,354 top-level entries and 1,371,462 hardlink entries in `.links`; the host store filesystem
