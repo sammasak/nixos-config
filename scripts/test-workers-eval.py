@@ -1003,8 +1003,10 @@ let
       gh-climb = "/run/secrets/../../home/lukas/.config/gh/hosts.yml";
     };
   } ]; };
-in {
-  hosts = lib.genAttrs [ "acer-swift" "asus-b460m" "msi-ms7758" ] (h: wiring flake.nixosConfigurations.${h}.config);
+  slotHosts = [ "acer-swift" "asus-b460m" "msi-ms7758" ];
+  absent = lib.filter (h: flake.nixosConfigurations.${h}.config.sam.workers.ghTokenFile == null) slotHosts;
+in if absent != [ ] then { inherit absent; } else {
+  hosts = lib.genAttrs slotHosts (h: wiring flake.nixosConfigurations.${h}.config);
   seeded = failing seeded.config;
 }
 """
@@ -1284,6 +1286,11 @@ def check_signer():
     own credentials alone: no home, no extraction, no path unit, no fleet listener, no forwarding site."""
     out = run_eval(SIGNER % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
+    if got.get("absent"):
+        check(False, f"{', '.join(got['absent'])}: sam.workers.ghTokenFile is null, secrets/github/egress.yaml is not in the tree: the owner "
+              "creates it with sops, keys `token` and `basic` (base64 of `x-access-token:` and the token), for the recipients of "
+              "its rule in secrets/.sops.yaml; no slot host's proxy evaluates without it, so nothing else was checked")
+        return False
     hosts = got.get("hosts", {})
     check(sorted(hosts) == ["acer-swift", "asus-b460m", "msi-ms7758"], f"acer, asus and msi evaluate as committed ({out.stderr.strip()[-600:]})")
     seeded = got.get("seeded", [])
@@ -1325,6 +1332,7 @@ def check_signer():
               f"REST with the token credential, and another repository's fetch with nothing ({wrong}, {push_wrong}, {seen}, {pushed})")
         check_host_pane(h, v)
         check_pane_guard(h, v)
+    return True
 
 
 HOST_GUARD = r"""
@@ -1365,6 +1373,8 @@ def check_host_guard():
 
 def main():
     require_tools()
+    if not check_signer():
+        return finish()
     out = run_eval(GITHUB % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"acer-swift with egress.github instances in place of its slots fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
@@ -1390,7 +1400,6 @@ def main():
     check_idle_restart()
     check_host_guard()
     check_token_routes()
-    check_signer()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")
 

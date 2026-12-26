@@ -266,6 +266,11 @@ let
             !gets "gateway" || g.home-manager.users.${dev.user}.sam.pi.apiKey or null == placeholder;
         };
     in
+    assert lib.throwIf (
+      c.sam.workers.ghTokenFile == null
+      && dev.egress ? github
+      && (lib.any dev.egress.github.for instances || lib.elem "github" dev.hostEgress)
+    ) "guest-secrets: ${h}: ${dev.egress.github.missing}" true;
     {
       "${h}: dev-env-egress loads exactly the egress secrets its instances declare, each from its own source" =
         declared != [ ]
