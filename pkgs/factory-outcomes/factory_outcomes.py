@@ -24,8 +24,8 @@ probes passing prove nothing about one PR. Until then a merge since --await-sinc
 its files reach (nixos-config#2073): every one, or when each file is hostless or under hosts/<dir>/ only the hosts of
 those dirs; a Live: FAIL or a text-only `Live: PASS (<sha>) none` marker settles it by hand. A merge whose files no
 host's closure reads (hostless, nixos-config#2026) awaits live nowhere and is complete at merge. Nor does it await a
-host whose first deploy containing it kept the toplevel drvPath (<deploy-dir>/<host>.top against the last one this
-state file holds for that host, from a deploy without the merge); any unknown leaves it owed.
+host whose first deploy containing it kept the toplevel drvPath of the deploy just before, one without the merge
+(<deploy-dir>/<host>.top), unless it may touch the deploy wrapper; any unknown leaves it owed.
 
 The issue states (nixos-config#1688 PR 3) of each repository, from the issues --owner opened: source <repo>-issues is
 their read, <repo>-issue-timeline truncated when an issue's timeline was cut and that issue left out.
@@ -101,6 +101,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
 HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet/.+"
                       r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
                       r"|comment-ban-baseline\.json|statix\.toml")
+WRAPPER = re.compile(r"flake\.(?:nix|lock)|flake-modules/deploy\.nix|pkgs/patches/deploy-rs[^/]*")
 REACH = re.compile(rf"hosts/([^/]+)/(?!ssh_known_hosts$).+|{HOSTLESS.pattern}")
 POOL = "agent:pool-"
 STATES = ("ready", "running", "hold", "parked")
@@ -644,8 +645,9 @@ def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
 
 
 def closures(deploy_dir: pathlib.Path, deploys: dict[str, tuple[str, float]]) -> dict[str, str]:
-    """Host -> the toplevel drvPath of its recorded sha, from <host>.top ("SHA DRV", deploy-due --record); a host whose
-    .top names another rev, no store .drv, or is missing or unread has none."""
+    """Host -> the sha of the deploy before its recorded one when both have the same toplevel drvPath, from <host>.top
+    ("SHA DRV PREV PREVDRV", deploy-due --record); a host whose .top names another rev, an unknown or other drvPath,
+    no previous sha, or is missing or unread has none."""
     found = {}
     for host, (sha, _) in deploys.items():
         f = deploy_dir / f"{host}.top"
@@ -654,8 +656,9 @@ def closures(deploy_dir: pathlib.Path, deploys: dict[str, tuple[str, float]]) ->
         except OSError as e:
             print(f"factory-outcomes: {f} unread: {e}", file=sys.stderr)
             got = []
-        if len(got) == 2 and got[0].lower() == sha and DRV.fullmatch(got[1]):
-            found[host] = got[1]
+        if len(got) == 4 and got[0].lower() == sha and DRV.fullmatch(got[1]) and got[1] == got[3] \
+                and SHA.fullmatch(got[2].lower()):
+            found[host] = got[2].lower()
     return found
 
 
@@ -667,7 +670,6 @@ class State:
     breached: set[str] = field(default_factory=set)
     counters: dict[str, float] = field(default_factory=dict)
     unattended: dict[str, float] = field(default_factory=dict)
-    tops: dict[str, tuple[str, str]] = field(default_factory=dict)
     same: set[str] = field(default_factory=set)
 
 
@@ -706,8 +708,6 @@ def load_state(path: pathlib.Path) -> State:
                      {typed(m, str) for m in typed(data.get("breached") or [], list)},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("counters") or {}, dict).items()},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()},
-                     {typed(h, str): (typed(sha, str), typed(drv, str)) for h, (sha, drv) in
-                      ((h, typed(v, list)) for h, v in typed(data.get("tops") or {}, dict).items())},
                      {typed(k, str) for k in typed(data.get("same") or [], list)})
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
@@ -717,8 +717,7 @@ def load_state(path: pathlib.Path) -> State:
 def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
-                       "unattended": state.unattended, "tops": state.tops, "same": sorted(state.same)},
-                      sort_keys=True)
+                       "unattended": state.unattended, "same": sorted(state.same)}, sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -786,6 +785,14 @@ def reached(pr: dict[str, Any], targets: dict[str, Any]) -> set[str]:
     return {h for h, t in targets.items() if not narrow or any(m and m[1] == t["node"] for m in found)}
 
 
+def wraps(pr: dict[str, Any]) -> bool:
+    """Whether a merge may change a host's deploy profile beyond its toplevel: its files were not read whole, or one
+    is a file the activate wrapper of flake-modules/deploy.nix reads (WRAPPER)."""
+    files = pr.get("files") or {}
+    return (files.get("pageInfo") or {}).get("hasNextPage") is not False \
+        or any(WRAPPER.fullmatch(n.get("path") or "") for n in files.get("nodes") or [])
+
+
 def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float | None:
     """The time of the newest verdict on an open, non-draft PR's head (a short sha matches), when it is 9 or more,
     GitHub calls the PR MERGEABLE (not CONFLICTING or UNKNOWN) and its repository is read as not paused."""
@@ -799,7 +806,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
          clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
-         drvs: dict[str, str] | None = None) -> tuple[str, float] | None:
+         kept: dict[str, str] | None = None) -> tuple[str, float] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -829,9 +836,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         key = f"{repo}#{pr['number']}@{host}"
         if key not in state.deployed and contained(clone, merge.lower(), sha):
             state.deployed[key] = at if host in state.hosts else None
-            prev = state.tops.get(host)
-            if host in state.hosts and prev and (drvs or {}).get(host) == prev[1] and prev[0] != sha \
-                    and contained(clone, merge.lower(), prev[0]) is False:
+            prev = (kept or {}).get(host)
+            if host in state.hosts and prev and not wraps(pr) and contained(clone, merge.lower(), prev) is False:
                 state.same.add(key)
         stamp = state.deployed.get(key)
         if stamp is not None:
@@ -895,7 +901,7 @@ def main(argv: list[str] | None = None) -> int:
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
-    drvs = closures(pathlib.Path(a.deploy_dir), deploys)
+    kept = closures(pathlib.Path(a.deploy_dir), deploys)
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
@@ -929,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
-                                 epoch(a.live_since), loop, held, drvs=drvs)))
+                                 epoch(a.live_since), loop, held, kept=kept)))
             k = f"{repo}#{pr['number']}"
             if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
                 state.unattended[k] = epoch(pr["mergedAt"])
@@ -980,7 +986,6 @@ def main(argv: list[str] | None = None) -> int:
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
-    state.tops |= {h: (deploys[h][0], drv) for h, drv in drvs.items()}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, dump(state))

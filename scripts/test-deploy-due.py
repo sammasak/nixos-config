@@ -397,9 +397,10 @@ def main():
               f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
               f"as platform-deploy (#1633) ({rc}, {recs}, {err!r})")
         top = state / "acer-swift.top"
-        check(top.exists() and top.read_text().strip() == f"{HEAD} /nix/store/t-top.drv"
+        check(top.exists() and top.read_text().strip() == f"{HEAD} /nix/store/t-top.drv none unknown"
               and not (state / "acer-swift.drv").exists(),
-              f"--record keeps the recorded rev's toplevel drvPath in STATE/HOST.top and drops STATE/HOST.drv "
+              f"--record keeps the recorded rev's toplevel drvPath in STATE/HOST.top, with no previous sha, and drops "
+              f"STATE/HOST.drv "
               f"({top.read_text() if top.exists() else None!r})")
         rc, err = run(*common, "acer-swift", FAKE_HEAD=OTHER, FAKE_STATE=json.dumps({"head": HEAD, "result": "fail"}))
         check(rc == 0, f"main moved past the deployed rev: due again, not hidden by the record ({rc}, {err!r})")
@@ -412,13 +413,31 @@ def main():
         check(rc == 0 and journal.read_text().strip().endswith("heavy_builds=unknown mode=switch live=none"),
               f"--record with no count from --run says heavy_builds=unknown ({rc}, {journal.read_text()!r})")
         top = state / "msi-ms7758.top"
-        check(top.exists() and top.read_text().strip() == f"{HEAD} unknown" and not (state / "msi-ms7758.drv").exists(),
+        check(top.exists() and top.read_text().split()[:2] == [HEAD, "unknown"]
+              and not (state / "msi-ms7758.drv").exists(),
               f"--record with a drvPath kept for another rev says unknown ({top.read_text() if top.exists() else None!r})")
         (state / "black-pi.rev").write_text(HEAD + "\n")
         rc, err = run(*common, "--record", "black-pi", FAKE_START_USEC="1")
         top = state / "black-pi.top"
-        check(rc == 0 and top.exists() and top.read_text().strip() == f"{HEAD} unknown",
+        check(rc == 0 and top.exists() and top.read_text().strip() == f"{HEAD} unknown none unknown",
               f"--record with no drvPath from --run says unknown ({rc}, {top.read_text() if top.exists() else None!r})")
+        tops = []
+        for rev, top_drv in ((OTHER, "/nix/store/t-top.drv"), (HEAD, "/nix/store/t-top.drv"),
+                             (OTHER, "/nix/store/u.drv")):
+            (state / "black-pi.rev").write_text(rev + "\n")
+            (state / "black-pi.drv").write_text(f"{rev} {top_drv}\n")
+            run(*common, "--record", "black-pi", FAKE_START_USEC="1")
+            tops.append(top.read_text().strip())
+        (state / "black-pi.top").write_text(f"{HEAD} /nix/store/t-top.drv\n")
+        (state / "black-pi.rev").write_text(HEAD + "\n")
+        run(*common, "--record", "black-pi", FAKE_START_USEC="1")
+        tops.append(top.read_text().strip())
+        check(tops == [f"{OTHER} /nix/store/t-top.drv {HEAD} unknown",
+                       f"{HEAD} /nix/store/t-top.drv {OTHER} /nix/store/t-top.drv",
+                       f"{OTHER} /nix/store/u.drv {HEAD} /nix/store/t-top.drv",
+                       f"{HEAD} unknown {OTHER} unknown"],
+              f"--record carries the previous recorded sha and the drvPath its STATE/HOST.top gave, unknown after an "
+              f"unknown deploy or when that .top names another sha than STATE/HOST.sha ({tops})")
         (state / "msi-ms7758.sha").unlink()
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         refused, (rc, err) = (run(*common, "--record", "msi-ms7758", FAKE_JOURNAL_FAIL="1")[0],

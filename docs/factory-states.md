@@ -200,8 +200,9 @@ One delivery is one merged PR on one scheduled host its files reach. Only the de
 merges after the exporter's `--await-since` (#2042's merge, #2073). A merged PR counts until a line settles it, on
 every scheduled host, or when each of its files is hostless or under `hosts/<dir>/` on the hosts of those dirs alone
 (a `hosts/<dir>/ssh_known_hosts` reaches every host: each closure reads them all). It does not count on a host
-whose first deploy containing the merge kept the toplevel drvPath of the deploy before it (`/var/lib/deploy/<host>.top`
-from `deploy-due --record`); an unknown drvPath keeps it counted.
+whose first deploy containing the merge kept the toplevel drvPath of the deploy just before it, both recorded in
+`/var/lib/deploy/<host>.top` by `deploy-due --record`, unless it may change the deploy wrapper (`flake.nix`,
+`flake.lock`, `flake-modules/deploy.nix`, the deploy-rs patch); an unknown drvPath keeps it counted.
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,

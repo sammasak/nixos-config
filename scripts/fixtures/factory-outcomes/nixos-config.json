@@ -95,6 +95,16 @@
             "mergeCommit": {
               "oid": "@C4@"
             },
+            "files": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "path": "modules/core/fleet.nix"
+                }
+              ]
+            },
             "closingIssuesReferences": {
               "nodes": []
             },
