@@ -52,7 +52,7 @@ let
   costSum = from: to: "sum(${series "factory_pr_cost_usd"} and on (repo, pr) (${merged from to}))";
   mergedAt =
     from: to:
-    "count(${series "factory_pr_merged_timestamp_seconds"} @ end() ${window from to}) or vector(0)";
+    "count(last_over_time(${series "factory_pr_merged_timestamp_seconds"}[1h] @ end()) ${window from to}) or vector(0)";
   measure = name: expr: ''label_replace(${expr}, "measure", "${name}", "", "")'';
   measures =
     from: to:
