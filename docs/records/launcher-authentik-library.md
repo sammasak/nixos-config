@@ -43,6 +43,8 @@ Interface, as the friend: with no brand default application, `/if/user/` is 200 
 is 302 to `/if/user/`. With the brand's default application set to `chat`, `/`, `/if/user/` and `/if/admin/` are all
 302 to `/application/launch/chat/`, which is 302 to chat's launch URL. The owner gets `/if/user/` at 200 in both
 cases. A seeded binding of `grafana` to `home-friends` changes the friend's list, and the check fails on it.
+The probe runs with Authentik's test-mode setting on, as its own test suite does, so the test client's login cookie
+is the raw session key; no view or policy path it reads branches on that setting.
 
 ## Finding: an application with no binding is open to every user
 
