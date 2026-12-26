@@ -96,10 +96,10 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }"""
-HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet\.allow"
+HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet/.+"
                       r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
                       r"|comment-ban-baseline\.json|statix\.toml")
-REACH = re.compile(rf"hosts/([^/]+)/.+|{HOSTLESS.pattern}")
+REACH = re.compile(rf"hosts/([^/]+)/(?!ssh_known_hosts$).+|{HOSTLESS.pattern}")
 POOL = "agent:pool-"
 STATES = ("ready", "running", "hold", "parked")
 POOLS = {f"{POOL}{s}" for s in STATES}
@@ -803,7 +803,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
     if deploys is not None and recent:
         owed = set() if marker is not None and (marker.result == "fail" or marker.host == "none") \
-            or epoch(pr["mergedAt"]) < loop.since else reached(pr, loop.targets)
+            or epoch(pr["mergedAt"]) <= loop.since else reached(pr, loop.targets)
         for host, t in loop.targets.items():
             at = live_on(pr, markers, host, loop)
             if at is not None:

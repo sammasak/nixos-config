@@ -197,8 +197,9 @@ And a slot with a `Stuck:` line and a busy guest shows as busy.
 ## C. Delivery (a merged change until it is live)
 
 One delivery is one merged PR on one scheduled host its files reach. Only the deploy repository is tracked, for
-merges since the exporter's `--await-since` (#2042's merge, #2073). A merged PR counts until a line settles it, on
-every scheduled host, or when each of its files is hostless or under `hosts/<dir>/` on the hosts of those dirs alone.
+merges after the exporter's `--await-since` (#2042's merge, #2073). A merged PR counts until a line settles it, on
+every scheduled host, or when each of its files is hostless or under `hosts/<dir>/` on the hosts of those dirs alone
+(a `hosts/<dir>/ssh_known_hosts` reaches every host: each closure reads them all).
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,
