@@ -43,6 +43,13 @@ import time
 from gate_probe import check, finish
 
 HEAD, OTHER = "a" * 40, "b" * 40
+
+
+def compare(*subjects: str, side: tuple[str, ...] = (), tip: str = HEAD) -> str:
+    shas = [*(f"{i + 1:040x}" for i in range(len(subjects) - 1)), tip]
+    main = [[sha, parent, subject] for sha, parent, subject in zip(shas, [OTHER, *shas], subjects)]
+    branch = [[f"c{i:039x}", shas[0], subject] for i, subject in enumerate(side)]
+    return "\n".join(json.dumps(c) for c in [*branch, *main])
 CONST = re.compile(r"\b(rolled_back|units_restarted|failed_units)=")
 SYSTEMD, KERNEL = "/nix/store/" + "1" * 32 + "-systemd-262.2", "/nix/store/" + "2" * 32 + "-linux-7.3.9/bzImage"
 OLD_SYSTEMD, OLD_KERNEL = "/nix/store/" + "3" * 32 + "-systemd-261.4", "/nix/store/" + "4" * 32 + "-linux-7.2.10/bzImage"
@@ -594,11 +601,13 @@ def main():
             checks[prog] = str(t / prog)
         fixture = {"good": ["ok-check", checks["ok-check"]], "bad": ["bad-check", checks["bad-check"]],
                    "broken": ["ok-check", None]}
-        subjects = "\n".join([*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in range(11, 18)),
-                              "fix: squashed (#18)", "Merge branch 'main' into pool/x"])
+        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in range(11, 18)),
+                           "fix: squashed (#18)", "Merge branch 'main' into pool/x", "names (#20) mid-subject",
+                           "fix: no space(#21)x", "fix: no space(#21)", side=("branch work cites its issue (#22)",))
         bodies = {"11": "Summary\r\nLive-check: good\r\n", "12": "Live-check: bad", "13": "Live-check:\tbroken ",
                   "14": "no line, though it says Live-check: good inline", "15": "Live-check: absent",
-                  "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good"}
+                  "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good",
+                  "20": "Live-check: good", "21": "Live-check: good", "22": "Live-check: good"}
 
         def checked(old=OTHER, boot=False, **env):
             shutil.rmtree(lstate, ignore_errors=True)
@@ -624,19 +633,20 @@ def main():
         rc, err, got, nixed, asked = checked()
         results = {pr: (e["result"], e["check"]) for pr, e in got.items() if e["sha"] == HEAD}
         check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken"),
-                                      "15": ("unknown", "")}
+                                      "15": ("unknown", ""), "18": ("pass", "good")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
               f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; no entry for a PR "
-              f"without a whole Live-check line, a hostile name or a squash subject; a name not in liveChecks.lenovo unknown "
-              f"(#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "15"},
+              f"without a whole Live-check line or a hostile name; a squash subject read like a merge, a PR branch's own "
+              f"commit not (#2037); a name not in "
+              f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "15", "18"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
-        check((t / "live-ran").read_text().split() == ["localhost", "localhost"],
+        check((t / "live-ran").read_text().split() == ["localhost"] * 3,
               f"--live runs each built check with the target as its one argument ({(t / 'live-ran').read_text()!r})")
         evals = [a for a in nixed if a[0] == "eval"]
         builds = sorted(a[-1] for a in nixed if a[0] == "build")
         check(len(evals) == 1 and evals[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#liveChecks"]
-              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "broken", "good")]
+              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "broken", "good", "good")]
               and all(a[:3] == ["build", "--no-link", "--print-out-paths"] for a in nixed if a[0] == "build"),
               f"--live: one evaluation of the deployed rev's liveChecks, then a build of each named check found there "
               f"({nixed})")
@@ -644,18 +654,26 @@ def main():
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
               f"--live never hands a hostile or absent name to nix ({nixed})")
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
-              and sorted(a[1] for a in asked[1:]) == [f"repos/o/r/pulls/{n}" for n in range(11, 18)],
+              and sorted(a[1] for a in asked[1:]) == [f"repos/o/r/pulls/{n}" for n in range(11, 19)],
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(rc == 0 and {k: got.get("18", {}).get(k) for k in ("sha", "check", "result")} == {"sha": HEAD, "check": "good", "result": "pass"}
+              and [a[1] for a in asked[1:]] == ["repos/o/r/pulls/18"] and journal.read_text().strip().endswith("live=pass"),
+              f"--live: a squash subject ending (#N) alone: its body read, its check run, --record says live=pass "
+              f"(#2037) ({got}, {asked}, {journal.read_text()!r})")
+        rc, err, got, nixed, asked = checked()
         journal.unlink(missing_ok=True)
         rc, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(rc == 0 and journal.read_text().strip().endswith("live=fail"),
               f"--record: a failed live check of this rev says live=fail ({rc}, {journal.read_text()!r})")
-        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS="Merge pull request #11 from sammasak/pool/x-11")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #11 from sammasak/pool/x-11"))
         journal.unlink(missing_ok=True)
         run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(rc == 0 and got["11"]["result"] == "pass" and journal.read_text().strip().endswith("live=pass"),
               f"--live: a passing check alone: pass, and --record says live=pass ({got}, {journal.read_text()!r})")
-        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS="Merge pull request #13 from sammasak/pool/x-13")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #13 from sammasak/pool/x-13"))
         journal.unlink(missing_ok=True)
         run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(journal.read_text().strip().endswith("live=unknown"),
@@ -672,7 +690,7 @@ def main():
         (t / "slow-check" / "bin" / "slow-check").write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
         (t / "slow-check" / "bin" / "slow-check").chmod(0o755)
         started = time.monotonic()
-        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS="Merge pull request #19 from sammasak/pool/x-19",
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #19 from sammasak/pool/x-19"),
                                              FAKE_GH_BODIES=json.dumps({"19": "Live-check: slow"}),
                                              FAKE_LIVE=json.dumps({"slow": ["slow-check", str(t / "slow-check")]}),
                                              DEPLOY_DUE_LIVE_TIMEOUT="1")
@@ -689,6 +707,12 @@ def main():
         run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(journal.read_text().strip().endswith("live=unknown"),
               f"--record: a live step that did not finish says live=unknown, never none ({journal.read_text()!r})")
+        for listed, why in ((compare("fix (#18)", tip=OTHER), "a compare without the deployed rev"),
+                            ("not json", "an unreadable compare")):
+            rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=listed)
+            check(rc == 0 and got.get("run", {}).get("result") == "unknown" and "18" not in got and nixed == []
+                  and "could not list the PRs" in err,
+                  f"--live: {why} reads no PR, leaves an unknown run entry, exit 0 (#2037) ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="pulls/12")
         check(rc == 0 and got["12"] == {**got["12"], "sha": HEAD, "check": "", "result": "unknown"}
               and got["11"]["result"] == "pass" and "run" not in got and "body of #12" in err,
