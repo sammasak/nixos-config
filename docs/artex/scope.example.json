@@ -5,7 +5,7 @@
     "_where": "In this repo. Opt-in: a listener is eligible only with an entry here, added by one reviewed PR per listener. Host, address and port are not written here; they come from sam.fleet.",
     "listeners": [
       {
-        "listener": "<a sam.fleet.listeners name>",
+        "listener": "<a sam.fleet.listeners name, or a sam.fleet.sites name for the site itself>",
         "review": {
           "methods": "<the methods it answers>",
           "routes": "<its routes, or where they are listed>",
@@ -13,6 +13,7 @@
           "forwards": false,
           "calls_out": false,
           "worst_case_get": "<the most a single GET can cost or change>",
+          "waives": ["<edge | edge-site | served-beyond-listeners, each one the entry is otherwise refused for; usually none>"],
           "reviewed_in": "<the PR that added this entry>"
         }
       }
@@ -20,14 +21,22 @@
   },
 
   "never_eligible": {
-    "_where": "In this repo. An evaluation check feeds one listener of each class to the eligible list and requires the failure. An entry with forwards or calls_out true fails the same way.",
+    "_where": "In this repo. An evaluation check feeds one listener of each class to the eligible list and requires the failure. An entry with forwards or calls_out true fails the same way, and no entry can waive these.",
     "classes": [
       { "class": "egress-proxy", "example": "github-egress" },
       { "class": "store-cache", "example": "<a store cache listener>" },
       { "class": "model-endpoint", "example": "paddock-asus" },
-      { "class": "edge", "example": "every sam.fleet.sites name and the edge's own listeners" },
-      { "class": "remote-access", "example": "SSH" },
-      { "class": "name-service", "example": "DNS" }
+      { "class": "not-tcp", "example": "<a UDP listener>" },
+      { "class": "zero-port", "example": "<a listener on port 0>" }
+    ]
+  },
+
+  "refused_unless_waived": {
+    "_where": "In this repo. An entry passes one of these only by naming it in waives; the check requires that a waiver opens that class for that entry and nothing else.",
+    "classes": [
+      { "class": "edge", "example": "the edge's own listeners and every site" },
+      { "class": "edge-site", "example": "every sam.fleet.sites name" },
+      { "class": "served-beyond-listeners", "example": "the edge's 443, SSH, DNS, the tailnet" }
     ]
   },
 
@@ -46,9 +55,9 @@
       {
         "listener": "<name>",
         "scheme": "<http | https>",
-        "name": "<name>.<sam.fleet.zone>",
+        "name": "<name>.<sam.fleet.zone>, or <site>.<sam.fleet.domain>",
         "address": "<the serving host's address in sam.fleet>",
-        "port": "<the listener's port in sam.fleet, 1 to 65535>"
+        "port": "<the listener's port in sam.fleet, 1 to 65535, or 443 for a site>"
       }
     ],
     "limits": {

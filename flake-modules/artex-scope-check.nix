@@ -55,6 +55,58 @@ let
     worstCaseGet = "one static page";
     reviewedIn = "sammasak/nixos-config#2041";
   };
+  waivable = [
+    "edge"
+    "edge-site"
+    "served-beyond-listeners"
+  ];
+  site = review // {
+    waives = waivable;
+  };
+  sites = [
+    "artex"
+    "auth"
+    "grafana"
+    "herman"
+    "llm-gateway"
+    "ntfy"
+    "otlp"
+  ];
+  unwaivable = {
+    egress-proxy = "github-egress";
+    model-endpoint = "paddock-asus";
+    store-cache = "store-cache-lenovo-21CB001PMX";
+    not-tcp = "udp-fixture";
+    zero-port = "zero-fixture";
+    forwards = "artex-fixture";
+    calls-out = "artex-fixture";
+  };
+  unchecked =
+    eligible:
+    let
+      config = eval fixture { };
+    in
+    config // { homelab.artex.eligible = eligible; };
+  staysRefused =
+    class: name:
+    let
+      config = unchecked {
+        ${name} = review // {
+          forwards = class == "forwards";
+          callsOut = class == "calls-out";
+          waives = waivable ++ [ class ];
+        };
+      };
+      refused = scope.refusals { inherit config; };
+    in
+    lib.elem "${name} is never eligible: ${class}" refused
+    && lib.elem "${name} waives ${class}, which no entry may waive" refused
+    && !(builtins.tryEval (
+      builtins.deepSeq (scope.resolve {
+        inherit config;
+        selection = select [ name ];
+      }) true
+    )).success;
   eval =
     patch: eligible:
     (lib.evalModules {
@@ -250,6 +302,122 @@ in
             refuses { github-egress = review; } (select [
               "github-egress"
             ]) "github-egress is never eligible: egress-proxy"
+          );
+          assert expect "the seven sites are not sam.fleet.sites ${toString (eval { } { }).sam.fleet.sites}" (
+            (eval { } { }).sam.fleet.sites == sites
+          );
+          assert expect "the seven sites, each waiving its three classes, fail ${
+            toString (failing { } (lib.genAttrs sites (_: site)))
+          }" (failing { } (lib.genAttrs sites (_: site)) == [ ]);
+          assert expect "the seven sites do not resolve to the edge's 443 under their own names" (
+            resolvesIn { } (lib.genAttrs sites (_: site)) (select (lib.reverseList sites)) == {
+              success = true;
+              value = map (name: {
+                listener = name;
+                scheme = "https";
+                name = "${name}.sammasak.dev";
+                address = "192.168.10.110";
+                port = 443;
+                protocol = "tcp";
+              }) sites;
+            }
+          );
+          assert expect "a site with no waiver is eligible" (
+            lib.all (
+              name:
+              failing { } { ${name} = review; } == [
+                "homelab.artex.eligible: ${
+                  lib.concatMapStringsSep "; " (c: "${name} is never eligible: ${c}") waivable
+                }."
+              ]
+            ) sites
+          );
+          assert expect "a waiver opens more or less than the class it names" (
+            lib.all (
+              kept:
+              failing { } {
+                grafana = review // {
+                  waives = lib.remove kept waivable;
+                };
+              } == [ "homelab.artex.eligible: grafana is never eligible: ${kept}." ]
+              && !(resolvesIn { } {
+                grafana = review // {
+                  waives = lib.remove kept waivable;
+                };
+              } (select [ "grafana" ])).success
+            ) waivable
+          );
+          assert expect "a waiver on one entry opens another" (
+            failing { } {
+              grafana = site;
+              auth = review;
+              edge-metrics = review;
+            } == [
+              "homelab.artex.eligible: ${
+                lib.concatMapStringsSep "; " (c: "auth is never eligible: ${c}") waivable
+              }; edge-metrics is never eligible: edge."
+            ]
+          );
+          assert expect "an edge listener waiving edge alone does not resolve to its own tuple" (
+            resolvesIn { } {
+              gateway-admin = review // {
+                waives = [ "edge" ];
+              };
+            } (select [ "gateway-admin" ]) == {
+              success = true;
+              value = [
+                {
+                  listener = "gateway-admin";
+                  scheme = "http";
+                  name = "gateway-admin.fleet.sammasak.dev";
+                  address = "192.168.10.110";
+                  port = 9091;
+                  protocol = "tcp";
+                }
+              ];
+            }
+          );
+          assert expect "a waiver of a class the entry is not refused for passes" (
+            failing fixture {
+              artex-fixture = review // {
+                waives = [ "edge" ];
+              };
+            } == [ "homelab.artex.eligible: artex-fixture waives edge, which it is not refused for." ]
+          );
+          assert expect "the option takes a waiver of ${toString (lib.attrNames unwaivable)}" (
+            lib.all (
+              class:
+              rejected fixture {
+                artex-fixture = review // {
+                  waives = [ class ];
+                };
+              }
+            ) (lib.attrNames unwaivable ++ [ "unserved-site" ])
+          );
+          assert expect "a waiver past the option opens one of ${toString (lib.attrNames unwaivable)}" (
+            lib.all (class: staysRefused class unwaivable.${class}) (lib.attrNames unwaivable)
+          );
+          assert expect "a site whose record forwards or calls out is eligible" (
+            failing { } {
+              grafana = site // {
+                forwards = true;
+              };
+              herman = site // {
+                callsOut = true;
+              };
+            } == [
+              "homelab.artex.eligible: grafana is never eligible: forwards; herman is never eligible: calls-out."
+            ]
+          );
+          assert expect "a site sam.fleet.public does not open on the edge's 443 is eligible" (
+            failing { public = [ ]; } { herman = site; } == [
+              "homelab.artex.eligible: herman is never eligible: unserved-site; herman waives served-beyond-listeners, which it is not refused for."
+            ]
+          );
+          assert expect "a selected site off the eligible list resolves" (
+            refusesIn { } { herman = site; } (select [
+              "grafana"
+            ]) "selection: grafana is not on the eligible list"
           );
           assert expect "the committed eligible list is node-exporter-asus-b460m alone" (
             builtins.attrNames written == [ "node-exporter-asus-b460m" ]
