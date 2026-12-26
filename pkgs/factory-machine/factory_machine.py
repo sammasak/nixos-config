@@ -104,7 +104,7 @@ def load(source: str) -> Table:
     names = {m: {s.name for s in states if s.machine == m} for m in MACHINES}
     rows: list[Row] = []
     for cell in data["rows"]:
-        r = Row(*(text(c, "cell") for c in cells(cell, 7, "row")[:6]), cell[6])
+        r = Row._make([*(text(c, "cell") for c in cells(cell, 7, "row")[:6]), cell[6]])
         if r.machine not in MACHINES:
             raise Bad(f"unknown machine in {cell!r}")
         if not {r.state, r.next} <= names[r.machine] | {EDGE}:
@@ -170,12 +170,14 @@ def render(doc: str, table: Table = TABLE) -> str:
         chart = "".join(f"  {r.state} --> {r.next}: {r.event}{f' if {r.guard}' if r.guard else ''}\n" for r in rows)
         events = "".join(f"| {r.state} | {r.event} | {r.guard} | {r.next} | {r.owner} | {r.bound or ''} |\n"
                          for r in rows)
-        section, n = re.subn(r"^```mermaid\n.*?^```$", lambda _, c=chart: f"```mermaid\nstateDiagram-v2\n{c}```",
-                             found.group(0), count=1, flags=re.M | re.S)
-        section, k = re.subn(r"^\| State \| Event \|.*\n\|.*\n(?:\|.*\n)*",
-                             lambda _, e=events: "\n".join(EVENTS) + "\n" + e, section, count=1, flags=re.M)
-        if not (n and k):
-            raise Bad(f"section {letter}. has no {'mermaid fence' if not n else 'event table'}")
+        section = found.group(0)
+        blocks = ((r"^```mermaid\n.*?^```$", re.M | re.S, f"```mermaid\nstateDiagram-v2\n{chart}```"),
+                  (r"^\| State \| Event \|.*\n\|.*\n(?:\|.*\n)*", re.M, "\n".join(EVENTS) + "\n" + events))
+        for pattern, flags, block in blocks:
+            at = re.search(pattern, section, flags)
+            if not at:
+                raise Bad(f"section {letter}. has no block {pattern}")
+            section = section[:at.start()] + block + section[at.end():]
         doc = doc[:found.start()] + section + doc[found.end():]
     return doc
 
