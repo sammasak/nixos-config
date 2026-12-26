@@ -170,10 +170,10 @@ def render(doc: str, table: Table = TABLE) -> str:
         chart = "".join(f"  {r.state} --> {r.next}: {r.event}{f' if {r.guard}' if r.guard else ''}\n" for r in rows)
         events = "".join(f"| {r.state} | {r.event} | {r.guard} | {r.next} | {r.owner} | {r.bound or ''} |\n"
                          for r in rows)
-        section, n = re.subn(r"^```mermaid\n.*?^```$", lambda _: f"```mermaid\nstateDiagram-v2\n{chart}```",
+        section, n = re.subn(r"^```mermaid\n.*?^```$", lambda _, c=chart: f"```mermaid\nstateDiagram-v2\n{c}```",
                              found.group(0), count=1, flags=re.M | re.S)
         section, k = re.subn(r"^\| State \| Event \|.*\n\|.*\n(?:\|.*\n)*",
-                             lambda _: "\n".join(EVENTS) + "\n" + events, section, count=1, flags=re.M)
+                             lambda _, e=events: "\n".join(EVENTS) + "\n" + e, section, count=1, flags=re.M)
         if not (n and k):
             raise Bad(f"section {letter}. has no {'mermaid fence' if not n else 'event table'}")
         doc = doc[:found.start()] + section + doc[found.end():]
