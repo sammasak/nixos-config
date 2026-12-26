@@ -149,15 +149,16 @@ def allow_rows(name: str, text: str) -> dict[tuple[str, str], int]:
     out: dict[tuple[str, str], int] = {}
     for n, line in enumerate(text.splitlines(), 1):
         fields = line.split("\t")
-        if len(fields) != 4 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[1]) or not (
+        if len(fields) != 4 or not all(f.strip() for f in fields) or not re.fullmatch(r"\+?[0-9]+", fields[1]) or not (
                 re.fullmatch(r"(python|shell)(-test)?|writeShell(Script|Application)|exec-inline-shell", fields[0])
         ) or not (
                 re.fullmatch(r"#[0-9]+", fields[2]) or (ROOT / fields[2]).resolve().parent == (ROOT / "docs" / "adr")
                 .resolve() and (ROOT / fields[2]).is_file()):
             raise Unreadable(f"{name}:{n}: want category, count, #issue or docs/adr/ file, retire condition")
-        if (path, fields[0]) in out or out and (path, fields[0]) < max(out):
-            raise Unreadable(f"{name}:{n}: {fields[0]} listed twice or out of LC_ALL=C sort order")
-        out[(path, fields[0])] = int(fields[1])
+        if (inc := fields[1][0] == "+") != ((key := (path, fields[0])) in out) or not inc and out and key < max(out):
+            raise Unreadable(f"{name}:{n}: {fields[0]} " + ("increment with no base row above it" if inc else
+                                                             "listed twice or out of LC_ALL=C sort order"))
+        out[key] = out.get(key, 0) + int(fields[1])
     return out
 
 
