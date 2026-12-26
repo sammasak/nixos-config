@@ -11,7 +11,7 @@
       built =
         lib.getAttrs (lib.intersectLists [ "llm-bench" ] (lib.attrNames self'.packages)) self'.packages
         // {
-          inherit (pkgs) artex factum;
+          inherit (pkgs) factum;
           llm-gateway = pkgs.llmGateway;
           nix-audit = pkgs.nixAudit;
           herman-web = pkgs.hermanWeb;
