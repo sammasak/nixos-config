@@ -233,6 +233,13 @@ def run(blueprints):
     from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
     from authentik.blueprints.v1.tasks import blueprints_find
 
+    emit(
+        {
+            "instances_at_startup": sorted(
+                BlueprintInstance.objects.values_list("path", "status")
+            )
+        }
+    )
     instances = []
     for found in sorted(blueprints_find(), key=lambda b: b.path):
         if (
@@ -241,8 +248,9 @@ def run(blueprints):
             == "false"
         ):
             continue
-        instances.append(
-            BlueprintInstance.objects.create(
+        instance = BlueprintInstance.objects.filter(path=found.path).first()
+        if not instance:
+            instance = BlueprintInstance.objects.create(
                 name=found.meta.name if found.meta else found.path,
                 path=found.path,
                 context={},
@@ -251,7 +259,7 @@ def run(blueprints):
                 managed_models=[],
                 metadata={},
             )
-        )
+        instances.append(instance)
     custom = [i for i in instances if i.path.startswith("custom/")]
     pending = [i for i in instances if i not in custom]
     expected_custom = sorted(
