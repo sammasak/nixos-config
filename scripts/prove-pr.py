@@ -25,14 +25,16 @@ flake.nix pins no rev for it (#1916) (the weekly lane's refusal rule), the ances
 the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
-With --carry M (nixos-config, one PR, #2101) a passing proof made on main M is carried to origin/main without
-running the selected checks when M is an ancestor of origin/main and no file main changed since merge-base(head, M),
-or from M to origin/main, is one the PR changes or, while the PR selects a check, flake.nix, flake.lock, a pkgsDir file while a package is
-selected, a devenv file while a devenv task is selected, or a file whose own selection (the same rules) meets the
-PR's; push-eval and the glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
+With --carry M --head H (nixos-config, one PR, #2101) a passing proof made on main M is carried to origin/main without
+running the selected checks when the fetched head is H, M is an ancestor of origin/main and no file main changed
+since merge-base(head, M), or from M to origin/main, is one the PR changes or, while the PR selects a check,
+flake.nix, flake.lock, a pkgsDir file while a package is selected, a devenv file while a devenv task is selected, a
+file whose own selection (the same rules) meets the PR's, or a .py file under scripts/ or pkgs/<name>/ that sits in
+the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval and the
+glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
-Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] [--carry M]
-                   REPO N...
+Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin]
+                   [--carry M --head H] REPO N...
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
 `UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack posts
@@ -240,7 +242,16 @@ def owners_of(clone: Path, lock: str) -> dict[str, list[str]] | None:
     return owners
 
 
-def carries(clone: Path, old: str, labels: list[str], lock: str) -> bool:
+def imported(clone: Path, g: str) -> bool:
+    stem = re.escape(Path(g).stem)
+    return git(clone, "grep", "-qE", rf"^[[:space:]]*(from|import)[[:space:]]+{stem}([^A-Za-z0-9_]|$)", "--", "*.py").returncode != 1
+
+
+def carries(clone: Path, old: str, labels: list[str], lock: str, head: str = "") -> bool:
+    fetched = git(clone, "rev-parse", "HEAD^2").stdout.strip()
+    if not head or fetched != head:
+        print(f"needs proof on new main: the fetched head {fetched[:12]} is not the proved head {head[:12] or 'unnamed'}")
+        return False
     m1 = git(clone, "rev-parse", "--verify", "--quiet", f"{old}^{{commit}}").stdout.strip()
     base = git(clone, "merge-base", "HEAD^2", m1).stdout.strip() if m1 else ""
     diffs = [git(clone, "diff", "--no-renames", "--name-only", a, b)
@@ -255,7 +266,9 @@ def carries(clone: Path, old: str, labels: list[str], lock: str) -> bool:
     hit = sorted(g for g in moved if labels and owners is not None and (
         g in ("flake.nix", "flake.lock") or PKG_FILE.fullmatch(g) and any(n.startswith("pkg:") for n in labels)
         or g in ("devenv.nix", "devenv.lock", "devenv.yaml") and any(n.startswith("devenv:") for n in labels)
-        or set(labels) & mapped(clone, g, owners)))
+        or set(labels) & mapped(clone, g, owners)
+        or re.fullmatch(r"(?:scripts|pkgs/[^/]+)/.+\.py", g) and (
+            any(str(Path(f).parent) == str(Path(g).parent) for f in pr) or imported(clone, g))))
     if both or hit or owners is None:
         print(f"needs proof on new main: since {base[:12]} main changed {', '.join(both) or 'none'} of the PR's files "
               f"and {', '.join(hit) or 'none'} of its selected checks' inputs" + (", owners unread" * (owners is None)))
@@ -303,7 +316,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
 
 
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
-           old: str = "") -> tuple[int, list[str], str]:
+           old: str = "", head: str = "") -> tuple[int, list[str], str]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -320,7 +333,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
         labels, failed, unknown = test_checks(clone, lock, timeout)
         if old and (failed or unknown):
             print("needs proof on new main: the PR's checks could not be selected")
-        elif old and carries(clone, old, labels, lock):
+        elif old and carries(clone, old, labels, lock, head):
             carried, labels = old[:12], []
         extra = [command(n, timeout) for n in labels]
         cmds = [*cmds, *extra]
@@ -517,14 +530,17 @@ def main() -> int:
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("--carry", default="",
                     help="the main of the head's last passing proof: carry it to origin/main when the path rules allow")
+    ap.add_argument("--head", default="", help="with --carry: the head whose proof passed; another fetched head is proved")
     ap.add_argument("repo")
     ap.add_argument("prs", nargs="+", type=int)
     a = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", a.repo):
         print(f"prove-pr: {a.repo!r} is not a repository name", file=sys.stderr)
         return 2
-    if a.carry and (not re.fullmatch("[0-9a-f]{12,40}", a.carry) or a.pin or len(a.prs) != 1):
-        print("prove-pr: --carry takes a 12 to 40 hex main and one PR, without --pin", file=sys.stderr)
+    if a.carry and (not re.fullmatch("[0-9a-f]{12,40}", a.carry) or a.pin or len(a.prs) != 1) or a.head and (
+            not a.carry or not re.fullmatch("[0-9a-f]{40}", a.head)):
+        print("prove-pr: --carry takes a 12 to 40 hex main and one PR, without --pin; --head a 40 hex sha with --carry",
+              file=sys.stderr)
         return 2
     if a.pin and (a.repo != "nixos-config" or len(a.prs) != 1):
         print("prove-pr: --pin takes nixos-config and one PR", file=sys.stderr)
@@ -561,7 +577,7 @@ def main() -> int:
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
-                rc, unknown, carried = checks(clone, a.repo, cmds, a.lock, a.timeout, a.carry)
+                rc, unknown, carried = checks(clone, a.repo, cmds, a.lock, a.timeout, a.carry, a.head)
         return report(clone, a, rc, unknown, round(time.monotonic() - start), carried)
     finally:
         shutil.rmtree(clone, ignore_errors=True)

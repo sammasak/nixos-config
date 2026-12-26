@@ -270,10 +270,11 @@ Guards:
   more, the picker runs `scripts/prove-pr.py` from a fresh clone of main in the idle Herdr workspace `prove` on acer
   (`--prove`), then posts `Prove: <host> (head <sha>)` and `Main: <sha>` on the PR; one proof per head and main.
   prove-pr.py posts status `prove/pr-plus-main` on the head. When main moves past a passing proof the picker logs
-  `needs proof on new main` and starts `prove-pr.py --carry <old main>`, which carries the proof without rerunning
-  the selected checks when main changed none of the PR's files and no input of its selected checks, else proves in
-  full; a failed proof is not rerun. The picker merges a PR whose status passes on the current main (#2101); the
-  ruleset on main requires no status, and the exporter does not read it: MISSING.
+  `needs proof on new main` and starts `prove-pr.py --carry <old main> --head <head>`, which carries the proof
+  without rerunning the selected checks when the fetched head is that head and main changed none of the PR's files
+  and no input of its selected checks, else proves in full; a failed proof is not rerun. The picker merges a PR whose
+  status passes on the current main and whose 9 is signed by its review slot (#2101); the ruleset on main requires
+  no status, and the exporter does not read it: MISSING.
 
 ## D. Improvement (how the factory changes itself)
 

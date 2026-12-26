@@ -74,8 +74,8 @@ elif TOOL == "gh":
         pages(world.get("pulls", {}).get(repo, []), query)
     elif parts[3] == "issues" and parts[5:] == ["comments"]:
         pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query)
-    elif parts[3:5] == ["git", "ref"]:
-        served(route, {"object": {"sha": world["main"]}})
+    elif parts[3:] == ["commits", "main"]:
+        served(route, {"sha": world["main"], "commit": {"committer": {"date": world.get("main_date", "2026-12-22T11:00:00Z")}}})
     elif parts[3] == "pulls" and len(parts) == 5:
         pr = next(p for p in world.get("pulls", {}).get(repo, []) if str(p["number"]) == parts[4])
         served(route, {"mergeable": True, "draft": False, "changed_files": len(world.get("files", {}).get(key, [])), **pr})
@@ -145,7 +145,8 @@ def claim(i, sid, job, at=NOW):
 
 def reviewed(c, sid="pi2"):
     i = c["id"] * 10
-    return [claim(i, sid, "review"), {**c, "id": i + 1}, comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
+    return [claim(i, sid, "review"), {**c, "id": i + 1, "body": f"{c['body']}\n\n-- acer-swift-{sid}"},
+            comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
 def status(state="success", main=MAIN, user="sammasak", unknown=False, src=""):
@@ -1524,7 +1525,13 @@ PROTECTED_FILES = [
     "flake-modules/factory-pick-check.nix", "scripts/glue-ratchet/pkgs/factory-pick/factory_pick.py.allow",
     "scripts/glue-ratchet/scripts/prove-pr.py.allow", "scripts/glue-ratchet/scripts/test-factory-pick.py.allow",
     "skills/x/run.py", "pkgs/y/SKILL.md", ".agents/config.toml", "flake.nix", "flake.lock", "scripts/gate_probe.py",
-    "pkgs/factory-outcomes/factory_outcomes.py", "modules/homelab/factory-outcomes.nix"]
+    "pkgs/factory-outcomes/factory_outcomes.py", "modules/homelab/factory-outcomes.nix", "hosts/x/secrets/y.yaml",
+    "pkgs/z/.claude/settings.json", "pkgs/exec-pool-push-filter/push_filter.py", "modules/workers/default.nix",
+    "modules/core/sops.nix", "pkgs/worker-start/worker_start.py", "scripts/test-exec-pool-push-filter.py",
+    "scripts/test-worker-start.py", "scripts/test-workers-eval.py", "scripts/test-worker-permissions.py",
+    "flake-modules/exec-pool-push-filter-check.nix", "flake-modules/worker-start-check.nix",
+    "scripts/glue-ratchet/pkgs/exec-pool-push-filter/push_filter.py.allow",
+    "scripts/glue-ratchet/pkgs/worker-start/worker_start.py.allow"]
 
 
 def check_merge(tmp):
@@ -1545,7 +1552,7 @@ def check_merge(tmp):
     r = go(ready())
     check(r.rc == 0 and r.merges() == [merge] and r.ghwrites() == [("POST", f"repos/{MERGE_REPO}/issues/21/comments", body)]
           and [p["do"] for p in r.plan] == ["merge", "comment"]
-          and [reads(r, f"repos/{MERGE_REPO}/{x}") for x in ("pulls/21", "issues/20", "git/ref/heads/main")] == [2, 1, 2],
+          and [reads(r, f"repos/{MERGE_REPO}/{x}") for x in ("pulls/21", "issues/20", "commits/main")] == [2, 1, 2],
           f"a linked PR graded 9/10 with Evidence: on its exact head by an independent review, proved on the current main "
           f"and mergeable is merged with --match-head-commit after the PR, its issue and main are read again, then the "
           f"merge comment names the grade, the proof and main ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
@@ -1555,6 +1562,13 @@ def check_merge(tmp):
     r = go(ready(files=("docs/x.md", "README.md", "CHANGELOG.md", {"filename": "docs/b.md", "previous_filename": "docs/a.md"})),
            limit)
     check(r.rc == 0 and r.merges() == [merge], f"at the WIP limit a prose-only PR is still merged ({r.merges()}, {r.err[-300:]})")
+    window = ready()
+    window["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
+    window["comments"][f"{MERGE_REPO}#21"] = [claim(10, "pi2", "review"),
+                                              comment(11, f"{EVIDENCED}\n\n-- acer-swift-dev1"),
+                                              comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
+    unsigned = [claim(10, "pi2", "review"), comment(11, EVIDENCED), comment(12, "Done: acer-swift-pi2\nNext: review"),
+                comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]
     self_graded = ready()
     self_graded["comments"][f"{MERGE_REPO}#20"] = [claim(1, "pi2", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     split = [claim(10, "pi2", "review"), comment(11, f"Grade: 9/10 (head {HEAD})"), comment(12, EVIDENCED.split("\n")[2]),
@@ -1586,6 +1600,14 @@ def check_merge(tmp):
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
             ("an unlinked PR", {**ready(), "pulls": {MERGE_REPO: [pull(21, 2, ref="feature/x")]}}, None, None),
             ("a self-graded PR", self_graded, None, None),
+            ("the implementer's signed 9/10 inside another slot's review window", window, None,
+             "not signed by its review slot"),
+            ("an unsigned 9/10 in a review window", ready(comments=unsigned), None, "not signed by its review slot"),
+            ("a 9/10 whose signature is not its last line",
+             ready(comments=[unsigned[0], comment(11, f"{EVIDENCED}\n\n-- acer-swift-pi2\nmore"), *unsigned[2:]]), None,
+             "not signed by its review slot"),
+            ("a non-markdown file under docs/ at the WIP limit", ready(files=("docs/x.md", "docs/artex/scope.json")), limit,
+             "WIP-limited"),
             ("a PR GitHub calls unmergeable", ready(pr={"mergeable": False}), None, "GitHub reports a conflict"),
             ("a PR GitHub calls dirty", ready(pr={"mergeable_state": "dirty"}), None, "GitHub reports a conflict"),
             ("a proof carried from another main onto an older main", ready(statuses=[status(main=OLD_MAIN, src=MAIN)]),
@@ -1610,7 +1632,7 @@ def check_merge(tmp):
                   p for p in r.plan if p.get("job") == "merge"] and (why in r.err if why else "graded" not in r.err),
               f"{what} is not merged, rc 0, refused for {why or 'its grade, link or labels'} ({r.rc}, {r.merges()}, "
               f"{r.plan}, {r.err[-200:]})")
-    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} ')
+    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
     old = [*reviewed(comment(1, EVIDENCED)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]
     r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=old, pr={"mergeable_state": "behind"}),
             slots=[slot("dev1")], args=args)
@@ -1632,7 +1654,8 @@ def check_merge(tmp):
         check(r.plan == [], f"{what}: no second prove job on the same main, and no review, fix or proof on a failed "
                             f"one ({r.plan}, {r.err[-200:]})")
     r = go(ready(statuses=[status(src=OLD_MAIN)], pr={"mergeable_state": "behind"}))
-    check(r.rc == 0 and r.merges() == [merge] and f"main={MAIN[:12]} from={OLD_MAIN[:12]} tree=" in r.ghwrites()[0][2],
+    check(r.rc == 0 and r.merges() == [merge] and f"main={MAIN[:12]} from={OLD_MAIN[:12]} tree=" in r.ghwrites()[0][2]
+          and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
           f"a proof carried onto the current main merges a head still behind main, with no re-grade, and the merge "
           f"comment names the carry ({r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
     for what, pr, why in [("GitHub reports a conflict", {"mergeable": False}, "GitHub reports a conflict"),
@@ -1647,7 +1670,7 @@ def check_merge(tmp):
     issues, labels = f"repos/{MERGE_REPO}/issues/20", [{"name": "agent:pool-running"}]
     for what, moved in [
             ("the head moved", {f"repos/{MERGE_REPO}/pulls/21": [2, {"head": {"ref": "x", "sha": OLD_HEAD}}]}),
-            ("main moved", {f"repos/{MERGE_REPO}/git/ref/heads/main": [2, {"object": {"sha": OLD_MAIN}}]}),
+            ("main moved", {f"repos/{MERGE_REPO}/commits/main": [2, {"sha": OLD_MAIN}]}),
             ("a hold label was put on the PR", {f"repos/{MERGE_REPO}/pulls/21": [2, {"labels": [{"name": "agent:pool-hold"}]}]}),
             ("a label was put on the linked issue", {issues: [1, {"labels": [*labels, {"name": "needs-owner"}]}]}),
             ("a label was taken off the linked issue", {issues: [1, {"labels": []}]}),
@@ -1664,6 +1687,19 @@ def check_merge(tmp):
     check(r.rc == 1 and r.merges() == [merge] and not r.ghwrites(),
           f"a merge GitHub refuses (the head moved under --match-head-commit) posts no merge comment ({r.rc}, {r.ghwrites()}, "
           f"{r.err[-300:]})")
+    stale = prom([("x", "1", "acer-swift")], last=NOW_TS - 600)
+    r = go(ready(), stale)
+    check(r.rc == 0 and r.merges() == [merge], f"tick 1: WIP 1 of 2, counted after main's head commit, merges ({r.merges()}, "
+                                               f"{r.err[-300:]})")
+    for what, files, want in [("a host-changing PR", ("modules/homelab/y.nix",), []),
+                              ("a prose-only PR", ("docs/y.md",), [merge])]:
+        r = go({**ready(files=files), "main_date": "2026-12-22T11:59:00Z"}, stale)
+        check(r.rc == 0 and r.merges() == want and (want or "not newer than main's head commit" in r.err),
+              f"tick 2 on the same WIP file, main's head commit (tick 1's merge) newer than its count: {what} is "
+              f"{'merged' if want else 'not merged'} ({r.merges()}, {r.err[-300:]})")
+    r = go({**ready(), "main_date": "garbage"})
+    check(r.rc == 0 and r.merges() == [] and "merge reads failed" in r.err,
+          f"main's head commit with no readable date merges nothing ({r.merges()}, {r.err[-300:]})")
     for sha, what in [(HEAD, "a second PR ready to merge waits for the next tick"),
                       (OLD_HEAD, "a second PR due a proof waits: that main is about to move")]:
         two = ready()
