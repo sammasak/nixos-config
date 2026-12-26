@@ -1090,6 +1090,10 @@ def check_signer():
               and all(f.startswith(CREDENTIALS) and f[len(CREDENTIALS):] in loaded for f in read),
               f"{h} with ghTokenFile: the proxy loads the two GitHub secrets from /run/secrets and nothing from a home, runs no "
               f"extraction and watches no file, and its Caddyfile reads only credentials the unit loads ({sops['load']}, {sops['pre']}, {sops['watch']}, {sorted(read)})")
+        fleet = {b: (caddy_wrong(v[b]["caddy"]), "http://:4190 {" in v[b]["caddy"]) for b in ("sops", "home")}
+        check(all(w == [] and site == (h == "acer-swift") for w, site in fleet.values()),
+              f"{h} with ghTokenFile and without: its Caddyfile holds only the sites and binds a proxy may have, and the "
+              f"github-fleet site on :4190 only on acer ({fleet})")
         with tempfile.TemporaryDirectory() as d:
             pathlib.Path(d, "github_egress_token").write_text("test-token")
             pathlib.Path(d, "github_egress_basic").write_text("dGVzdA==")
