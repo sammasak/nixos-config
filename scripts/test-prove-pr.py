@@ -405,8 +405,13 @@ with tempfile.TemporaryDirectory() as t:
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
     (tmp / "bin" / "nix").write_text("#!/bin/sh\necho boom >&2\nexit 5\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
-    check("a failed check-definition eval fails the proof",
-          (p.returncode, re.search(r"definitionsWithLocations'\] rc=5$", p.stdout, re.M) is not None), (1, True))
+    check("a failed check-definition eval fails the proof and names push-eval as not run",
+          (p.returncode, re.search(r"definitionsWithLocations'\] rc=5$", p.stdout, re.M) is not None,
+           "[devenv tasks run nixos:push-eval]" in p.stdout, "the check-definition eval; not run: 'devenv tasks run "
+           "nixos:push-eval'" in p.stdout), (1, True, False, True))
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [36], ["exit 124"])
+    check("a --check exiting 124 is no test-check timeout", (p.returncode, "[exit 124] rc=124" in p.stdout.splitlines(),
+                                                          "timed out" in p.stdout), (1, True, False))
 
     marker, flaky = tmp / "after-failure", tmp / "flaky-build"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
@@ -449,13 +454,14 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, built(p.stdout), batched(p.stdout), -1 not in at and at == sorted(at), builds[:1],
            [b for b in builds[1:] if "--rebuild" in b], len(builds), out[-3:-2]),
           (0, every, [n for n in every if n != "foo"], True, ["build --no-link --rebuild .#checks.x86_64-linux.foo"],
-           [], 2, ["verdict: PASS"]))
+           [], 3, ["verdict: PASS"]))
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [102], [])
     out, builds = p.stdout.splitlines(), [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
-    check("flake.lock selects every check, built in one call with no --rebuild and no path-info",
-          (p.returncode, batched(p.stdout), len(builds), "--rebuild" in builds[0] if builds else None,
-           "path-info" in nix_runs.read_text(), out[-3:-2]), (0, every, 1, False, False, ["verdict: PASS"]))
+    check("flake.lock selects every check, built in calls of at most 8 with no --rebuild and no path-info",
+          (p.returncode, batched(p.stdout), [len(b.split()) - 3 for b in builds], any("--rebuild" in b for b in builds),
+           "path-info" in nix_runs.read_text(), out[-3:-2]),
+          (0, every, [8, len(every) - 8], False, False, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", flakes, [103], [])
     check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),
                                                              "--rebuild" in p.stdout), (0, ["tool"], False))

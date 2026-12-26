@@ -176,8 +176,8 @@ heavy-busy:
 
 # The PR-plus-main proof a merge comment pastes (#1863), on a build host, never lenovo: a fresh clone, the PRs merged
 # onto origin/main in order, the checks once on the final tree under the heavy-work lock; a conflict exits 8.
-# `just prove-pr herman 132 133`, or `just prove-pr nixos-config 1845` (nixos:push-eval first, then a --rebuild build
-# of the one check each edited test file maps to, an unmapped one named; add `--check 'nix build ...'` for more). `just prove-pr nixos-config --pin 1895` prints a pin bump's
+# `just prove-pr herman 132 133`, or `just prove-pr nixos-config 1845` (a --rebuild build of the one check each edited test
+# file maps to, then nixos:push-eval, then the rest, stopping at the first failure, an unmapped one named; add `--check 'nix build ...'` for more). `just prove-pr nixos-config --pin 1895` prints a pin bump's
 # rule 2 merge comment instead (#1899) and exits non-zero on a false fact.
 [positional-arguments]
 prove-pr REPO +ARGS:

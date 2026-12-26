@@ -4,7 +4,8 @@ merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, 
 each under the heavy-work lock, stopping at the first failure unless --keep-going (#2087), and for nixos-config
 what each changed file selects (#1979), each run bounded by --timeout once it holds the lock: what a test file selects
 first, each check a `--rebuild` build (a cache hit is not a run), then nixos:push-eval and the --check commands, then
-what the other changed files select, its checks in one `nix build --keep-going` (a cached result on the same
+what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
+host; a cached result on the same
 derivation is the same evidence), flake.nix and flake.lock selecting every check. A file selects every check the
 flake-modules file defining it declares (flake-parts' own definition locations, generated names included), and every
 check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
@@ -63,6 +64,7 @@ DEFS = ("let f = builtins.getFlake (toString ./.); ev = f.inputs.flake-parts.lib
 CHECK_DEFS = f"nix eval --impure --json --expr {shlex.quote(DEFS)}"
 LIVE = "liveChecks"
 FLAKE = ("flake.nix", "flake.lock")
+CHUNK = 8
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
@@ -206,7 +208,8 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     batch = [n for n in other if n not in own and n != LIVE and not n.startswith("devenv:")]
     return [command(n, timeout) for n in own], [command(n, timeout) for n in other if n not in own + batch] + [
         f"timeout -k 30 {timeout} nix build --no-link --keep-going "
-        + " ".join(f".#checks.x86_64-linux.{n}" for n in batch)][:len(batch)], 0, unknown
+        + " ".join(f".#checks.x86_64-linux.{n}" for n in batch[i:i + CHUNK]) for i in range(0, len(batch), CHUNK)], \
+        0, unknown
 
 
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
@@ -222,6 +225,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
         return 0, []
     if repo == "nixos-config":
         own, rest, failed, unknown = test_checks(clone, lock, timeout)
+        if failed and not keep_going:
+            print(f"stopped at the first failure, the check-definition eval; not run: {' '.join(map(shlex.quote, cmds))}")
         extra, cmds = [*own, *rest], [*own, *cmds, *rest] if keep_going or not failed else []
     for cmd in cmds:
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
@@ -409,7 +414,7 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--check", action="append", default=[],
-                    help="a check command; herman defaults to its three; nixos-config runs push-eval first")
+                    help="a check command; herman defaults to its three; nixos-config runs push-eval with them")
     ap.add_argument("--remote", help="default git@github.com:sammasak/REPO.git")
     ap.add_argument("--workdir", default=str(Path.home() / "scratch"))
     ap.add_argument("--lock", default="/run/work-locks/heavy-work.lock")
