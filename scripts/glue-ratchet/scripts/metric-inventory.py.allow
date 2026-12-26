@@ -1,0 +1,1 @@
+python	64	#2057	the metric inventory: every exported metric family shown on a dashboard, alerted on or listed unused, the list held to shrink only; retire when Prometheus or Grafana reports which scraped series no query reads

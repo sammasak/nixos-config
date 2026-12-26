@@ -85,6 +85,13 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 `/etc/grafana-dashboards` into the Observability folder.
 - A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
   hosts become its options, all selected; no dashboard lists a host by hand.
+- Every metric is shown, alerted on or listed (#2057): `checks.x86_64-linux.metric-inventory` reads the catalogue the
+  `grafana-dashboards` check writes (`$out/exported`: each name an exporter's own output, fixture or run gave, by
+  scrape job) against every dashboard expression and rule, prints the counts per source and fails unless the unused
+  families are exactly `modules/homelab/monitoring/unused-metrics.txt`. A metric a panel starts to read leaves the
+  list in the same PR; a new exporter metric nothing reads fails until it is shown, alerted on or dropped. The list is
+  what the fleet can export at build time (node-exporter's from its fixtures), not what black-pi holds: the live
+  count is `curl -s $PROMETHEUS/api/v1/label/__name__/values` from acer or lenovo.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - The factory's front page (#2018) is generated in Nix: `modules/homelab/monitoring/dashboards/factory-map.nix` draws one Canvas panel per

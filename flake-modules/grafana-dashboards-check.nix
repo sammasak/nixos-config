@@ -939,7 +939,10 @@ in
                 }
                 echo "$s fails: $reason"
               done
-              touch $out
+              mkdir $out
+              for e in "''${static[@]}" prometheus=stack/prometheus.prom alertmanager=stack/alertmanager.prom alloy-otlp=stack/alloy.prom; do
+                sed -n "s/^\([A-Za-z_:][A-Za-z0-9_:]*\).*/''${e%%=*} \1/p" "''${e#*=}"
+              done | sort -u > $out/exported
             '';
         # a dashboard file dropped from the repo leaves /etc/grafana-dashboards at the next switch, and Grafana, as
         # black-pi configures its provider, deletes the dashboard; the seeded disableDeletion = true must keep it

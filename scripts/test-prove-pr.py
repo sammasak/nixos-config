@@ -173,7 +173,8 @@ with tempfile.TemporaryDirectory() as t:
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
               "tool-check": ["tool", "kit"], "fx-check": ["fx", "fy"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],
-              "grafana-dashboards-check": ["grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]}
+              "grafana-dashboards-check": ["grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"],
+              "metric-inventory-check": ["metric-inventory"]}
 
     def defs_of(owned: dict[str, list[str]]) -> str:
         return json.dumps([{"file": f"/nix/store/x-source/flake-modules/{k}.nix, via option perSystem", "names": v}
@@ -277,7 +278,8 @@ with tempfile.TemporaryDirectory() as t:
     check("a pkgs/<name>/ source rebuilds every check whose module names the directory, all of a module's when "
           "named outside any check, and passes", (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]),
           (0, ["other", "tokens", "tool"], ["verdict: PASS"]))
-    monitoring = ["grafana-dashboard-removal", "grafana-dashboards", "grafana-workers", "monitoring-rules-tests"]
+    monitoring = ["grafana-dashboard-removal", "grafana-dashboards", "grafana-workers", "metric-inventory",
+                  "monitoring-rules-tests"]
     for n, what in ((82, "a rules"), (83, "a dashboard")):
         p = prove(tmp, "nixos-config", bare, [n], [])
         check(f"{what} file rebuilds monitoring-rules-tests and the grafana checks and passes",
