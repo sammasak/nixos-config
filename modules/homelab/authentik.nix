@@ -346,7 +346,7 @@ in
               "@system-service"
               "~@privileged"
             ];
-            MemoryMax = "1G";
+            MemoryMax = "512M";
             MemorySwapMax = 0;
           };
         };
