@@ -129,8 +129,7 @@ def main():
                 call_command(
                     "migrate_schemas", shared=True, interactive=False, verbosity=0
                 )
-            settings.TEST = False
-            emit({"synthetic_migrations": "passed"})
+            emit({"synthetic_migrations": "passed", "session_cookie": "test-mode raw key"})
             from authentik.tenants.utils import get_current_tenant
 
             get_current_tenant().activate()
