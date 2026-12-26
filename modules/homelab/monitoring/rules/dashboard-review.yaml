@@ -1,0 +1,8 @@
+groups:
+  - name: dashboard-review
+    rules:
+      - record: dashboard_review:score
+        expr: vector(4)
+        labels:
+          review: "01"
+          counted: "no"
