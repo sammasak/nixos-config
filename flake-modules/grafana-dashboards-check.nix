@@ -490,6 +490,34 @@ let
       // {
         reason = "edge work-item/ready -> work-item/completed is not a transition of docs/factory-states.md";
       };
+    map-next-not-the-owner =
+      factoryMap (
+        map (
+          e:
+          if e.name == "work-item/mergeable next" then
+            lib.recursiveUpdate e { config.text.fixed = "Picker merges it"; }
+          else
+            e
+        )
+      )
+      // {
+        reason = "work-item/mergeable names 'Picker' as next to act, docs/factory-states.md says 'coordinator'";
+      };
+    map-end-state-with-an-action =
+      factoryMap (
+        es:
+        es
+        ++ [
+          {
+            name = "work-item/completed next";
+            type = "text";
+            config.text.fixed = "Coordinator closes it";
+          }
+        ]
+      )
+      // {
+        reason = "work-item/completed names 'Coordinator' as next to act, docs/factory-states.md says 'nobody'";
+      };
     map-limit-wrong =
       factoryMap (
         map (
