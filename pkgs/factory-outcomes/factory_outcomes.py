@@ -925,7 +925,7 @@ def main(argv: list[str] | None = None) -> int:
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if whole:
-        for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu, waiting), picked).items()):
+        for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu), picked).items()):
             out.add("factory_free_slots", n, kind=kind)
         loose = unassigned(current, tasks)
         for repo in sorted(read):
