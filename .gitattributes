@@ -1,0 +1,4 @@
+docs/monitoring.md merge=union
+docs/alert-runbooks.md merge=union
+docs/factory-states.md merge=union
+scripts/glue-ratchet/**/*.allow merge=union

@@ -221,10 +221,15 @@ from a non-test, and one new or grown in a diff where held glue of its language 
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
 build tooling, `pkgs/` and `modules/` application code). An exception is a row in the file's own row file,
 `scripts/glue-ratchet/<path>.allow`: one tab-separated line per category, sorted (`LC_ALL=C sort`): category, ceiling,
-`#issue` or a `docs/adr/` file, retirement condition (malformed, unsorted or empty: exit 2). A row this diff adds or
-edits must sit above the count at the merge base; a row as main has it stands, above a fallen count too, so a falling
-count needs no row edit and two PRs touching different scripts touch different row files (#1839). A row main dropped
-that a merge brings back is one the diff adds, and fails when it grants nothing.
+`#issue` or a `docs/adr/` file, retirement condition (malformed, unsorted or empty: exit 2). A PR raises a ceiling by
+appending one increment row, `category`, `+N`, `#issue`, reason, below the base row, never by editing the base row:
+the ceiling is the base plus every increment, increments sit in any order, and an increment with no base row or a
+second base row is exit 2. `.gitattributes` merges row files and the prose registries (`docs/monitoring.md`,
+`docs/alert-runbooks.md`, `docs/factory-states.md`) with git's union driver, so two PRs' appended lines merge clean and
+leave an empty `git show --remerge-diff`; GitHub ignores the driver, and code and yaml never use it. A row this diff
+adds or edits must sit above the count at the merge base; a row as main has it stands, above a fallen count too, so a
+falling count needs no row edit and two PRs touching different scripts touch different row files (#1839). A row main
+dropped that a merge brings back is one the diff adds, and fails when it grants nothing.
 The rows are read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).
