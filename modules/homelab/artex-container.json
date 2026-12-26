@@ -1,0 +1,43 @@
+{
+  "additionalCapabilities": [],
+  "allowedDevices": [],
+  "autoStart": true,
+  "bindMounts": {},
+  "enableTun": false,
+  "ephemeral": false,
+  "extraFlags": [
+    "--inaccessible=/nix/var/nix/daemon-socket",
+    "--inaccessible=/nix/var/nix/db",
+    "--private-users-ownership=chown"
+  ],
+  "extraVeths": {
+    "artex0": {
+      "forwardPorts": [],
+      "hostAddress": "10.234.0.1",
+      "hostAddress6": null,
+      "hostBridge": null,
+      "localAddress": "10.234.0.2",
+      "localAddress6": null,
+      "localMacAddress": null
+    }
+  },
+  "flake": null,
+  "forwardPorts": [],
+  "hostAddress": null,
+  "hostAddress6": null,
+  "hostBridge": null,
+  "interfaces": [],
+  "localAddress": null,
+  "localAddress6": null,
+  "localMacAddress": null,
+  "macvlans": [],
+  "networkNamespace": null,
+  "nixpkgs": "<host nixpkgs>",
+  "pkgs": "<unset>",
+  "privateNetwork": true,
+  "privateUsers": "pick",
+  "restartIfChanged": true,
+  "specialArgs": {},
+  "timeoutStartSec": "1min",
+  "tmpfs": []
+}

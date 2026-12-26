@@ -488,6 +488,34 @@ in
                 echo "monitoring-alert-routes: the state route is not one group per repo and state" >&2
                 exit 1
               }
+              grafana=${lib.escapeShellArg black-pi.config.services.grafana.settings.server.root_url}
+              bad=$(grafana=$grafana yq -r '.groups[].rules[] | select(.alert // "" | test("^Factory"))
+                | select((.annotations.dashboard_url // "" | test("^" + strenv(grafana) + "/d/factory-(map|work-item)([?].*)?$") | not)
+                  or (.annotations.next_action // "" | test("^(Coordinator|Picker|Owner): .*[.]$") | not)
+                  or (.annotations.next_action | test("[{][{]")))
+                | .alert' ${../modules/homelab/monitoring/rules/factory.yaml})
+              [ -z "$bad" ] || {
+                echo "monitoring-alert-routes: no dashboard_url on $grafana's factory pages, or no plain next_action naming who acts, on: $bad" >&2
+                exit 1
+              }
+              click() {
+                jq -n --arg d "$1" '{receiver: "ntfy", status: "firing", alerts: [], groupLabels: {}, commonLabels: {},
+                  externalURL: "http://am", commonAnnotations: ({runbook_url: "https://example.org/runbook"}
+                    + (if $d == "" then {} else {dashboard_url: $d} end))}' > data.json
+                touch none.tmpl
+                amtool template render --template.glob=none.tmpl --template.data=data.json \
+                  --template.text="$(jq -r '.receivers[] | select(.name == "ntfy") | .webhook_configs[0].payload.click' "$configPath")"
+              }
+              for want in "$grafana/d/factory-map?var-repo=skills|$grafana/d/factory-map?var-repo=skills" \
+                "not a url|https://example.org/runbook" "|https://example.org/runbook"; do
+                url=''${want%%|*}
+                expect=''${want#*|}
+                got=$(click "$url")
+                [ "$got" = "$expect" ] || {
+                  echo "monitoring-alert-routes: ntfy's Click for dashboard_url \"$url\" is \"$got\", not \"$expect\"" >&2
+                  exit 1
+                }
+              done
               # seeded: without the label the same alert would notify
               if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
                 echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2

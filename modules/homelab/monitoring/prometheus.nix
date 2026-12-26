@@ -210,6 +210,19 @@ in
           }
         ];
       }
+      {
+        job_name = "artex";
+        static_configs = [
+          {
+            targets = [ (hostPort listeners.artex-metrics) ];
+            labels = {
+              instance = listeners.artex-metrics.host;
+              node = listeners.artex-metrics.host;
+            }
+            // lib.optionalAttrs hosts.${listeners.artex-metrics.host}.sleeps { sleeps = "true"; };
+          }
+        ];
+      }
       (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
       (static "caddy" [ (hostPort listeners.edge-metrics) ])
     ]
