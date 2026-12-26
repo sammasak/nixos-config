@@ -56,7 +56,75 @@ let
     header_up Host {host}
     header_up X-Forwarded-Host {host}
   '';
+  artexUi = "${hosts.${listeners.artex-ui.host}.address}:${toString listeners.artex-ui.port}";
+  artexRoutes = (lib.importJSON ./artex-routes.json).routes;
+  artexPolicy = lib.concatStringsSep "; " [
+    "default-src 'self'"
+    "script-src 'self' 'unsafe-inline'"
+    "style-src 'self' 'unsafe-inline'"
+    "img-src 'self' data:"
+    "font-src 'self'"
+    "connect-src 'self'"
+    "frame-src 'none'"
+    "object-src 'none'"
+    "worker-src 'none'"
+    "base-uri 'self'"
+    "form-action 'self'"
+    "frame-ancestors 'self'"
+  ];
+  artexPattern =
+    path:
+    lib.concatMapStringsSep "/" (
+      s: if lib.hasPrefix "{" s then "[^/]*[^./][^/]*" else lib.escapeRegex s
+    ) (lib.splitString "/" path);
+  artexServed =
+    method:
+    "^(${
+      lib.concatMapStringsSep "|" (r: artexPattern r.path) (
+        lib.filter (r: r.served && r.method == method) artexRoutes
+      )
+    })$";
+  artexEdgeTable = pkgs.writeText "artex-edge.nft" ''
+    table inet artex-edge
+    delete table inet artex-edge
+    table inet artex-edge {
+      chain output {
+        type filter hook output priority filter; policy accept;
+        ip daddr ${
+          hosts.${listeners.artex-ui.host}.address
+        } tcp dport ${toString listeners.artex-ui.port} meta skuid != ${caddy.user} reject with tcp reset
+      }
+    }
+  '';
   sites = {
+    artex = ''
+      header >Content-Security-Policy "${artexPolicy}"
+      route {
+        @outside not remote_ip ${config.sam.fleet.lanCidr}
+        respond @outside 403
+        @unclean vars_regexp {http.request.uri} ^[^?]*(%|//|/[.][.]?(/|[?]|$))
+        respond @unclean 404
+        import authentik
+        @read {
+          method GET HEAD
+          path_regexp read ${artexServed "GET"}
+        }
+        @write {
+          method POST
+          path_regexp write ${artexServed "POST"}
+        }
+        @ui {
+          method GET HEAD
+          not path /api /api/*
+        }
+        vars @read artex_served 1
+        vars @write artex_served 1
+        vars @ui artex_served 1
+        @served vars artex_served 1
+        reverse_proxy @served ${artexUi}
+        respond 404
+      }
+    '';
     auth = ''
       reverse_proxy ${authentik} {
         ${authentikHost}
@@ -188,6 +256,18 @@ in
   };
 
   systemd.services.caddy.serviceConfig.RuntimeDirectory = "caddy";
+  systemd.services.artex-edge-firewall = {
+    description = "Only Caddy opens sam.fleet.listeners.artex-ui, past Authentik and the artex site's route list (ADR 0100)";
+    wantedBy = [ "multi-user.target" ];
+    reloadIfChanged = true;
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${lib.getExe pkgs.nftables} -f ${artexEdgeTable}";
+      ExecReload = "${lib.getExe pkgs.nftables} -f ${artexEdgeTable}";
+      ExecStop = "${lib.getExe pkgs.nftables} destroy table inet artex-edge";
+    };
+  };
   homelab.failurePages.caddy = {
     unit = "caddy";
     message = "caddy failed on ${config.networking.hostName}: every *.${domain} name is down";
@@ -234,6 +314,7 @@ in
       caddyfile = caddy.configFile;
       names = lib.attrNames sites;
       backends = {
+        artex = artexUi;
         auth = authentik;
         grafana = "${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}";
         llm-gateway = "127.0.0.1:${toString listeners.gateway-api.port}";

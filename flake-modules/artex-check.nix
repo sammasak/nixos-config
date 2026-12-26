@@ -1,0 +1,312 @@
+{ config, lib, ... }:
+let
+  asus = config.flake.nixosConfigurations.asus-b460m;
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  seeded = module: failing (asus.extendModules { modules = [ module ]; }).config;
+  inGuest = guest: { containers.artex.config = guest; };
+  artexEnv = env: inGuest { systemd.services.artex.environment = env; };
+  url = "ARTEX's model must be provider ollama";
+  cloud = "no cloud key, proxy, archive or update check";
+  named = "outside its named list";
+  nix = "must keep nix.enable = false";
+  globalEnv = "systemd.globalEnvironment holds";
+  defaultEnv = "systemd.settings.Manager sets DefaultEnvironment";
+  passEnv = "ARTEX's unit sets PassEnvironment";
+  exec = "ARTEX's ExecStart is not the module's own";
+  cases = {
+    real = {
+      got = failing asus.config;
+      expect = [ ];
+    };
+    openai-key = {
+      got = seeded (artexEnv {
+        OPENAI_API_KEY = "fixture";
+      });
+      expect = [
+        cloud
+        named
+      ];
+    };
+    anthropic-key = {
+      got = seeded (artexEnv {
+        ANTHROPIC_API_KEY = "fixture";
+      });
+      expect = [
+        cloud
+        named
+      ];
+    };
+    archive = {
+      got = seeded (artexEnv {
+        ARTEX_ARCHIVE_STORAGE = "s3";
+      });
+      expect = [
+        cloud
+        named
+      ];
+    };
+    environment-file = {
+      got = seeded (inGuest {
+        systemd.services.artex.serviceConfig.EnvironmentFile = "/run/fixture";
+      });
+      expect = [ cloud ];
+    };
+    cloud-url = {
+      got = seeded (artexEnv {
+        ARTEX_LLM_BASE_URL = lib.mkForce "https://api.openai.com/v1";
+      });
+      expect = [ url ];
+    };
+    other-fleet-port = {
+      got = seeded (artexEnv {
+        ARTEX_LLM_BASE_URL = lib.mkForce "http://192.168.10.113:5000/v1";
+      });
+      expect = [ url ];
+    };
+    openai-provider = {
+      got = seeded (artexEnv {
+        ARTEX_LLM_PROVIDER = lib.mkForce "openai";
+      });
+      expect = [ url ];
+    };
+    unnamed-variable = {
+      got = seeded (artexEnv {
+        ARTEX_NOTIFY_ALLOW_LOCAL = "1";
+      });
+      expect = [ named ];
+    };
+    nix-inside = {
+      got = seeded (inGuest {
+        nix.enable = lib.mkForce true;
+      });
+      expect = [ nix ];
+    };
+    global-environment = {
+      got = seeded (inGuest {
+        systemd.globalEnvironment.OPENAI_API_KEY = "fixture";
+      });
+      expect = [ globalEnv ];
+    };
+    manager-default-environment = {
+      got = seeded (inGuest {
+        systemd.settings.Manager.DefaultEnvironment = "OPENAI_API_KEY=fixture";
+      });
+      expect = [ defaultEnv ];
+    };
+    pass-environment = {
+      got = seeded (inGuest {
+        systemd.services.artex.serviceConfig.PassEnvironment = "OPENAI_API_KEY";
+      });
+      expect = [ passEnv ];
+    };
+    exec-start = {
+      got = seeded (inGuest {
+        systemd.services.artex.serviceConfig.ExecStart =
+          lib.mkForce "/run/current-system/sw/bin/env OPENAI_API_KEY=fixture /bin/artex";
+      });
+      expect = [ exec ];
+    };
+  };
+  failsExactly =
+    c:
+    lib.all (e: lib.count (lib.hasInfix e) c.got == 1) c.expect
+    && lib.all (m: lib.count (e: lib.hasInfix e m) c.expect == 1) c.got;
+  wrong = lib.filterAttrs (_: c: !failsExactly c) cases;
+  table = lib.last (
+    lib.splitString " " asus.config.systemd.services.artex-firewall.serviceConfig.ExecStart
+  );
+  rendered = import ../modules/homelab/artex-rendered.nix {
+    inherit lib;
+    inherit (asus) pkgs;
+  };
+  seededArgs = module: rendered.args (asus.extendModules { modules = [ module ]; }).config;
+  dropIn =
+    path:
+    asus.pkgs.writeTextDir "${path}/override.conf" "[Service]\nEnvironment=OPENAI_API_KEY=fixture\n";
+  goldenTable = builtins.toFile "artex-golden.nft" ''
+    table inet artex
+    delete table inet artex
+    table inet artex {
+      chain input {
+        type filter hook input priority filter; policy accept;
+        iifname != "artex0" ip saddr 10.234.0.2 counter drop
+        iifname != "artex0" accept
+        meta nfproto ipv6 drop
+        ip saddr 10.234.0.2 ip daddr 192.168.10.113 tcp dport 11540 accept
+        ip saddr 10.234.0.2 ip daddr 10.234.0.1 tcp sport 8787 ct state established accept
+        counter drop
+      }
+      chain output {
+        type filter hook output priority filter; policy accept;
+        tcp dport 11541 fib daddr type local reject with tcp reset
+        oifname != "artex0" ip daddr 10.234.0.2 counter drop
+        oifname != "artex0" accept
+        meta nfproto ipv6 drop
+        ip saddr 192.168.10.113 tcp sport 11540 ip daddr 10.234.0.2 ct state established accept
+        ip saddr 10.234.0.1 ip daddr 10.234.0.2 tcp dport 8787 meta skuid { root, artex-ui } accept
+        counter drop
+      }
+      chain forward {
+        type filter hook forward priority filter; policy accept;
+        ip saddr 10.234.0.2 counter drop
+        ip daddr 10.234.0.2 counter drop
+        iifname != "artex0" oifname != "artex0" accept
+        counter drop
+      }
+    }
+  '';
+  rules = [
+    "input: type filter hook input priority filter; policy accept;"
+    "input: iifname != \"artex0\" ip saddr 10.234.0.2 counter drop"
+    "input: iifname != \"artex0\" accept"
+    "input: meta nfproto ipv6 drop"
+    "input: ip saddr 10.234.0.2 ip daddr 192.168.10.113 tcp dport 11540 accept"
+    "input: ip saddr 10.234.0.2 ip daddr 10.234.0.1 tcp sport 8787 ct state established accept"
+    "input: counter drop"
+    "output: type filter hook output priority filter; policy accept;"
+    "output: tcp dport 11541 fib daddr type local reject with tcp reset"
+    "output: oifname != \"artex0\" ip daddr 10.234.0.2 counter drop"
+    "output: oifname != \"artex0\" accept"
+    "output: meta nfproto ipv6 drop"
+    "output: ip saddr 192.168.10.113 tcp sport 11540 ip daddr 10.234.0.2 ct state established accept"
+    "output: ip saddr 10.234.0.1 ip daddr 10.234.0.2 tcp dport 8787 meta skuid { root, artex-ui } accept"
+    "output: counter drop"
+    "forward: type filter hook forward priority filter; policy accept;"
+    "forward: ip saddr 10.234.0.2 counter drop"
+    "forward: ip daddr 10.234.0.2 counter drop"
+    "forward: iifname != \"artex0\" oifname != \"artex0\" accept"
+    "forward: counter drop"
+  ];
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        artex-eval =
+          assert lib.assertMsg (
+            wrong == { }
+          ) "artex-eval: cases that do not fail exactly as expected: ${builtins.toJSON wrong}";
+          pkgs.runCommand "artex-eval" { } ''
+            if ! diff -u ${goldenTable} ${table}; then
+              echo "artex-eval: ${table} differs from the reviewed table above" >&2
+              exit 1
+            fi
+            seed() {
+              if diff -u ${goldenTable} "$2" > "$1.diff"; then
+                echo "artex-eval: seed $1 did not change the table" >&2
+                exit 1
+              fi
+              grep -qxF -- "$3" "$1.diff"
+              echo "seed $1 red:"
+              cat "$1.diff"
+            }
+            sed '/^ *chain input {/,/^ *counter drop/s/^\( *\)counter drop/\1ip saddr 10.234.0.2 ip daddr 192.168.10.113 tcp dport 22 accept\n\1counter drop/' ${table} > n3.nft
+            seed n3 n3.nft '+    ip saddr 10.234.0.2 ip daddr 192.168.10.113 tcp dport 22 accept'
+            t1='table inet artex { chain input { type filter hook input priority filter; policy accept; ip saddr 10.234.0.2 tcp dport 22 accept; }; }'
+            sed "/^delete table inet artex$/a $t1" ${table} > t1.nft
+            seed t1 t1.nft "+$t1"
+            echo ${lib.escapeShellArg (lib.concatStringsSep " " (lib.attrNames cases))} > $out
+          '';
+        artex-rendered = pkgs.runCommand "artex-rendered" { } ''
+          ${rendered.script}
+          rendered ${rendered.args asus.config}
+          seed() {
+            name=$1
+            reason=$2
+            shift 2
+            if rendered "$@" > "seed-$name"; then
+              echo "artex-rendered: seed $name passed" >&2
+              exit 1
+            fi
+            grep -qx "rendered: $reason" "seed-$name"
+            echo "seed $name red: $reason"
+          }
+          seed e3 DefaultEnvironment ${
+            seededArgs {
+              containers.artex.config.systemd.settings.Manager.DefaultEnvironment = "OPENAI_API_KEY=fixture";
+            }
+          }
+          seed e4 "systemd directories" ${
+            seededArgs {
+              containers.artex.config.systemd.packages = [ (dropIn "etc/systemd/system/artex.service.d") ];
+            }
+          }
+          seed e5 "systemd directories" ${
+            seededArgs {
+              containers.artex.config.systemd.packages = [ (dropIn "etc/systemd/system/service.d") ];
+            }
+          }
+          seed e6 "systemd directories" ${
+            seededArgs {
+              containers.artex.config.environment.etc."systemd/system.control/artex.service.d/override.conf".text =
+                "[Service]\nEnvironment=OPENAI_API_KEY=fixture\n";
+            }
+          }
+          seed b1 "container definition" ${
+            seededArgs {
+              containers.artex.bindMounts."/etc/systemd/system/artex.service.d" = {
+                hostPath = "${dropIn "d"}/d";
+                isReadOnly = true;
+              };
+            }
+          }
+          seed flag "container definition" ${
+            seededArgs {
+              containers.artex.extraFlags = [ "--bind-ro=/run/fixture:/run/systemd/system/artex.service.d" ];
+            }
+          }
+          seed v2 "container definition" ${
+            seededArgs {
+              containers.artex.extraVeths.artex1 = {
+                hostAddress = "10.235.0.1";
+                localAddress = "10.235.0.2";
+              };
+            }
+          }
+          seed c1 artex.conf ${
+            seededArgs {
+              environment.etc."nixos-containers/artex.conf".text =
+                lib.mkAfter "EXTRA_NSPAWN_FLAGS=\"--bind-ro=/run/fixture:/etc/systemd/system.control/artex.service.d\"\n";
+            }
+          }
+          seed u1 "container units" ${
+            seededArgs {
+              systemd.services."container@artex".serviceConfig.EnvironmentFile = lib.mkAfter [
+                "${asus.pkgs.writeText "u1" "EXTRA_NSPAWN_FLAGS=\"--network-macvlan=eth1\"\n"}"
+              ];
+            }
+          }
+          seed u2 "container drop-ins" ${
+            seededArgs {
+              systemd.packages = [
+                (asus.pkgs.writeTextDir "etc/systemd/system/container@artex.service.d/override.conf" "[Service]\nEnvironmentFile=/run/fixture\n")
+              ];
+            }
+          }
+          seed g1 "host generators" ${
+            seededArgs {
+              systemd.generators.g1 = "${asus.pkgs.coreutils}/bin/true";
+            }
+          }
+          seed g3 "host DefaultEnvironment" ${
+            seededArgs { systemd.settings.Manager.DefaultEnvironment = "HOST_BRIDGE=br9"; }
+          }
+          seed g4 "host generator environment" ${
+            seededArgs { systemd.generatorEnvironment.HOST_BRIDGE = "br9"; }
+          }
+          seed g5 "host ManagerEnvironment" ${seededArgs { systemd.managerEnvironment.HOST_BRIDGE = "br9"; }}
+          seed unit-environment "Environment names" ${
+            seededArgs {
+              containers.artex.config.systemd.services.artex.environment.OPENAI_API_KEY = "fixture";
+            }
+          }
+          touch $out
+        '';
+        artex-vm = import ../tests/artex-vm.nix {
+          inherit pkgs rules;
+          asus = asus.config;
+        };
+      };
+    };
+}

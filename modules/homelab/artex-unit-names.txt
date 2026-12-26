@@ -1,0 +1,3 @@
+container@.service -> /nix/store/@hash@-unit-container-.service/container@.service
+container@artex.service -> /nix/store/@hash@-unit-container-artex.service/container@artex.service
+machines.target.wants/container@artex.service -> ../container@artex.service

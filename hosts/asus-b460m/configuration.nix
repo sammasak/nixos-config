@@ -87,6 +87,7 @@ in
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/artex-scope.nix
     ../../modules/homelab/paddock.nix
+    ../../modules/homelab/artex.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
@@ -101,6 +102,7 @@ in
     sam.gaming.streaming = true;
     # mkForce: games get the GPU and the 18 GiB of RAM Paddock pins
     homelab.paddock.enable = lib.mkForce false;
+    homelab.artex.enable = lib.mkForce false;
     systemd.services.nvidia-power-limit.wantedBy = lib.mkForce [ ];
   };
   # grub-reboot: the only way into that entry on a host with no keyboard
@@ -214,6 +216,7 @@ in
     };
   };
   homelab.paddock.enable = true;
+  homelab.artex.enable = true;
   assertions = [
     {
       # Paddock's 19.8 GiB of experts and up to 2.5 GiB of K/V pinned cannot be reclaimed or swapped; 3G is the
@@ -223,13 +226,14 @@ in
         ||
           23
           + 3
+          + (if config.homelab.artex.enable then 1 else 0)
           + (
             if config.services.devEnvironments.instances == { } then
               0
             else
               config.services.devEnvironments.pool.memory / 1073741824
           ) <= 31;
-      message = "hosts/asus-b460m: with homelab.paddock on, its 23G pinned, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
+      message = "hosts/asus-b460m: with homelab.paddock on, its 23G pinned, ARTEX's 1G (homelab.artex), the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
     }
   ];
 }
