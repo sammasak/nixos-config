@@ -29,17 +29,25 @@ let
   inherit (config.sam.fleet) night;
   slots = lib.concatMap (
     m:
-    lib.optionals (alwaysOn config.sam.fleet.hosts.${m.label} && m.label != "asus-b460m") (
-      map (slot: {
-        host = m.label;
-        inherit slot;
-        kinds = [
-          "implement"
-          "review"
-          "fix"
-        ];
-      }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
-    )
+    lib.optionals
+      (
+        alwaysOn config.sam.fleet.hosts.${m.label}
+        && !(lib.elem m.label [
+          "asus-b460m"
+          "msi-ms7758"
+        ])
+      )
+      (
+        map (slot: {
+          host = m.label;
+          inherit slot;
+          kinds = [
+            "implement"
+            "review"
+            "fix"
+          ];
+        }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
+      )
   ) config.sam.herdr.machines;
 in
 {
@@ -47,7 +55,7 @@ in
     type = lib.types.path;
     readOnly = true;
     default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
-    defaultText = lib.literalMD "the dev slots of the always-on `sam.herdr.machines`, asus left out";
+    defaultText = lib.literalMD "the dev slots of the always-on `sam.herdr.machines`, asus and msi left out: their slots reach GitHub only through acer's github-egress, unreachable on 26 Dec";
     description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
   };
 
