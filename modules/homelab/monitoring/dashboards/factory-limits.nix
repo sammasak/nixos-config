@@ -95,13 +95,13 @@ let
     (named "job kinds" "No free slot for $1 jobs" "kind"
       "max by (kind) (factory_free_slots{${job}}) == bool 0"
     )
-    (named "heavy lock" "Builds waiting for the heavy lock, $1" "node"
+    (named "heavy lock" "Heavy lock wait, $1" "node"
       "avg_over_time(((node:heavy_lock_waiters or node:heavy_lock_held * 0) > bool 0)[1h:1m])"
     )
-    (named "slot memory" "Slot memory budget, $1" "node" slotMemoryShare)
+    (named "slot memory" "Slot memory, $1" "node" slotMemoryShare)
     (named "host memory" "Host memory, $1" "node" hostMemoryShare)
     (named "gpu memory" "GPU memory, $1" "node" gpuShare)
-    (named "model quota" "Free model quota used today, $1" "quota_group"
+    (named "model quota" "Free model quota, $1" "quota_group"
       "1 - min by (quota_group) (llm_gateway_quota_remaining_ratio)"
     )
   ];
@@ -387,7 +387,7 @@ in
         title = "Every measured limit, fullest first";
         description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, and the free model quota used today. Amber from 80 %, red at 100 %.";
         datasource = prom;
-        gridPos = grid 0 4 14 9;
+        gridPos = grid 0 4 14 11;
         targets = [ (instant "A" "sort_desc(${allLimits})" "{{limit}}") ];
         fieldConfig = {
           defaults = {
@@ -422,7 +422,7 @@ in
         type = "text";
         title = "What this page cannot show";
         description = "Limits and reasons no exporter writes yet. They are named here so that an empty place on this page is never read as zero.";
-        gridPos = grid 14 4 10 9;
+        gridPos = grid 14 4 10 11;
         options = {
           mode = "markdown";
           content = ''
@@ -442,11 +442,11 @@ in
           '';
         };
       }
-      (section "Tokens and cost" 13)
+      (section "Tokens and cost" 15)
       (
         sheet "Tokens and cost by harness and model"
           "Tokens and estimated US dollars in the last hour and the last 24 hours, per harness and model, as far as harness telemetry reaches Prometheus. Gateway rows are the local and free models behind the LLM gateway. No plan limit is shown because none is known; an empty cost cell means no cost series, not zero."
-          (grid 0 14 16 8)
+          (grid 0 16 16 6)
           [
             (table "A" (tokens "1h"))
             (table "B" (tokens "24h"))
@@ -493,7 +493,7 @@ in
         title = "Free model quota used today";
         description = "The only token limit that is known: the daily free quota of each quota group behind the LLM gateway. 100 % means the provider now refuses requests; 0 % also covers a group with no daily limit configured.";
         datasource = prom;
-        gridPos = grid 16 14 8 8;
+        gridPos = grid 16 16 8 6;
         targets = [
           (instant "A" "sort_desc(1 - min by (quota_group) (llm_gateway_quota_remaining_ratio))"
             "{{quota_group}}"
@@ -534,15 +534,15 @@ in
         (grid 0 23 24 7)
         [
           (table "A" "max by (node) (node_memory_MemAvailable_bytes{${job}})")
-          (table "B" "node:memory_total_bytes")
+          (table "B" "max by (node) (node:memory_total_bytes)")
           (table "C" slotMemory)
-          (table "D" "node:memory_slots_limit_bytes")
+          (table "D" "max by (node) (node:memory_slots_limit_bytes)")
           (table "E" slotMemoryShare)
-          (table "F" "node:oom_kills:increase1h")
-          (table "G" "node:slots_oom_kills:increase1h")
-          (table "H" "node:pressure_memory_some:ratio5m")
-          (table "I" "node:pressure_cpu_some:ratio5m")
-          (table "J" "node:pressure_io_some:ratio5m")
+          (table "F" "max by (node) (node:oom_kills:increase1h)")
+          (table "G" "max by (node) (node:slots_oom_kills:increase1h)")
+          (table "H" "max by (node) (node:pressure_memory_some:ratio5m)")
+          (table "I" "max by (node) (node:pressure_cpu_some:ratio5m)")
+          (table "J" "max by (node) (node:pressure_io_some:ratio5m)")
         ]
         (
           [ "node" ]
@@ -599,10 +599,10 @@ in
         "The heavy lock lets one heavy build run per host. Held now, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do. Who holds the lock is not exported."
         (grid 0 30 16 6)
         [
-          (table "A" "node:heavy_lock_held")
-          (table "B" "node:heavy_lock_held:ratio1h")
-          (table "C" "node:heavy_lock_waiters")
-          (table "D" "node:heavy_lock_wait_seconds")
+          (table "A" "max by (node) (node:heavy_lock_held)")
+          (table "B" "max by (node) (node:heavy_lock_held:ratio1h)")
+          (table "C" "max by (node) (node:heavy_lock_waiters)")
+          (table "D" "max by (node) (node:heavy_lock_wait_seconds)")
           (table "E" ''label_replace(sum by (host) (factory_slots{${job},state="busy"}), "node", "$1", "host", "(.*)")'')
           (table "F" ''label_replace(sum by (host) (factory_slots{${job},state="stuck"}), "node", "$1", "host", "(.*)")'')
           (table "G" ''label_replace(sum by (host) (factory_slots{${job}}), "node", "$1", "host", "(.*)")'')
@@ -728,12 +728,15 @@ in
             ])
             (measure "Value #A" "Items" "Items in the state now." "none" [ ])
             (measure "Value #B" "No worker" "Of those, items no worker slot holds." "none" [
+              (prop "custom.width" 110)
               (prop "noValue" "not counted")
             ])
             (measure "Value #C" "Oldest" "How long the oldest item has been in the state." "s" [
+              (prop "custom.width" 110)
               (prop "decimals" 0)
             ])
             (measure "Value #D" "Limit" "The longest an item should stay in the state." "s" [
+              (prop "custom.width" 110)
               (prop "decimals" 0)
             ])
             (measure "Value #E" "Against limit" "The oldest wait as a share of the limit. Red past 100 %."
@@ -743,14 +746,25 @@ in
             (measure "Value #F" "Why it waits" "The likeliest reason items in this state are waiting now."
               "none"
               [
-                (prop "noValue" "nothing waits")
-                (prop "custom.minWidth" 420)
+                (prop "custom.align" "left")
                 (prop "mappings" [
+                  {
+                    type = "special";
+                    options = {
+                      match = "null";
+                      result = {
+                        text = "nothing waits";
+                        color = ink.dim;
+                        index = 0;
+                      };
+                    };
+                  }
                   {
                     type = "value";
                     options = lib.mapAttrs (_: text: { inherit text; }) reasonText;
                   }
                 ])
+                (prop "custom.minWidth" 520)
               ]
             )
           ]
