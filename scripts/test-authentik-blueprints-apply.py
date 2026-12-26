@@ -421,6 +421,9 @@ def assert_user_settings_lock():
     user = User.objects.create(
         username="isolated-settings", name="Isolated", email="isolated@example.invalid"
     )
+    from django.conf import settings
+
+    settings.TEST = True
     client = Client()
     client.force_login(user)
     url = reverse(
@@ -446,6 +449,7 @@ def assert_user_settings_lock():
         user.refresh_from_db()
         changed[key] = getattr(user, key) == value
         emit({"user_settings_attempt": key, "errors": response.get("response_errors")})
+    settings.TEST = False
     emit({"user_settings_changed": changed})
     if changed != {"name": True, "username": False, "email": False}:
         emit({"user_settings_wrong": changed})
