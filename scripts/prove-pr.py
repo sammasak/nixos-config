@@ -7,7 +7,8 @@ first, each check a `--rebuild` build (a cache hit is not a run), then nixos:pus
 what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
 host; a cached result on the same
 derivation is the same evidence), flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
-check when main's eval fails; a failed eval on the tree fails the proof, no check run). A file selects every check the
+check when main's eval fails; a failed eval on the tree fails the proof, no test check run; each eval bounded by
+--timeout). A file selects every check the
 flake-modules file defining it declares (flake-parts' own definition locations, generated names included), and every
 check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
@@ -176,9 +177,9 @@ def shown(label: str) -> str:
         if label.startswith("devenv:") else f"checks.x86_64-linux.{label}"
 
 
-def moved(clone: Path, lock: str) -> set[str] | None:
-    ref = f"git+file://{clone}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
-    old, new = [subprocess.run(["flock", "-o", lock, "bash", "-c", DRVS.format(shlex.quote(r))], cwd=clone,
+def moved(clone: Path, lock: str, timeout: int) -> set[str] | None:
+    ref = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
+    old, new = [subprocess.run(["flock", "-o", lock, "bash", "-c", f"timeout -k 30 {timeout} " + DRVS.format(shlex.quote(r))], cwd=clone,
                                capture_output=True, text=True) for r in (ref, ".")]
     for p in (old, new):
         print(f"[{p.args[-1]}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * bool(p.returncode)))
@@ -210,7 +211,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     owners: dict[str, list[str]] = {}
     for d in json.loads(p.stdout):
         owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
-    if (drvs := moved(clone, lock) if set(changed) & set(FLAKE) else set()) is None:
+    if (drvs := moved(clone, lock, timeout) if set(changed) & set(FLAKE) else set()) is None:
         return [], [], 1, unknown
     own, other = list[str](), list[str]()
     for f in changed:

@@ -434,13 +434,14 @@ with tempfile.TemporaryDirectory() as t:
                   "--keep-going runs the rest"])
     nix_runs.unlink(missing_ok=True)
     every = sorted({n for v in owners.values() for n in v})
-    drv_main, drv_head, fail_main, fail_head = (tmp / k for k in ("drv-main", "drv-head", "fail-main", "fail-head"))
+    drv_main, drv_head, fail_main, fail_head, hang = (tmp / k for k in ("drv-main", "drv-head", "fail-main", "fail-head",
+                                                                         "hang"))
     drv_main.write_text(json.dumps({n: f"/nix/store/{n}.drv" for n in every}))
     drv_head.write_text(json.dumps({**{n: f"/nix/store/{n}{'-2' * (n not in ('kit', 'other'))}.drv" for n in every},
                                     "fresh": "/nix/store/fresh.drv"}))
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*git+file*drvPath*) [ -e {fail_main} ] && exit 3; cat {drv_main};;\n"
-                                     f"*drvPath*) [ -e {fail_head} ] && {{ echo evalboom >&2; exit 4; }}; "
+                                     f"*drvPath*) [ -e {fail_head} ] && {{ echo evalboom >&2; exit 4; }}; [ -e {hang} ] && sleep 30; "
                                      f"cat {drv_head};;\neval*) cat {defs};;\nesac\nexit 0\n")
     flakes, _ = remote(tmp, "flakes", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
                                        "scripts/test-foo.py": "1\n", "flake.nix": "{ }\n", "flake.lock": "{}\n",
@@ -491,6 +492,12 @@ with tempfile.TemporaryDirectory() as t:
            "stopped at the first failure, a selection eval" in p.stdout, p.stdout.splitlines()[-3:-2]),
           (1, [], False, True, True, ["verdict: FAIL"]))
     fail_head.unlink()
+    hang.touch()
+    p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
+    check("a hung eval on the tree is killed at --timeout and fails the proof",
+          (p.returncode, re.search(r"drvPath\)'\] rc=124$", p.stdout, re.M) is not None, batched(p.stdout),
+           p.stdout.splitlines()[-3:-2]), (1, True, [], ["verdict: FAIL"]))
+    hang.unlink()
     p = prove(tmp, "nixos-config", flakes, [103], [])
     check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),
                                                              "--rebuild" in p.stdout), (0, ["tool"], False))
