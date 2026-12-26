@@ -119,7 +119,7 @@
     },
     "nodes": [
      {
-      "path": "scripts/glue-ratchet.allow"
+      "path": "scripts/glue-ratchet/pkgs/factory-outcomes/factory_outcomes.py.allow"
      },
      {
       "path": "scripts/path-pointers.allow"
@@ -549,5 +549,365 @@
   "verified": [
    "acer-swift"
   ]
+ },
+ {
+  "case": "black-pi-only",
+  "want": "awaiting",
+  "hosts": [
+   "black-pi"
+  ],
+  "pr": {
+   "number": 15,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000015000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "hosts/black-pi/default.nix"
+     },
+     {
+      "path": "docs/monitoring.md"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "unscheduled-host-only",
+  "want": "awaiting",
+  "hosts": [],
+  "pr": {
+   "number": 16,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000016000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "hosts/lenovo/hardware.nix"
+     },
+     {
+      "path": "hosts/msi-ms7758/default.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "two-host-dirs",
+  "want": "awaiting",
+  "pr": {
+   "number": 17,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000017000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "hosts/black-pi/default.nix"
+     },
+     {
+      "path": "hosts/acer-swift/default.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "host-dir-and-module",
+  "want": "awaiting",
+  "pr": {
+   "number": 18,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000018000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "hosts/black-pi/default.nix"
+     },
+     {
+      "path": "modules/core/fleet.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "hosts-top-level-file",
+  "want": "awaiting",
+  "pr": {
+   "number": 19,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000019000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "hosts/black-pi/default.nix"
+     },
+     {
+      "path": "hosts/common.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "module-before-the-cut",
+  "want": "complete",
+  "pr": {
+   "number": 20,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T08:29:59Z",
+   "mergedAt": "2026-12-21T08:29:59Z",
+   "mergeCommit": {
+    "oid": "0000020000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/core/fleet.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "module-at-the-cut",
+  "want": "complete",
+  "pr": {
+   "number": 21,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T08:30:00Z",
+   "mergedAt": "2026-12-21T08:30:00Z",
+   "mergeCommit": {
+    "oid": "0000021000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/core/fleet.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "before-the-cut-read-live",
+  "want": "complete",
+  "verified": [
+   "black-pi"
+  ],
+  "pr": {
+   "number": 22,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T08:20:00Z",
+   "mergedAt": "2026-12-21T08:20:00Z",
+   "mergeCommit": {
+    "oid": "0000022000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": [
+     {
+      "body": "Live: PASS (0000022) black-pi curl",
+      "createdAt": "2026-12-21T10:00:00Z"
+     }
+    ]
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/core/fleet.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "host-known-hosts-file",
+  "want": "awaiting",
+  "pr": {
+   "number": 23,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000023000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "hosts/black-pi/ssh_known_hosts"
+     }
+    ]
+   }
+  }
  }
 ]

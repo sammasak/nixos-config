@@ -137,7 +137,7 @@ def run(exe, tmp, *extra, timeout=120, now=NOW):
     r = subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(tmp / "state"), "--deploy-dir",
                         str(tmp / "deploy"), "--clone", str(tmp / "clone.git"), "--remote", str(tmp / "none"),
                         "--owner", "sammasak", "--repos", "nixos-config", "--deploy-repo", "nixos-config",
-                        "--days", "14", "--now", now, "--live-since", "2026-12-21T00:00:00Z",
+                        "--days", "14", "--now", now, "--live-since", "2026-12-21T00:00:00Z", "--await-since", "2026-12-21T00:00:00Z",
                         "--prometheus", "http://127.0.0.1:1", "--probes", str(tmp / "probes.json"), "--slots", str(tmp / "slots.json"),
                         *extra],
                        capture_output=True, text=True, env=env, timeout=timeout)

@@ -1,0 +1,52 @@
+rule_files: [../forks.yaml]
+evaluation_interval: 10m
+tests:
+  - interval: 10m
+    input_series:
+      - series: 'fork_behind_commits{job="node-exporter",node="lenovo-21CB001PMX",fork="ARTEX",parent="BaaRai/ARTEX",branch="homelab"}'
+        values: '5+0x2200'
+      - series: 'fork_last_sync_timestamp_seconds{job="node-exporter",node="lenovo-21CB001PMX",fork="ARTEX",parent="BaaRai/ARTEX",branch="homelab"}'
+        values: '0+0x2200'
+      - series: 'fork_behind_commits{job="node-exporter",node="lenovo-21CB001PMX",fork="paddock",parent="truespar/paddock",branch="homelab"}'
+        values: '0+0x2200'
+      - series: 'fork_last_sync_timestamp_seconds{job="node-exporter",node="lenovo-21CB001PMX",fork="paddock",parent="truespar/paddock",branch="homelab"}'
+        values: '0+0x2200'
+    alert_rule_test:
+      - eval_time: 13d
+        alertname: ForkBehindUpstream
+        exp_alerts: []
+      - eval_time: 14d30m
+        alertname: ForkBehindUpstream
+        exp_alerts: []
+      - eval_time: 14d50m
+        alertname: ForkBehindUpstream
+        exp_alerts: []
+      - eval_time: 15d
+        alertname: ForkBehindUpstream
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, notify: improvements, job: node-exporter, node: lenovo-21CB001PMX, fork: ARTEX, parent: BaaRai/ARTEX, branch: homelab}
+            exp_annotations:
+              summary: "The fork ARTEX is 5 commits behind BaaRai/ARTEX for over 14 days"
+              description: "Branch homelab of sammasak/ARTEX, a fork we run, lacks 5 commits of BaaRai/ARTEX's default branch, and its last known sync with upstream is over 14 days old, for an hour. Run gh api repos/sammasak/ARTEX --jq .parent.default_branch, then merge that upstream branch into homelab by a PR on the fork."
+              query: 'fork_behind_commits{job="node-exporter",fork="ARTEX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#forkbehindupstream"
+
+  - interval: 10m
+    input_series:
+      - series: 'fork_behind_commits{job="node-exporter",node="lenovo-21CB001PMX",fork="ARTEX",parent="BaaRai/ARTEX",branch="homelab"}'
+        values: '5+0x2200'
+      - series: 'fork_last_sync_timestamp_seconds{job="node-exporter",node="lenovo-21CB001PMX",fork="ARTEX",parent="BaaRai/ARTEX",branch="homelab"}'
+        values: '0+600x2200'
+    alert_rule_test:
+      - eval_time: 20d
+        alertname: ForkBehindUpstream
+        exp_alerts: []
+
+  - interval: 10m
+    input_series:
+      - series: 'fork_last_sync_timestamp_seconds{job="node-exporter",node="lenovo-21CB001PMX",fork="ARTEX",parent="BaaRai/ARTEX",branch="homelab"}'
+        values: '0+0x2200'
+    alert_rule_test:
+      - eval_time: 20d
+        alertname: ForkBehindUpstream
+        exp_alerts: []

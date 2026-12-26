@@ -16,6 +16,8 @@ The deploy loop: a merge is live on a host only on its own reading, a Live: PASS
 in the deploy unit's <host>.live, never on generic probes or a probe-made stamp kept in an older state file; the slot
 CPU query on promtool over real samples; a slot with work and no live claim is busy while its guest used FLAT cores
 or more over 15 min, else stuck; a ready time needs GitHub's MERGEABLE and a repository read as not paused.
+Assignment (#2054): an item but a hold is unassigned while no worker_task_info names it, through the CLI too; the
+free slots per job kind and each slot host's deployed sha; a refusing Prometheus leaves the first two out, never 0.
 One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
 cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
@@ -31,7 +33,9 @@ An item's exit from a state adds one to each cumulative dwell bucket (le 300 s t
 scripts/fixtures/factory-outcomes/dwell-buckets.json and through a run's textfile; an item still in its state adds
 none. A malformed state file (a part or a stamp of the wrong type, not JSON) loads empty with one `malformed, read as
 empty` line on stderr; a well-formed one, the old flat form included, and a missing one load as before, silently.
-Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL"""
+With LABELS it writes, per metric the runs here wrote to a textfile, the labels it carried (`name label ...`); the
+dashboards check holds every matcher of a panel or rule on such a metric to them.
+Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL [LABELS]"""
 
 import contextlib
 import errno
@@ -41,6 +45,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -146,7 +151,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_issue_rework_rounds", "factory_triage_relabels", "factory_pin_behind_seconds",
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
-                "factory_repo_paused"}
+                "factory_repo_paused", "factory_slot_host_deployed_info"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -425,6 +430,32 @@ def check_states(fo, exe):
           f"two PRs sharing a Session: export unknown and no number, a PR with its own session unchanged ({rows})")
 
 
+def check_assignment(fo):
+    """#2054: an item in a state but hold is unassigned while no worker_task_info names its repo and number (repo#N by
+    the issue, repo!N by the PR), a hold is never counted; the free slots per job kind come from the --slots kinds,
+    0 for a kind with none free."""
+    items = {"r#1": fo.Item("r", "ready", 0.0, 900.0), "r#2": fo.Item("r", "review", 0.0, 2700.0),
+             "r!3": fo.Item("r", "review", 0.0, 2700.0), "r#4": fo.Item("r", "hold", 0.0, None),
+             "q#2": fo.Item("q", "fix", 0.0, 3600.0), "r#5": fo.Item("r", "mergeable", 0.0, 1800.0)}
+    tasks = [{"node": "acer-swift", "slot": "dev1", "repo": "r", "issue": "2"},
+             {"node": "msi-ms7758", "slot": "dev1", "repo": "r", "issue": "3"}]
+    got = sorted(fo.unassigned(items, tasks))
+    check(got == ["q#2", "r#1", "r#5"], f"unassigned: the items no task names by repo and number, holds left out; "
+          f"a task on r 2 does not assign q#2 ({got})")
+    check(sorted(fo.unassigned(items, [])) == ["q#2", "r!3", "r#1", "r#2", "r#5"],
+          f"with no task every item but the hold is unassigned ({sorted(fo.unassigned(items, []))})")
+    picked = [{"host": "acer-swift", "slot": "dev1", "kinds": ["implement", "review"]},
+              {"host": "acer-swift", "slot": "dev2", "kinds": ["review"]},
+              {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"]}]
+    states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
+              ("asus-b460m", "dev1"): "free"}
+    got = fo.free_by_kind(states, picked)
+    check(got == {"implement": 1, "review": 1, "fix": 0}, f"free slots by the kinds they take: a busy, stuck or "
+          f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
+    check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
+          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+
+
 def check_state_file(fo, tmp):
     """load_state on hand-written files: malformed ones load empty with one stderr line, others as before, silently."""
     good = {"deployed": {"r#1@h": 1, "r#2@h": None}, "hosts": ["h"], "live": {"r#1@h": 2.5},
@@ -478,7 +509,8 @@ def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheu
     try:
         return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
                                "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
-                               "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z", *extra],
+                               "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z",
+                               "--await-since", "2026-12-21T00:00:00Z", *extra],
                               capture_output=True, text=True, env=env, timeout=60)
     except subprocess.TimeoutExpired as e:
         return subprocess.CompletedProcess(e.cmd, None, "", f"killed after {e.timeout} s")
@@ -982,7 +1014,8 @@ def check_default_deadline(exe, fo, tmp):
                 m.datetime = Now
             rc = m.main(["--out", str(out), "--state", str(state), "--deploy-dir", str(deploy), "--clone", str(clone),
                          "--owner", "sammasak", "--repos", "nixos-config,skills,herman,pi-harness", "--deploy-repo",
-                         "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--prometheus", "http://127.0.0.1:1",
+                         "nixos-config", "--live-since", "2026-12-21T00:00:00Z", "--await-since", "2026-12-21T00:00:00Z",
+                         "--prometheus", "http://127.0.0.1:1",
                          "--probes", str(tmp / "probes.json"), "--slots", str(tmp / "slots.json"), "--now", NOW, "--remote", str(tmp / "no-remote.git")])
         except BaseException as e:
             rc = e
@@ -1064,7 +1097,9 @@ def check_hostless(fo, tmp):
     one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
     files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script a module
     reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
-    hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it."""
+    hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it. A merge whose
+    other files all lie under hosts/<dir>/ awaits live only on the scheduled hosts of those dirs (the case's hosts),
+    and one merged before the loop's since (2026-12-21T08:30:00Z) awaits nowhere and still keeps its reading."""
     targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
                "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True},
                "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}
@@ -1072,14 +1107,15 @@ def check_hostless(fo, tmp):
     for case in json.loads((FIXTURES / "hostless-prs.json").read_text()):
         out = fo.Out()
         st = fo.emit(out, "nixos-config", case["pr"], {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
-                     fo.Loop(targets, {}))
+                     fo.Loop(targets, {}, fo.epoch("2026-12-21T08:30:00Z")))
         hosts = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
         live = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_verified_live_timestamp_seconds", []))
         got[case["case"]] = (hosts, live, st and st[0])
-        want[case["case"]] = (["acer-swift", "black-pi"] if case["want"] == "awaiting" else [], case.get("verified", []),
-                              "merged_not_live" if case["want"] == "awaiting" else None)
+        owed = case.get("hosts", ["acer-swift", "black-pi"]) if case["want"] == "awaiting" else []
+        want[case["case"]] = (owed, case.get("verified", []), "merged_not_live" if owed else None)
     check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
-          f"live; any other awaits live on each scheduled host ({got})")
+          f"live; one under hosts/<dir>/ awaits live on that dir's scheduled host alone, one merged before the loop's "
+          f"since nowhere, any other on each scheduled host ({got})")
 
 
 def check_markers(fo, tmp):
@@ -1176,6 +1212,24 @@ def check_loop(exe, fo, tmp, src, shas):
     got = {s: rows.get(key("factory_slots", host="msi-ms7758", state=s)) for s in ("busy", "free", "stuck")}
     check(got == {"busy": 1, "free": 0, "stuck": 1}, f"through the CLI, msi dev2's idle claim with its guest at 0.4 "
           f"cores is busy and dev1's, flat, is stuck ({got})")
+    assigned = {k: v for k, v in rows.items() if k.startswith(("factory_state_unassigned_", "factory_free_slots",
+                                                               "factory_slot_host_deployed_info"))}
+    want = {key("factory_free_slots", kind=k): 0 for k in ("implement", "review")}
+    want |= {key("factory_slot_host_deployed_info", host="acer-swift", sha=c4): 1}
+    check(assigned == want, f"through the CLI: no free slot of either kind (msi's two hold work), acer the one slot "
+          f"host with a deploy record, and no unassigned series for nixos-config, whose issues are not read whole "
+          f"({assigned})")
+    a["vectors"][fo.TASKS] = [({"node": "msi-ms7758", "slot": "dev1", "repo": "skills", "issue": "11"}, 1)]
+    (state / "skills").mkdir()
+    r = run(exe, tmp, deploy, clone, state / "skills", out.parent / "skills.prom", "skills", prometheus=url)
+    rows = series((out.parent / "skills.prom").read_text() if (out.parent / "skills.prom").exists() else "")
+    items = {s: rows.get(key("factory_state_items", repo="skills", state=s)) for s in fo.ASSIGNABLE}
+    loose = {s: rows.get(key("factory_state_unassigned_items", repo="skills", state=s)) for s in fo.ASSIGNABLE}
+    check(r.returncode == 0 and items["ready"] and loose == {**items, "ready": items["ready"] - 1}
+          and key("factory_state_unassigned_items", repo="skills", state="hold") not in rows,
+          f"through the CLI on skills, read whole: a task on msi dev1 naming skills 11 assigns that ready item, every "
+          f"other item but holds is unassigned, and hold has no unassigned series ({items}, {loose}, {r.stderr[-300:]})")
+    del a["vectors"][fo.TASKS]
     kept = json.loads((state / "deployed.json").read_text())
     check("live" not in kept, f"the state file keeps no probe-made live stamp ({sorted(kept)})")
     (deploy / "acer-swift.live").write_text(json.dumps({"102": {"sha": c4, "check": "x", "result": "fail", "at": 1797850600}}))
@@ -1191,6 +1245,12 @@ def check_loop(exe, fo, tmp, src, shas):
     a["down"] = True
     step("a Prometheus that refuses is a failed source and changes no live reading",
          {"verified@acer-swift": 1797850700, "awaiting@black-pi": 1797843600}, failed=1)
+    rows = series(out.read_text() if out.exists() else "")
+    left = sorted(k for k in rows if k.startswith(("factory_state_unassigned_", "factory_free_slots",
+                                                    "factory_slot_host_deployed_info")))
+    check(left == [key("factory_slot_host_deployed_info", host="acer-swift", sha=c4)],
+          f"a refusing Prometheus leaves the unassigned and free-slot series out, never 0, and keeps the deploy "
+          f"record's sha ({left})")
     a["down"] = False
     a["vectors"] = {}
     server.shutdown()
@@ -1281,11 +1341,23 @@ def check_write_atomic(exe, tmp):
           f" (rc {r.returncode}, {r.stderr[-300:]!r}, left {got})")
 
 
+def written_labels(tmp):
+    """`name label label...` per metric a run above wrote to a textfile, with every label it carried there."""
+    found = {}
+    for f in sorted(tmp.rglob("*.prom")):
+        if not f.is_file():
+            continue
+        for name, rest in re.findall(r"^(factory_\w+)(\{.*\})? \S+$", f.read_text(), re.M):
+            found.setdefault(name, set()).update(re.findall(r'(\w+)="', rest))
+    return "".join(f"{name} {' '.join(sorted(labels))}".rstrip() + "\n" for name, labels in sorted(found.items()))
+
+
 def main():
     exe = sys.argv[1]
     fo = load(exe)
     check_parsers(fo)
     check_states(fo, exe)
+    check_assignment(fo)
     listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
     check(listed.returncode == 0 and listed.stdout.splitlines() == list(fo.METRICS),
           f"--list prints every metric it can write, one per line, for the dashboards check ({listed.returncode}, "
@@ -1309,6 +1381,8 @@ def main():
         check_clone_paths(fo, tmp, src)
         check_default_deadline(exe, fo, tmp)
         check_write_atomic(exe, tmp)
+        if len(sys.argv) > 3:
+            pathlib.Path(sys.argv[3]).write_text(written_labels(tmp))
     finish()
 
 
