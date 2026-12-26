@@ -1,0 +1,1 @@
+python	104	#1195	slice 2 of the weekly nixpkgs flow, its toplevel .drv roots taken right after each host's evaluation (msi, 21 Dec: auto-GC deleted an unrooted .drv before the build); retire when the weekly flow is dropped or a hosted CI builds and reports the bump
