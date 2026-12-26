@@ -10,7 +10,9 @@ monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/t
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025). A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
-ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
+ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
+docs Markdown, no rule, skill or agent file) passes at once, no check run (#2073). It prints main, then per PR its
+head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
 in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its
 own clone, by its literal path.
@@ -206,6 +208,10 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
     failed, unknown, extra, given = 0, list[str](), list[str](), [f"[{c}]" for c in cmds if c != PUSH_EVAL]
+    changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
+        print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
+        return 0, []
     if repo == "nixos-config":
         extra, failed, unknown = test_checks(clone, lock, timeout)
         cmds = [*cmds, *extra]
