@@ -5,7 +5,9 @@
 Proposed (2026-12-25), epic #2022. Three Fable workflows (a map, a three-design judge panel, five attackers), then a
 Codex review (gpt-6.3-astra, highest effort) of the draft, whose findings are repaired below. Built so far (#2090):
 slice 8's token in sops on every slot host, with the home read, the hop and its header deleted, ahead of the split of
-slices 5 and 6; `secrets/github/bot.yaml` is still in the tree, its deletion the owner's.
+slices 5 and 6; `secrets/github/bot.yaml` is still in the tree, its deletion the owner's. Of slice 8's listener row
+the assertion is built, by name and by port; `IPAddressDeny` waits for slice 5's front, since today's one proxy unit
+also calls GitHub. The credential-source assertion allows `/run/secrets/` and `/run/agents-lane/` alone.
 
 ## Context
 
@@ -153,6 +155,11 @@ Residual risk, stated plainly:
   can read what another job fetched into `/nix/store`, so read scope holds for the GitHub API only. A fixed-output
   build leaves from the host's network. A `none` slot still has DNS, the caches, GitHub text and model calls as
   channels. The shared lock (I8) and disk (I6) stay.
+- Nothing holds a host site's port while the proxy is down: the uid rule governs who connects, not who listens. A
+  fixed-output build (until slice 4's builder rule) or another uid in the host's network namespace can then bind
+  127.0.0.1:4102 and answer the host user's fetch, push or REST call in GitHub's place. It gets no credential, and
+  the proxy then fails to start and pages. The other host sites share this and answer a browser of the host user's
+  too; the GitHub site alone refuses one (ADR 0001).
 - A claimed job can spend model quota until its limit. Untested: guest boot under the flags, clone time through the
   gate. Costs: no sudo, cold caches per job (rule 8: time one job before and after).
 

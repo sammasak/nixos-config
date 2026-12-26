@@ -529,3 +529,9 @@ Work leaves an environment only by `git push` from inside it.
   path, releases, contents, the refs API, workflows, other repositories and all of `/graphql`. So `gh pr create`,
   `gh pr comment` and `gh pr ready` do not work through it (each is GraphQL): a draft is marked ready, and a PR is
   merged, from a host with a login. `gh` itself is not pointed at the site.
+
+  Refused on this site alone, because the host user's browser passes the uid rule too: any request with an `Origin`
+  or a `Sec-Fetch-Site` header, so the site cannot be opened or called from a browser, and a push whose
+  `Content-Type` is not git's own (`application/x-git-receive-pack-request`; a hand-made `curl` push must set it).
+  `dev-env-egress.service` requires `dev-environments-firewall.service` and starts after it: with the guard stopped
+  or failed the proxy is down, the guests' sites with it, and the guard's failure pages.

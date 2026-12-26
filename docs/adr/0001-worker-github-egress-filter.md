@@ -30,6 +30,13 @@ a pull request's head travel in the request body, which Caddy cannot read, and G
   reached by URL, `git push http://127.0.0.1:4102/<owner>/<repo>.git` and `curl` for REST: no token, placeholder,
   `insteadOf` or gh config is set for the host user, and gh is not pointed at it, as `gh pr` and `gh issue` speak
   GraphQL, which stays refused whole (a body allow-list would need a GraphQL parser in the filter).
+- The uid rule admits every process of the host user, a browser included, and a web page may post to 127.0.0.1
+  without a preflight. So the host's site refuses any request with an `Origin` or a `Sec-Fetch-Site` header (git,
+  curl and gh send neither) and removes GitHub's `Access-Control-Allow-Origin` from its answers, and the filter
+  reads a push only as `application/x-git-receive-pack-request`, a type a page cannot send unasked (#2090). The
+  proxy requires the guard and starts after it, so the site never listens without the uid rule.
+- The filter refuses a comment line shaped like the host's signature in any case, or with four letters not all
+  ASCII in place of `host`: every reader of `-- <host>-host` must still compare the last line exactly.
 - A pool attempt's HOME is its own and empty: gh is pointed at the socket (else it sends GH_TOKEN to GitHub), the git
   config is the system's, and a mkForce wins over the fleet's ssh rewrite, as git applies only the longest one.
 
