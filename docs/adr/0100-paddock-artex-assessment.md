@@ -254,8 +254,11 @@ table inet artexrun {
   egress proxy adds a destination and a credential and the model endpoint adds self-invocation; a vhost that
   dials only addresses fixed in this repo adds neither, its upstream is simply the target. So `forwards` and
   `callsOut` stay unwaivable and mean what a GET with no credential can make an entry relay to or call beyond
-  the fixed upstreams `lib/artex-scope.nix` lists per site, and the check holds that list to the number of
-  upstreams the edge's rendered Caddy site dials, forward auth included. Such a site is refused for `fixed-relay`
+  the fixed upstreams `lib/artex-scope.nix` lists per site. The check holds that list to the text of the edge's
+  Caddy sites as `modules/homelab/edge.nix` sets it: each site's `reverse_proxy` lines and its `import authentik`
+  must dial exactly the listed upstreams at their addresses from `sam.fleet`; any other import, `forward_auth`,
+  `php_fastcgi`, `invoke` or `copy_response` in a site fails, as does a virtual host beyond the sites, a site
+  alias, or shared Caddy text that dials anything but Authentik. It reads the option values, not the Caddyfile. Such a site is refused for `fixed-relay`
   until its entry waives it and describes the upstream a credential-less GET reaches and the gate that stops it.
   A plain waiver of `forwards` was rejected: it is a reviewer's say-so and treats ntfy like Grafana.
 - **Three sites stay out whatever their record says.** `llm-gateway` fronts Paddock, the model ARTEX runs on.

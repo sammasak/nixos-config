@@ -91,10 +91,45 @@ let
     // {
       waives = hits name;
     };
+  edge = acer-swift.config;
+  caddy = edge.services.caddy;
+  inherit (edge.sam.fleet) hosts listeners;
+  at = l: "${hosts.${l.host}.address}:${toString l.port}";
+  upstream = {
+    authentik = "127.0.0.1:${toString edge.homelab.authentik.port}";
+    artex-ui = at listeners.artex-ui;
+    grafana = at listeners.grafana;
+    gateway-api = "127.0.0.1:${toString listeners.gateway-api.port}";
+    alloy-otlp = "127.0.0.1:${toString edge.sam.fleet.otlpPort}";
+    ntfy = at edge.sam.fleet.ntfy;
+  };
+  listed = name: lib.sort lib.lessThan (map (u: upstream.${u}) scope.siteUpstreams.${name});
+  times = word: text: lib.length (lib.splitString word text) - 1;
+  linesOf = text: map lib.trim (lib.splitString "\n" text);
+  dialing =
+    words: text:
+    map (line: lib.last (lib.filter (w: w != "" && w != "{") (lib.splitString " " line))) (
+      lib.filter (line: lib.any (w: lib.hasPrefix "${w} " line) words) (linesOf text)
+    );
   dials =
-    vhost:
-    lib.length (lib.splitString "reverse_proxy" vhost) - 1
-    + lib.count (line: lib.trim line == "import authentik") (lib.splitString "\n" vhost);
+    text:
+    let
+      proxied = dialing [ "reverse_proxy" ] text;
+      authed = lib.count (line: line == "import authentik") (linesOf text);
+    in
+    if
+      times "reverse_proxy" text != lib.length proxied
+      || times "import" text != authed
+      || lib.any (word: lib.hasInfix word text) [
+        "forward_auth"
+        "php_fastcgi"
+        "invoke"
+        "copy_response"
+      ]
+    then
+      null
+    else
+      lib.sort lib.lessThan (lib.unique (proxied ++ lib.optional (authed > 0) upstream.authentik));
   unwaivable = {
     egress-proxy = "github-egress";
     model-endpoint = "paddock-asus";
@@ -335,20 +370,52 @@ in
           assert expect "lib/artex-scope.nix lists other sites than sam.fleet.sites" (
             lib.attrNames scope.siteUpstreams == sites
           );
-          assert expect "a planted proxy or forward auth is not counted" (
-            dials "reverse_proxy a\nhandle {\n  reverse_proxy b\n}" == 2
-            && dials "route {\n  import authentik\n  reverse_proxy a\n}" == 2
-            && dials "file_server" == 0
+          assert expect "a planted upstream reads as the listed ones" (
+            dials "route {\n  import authentik\n  reverse_proxy ${upstream.grafana}\n}" == listed "grafana"
+            && dials "reverse_proxy ${upstream.authentik} {\n  header_up Host {host}\n}" == listed "auth"
+            && dials "file_server" == listed "herman"
+            &&
+              dials "route {\n  import authentik\n  reverse_proxy ${at listeners.paddock-asus}\n}"
+              != listed "grafana"
+            && dials "reverse_proxy ${upstream.grafana}" != listed "grafana"
+            && lib.all (text: dials text == null) [
+              "file_server\nphp_fastcgi ${at listeners.paddock-asus}"
+              "file_server\nforward_auth ${at listeners.paddock-asus} {\n  uri /\n}"
+              "import other\nfile_server"
+              "handle { reverse_proxy ${upstream.grafana} }"
+              "invoke other"
+            ]
           );
-          assert expect
-            "the edge's Caddy dials more or fewer upstreams for a site than lib/artex-scope.nix lists"
+          assert expect "a site of the edge's Caddy dials other upstreams than lib/artex-scope.nix lists" (
+            lib.all (
+              name:
+              let
+                vhost = caddy.virtualHosts."${name}.${edge.sam.fleet.domain}";
+              in
+              dials vhost.extraConfig == listed name && vhost.serverAliases == [ ]
+            ) sites
+          );
+          assert expect "the edge's Caddy serves a name beside its sites, the unserved names and its metrics"
             (
-              lib.all (
-                name:
-                dials acer-swift.config.services.caddy.virtualHosts."${name}.sammasak.dev".extraConfig
-                == lib.length scope.siteUpstreams.${name}
-              ) sites
+              lib.attrNames caddy.virtualHosts == lib.sort lib.lessThan (
+                map (name: "${name}.${edge.sam.fleet.domain}") sites
+                ++ [
+                  "*.${edge.sam.fleet.domain}"
+                  "http://:${toString listeners.edge-metrics.port}"
+                ]
+              )
             );
+          assert expect "the edge's shared Caddy text dials more than Authentik or holds a site" (
+            lib.unique (
+              dialing [
+                "reverse_proxy"
+                "forward_auth"
+              ] caddy.extraConfig
+            ) == [ upstream.authentik ]
+            && times "reverse_proxy" caddy.extraConfig + times "forward_auth" caddy.extraConfig == 2
+            && times "import" caddy.extraConfig == 0
+            && !lib.hasInfix edge.sam.fleet.domain caddy.extraConfig
+          );
           assert expect "the enrollable sites, each waiving its classes, fail ${
             toString (failing { } (lib.genAttrs enrollable site))
           }" (failing { } (lib.genAttrs enrollable site) == [ ]);
