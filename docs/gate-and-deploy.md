@@ -65,8 +65,9 @@ main's own commits never show; it is what the gate runner reports. Parity's line
 No gate while that host is deployed or switched: a deploy takes no heavy lock, and the green is keyed on
 `/run/current-system`, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 
-`gh` is not signed in on asus-b460m and msi-ms7758 (no `sam.workers.ghHostsFile` there): git pushes over SSH work,
-`gh` (PRs, comments, reviews) fails; leave the PR text in a file for a host with a login to post.
+`gh` is not signed in on asus-b460m and msi-ms7758: a pane there pushes its branch, opens its PR and comments through
+the host's own GitHub site on `127.0.0.1:4102` (`docs/nspawn-workers.md`, the host user's own GitHub site); a review, a
+label, a ready mark or a merge is not on that site and needs a host with a login.
 
 ## The deploy units
 

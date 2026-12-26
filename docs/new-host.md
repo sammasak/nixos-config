@@ -216,5 +216,5 @@ Rebuilding lenovo itself: restore Claude's memory before its timer runs, `git cl
 
 ## 7. Make it a worker (second PR)
 
-`services.devEnvironments` (prefix, pool.memory) and, with a gh login, `sam.workers.ghHostsFile` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
+`services.devEnvironments` (prefix, pool.memory), `sam.workers.slots` and, since its proxy then signs GitHub calls, its recipient on the GitHub egress rule of `secrets/.sops.yaml` with the file re-encrypted to it (`sam.workers.ghTokenFile`, `docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
 role, its store-cache key and lenovo's `sam.herdr.machines` came with step 5).

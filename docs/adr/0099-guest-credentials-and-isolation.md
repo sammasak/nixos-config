@@ -3,7 +3,9 @@
 ## Status
 
 Proposed (2026-12-25), epic #2022. Three Fable workflows (a map, a three-design judge panel, five attackers), then a
-Codex review (gpt-6.3-astra, highest effort) of the draft, whose findings are repaired below. Nothing here is built.
+Codex review (gpt-6.3-astra, highest effort) of the draft, whose findings are repaired below. Built so far (#2090):
+slice 8's token in sops on every slot host, with the home read, the hop and its header deleted, ahead of the split of
+slices 5 and 6; `secrets/github/bot.yaml` is still in the tree, its deletion the owner's.
 
 ## Context
 
@@ -113,7 +115,7 @@ are acceptance after a deploy, per host and slot kind.
 | Readers of each token | assertion: the units whose rendered config names a table secret's path equal the table's reader column |
 | Front and gates hold no credential | `checks.guest-secrets`: no credential directive of any kind, no `EnvironmentFile`, no secret path in any environment |
 | Who may reach a signer or gate | assertion: only gate templates name `sign-github`; a `pool-gate-<slot>` user or group is named by its gate and the front; no other members |
-| No credential from a home | assertion over every credential source; the `ghHostsFile` option no longer exists |
+| No credential from a home | assertion over every credential source; the `ghHostsFile` option is deleted |
 | Secrets are root 0400 at default paths | assertion over `sops.secrets` and `templates`; an allow list that may only shrink |
 | No guest site answers without a claim | behavioural test on the real Caddyfile: with no marker a recording upstream sees nothing on any guest site; with one slot's marker, only that slot; each route reaches only its own signer |
 | One claim per slot, fresh guest | filter test: two starts at once leave one gate and an intact socket; picker test: no claim on a slot whose cleanup failed |
