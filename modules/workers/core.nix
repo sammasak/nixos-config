@@ -239,11 +239,6 @@ let
         type = types.str;
         description = "The assertion message when one of secrets is null.";
       };
-      prepare = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-        description = "ExecStartPre commands; paths.egress.private is theirs and Caddy's.";
-      };
       guest.env = mkOption {
         type = types.attrsOf types.str;
         default = { };
@@ -497,6 +492,10 @@ in
               message = "${i}: the name is this host's own.";
             }
             {
+              assertion = w.name != "host";
+              message = "${i}: host names the proxy's own 127.0.0.1 sites (hostEgress), which a service's site tells from an instance's by that name.";
+            }
+            {
               assertion = !lib.elem w.name otherHosts && !lib.elem "${w.name}.${cfg.prefix}" otherHosts;
               message = "${i}: networking.hosts already maps the name to another address.";
             }
@@ -631,6 +630,10 @@ in
           assertion = x.path != null;
           message = x.missing;
         }) egressSecrets
+        ++ map (x: {
+          assertion = x.path == null || lib.hasPrefix "/run/" x.path;
+          message = "services.devEnvironments.egress: the proxy's credential ${x.n} is ${toString x.path}, not a file under /run/: its credentials are sops secrets and a root unit's runtime files, never a file of a home (ADR 0099).";
+        }) egressSecrets
         ++ [
           {
             message = "services.devEnvironments.hostEgress: names a service that is not in services.devEnvironments.egress.";
@@ -655,7 +658,6 @@ in
           serviceConfig = {
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";
             LoadCredential = map (x: "${x.n}:${x.path}") egressSecrets;
-            ExecStartPre = lib.concatMap (s: s.prepare) egressUsed;
             InaccessiblePaths = [
               "/run/secrets.d"
               cfg.stateDir

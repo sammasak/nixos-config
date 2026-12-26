@@ -39,6 +39,10 @@ let
         host = "asus-b460m";
         port = 0;
       };
+      github-egress = {
+        host = "acer-swift";
+        port = 18083;
+      };
     };
   };
   review = {

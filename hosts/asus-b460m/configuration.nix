@@ -107,8 +107,7 @@ in
   environment.systemPackages = [ pkgs.grub2_efi ];
 
   # 32 GB RAM, the host's own use not yet measured (msi's 2.8G assumed); two slots, and with Paddock on
-  # the pool gets what its pinned experts leave (the RAM assertion below). No ghHostsFile: its slots' GitHub calls
-  # go to acer's (sam.fleet github-egress).
+  # the pool gets what its pinned experts leave (the RAM assertion below).
   services.devEnvironments = {
     prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";

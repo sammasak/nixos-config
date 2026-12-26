@@ -264,13 +264,30 @@ let
         declared != [ ]
         && loaded == declared
         && lib.all (lc: toString (sourceOf lc) == toString ((credentials c).${nameOf lc} or "")) loaded;
-      "${h}: GitHub's token is the two secrets of sam.workers.ghTokenFile, or no sops secret and no credential of that name" =
-        lib.all (
-          n:
-          c.sops.secrets ? ${n} == (c.sam.workers.ghTokenFile != null)
-          && lib.elem n (map nameOf loaded) == c.sops.secrets ? ${n}
-        ) githubSecrets
-        && !(c.sam.workers.ghTokenFile != null && lib.elem "gh-hosts.yml" (map nameOf loaded));
+      "${h}: GitHub's token is the two secrets of sam.workers.ghTokenFile, each loaded by the proxy" =
+        lib.all (n: c.sops.secrets ? ${n} && lib.elem n (map nameOf loaded))
+          githubSecrets;
+      "${h}: with the proxy's GitHub site on 127.0.0.1, ${dev.user}'s environment names no GitHub token and Home Manager writes it no gh file" =
+        let
+          hm = c.home-manager.users.${dev.user};
+        in
+        !lib.elem "github" dev.hostEgress
+        ||
+          lib.all
+            (
+              src:
+              !lib.any (v: src ? ${v}) [
+                "GH_TOKEN"
+                "GH_ENTERPRISE_TOKEN"
+                "GITHUB_TOKEN"
+              ]
+            )
+            [
+              c.environment.variables
+              c.environment.sessionVariables
+              hm.home.sessionVariables
+            ]
+          && !lib.any (lib.hasPrefix "gh/") (lib.attrNames hm.xdg.configFile);
       "${h}: no sops secret but those two is read from sam.workers.ghTokenFile, or from the egress file by its repository path, and no sops template holds one or is a file not rendered from its content" =
         lib.all (n: lib.elem n githubSecrets) fromEgress
         &&
@@ -443,11 +460,11 @@ let
         }
         {
           DynamicUser = true;
-          LoadCredential = [ "gh-hosts.yml:/home/lukas/.config/gh/hosts.yml" ];
+          LoadCredential = [ "token:/home/lukas/.config/gh/hosts.yml" ];
         }
         {
           DynamicUser = true;
-          ExecStartPre = [ "/bin/dev-env-egress-github-token" ];
+          ExecStartPre = [ "/bin/copy-the-token" ];
         }
       ];
     "a second unit that loads a GitHub secret, or names one in its script, is named as its reader" =
@@ -511,7 +528,6 @@ let
     codex_api_key = c.sops.secrets.codex_api_key.path or null;
     llm_gateway_pi_key = c.sops.secrets.llm_gateway_pi_key.path or null;
     ntfy_publish_token = c.sops.secrets."ntfy/publish_token".path or null;
-    "gh-hosts.yml" = c.sam.workers.ghHostsFile;
     github_egress_token = c.sops.secrets.github_egress_token.path or null;
     github_egress_basic = c.sops.secrets.github_egress_basic.path or null;
     pi_lane_key = "/run/agents-lane/pi-lane-key";
@@ -607,13 +623,10 @@ let
           && s.path or null == "/run/secrets/github_egress_${k}"
           && s.restartUnits or [ ] == [ "dev-env-egress.service" ]
         ) githubKeys;
-      "${h'}: the proxy loads them as its own credentials, runs as neither ${dev.user} nor root, and reads no home, environment file, extracted copy or gh hosts.yml" =
+      "${h'}: the proxy loads them as its own credentials, runs as neither ${dev.user} nor root, and reads no home, environment file or extracted copy" =
         sealed dev.user unit
         && lib.all (n: lib.elem n (map nameOf (unit.LoadCredential or [ ]))) githubSecrets
-        && unit.ProtectHome or null == true
-        && c.sam.workers.ghHostsFile == null
-        && !c.systemd.paths ? dev-env-egress-gh
-        && !c.systemd.services ? dev-env-egress-gh;
+        && unit.ProtectHome or null == true;
       "${h'}: dev-env-egress is the only unit, system or user, whose own options name a GitHub secret (a script in the store is not read: ADR 0099's reader assertion)" =
         naming c.systemd.services == [ "dev-env-egress" ] && naming c.systemd.user.services == [ ];
       "${h'}: dev-env-egress is the only system unit handed a GitHub secret, a directory above one, a sops generation or the proxy's credentials as a credential, an environment file or a bind" =
@@ -626,13 +639,14 @@ let
         ) c.systemd.services == [ "dev-env-egress" ];
       "${h'}: ${dev.user} is not root and not in root's group" =
         hostUser.uid != 0 && hostUser.group != "root" && !lib.elem "root" hostUser.extraGroups;
-      "${h'}: its GitHub sites sign with the two credential files and nothing from the proxy's private directory" =
+      "${h'}: its GitHub sites, the host's own on 127.0.0.1 too, sign with the two credential files and nothing from the proxy's private directory" =
         signs (
           dev.egress.github.site {
             name = "dev1";
             egress.github.repos = [ "o/r" ];
           }
         )
+        && signs (dev.egress.github.site { name = "host"; })
         && signs dev.egressSites;
       "${h'}: every assertion holds${lib.concatMapStrings (m: " -- ${m}") failing}" = failing == [ ];
       "${h'}: codex_api_key is decrypted from sam.workers.codexKeyFile and restarts the proxy" =
