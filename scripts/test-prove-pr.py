@@ -166,6 +166,25 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout,
            "-f state=failure -f context=prove/pr-plus-main" in gh_runs.read_text()), (1, True, True, True))
     gh_runs.unlink()
+    (tmp / "devenv-runs").unlink(missing_ok=True)
+    prose, _ = remote(tmp, "prose", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n",
+                                     "docs/a.md": "a\n"},
+                      {43: {"docs/a.md": "b\n", "docs/adr/0001-x.md": "x\n", "README.md": "r\n"},
+                       44: {"docs/a.md": "b\n", "CLAUDE.md": "rule\n"}, 45: {"docs/skills/x.md": "x\n"},
+                       46: {"docs/a.md": "b\n", "docs/a.py": "x = 1\n"}})
+    p = prove(tmp, "nixos-config", prose, [43], [f"touch {tmp / 'ran'}"])
+    check("a PR whose every changed file is prose passes at once: no push-eval, no --check, no ratchet (red on this "
+          "main), and posts success",
+          (p.returncode, p.stdout.count("verdict: PASS"), "prose-only: 3 changed file(s)" in p.stdout,
+           "ratchet rc" in p.stdout, (tmp / "devenv-runs").exists(), (tmp / "ran").exists(),
+           "-f state=success -f context=prove/pr-plus-main" in gh_runs.read_text()),
+          (0, 1, True, False, False, False, True))
+    for n, what in ((44, "CLAUDE.md"), (45, "a file under a skills directory"), (46, "a script under docs/")):
+        p = prove(tmp, "nixos-config", prose, [n], [])
+        check(f"a docs PR that also changes {what} pays the full proof (this main's red ratchet fails it)",
+              (p.returncode, "prose-only" in p.stdout, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout),
+              (1, False, True, True))
+    gh_runs.unlink()
     bare_c, _ = remote(tmp, "clash2", {"f": "x\n"}, {23: {"f": "a\n"}, 24: {"f": "b\n"}})
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))

@@ -84,6 +84,8 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--metrics-file"
           "${stampDir}/factory-pick-slots.prom"
+          "--prove"
+          "acer-swift"
         ];
         ExecStartPost = [
           (lib.escapeShellArgs [
