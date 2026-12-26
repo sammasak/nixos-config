@@ -27,6 +27,10 @@
                 inherit (config.configurations.nixos.msi-ms7758) roles;
                 nativeOtel = false;
               };
+              fleet.hosts.vm-guest-probe = {
+                address = "192.168.10.250";
+                slots = true;
+              };
               storeCache.enable = lib.mkForce false;
               powerSchedule.poweroff.enable = false;
               workers = {
@@ -51,6 +55,12 @@
             };
             systemd.services.systemd-time-wait-sync.wantedBy = lib.mkForce [ ];
             systemd.services."container@dev1".serviceConfig.TimeoutStartSec = lib.mkForce "10min";
+            networking.interfaces.eth1.ipv4.addresses = [
+              {
+                address = "192.168.10.250";
+                prefixLength = 24;
+              }
+            ];
             virtualisation = {
               memorySize = 4096;
               cores = 2;
