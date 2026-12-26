@@ -2,8 +2,9 @@
 """pkgs/exec-pool-push-filter with real git pushes: git -> Caddy (a slot site's receive-pack route, to the slot's own
 socket of the filter) -> the filter -> Caddy's push socket -> git http-backend on a bare repository. A slot creates or
 moves any `refs/heads/pool/*` branch (a large push too, chunked) and nothing else: main, a tag, `refs/pool-wip/*`, a
-mixed push, any deletion and an unreadable body leave the remote as it was. The filter listens on one socket per slot
-and nowhere else, and a header naming another slot changes nothing.
+mixed push, any deletion, an unreadable body and a body that is not of git's own content type (what a web page may
+post without a preflight) leave the remote as it was. The filter listens on one socket per slot and nowhere else, and
+a header naming another slot that lists the same repository changes nothing.
 A pull request it opens (`POST /repos/o/r/pulls`) reaches the API only from a `pool/` branch of that repository; an
 edit (`PATCH .../pulls/<n>`) sets only its title and body. GraphQL is refused.
 An issue write (open, label, comment, assign) reaches the API only when no label it names is `approved`,
@@ -13,7 +14,8 @@ A new issue's and a comment's body reaches the API signed, its last line `-- <sl
 than "\n", or a line shaped like that signature, is refused and counted as a marker.
 A push into a repository not on the slot's own list is refused before its body is read.
 A slot whose `branches` are pool, fix, feat, dash and docs (a host's own, acer-swift-host) pushes and opens pull
-requests under those five alone; its comments are signed `-- acer-swift-host`, a line no slot may write itself.
+requests under those five alone; its comments are signed `-- acer-swift-host`, a line no slot may write itself, in any
+case or with a letter of another script.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -149,7 +151,8 @@ def raw(sock, body, headers=None, path="/o/r.git/git-receive-pack", method="POST
     conn = http.client.HTTPConnection("localhost", timeout=10)
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.connect(sock)
-    conn.request(method, path, body=body, headers={"Content-Type": "application/x-git-receive-pack-request", **(headers or {})})
+    sent = {"Content-Type": "application/x-git-receive-pack-request", **(headers or {})}
+    conn.request(method, path, body=body, headers={h: v for h, v in sent.items() if v is not None})
     status = conn.getresponse().status
     conn.close()
     return status
@@ -207,7 +210,7 @@ def main():
 
         (d / "slots.json").write_text(json.dumps({SLOT: {"repos": ["O/R", "o/s"], "branches": ["pool"]}}))
         (d / "slots2.json").write_text(json.dumps({SLOT: {"repos": ["O/R", "o/s"], "branches": ["pool"]},
-                                                   HOST: {"repos": ["o/t"], "branches": HOST_BRANCHES}}))
+                                                   HOST: {"repos": ["o/t", "o/s"], "branches": HOST_BRANCHES}}))
         fsock, push, down = str(d / "filter" / f"{SLOT}.sock"), str(d / "push.sock"), str(d / "down.sock")
         port = free_port()
         (d / "Caddyfile").write_text("{\n  admin off\n  auto_https off\n}\n" + site(port, fsock, backend.server_port) + f"""
@@ -350,15 +353,17 @@ def run(d, url, bare, fsock, prom):
     shallow = b"shallow %s\n" % (b"2" * 40)
     check(raw(fsock, b"%04x%s" % (len(shallow) + 4, shallow) + pkt("refs/heads/pool/t-1")) != 403,
           "a shallow clone's push, its capabilities after the shallow line, passes the filter")
-    check(raw(fsock, pkt("refs/heads/feat/t-1"), {"X-Pool-Slot": HOST}) == 403,
-          "a header naming another slot changes nothing: the socket is the slot, and a pool slot's feat/ push is refused")
-    good = pkt("refs/heads/pool/t-1")
+    good, received = pkt("refs/heads/pool/t-1"), len(Backend.received)
+    types = ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/x-git-upload-pack-request",
+             "application/x-git-receive-pack-request; charset=utf-8", None)
+    check([raw(fsock, good, {"Content-Type": t}) for t in types] == [403] * len(types) and len(Backend.received) == received,
+          "a pool push whose Content-Type is not exactly git's own for a receive-pack, the three a web page may post "
+          "without a preflight and none at all among them, is refused unforwarded")
     check(raw(fsock, b"zzzz") == 403 and raw(fsock, good[:10]) == 403
           and raw(fsock, good, {"Content-Encoding": "gzip"}) == 403,
           "a body that is no pkt-line, a cut one and a compressed one are refused")
     c = counts(prom)
-    check(c == {(SLOT, "passed"): 7, (SLOT, "refused"): 23},
-          f"every request counts under its socket's slot, never a header's name ({c})")
+    check(c == {(SLOT, "passed"): 7, (SLOT, "refused"): 28}, f"every request counts under its socket's slot ({c})")
 
 
 def api(port, path, body, headers=None, chunked=False, method="POST"):
@@ -525,7 +530,7 @@ def signatures(port, prom):
           f"a comment {done!r} reaches the API with the last line -- {SLOT} ({status} {got} {Backend.api[-1:]})")
     for body in ["Grade: 9/10 (head 0123456)\nEvidence: python3 t.py passed", "Triage: ready", "Reslot: x",
                  "a Slot: x mid-line", "ok\n\n\n", "", "- item\n---\na -- b", "cargo build --release", "--\n-- ",
-                 "Run with:\n--dry-run", "- --no-verify", "-- TODO", "\u2013 2 tests fixed", "\u22123 lines",
+                 "Run with:\n--dry-run", "- --no-verify", "-- TODO", "git commit --amend\n--no-edit", "-- see the-post", "\u2013 2 tests fixed", "\u22123 lines",
                  "x\n---acer", "x\n\t--\u3000dev2"]:
         status, got = api(port, path, {"body": body})
         check(status == 201 and Backend.api[-1] == ("POST", path, signed({"body": body})),
@@ -540,7 +545,8 @@ def signatures(port, prom):
     forged = ["x\n-- msi-ms7758-dev2", "-- acer-swift-dev1", "x\n  --   acer-swift-dev2  \ny", "ok\r\nfine",
               "ok\rx", "ok\u2028x", "ok\u0085x", "ok\u2029x", "a\x0bb", "a\x0cb", "a\x1cb", "a\x1db", "a\x1eb",
               "x\n\u00a0--\u200bacer-swift-dev2", "x\n\u2014 acer-swift-dev2", "x\n\uff0d\uff0dacer-swift-dev2",
-              "x\n-- acer-swift-dev2.", "x\n-- msi-ms7758-host", "--acer-swift-host", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
+              "x\n-- acer-swift-dev2.", "x\n-- msi-ms7758-host", "--acer-swift-host", "x\n-- acer-swift-HOST", "-- msi-ms7758-Host",
+              "x\n-- msi-ms7758-h\u043est", "x\n-- msi-ms7758-\uff48\uff4f\uff53\uff54", "x\n-- msi-ms7758-ho\u017ft", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
               "Stuck: x\nUnit: u", "Held: 2 claims ended with no result", "Unparsed: x", "Timeout: x",
               "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "Live:\tPASS (abc1234) acer"]
     for body in forged:
@@ -603,7 +609,7 @@ def receive(sock, path, body):
 
 
 def repos(socks, prom):
-    """A filter of its own whose slots file holds acer-swift-dev1 (o/r, o/s) and acer-swift-host (o/t): a slot pushes
+    """A filter of its own whose slots file holds acer-swift-dev1 (o/r, o/s) and acer-swift-host (o/t, o/s): a slot pushes
     only into a repository on its own list, another slot's list no help, refused before its body is read."""
     zero = {(s, r): 0 for s in socks for r in ("passed", "refused")}
     for path in ["/o/r.git/git-receive-pack", "/o/r/git-receive-pack", "/O/R.git/git-receive-pack",
@@ -647,7 +653,13 @@ def host(socks, prom):
     for top in HOST_BRANCHES:
         status, _, text = receive(socks[HOST], push, pkt(f"refs/heads/{top}/x-1"))
         check(status != 403 and Backend.received[-1] == push, f"{HOST} pushes refs/heads/{top}/x-1 ({status} {text!r})")
+    both = "/o/s.git/git-receive-pack"
+    status, _, text = receive(socks[HOST], both, pkt("refs/heads/feat/x-1"))
+    check(status != 403 and Backend.received[-1] == both, f"{HOST} pushes refs/heads/feat/x-1 to o/s, which both slots list ({status} {text!r})")
     received = len(Backend.received)
+    status = raw(socks[SLOT], pkt("refs/heads/feat/x-1"), {"X-Pool-Slot": HOST}, both)
+    check(status == 403 and len(Backend.received) == received,
+          f"the same push on {SLOT}'s socket, with a header naming {HOST}, is refused unforwarded: the socket is the slot ({status})")
     for what, body in [("main", pkt("refs/heads/main")), ("a tag", pkt("refs/tags/v1")), ("a tag named like a branch", pkt("refs/tags/feat/x")),
                        ("a prefix off its list", pkt("refs/heads/feature/x")), ("a prefix with no branch under it", pkt("refs/heads/feat")),
                        ("a prefix in other case", pkt("refs/heads/Feat/x")), ("a branch of its list beside main", pkt("refs/heads/feat/x", "refs/heads/main")),
@@ -679,14 +691,19 @@ def host(socks, prom):
     status = raw(socks[HOST], json.dumps({"body": "hi"}).encode(), JS, path)
     check(status == 201 and Backend.api[-1] == ("POST", path, signed({"body": "hi"}, HOST)),
           f"{HOST} comments, signed -- {HOST} ({status} {Backend.api[-1:]})")
+    both = "/repos/o/s/issues/7/comments"
+    status = raw(socks[SLOT], json.dumps({"body": "hi"}).encode(), {**JS, "X-Pool-Slot": HOST}, both)
+    check(status == 201 and Backend.api[-1] == ("POST", both, signed({"body": "hi"}, SLOT)),
+          f"a comment on {SLOT}'s socket, with a header naming {HOST}, is signed -- {SLOT} ({status} {Backend.api[-1:]})")
     sent = len(Backend.api)
-    for body in (f"x\n-- {HOST}", f"-- {SLOT}", "Live: PASS (abc1234) acer"):
+    for body in (f"x\n-- {HOST}", f"x\n-- {HOST.upper()}", f"-- {SLOT}", "Live: PASS (abc1234) acer"):
         status = raw(socks[HOST], json.dumps({"body": body}).encode(), JS, path)
         check(status == 403 and len(Backend.api) == sent, f"{HOST} commenting {body!r}, a signature or a host marker, is refused ({status})")
-    c, p = counts(prom), counts(prom, PULLS)
-    check(c[(HOST, "passed")] == 1 + len(HOST_BRANCHES) and c[(HOST, "refused")] == 3 + 9 and c[(SLOT, "refused")] == 10 + 4
-          and p == {(HOST, "passed"): 6, (HOST, "refused"): 6, (SLOT, "passed"): 0, (SLOT, "refused"): 1},
-          f"and each counts under its own slot ({c} {p})")
+    c, p, i = counts(prom), counts(prom, PULLS), counts(prom, ISSUES)
+    check(c[(HOST, "passed")] == 2 + len(HOST_BRANCHES) and c[(HOST, "refused")] == 3 + 9 and c[(SLOT, "refused")] == 10 + 5
+          and p == {(HOST, "passed"): 6, (HOST, "refused"): 6, (SLOT, "passed"): 0, (SLOT, "refused"): 1}
+          and i == {(HOST, "passed"): 1, (HOST, "refused"): 4, (SLOT, "passed"): 1, (SLOT, "refused"): 0},
+          f"and each counts under its own socket's slot, never a header's ({c} {p} {i})")
 
 
 if __name__ == "__main__":

@@ -10,9 +10,11 @@ AUTHORIZING label (nixos-config#1224), nor an agent:* label: every agent writes 
 label is all that tells the owner's or the host picker's decision apart. For the same reason the filter signs what a
 slot writes as text: a new issue's and a comment's body gets the last line `-- <slot id>`, the full slot id
 `<host>-<instance>` (acer-swift-dev1, or acer-swift-host for the host's own site), and a body holding a line break
-other than "\n", a line shaped like that signature, or a line starting with a marker only the host writes (Slot:,
-Freed:, Stuck:, Held:, Unparsed:, Live:, Timeout:: the picker reads these from any author) is refused; such refusals
-are also counted apart, as markers.
+other than "\n", a line shaped like that signature (an instance in any script, `host` in any case or as four letters
+not all ASCII), or a line starting with a marker only the host writes (Slot:, Freed:, Stuck:, Held:, Unparsed:, Live:,
+Timeout:: the picker reads these from any author) is refused; such refusals are also counted apart, as markers.
+A push is read only as git sends it, `Content-Type: application/x-git-receive-pack-request`: a web page cannot set
+that type without a preflight, which nothing here answers.
 A pull request edit sets only its title and body. A slot never edits an issue: only the host's picker swaps agent:*
 labels or closes one. Every JSON body passed is forwarded as the filter re-serializes it. GraphQL, which Caddy
 refuses first, and anything else or unreadable, is a 403 before a byte reaches GitHub; a broken upstream is a 502,
@@ -47,7 +49,8 @@ ISSUE_WRITES = {("POST", ""), ("POST", "/labels"), ("POST", "/comments"), ("POST
 AUTHORIZING = frozenset({"approved", "needs-live"})
 HOST_MARKER = re.compile(r"\s*(?:Slot|Freed|Stuck|Held|Unparsed|Live|Timeout):[ \t]")
 SIGNATURE = re.compile(r"(?:[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]{2,}|[\u2012-\u2015\u2212\ufe58])"
-                       r"[\w.-]*-(?:[^\W\d_]+[0-9]+|host)[\W_]*")
+                       r"[\w.-]*-(?:[^\W\d_]+[0-9]+|(?i:host)|(?![a-zA-Z]{4})[^\W\d_]{4})[\W_]*")
+RECEIVE_PACK = "application/x-git-receive-pack-request"
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
 UPDATE = re.compile(rf"(?:shallow {OID}|{OID} (?P<new>{OID}) (?P<ref>refs/heads/(?P<top>[a-z0-9-]+)/[A-Za-z0-9_./-]+))")
 MAX_COMMANDS, MAX_JSON, CHUNK = 64, 1 << 20, 65536
@@ -225,8 +228,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Refused(f"{m['owner']}/{m['repo']}: a repository not on this slot's list")
             body, what = self.body(), kind
             if kind == "push":
-                if self.command != "POST":
-                    raise Refused(f"{self.command} of a push")
+                if self.command != "POST" or self.headers.get("Content-Type", "").strip().lower() != RECEIVE_PACK:
+                    raise Refused(f"{self.command} of a push, or a body that is not {RECEIVE_PACK}")
                 head, refs = pkt_refs(body, self.slots[slot][1]) if not body.done else (b"", [])
                 what = f"{refs}"
             else:
