@@ -85,6 +85,7 @@ in
     ./hardware-configuration.nix
     ../../modules/hardware/windows-dual-boot.nix
     ../../modules/homelab/journal-collector.nix
+    ../../modules/homelab/artex-scope.nix
     ../../modules/homelab/paddock.nix
     ../../modules/homelab/artex.nix
     ../../modules/homelab/monitoring/node-exporter.nix

@@ -87,6 +87,12 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   hosts become its options, all selected; no dashboard lists a host by hand.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
+- The factory's front page (#2018) is generated in Nix: `modules/homelab/monitoring/dashboards/factory-map.nix` draws one Canvas panel per
+  machine of `docs/factory-states.md` from a table of states, and `modules/homelab/monitoring/dashboards/factory-work-item.nix` is the page
+  behind the work item cards; both read their colours and names from `modules/homelab/monitoring/dashboards/factory-look.nix`. The
+  `grafana-dashboards` check fails when a state of that document has no card, a card is no state, an arrow is no
+  transition there, or a card shows another limit. Canvas needs `[plugin.canvas] as_external = false` (the built-in
+  panel, gone in Grafana 14) and the `canvasPanelPanZoom` toggle, both set in `grafana.nix`.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
   main-thread request, never raw totals. "Shunt helps": on workers spill and redirect and send fewer context tokens
   per request than off ones, compactions per request not rising. "The 300K window helps": a worker with a 300K window

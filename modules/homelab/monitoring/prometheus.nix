@@ -150,6 +150,45 @@ in
         static_configs = hostTargets "nvidia-gpu" hosts;
       }
       {
+        job_name = "cadvisor";
+        metric_relabel_configs = [
+          {
+            source_labels = [ "__name__" ];
+            regex = "container_(memory_working_set_bytes|memory_max_usage_bytes|memory_swap|spec_memory_limit_bytes|cpu_usage_seconds_total|fs_reads_bytes_total|fs_writes_bytes_total|oom_events_total|pressure_(cpu|memory|io)_(waiting|stalled)_seconds_total)";
+            action = "keep";
+          }
+          {
+            source_labels = [ "id" ];
+            regex = "/environments\\.slice(/environments-agents\\.slice)?|/environments\\.slice/(environments-agents\\.slice/)?container@[^/]+\\.service";
+            action = "keep";
+          }
+          {
+            source_labels = [ "id" ];
+            regex = "/environments\\.slice";
+            target_label = "cgroup";
+            replacement = "slots";
+          }
+          {
+            source_labels = [ "id" ];
+            regex = "/environments\\.slice/environments-agents\\.slice";
+            target_label = "cgroup";
+            replacement = "agent-slots";
+          }
+          {
+            source_labels = [ "id" ];
+            regex = ".*/container@([^/]+)\\.service";
+            target_label = "slot";
+          }
+          {
+            source_labels = [ "slot" ];
+            regex = ".+";
+            target_label = "cgroup";
+            replacement = "slot";
+          }
+        ];
+        static_configs = hostTargets "cadvisor" hosts;
+      }
+      {
         job_name = "store-cache";
         static_configs = hostTargets "store-cache" storeCacheHosts;
       }

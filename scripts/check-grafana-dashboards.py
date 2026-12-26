@@ -7,6 +7,8 @@ defined; no host named by hand in a query; and each host label matched on the no
 option, a value its source writes (SPEC label_values: the OTLP pipeline's lower-cased hosts, the deploy records' node
 names; any other host label carries the fleet's hosts), and each literal value of a label a source declares (SPEC
 label_values with literal, such as factory-outcomes' result) one it writes.
+With SPEC factory_states (docs/factory-states.md), the dashboard with uid factory-map has a canvas node per state with
+its limit, no other node, and draws only the doc's transitions.
 Black-pi's alert and recording rules (SPEC alert_rules, YAML: run with PyYAML) are held to the same names and jobs.
 A name selected with a literal job="X" must come from that job: X's expositions or X's name literals (a record, a
 builtin series, or a job the check has no vocabulary for, is not held to it).
@@ -281,6 +283,66 @@ for f, d in sorted(spec["dashboards"].items()):
             check_expr(where, t["expr"], variables, (ds.get("uid") if isinstance(ds, dict) else ds) == "loki")
     if len(ids) != len(set(ids)) or None in ids:
         fail(f, "panel ids missing or repeated")
+
+
+def factory_states(doc):
+    """Per machine of docs/factory-states.md: its states with their limits, and its drawable transitions."""
+    machines = {}
+    for letter, machine in zip("ABCD", ("work-item", "slot", "delivery", "improvement")):
+        m = re.search(rf"^## {letter}\. .*?(?=^## |\Z)", doc, re.M | re.S)
+        section = m.group(0) if m else ""
+        edges = set(re.findall(r"^\s+(\w+) --> (\w+)", section, re.M))
+        limits, column = {}, None
+        for line in section.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
+            if cells[:1] == ["State"]:
+                column = cells.index("Limit") if "Limit" in cells else None
+            elif cells and column is not None and len(cells) > column and not set(cells[0]) <= set("- "):
+                d = re.search(r"\b(\d+) (min|h|days?)\b", cells[column])
+                limits[cells[0].split()[0]] = f"{d.group(1)} {d.group(2)}" if d else "none"
+        machines[machine] = (limits, edges)
+    return machines
+
+
+def check_map(doc, dashboards):
+    """The factory map's canvas nodes, connections and limits against docs/factory-states.md."""
+    where = "docs/factory-states.md"
+    machines = factory_states(doc)
+    for machine, (limits, _) in machines.items():
+        if not limits:
+            fail(where, f"no states found for machine {machine}")
+    states = {f"{mc}/{s}": lim for mc, (limits, _) in machines.items() for s, lim in limits.items()}
+    edges = {(f"{mc}/{a}", f"{mc}/{b}") for mc, (_, e) in machines.items() for a, b in e}
+    maps = [(f, d) for f, d in sorted(dashboards.items()) if d.get("uid") == "factory-map"]
+    if not maps:
+        fail(where, "no dashboard with uid factory-map")
+    for f, d in maps:
+        elements = {}
+        for p in walk(d.get("panels", [])):
+            if p.get("type") == "canvas":
+                for e in ((p.get("options") or {}).get("root") or {}).get("elements", []):
+                    elements[e.get("name")] = e
+        nodes = {n for n in elements if re.fullmatch(r"(work-item|slot|delivery|improvement)/\w+", n or "")}
+        for s, lim in sorted(states.items()):
+            if s not in nodes:
+                fail(f, f"state {s} of {where} has no node on the map")
+                continue
+            shown = (((elements.get(f"{s} limit") or {}).get("config") or {}).get("text") or {}).get("fixed")
+            if shown != lim:
+                fail(f, f"{s} shows limit {shown!r}, {where} says {lim!r}")
+        for n in sorted(nodes):
+            if n not in states:
+                fail(f, f"node {n} is not a state of {where}")
+            for c in elements[n].get("connections") or []:
+                target = c.get("targetName")
+                if (n, target) not in edges:
+                    fail(f, f"edge {n} -> {target} is not a transition of {where}")
+                if target not in nodes:
+                    fail(f, f"edge {n} -> {target}: {target} is no node on the map")
+
+
+if "factory_states" in spec:
+    check_map(spec["factory_states"], spec["dashboards"])
 
 rules = 0
 if spec.get("alert_rules"):

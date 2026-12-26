@@ -1,0 +1,77 @@
+{
+  "_shape": "Placeholders only (ADR 0100). Three shapes: the eligible list and the never-eligible classes kept in this repo, the selection file that exists only on asus, and the manifest derived from them. The validator refuses unknown fields, duplicates, and a selected name that is not on the eligible list.",
+
+  "eligible": {
+    "_where": "In this repo. Opt-in: a listener is eligible only with an entry here, added by one reviewed PR per listener. Host, address and port are not written here; they come from sam.fleet.",
+    "listeners": [
+      {
+        "listener": "<a sam.fleet.listeners name>",
+        "review": {
+          "methods": "<the methods it answers>",
+          "routes": "<its routes, or where they are listed>",
+          "authentication": "<none | how it authenticates>",
+          "forwards": false,
+          "calls_out": false,
+          "worst_case_get": "<the most a single GET can cost or change>",
+          "reviewed_in": "<the PR that added this entry>"
+        }
+      }
+    ]
+  },
+
+  "never_eligible": {
+    "_where": "In this repo. An evaluation check feeds one listener of each class to the eligible list and requires the failure. An entry with forwards or calls_out true fails the same way.",
+    "classes": [
+      { "class": "egress-proxy", "example": "github-egress" },
+      { "class": "store-cache", "example": "<a store cache listener>" },
+      { "class": "model-endpoint", "example": "paddock-asus" },
+      { "class": "edge", "example": "every sam.fleet.sites name and the edge's own listeners" },
+      { "class": "remote-access", "example": "SSH" },
+      { "class": "name-service", "example": "DNS" }
+    ]
+  },
+
+  "selection": {
+    "_where": "On asus only, root-owned, never committed. These two fields and no other.",
+    "version": 1,
+    "listeners": ["<an eligible listener name>", "<an eligible listener name>"]
+  },
+
+  "manifest": {
+    "_where": "Derived by the owner's command and again by the admit step; never written by hand. The authorization file binds its sha256.",
+    "run_id": "<run id>",
+    "mode": "<plan-only | read-only>",
+    "operation": "GET",
+    "tuples": [
+      {
+        "listener": "<name>",
+        "scheme": "<http | https>",
+        "name": "<name>.<sam.fleet.zone>",
+        "address": "<the serving host's address in sam.fleet>",
+        "port": "<the listener's port in sam.fleet, 1 to 65535>"
+      }
+    ],
+    "limits": {
+      "requests": 1000,
+      "response_bytes": 209715200,
+      "in_flight": 1,
+      "response_bytes_each": 2097152,
+      "redirects": 5,
+      "capture_bytes": 67108864
+    },
+    "fetch_end": "<absolute UTC time>",
+    "model": { "endpoint": "<Paddock's URL from sam.fleet>", "id": "<the served model id>" },
+    "package": "<the store path of the patched ARTEX>",
+    "settings_sha256": "<digest of the reviewed settings>",
+    "firewall_sha256": "<digest of the rendered nft file>"
+  },
+
+  "authorization": {
+    "_where": "On asus only, root-only directory, written by the owner's command, used once.",
+    "run_id": "<run id>",
+    "manifest_sha256": "<digest of the manifest above>",
+    "mode": "<plan-only | read-only>",
+    "not_before": "<absolute UTC time>",
+    "not_after": "<absolute UTC time, at most 120 minutes after not_before>"
+  }
+}
