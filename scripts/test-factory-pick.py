@@ -1322,12 +1322,12 @@ def check_waits(tmp, path):
                                 f"step started just before it with each step's wait, and a Stuck: comment ({tick} s)")
 
 
-PROVE_CMD = ("bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+PROVE_CMD = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
              "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' nixos-config 21")
 
 
 def check_prove(tmp):
-    repo, prove = "o/nixos-config", ("--repo", "o/nixos-config", "--prove", "acer-swift")
+    repo, prove = "sammasak/nixos-config", ("--repo", "sammasak/nixos-config", "--prove", "acer-swift")
 
     def world(comments, grade=9, pulls=None, repo=repo, spaces=None, procs=None):
         h = herdr()
@@ -1351,7 +1351,7 @@ def check_prove(tmp):
     check(r.rc == 0 and r.herdrwrites() == [
         ["--machine", "acer-swift", "workspace", "create", "--label", "prove", "--cwd", "/home/lukas", "--no-focus"],
         ["--machine", "acer-swift", "pane", "run", "w9:p1", PROVE_CMD]]
-        and r.ghwrites() == [("POST", "repos/o/nixos-config/issues/21/comments", f"body=Prove: acer-swift (head {HEAD})")],
+        and r.ghwrites() == [("POST", "repos/sammasak/nixos-config/issues/21/comments", f"body=Prove: acer-swift (head {HEAD})")],
         f"--apply creates the prove workspace, runs the proof in its pane, then posts Prove: on the PR "
         f"({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, world([], grade=10), slots=[slot("dev1")], args=prove, )
@@ -1375,10 +1375,26 @@ def check_prove(tmp):
             (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nrc pending")]), prove, "a Prove: from another host"),
             (world([]), ("--repo", repo), "no --prove host"),
             (world([], grade=8), prove, "a head graded 8/10"),
-            (world([], repo="o/skills"), ("--repo", "o/skills", "--prove", "acer-swift"), "a repository prove-pr.py has no checks for"),
-            ({**world([]), "fail": {"herdr": ["pane list"]}}, prove, "an unread --prove host")]:
+            (world([], repo="sammasak/skills"), ("--repo", "sammasak/skills", "--prove", "acer-swift"),
+             "a repository prove-pr.py has no checks for"),
+            (world([], repo="o/nixos-config"), ("--repo", "o/nixos-config", "--prove", "acer-swift"),
+             "another owner's nixos-config"),
+            (world([], pulls=[pull(21, 2, ref="pool/nixos-config-20", sha=HEAD[:7] + "(x")]), prove, "a head that is no sha")]:
         r = run(tmp, w, slots=[slot("dev1")], args=args)
-        check(proves(r) == [], f"{what} starts no proof ({proves(r)}, {r.err[-200:]})")
+        check(r.rc == 0 and proves(r) == [], f"{what} starts no proof ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    r = run(tmp, world([comment(90, f"Re: Prove: acer-swift (head {HEAD})")]), slots=[slot("dev1")], args=prove)
+    check(proves(r) == want, f"a line that only ends in Prove: does not count ({proves(r)}, {r.err[-200:]})")
+    r = run(tmp, {**world([]), "fail": {"herdr": ["pane list"]}}, slots=[slot("dev1")], args=prove)
+    check(r.rc == 1 and proves(r) == [] and "Traceback" not in r.err,
+          f"an unread --prove host starts no proof and fails the pass ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    w = world([])
+    w["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
+    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})"],
+          f"one head gets one proof with two --prove hosts ({proves(r)})")
+    r = run(tmp, w, slots=[slot("dev1")], args=("--repo", repo, "--prove", "msi-ms7758"))
+    check([x[1] for x in proves(r)] == ["msi-ms7758", f"Prove: msi-ms7758 (head {HEAD})"],
+          f"a --prove host with no slot is read and proves ({proves(r)}, {r.err[-200:]})")
     for c, what in [(comment(90, f"Prove: acer-swift (head {OLD_HEAD})"), "a Prove: on an older head"),
                     (comment(90, f"Prove: acer-swift (head {HEAD})", user="stranger"), "a stranger's Prove:"),
                     (comment(90, f"Prove: acer-swift (head {HEAD[:7]})"), "a Prove: with a short head")]:
@@ -1450,7 +1466,8 @@ def check_unit(tmp, path):
     r = run(tmp, world, argv=argv)
     launches = [p for p in r.plan if p.get("do") == "launch"]
     check(r.rc == 0 and r.claims() == [("acer-swift-prove", "sammasak/nixos-config#9", "prove")] and len(launches) == 1
-          and launches[0]["host"] == "acer-swift" and launches[0]["command"].endswith("' nixos-config 9"),
+          and launches[0]["host"] == "acer-swift" and launches[0]["command"].startswith("flock -n ")
+          and launches[0]["command"].endswith("' nixos-config 9"),
           f"the unit's own command starts the proof of a PR graded 9/10 on acer ({r.rc}, {r.claims()}, {launches}, "
           f"{r.err[-300:]})")
 

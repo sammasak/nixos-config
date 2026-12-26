@@ -26,7 +26,7 @@ POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
-PROVEN = {"herman", "nixos-config"}
+PROVEN = {f"{AUTHOR}/herman", f"{AUTHOR}/nixos-config"}
 SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 BOUND = 3
@@ -49,7 +49,8 @@ LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
 LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
-PROVE = ("bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+PROVE = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && "
+         "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
          "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' {repo} {n}")
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
@@ -354,10 +355,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not on_head:
             return "review"
         if on_head[-1] >= 9:
+            if it.repo not in PROVEN or not re.fullmatch("[0-9a-f]{40}", it.sha):
+                return None
             proved = any(re.fullmatch(rf"Prove: \S+ \(head {it.sha}\)", b.split("\n", 1)[0].rstrip())
                          for _, b in it.comments)
-            return "prove" if it.repo.split("/")[1] in PROVEN and re.fullmatch("[0-9a-f]{40}", it.sha) and not proved \
-                else None
+            return None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
