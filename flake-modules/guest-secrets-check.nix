@@ -2,8 +2,9 @@
 let
   placeholder = "held-by-the-host";
   hosts = lib.filterAttrs (_: c: c.services.devEnvironments.instances or { } != { }) (
-    lib.mapAttrs (_: h: h.config) config.flake.nixosConfigurations
+    lib.mapAttrs (_: withPkgs) config.flake.nixosConfigurations
   );
+  withPkgs = h: h.config // { inherit (h) pkgs; };
   under = root: p: p == root || lib.hasPrefix "${lib.removeSuffix "/" root}/" p;
   overlaps = a: b: under a b || under b a;
   guestRoots = [
@@ -35,7 +36,58 @@ let
     );
   sourceOf = lc: lib.concatStringsSep ":" (lib.tail (lib.splitString ":" lc));
   nameOf = lc: lib.head (lib.splitString ":" lc);
-  bindsOk = roots: lib.all (b: b.hostPath != null && !lib.any (overlaps b.hostPath) roots);
+  segments = p: lib.tail (lib.splitString "/" p);
+  plain =
+    p:
+    lib.hasPrefix "/" p
+    && !lib.any (
+      s:
+      lib.elem s [
+        ""
+        "."
+        ".."
+      ]
+    ) (segments p);
+  bindsOk =
+    roots:
+    lib.all (
+      b:
+      b.hostPath != null
+      && plain b.hostPath
+      && !lib.any (overlaps b.hostPath) (
+        roots
+        ++ [
+          "/proc"
+          "/sys"
+        ]
+      )
+    );
+  copying =
+    roots:
+    lib.filter (
+      l:
+      lib.any (r: lib.hasInfix r l) roots
+      ||
+        lib.any
+          (
+            w:
+            lib.elem ".." (segments w)
+            || lib.any (overlaps "/${lib.concatStringsSep "/" (lib.subtractLists [ "" "." ] (segments w))}") roots
+          )
+          (
+            lib.filter (w: lib.isString w && lib.hasPrefix "/" w) (
+              builtins.split "[[:space:]]+" (lib.replaceStrings [ "%t" ] [ "/run" ] l)
+            )
+          )
+    );
+  tmpfiles =
+    c:
+    c.systemd.tmpfiles.rules
+    ++ lib.concatLists (
+      lib.concatMap (lib.mapAttrsToList (
+        p: lib.mapAttrsToList (t: e: "${t} ${p} ${toString (e.argument or "")}")
+      )) (lib.attrValues c.systemd.tmpfiles.settings)
+    );
   githubSecrets = map (k: "github_egress_${k}") githubKeys;
   githubKeys = [
     "token"
@@ -79,9 +131,11 @@ let
       file != null && f == toString file || lib.hasSuffix "/secrets/github/egress.yaml" f
     );
   holding =
-    marks: templates:
+    render: marks: templates:
     lib.attrNames (
-      lib.filterAttrs (_: t: lib.any (m: lib.hasInfix m (t.content or "")) marks) templates
+      lib.filterAttrs (
+        _: t: toString t.file != render t || lib.any (m: lib.hasInfix m t.content) marks
+      ) templates
     );
   handed =
     u:
@@ -93,6 +147,14 @@ let
         ]
       )
       ++ map (f: lib.removePrefix "-" (toString f)) (lib.toList (u.serviceConfig.EnvironmentFile or [ ]))
+      ++ map (b: lib.head (builtins.match "[-+]*([^:]*).*" b)) (
+        lib.concatMap
+          (k: lib.concatMap (b: lib.splitString " " (toString b)) (lib.toList (u.serviceConfig.${k} or [ ])))
+          [
+            "BindPaths"
+            "BindReadOnlyPaths"
+          ]
+      )
     );
   reaching =
     roots: units:
@@ -209,9 +271,20 @@ let
           && lib.elem n (map nameOf loaded) == c.sops.secrets ? ${n}
         ) githubSecrets
         && !(c.sam.workers.ghTokenFile != null && lib.elem "gh-hosts.yml" (map nameOf loaded));
-      "${h}: no sops secret but those two is read from sam.workers.ghTokenFile, or from the egress file by its repository path, and no sops template holds one" =
+      "${h}: no sops secret but those two is read from sam.workers.ghTokenFile, or from the egress file by its repository path, and no sops template holds one or is a file not rendered from its content" =
         lib.all (n: lib.elem n githubSecrets) fromEgress
-        && holding (map (n: c.sops.placeholder.${n}) fromEgress) c.sops.templates == [ ];
+        &&
+          holding (t: toString (c.pkgs.writeText t.name t.content)) (map (
+            n: c.sops.placeholder.${n}
+          ) fromEgress) c.sops.templates == [ ];
+      "${h}: no tmpfiles rule or setting names a GitHub secret, a directory above one, a sops generation or the proxy's credentials" =
+        copying (
+          map (n: c.sops.secrets.${n}.path) fromEgress
+          ++ [
+            "/run/secrets.d"
+            dev.paths.egress.credentials
+          ]
+        ) (tmpfiles c) == [ ];
     }
     // lib.concatMapAttrs (_: guestFacts) dev.instances;
 
@@ -255,7 +328,28 @@ let
           { hostPath = "/var/lib/sops-nix"; }
           { hostPath = "/var"; }
         ];
-    "a secret read from the GitHub file under another name, and a template holding a GitHub secret, are named" =
+    "a bind whose host path has an empty, . or .. segment, or lies under /proc or /sys, is refused" =
+      !lib.any
+        (
+          b:
+          bindsOk
+            [
+              "/etc/ssh/ssh_host_ed25519_key"
+              "/run/secrets"
+            ]
+            [ b ]
+        )
+        [
+          { hostPath = "/etc//ssh"; }
+          { hostPath = "/etc/./ssh"; }
+          { hostPath = "/run/./secrets"; }
+          { hostPath = "/proc/1/root/run/secrets/github_egress_token"; }
+          { hostPath = "/home/lukas/../../run/secrets"; }
+          { hostPath = "/sys"; }
+          { hostPath = "run/secrets"; }
+        ]
+      && bindsOk [ "/etc/ssh/ssh_host_ed25519_key" ] [ { hostPath = "/home/lukas/dev1"; } ];
+    "a secret read from the GitHub file under another name, a template holding a GitHub secret and a template given as a file are named" =
       lib.attrNames (
         fromFile "/stub/github-egress.yaml" {
           gh_pane.sopsFile = "/stub/github-egress.yaml";
@@ -267,10 +361,47 @@ let
         "gh_pane"
       ]
       &&
-        holding [ "<SOPS:1:PLACEHOLDER>" ] {
-          "gh.env".content = "GH_TOKEN=<SOPS:1:PLACEHOLDER>";
-          "other.env".content = "KEY=<SOPS:2:PLACEHOLDER>";
-        } == [ "gh.env" ];
+        holding (t: "/rendered/${t.content}") [ "<SOPS:1:PLACEHOLDER>" ] {
+          "gh.env" = {
+            content = "GH_TOKEN=<SOPS:1:PLACEHOLDER>";
+            file = "/rendered/GH_TOKEN=<SOPS:1:PLACEHOLDER>";
+          };
+          "other.env" = {
+            content = "KEY=<SOPS:2:PLACEHOLDER>";
+            file = "/rendered/KEY=<SOPS:2:PLACEHOLDER>";
+          };
+          "file.env" = {
+            content = "";
+            file = "/nix/store/x-gh.env";
+          };
+        } == [
+          "file.env"
+          "gh.env"
+        ];
+    "a tmpfiles line that copies or links a GitHub secret, all of /run/secrets, a sops generation or the proxy's credentials, under any spelling, is named" =
+      let
+        lines = [
+          "C /home/lukas/.gh-token 0400 lukas users - /run/secrets/github_egress_token"
+          "L+ /home/lukas/secrets - - - - /run/secrets"
+          "C /home/lukas/gen - - - - /run/secrets.d/7/github_egress_token"
+          "C /home/lukas/creds - - - - /run/credentials/dev-env-egress.service"
+          "C\t/home/lukas/t\t-\t-\t-\t-\t%t/./secrets//github_egress_token"
+          "C /home/lukas/up - - - - /run/user/../secrets/github_egress_token"
+        ];
+      in
+      copying
+        [
+          "/run/secrets/github_egress_token"
+          "/run/secrets.d"
+          "/run/credentials/dev-env-egress.service"
+        ]
+        (
+          lines
+          ++ [
+            "d /run/agents 0755 root root -"
+            "C /etc/claude-token 0400 root root - /run/secrets/claude_oauth_token"
+          ]
+        ) == lines;
     "a secret its owner, its group or anyone but root could read is refused" =
       !lib.any rootOnly [
         {
@@ -328,7 +459,7 @@ let
         "a"
         "b"
       ];
-    "a unit handed all of /run/secrets, a sops generation's copy, the proxy's credentials or a GitHub secret as an environment file is named as reached" =
+    "a unit handed all of /run/secrets, a sops generation's copy, the proxy's credentials or a GitHub secret, as a credential, an environment file or a bind, is named as reached" =
       reaching
         [
           "/run/secrets/github_egress_token"
@@ -340,6 +471,9 @@ let
           b.serviceConfig.LoadCredential = "x:/run/secrets.d/7/gh";
           c.serviceConfig.LoadCredentialEncrypted = [ "x:/run/credentials/dev-env-egress.service/gh" ];
           d.serviceConfig.EnvironmentFile = "-/run/secrets/github_egress_token";
+          g.serviceConfig.BindReadOnlyPaths = [ "-/run/credentials/dev-env-egress.service:/x:rbind" ];
+          i.serviceConfig.BindPaths = "/var/lib/i +/run/secrets.d:/y";
+          j.serviceConfig.BindReadOnlyPaths = [ "/etc/resolv.conf" ];
           e.serviceConfig = {
             LoadCredential = [
               "claude_oauth_token:/run/secrets/claude_oauth_token"
@@ -353,6 +487,8 @@ let
         "b"
         "c"
         "d"
+        "g"
+        "i"
       ];
     "the hosts that sign Codex calls are the three slot hosts, each with a GitHub instance" =
       lib.attrNames keyed == [
@@ -407,16 +543,18 @@ let
     lib.mapAttrs
       (
         h: _:
-        (config.flake.nixosConfigurations.${h}.extendModules {
-          modules = [
-            {
-              sam.workers = {
-                codexKeyFile = codexKey;
-                ghTokenFile = egressKey;
-              };
-            }
-          ];
-        }).config
+        withPkgs (
+          config.flake.nixosConfigurations.${h}.extendModules {
+            modules = [
+              {
+                sam.workers = {
+                  codexKeyFile = codexKey;
+                  ghTokenFile = egressKey;
+                };
+              }
+            ];
+          }
+        )
       )
       (
         lib.filterAttrs (
@@ -478,7 +616,7 @@ let
         && !c.systemd.services ? dev-env-egress-gh;
       "${h'}: dev-env-egress is the only unit, system or user, whose own options name a GitHub secret (a script in the store is not read: ADR 0099's reader assertion)" =
         naming c.systemd.services == [ "dev-env-egress" ] && naming c.systemd.user.services == [ ];
-      "${h'}: dev-env-egress is the only system unit handed a GitHub secret, a directory above one, a sops generation or the proxy's credentials as a credential or an environment file" =
+      "${h'}: dev-env-egress is the only system unit handed a GitHub secret, a directory above one, a sops generation or the proxy's credentials as a credential, an environment file or a bind" =
         reaching (
           map (n: c.sops.secrets.${n}.path) githubSecrets
           ++ [
