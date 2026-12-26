@@ -114,6 +114,7 @@ in
         dev-environments-firewall = {
           description = "Keep the dev environments off blockedNetworks and their host, and the host's own egress listeners (hostEgress) to its user";
           wantedBy = [ "multi-user.target" ];
+          onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
           reloadIfChanged = true;
           script = applyGuard;
           reload = applyGuard;

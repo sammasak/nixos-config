@@ -734,7 +734,7 @@ def check_github_proxy(site):
 
 class GitHubRecorder(http.server.BaseHTTPRequestHandler):
     """GitHub as the site's upstream: each path that reached it and the Authorization it carried, each body, and each
-    method override header that reached it."""
+    method override header that reached it. It answers any origin, as GitHub's API does."""
     seen = []
     overrides = []
     bodies = []
@@ -753,6 +753,7 @@ class GitHubRecorder(http.server.BaseHTTPRequestHandler):
         GitHubRecorder.overrides += self.headers.get_all("X-HTTP-Method-Override") or []
         self.send_response(200)
         self.send_header("Content-Length", "0")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
     do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = do_HEAD = answer
@@ -973,6 +974,8 @@ let
     egressUnits = names: lib.filter (lib.hasPrefix "dev-env-egress") (builtins.attrNames names);
   in {
     load = u.LoadCredential;
+    order = { inherit (c.systemd.services.dev-env-egress) requires after; };
+    guardAlert = c.systemd.services.dev-environments-firewall.onFailure;
     pre = u.ExecStartPre or [ ];
     services = egressUnits c.systemd.services;
     paths = egressUnits c.systemd.paths;
@@ -993,7 +996,12 @@ let
     sam.workers.ghTokenFile = null;
     sam.fleet.listeners.github-egress = { host = "acer-swift"; port = 4190; from = [ "msi-ms7758" ]; };
     services.devEnvironments.instances.host = { };
-    services.devEnvironments.egress.ntfy.secrets.gh-hosts = "/home/lukas/.config/gh/hosts.yml";
+    sam.fleet.listeners.gh-sign = { host = "acer-swift"; port = 4102; from = [ "msi-ms7758" ]; };
+    services.devEnvironments.egress.ntfy.secrets = {
+      gh-hosts = "/home/lukas/.config/gh/hosts.yml";
+      gh-runtime = "/run/user/1000/gh/hosts.yml";
+      gh-climb = "/run/secrets/../../home/lukas/.config/gh/hosts.yml";
+    };
   } ]; };
 in {
   hosts = lib.genAttrs [ "acer-swift" "asus-b460m" "msi-ms7758" ] (h: wiring flake.nixosConfigurations.${h}.config);
@@ -1009,7 +1017,12 @@ CADDY_SEEDS = ["http://:4190 {\n  log github-fleet\n}\n", "http://:4100 {\n  bin
 SEEDED = {"the GitHub secret file absent": ("secrets/github/egress.yaml", "owner"),
           "a github-egress fleet listener": ("sam.fleet.listeners", "github-egress"),
           "an instance named host": ("instances.host",),
-          "a credential read from a home": ("/home/lukas/.config/gh/hosts.yml", "/run/")}
+          "a fleet listener under another name on the proxy's GitHub port": ("sam.fleet.listeners gh-sign:", "acer-swift"),
+          "a credential read from a home": ("gh-hosts is /home/lukas/.config/gh/hosts.yml", "/run/secrets/"),
+          "a credential read from the host user's runtime directory": ("gh-runtime is /run/user/1000/gh/hosts.yml", "/run/secrets/"),
+          "a credential path that climbs out of /run/secrets": ("gh-climb is /run/secrets/../../home/lukas/.config/gh/hosts.yml", "/run/secrets/")}
+CREDENTIAL_ROOTS = ("/run/secrets/", "/run/agents-lane/")
+GUARD_UNIT = "dev-environments-firewall.service"
 GUARD_PROBE = r"""
 import fcntl, json, socket, struct, subprocess, sys
 nft, port, uid = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -1053,11 +1066,11 @@ def pkt(*refs, new="1" * 40):
     return lines + b"0000"
 
 
-def wait_listening(what, proc, connect):
+def wait_listening(what, proc, log, connect):
     deadline = time.monotonic() + 30
     while True:
         if proc.poll() is not None:
-            return f"{what} exited {proc.returncode}: {proc.stderr.read()[-300:]}"
+            return f"{what} exited {proc.returncode}: {pathlib.Path(log).read_text()[-300:]}"
         try:
             connect()
             return None
@@ -1075,8 +1088,9 @@ def unix_connect(path):
 def pane_calls(host, v, calls):
     """host's own GitHub site and its push site, as rendered, in one Caddy with the host's filter between them, started
     from the unit's own program on the host's slot names; GitHub is a recorder and the two credentials are files of a
-    temp dir. For each (method, path, body, headers) of calls: its status and what reached GitHub of it, as
-    [(path, Authorization, body)]; then whether 127.0.0.2, another address of this machine, reaches the site."""
+    temp dir. For each (method, path, body, headers) of calls: its status, what reached GitHub of it, as
+    [(path, Authorization, body)], and the Access-Control-Allow-Origin it answered with; then whether 127.0.0.2,
+    another address of this machine, reaches the site."""
     sites = sites_of(v["caddy"])
     pane, push = sites.get("github-host", ""), sites.get("github-push", "")
     if not pane or not push or pane.split("\n")[1].strip() != "bind 127.0.0.1":
@@ -1101,13 +1115,15 @@ def pane_calls(host, v, calls):
         conf = pathlib.Path(d, "Caddyfile")
         conf.write_text("{\n admin off\n auto_https off\n}\n" + f"http://127.0.0.1:{port} {{{local(pane)}" + f"http:// {{{local(push)}")
         try:
-            procs.append(subprocess.Popen([v["filter"]["exe"], f"{d}/filter", f"{d}/push.sock", f"{d}/slots.json", f"{d}/prom"],
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
-            procs.append(subprocess.Popen([shutil.which("caddy"), "run", "--adapter", "caddyfile", "--config", str(conf)],
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=dict(os.environ, HOME=d)))
-            down = (wait_listening("the filter", procs[0], lambda: unix_connect(f"{d}/filter/{host}-host.sock"))
-                    or wait_listening("caddy", procs[1], lambda: socket.create_connection(("127.0.0.1", port), 0.2).close())
-                    or wait_listening("caddy's push site", procs[1], lambda: unix_connect(f"{d}/push.sock")))
+            with open(f"{d}/filter.err", "w") as err:
+                procs.append(subprocess.Popen([v["filter"]["exe"], f"{d}/filter", f"{d}/push.sock", f"{d}/slots.json", f"{d}/prom"],
+                                              stdout=subprocess.DEVNULL, stderr=err))
+            with open(f"{d}/caddy.err", "w") as err:
+                procs.append(subprocess.Popen([shutil.which("caddy"), "run", "--adapter", "caddyfile", "--config", str(conf)],
+                                              stdout=subprocess.DEVNULL, stderr=err, env=dict(os.environ, HOME=d)))
+            down = (wait_listening("the filter", procs[0], f"{d}/filter.err", lambda: unix_connect(f"{d}/filter/{host}-host.sock"))
+                    or wait_listening("caddy", procs[1], f"{d}/caddy.err", lambda: socket.create_connection(("127.0.0.1", port), 0.2).close())
+                    or wait_listening("caddy's push site", procs[1], f"{d}/caddy.err", lambda: unix_connect(f"{d}/push.sock")))
             if down:
                 return down, None
             out = []
@@ -1118,7 +1134,8 @@ def pane_calls(host, v, calls):
                 resp = conn.getresponse()
                 resp.read()
                 conn.close()
-                out.append((resp.status, [(p.split("?")[0], a, b) for (p, a), b in zip(GitHubRecorder.seen[before:], GitHubRecorder.bodies[before:])]))
+                out.append((resp.status, [(p.split("?")[0], a, b) for (p, a), b in zip(GitHubRecorder.seen[before:], GitHubRecorder.bodies[before:])],
+                            resp.getheader("Access-Control-Allow-Origin")))
             try:
                 socket.create_connection(("127.0.0.2", port), 2).close()
                 elsewhere = True
@@ -1135,7 +1152,8 @@ def pane_calls(host, v, calls):
 def check_host_pane(host, v):
     """The write path of a host pane (#2090): the host user's pushes to pool/, fix/, feat/, dash/ and docs/ branches of
     the listed repositories, their pull requests and comments, fetches and REST reads, signed by the host's proxy;
-    everything else is refused before GitHub."""
+    everything else is refused before GitHub, a browser of the host user's included: a request with an Origin or a
+    Sec-Fetch-Site header, and a push that is not of git's own content type."""
     slot, repo = f"{host}-host", (v.get("repos") or ["none/none"])[0]
     slots = v["filter"]["slots"]
     check(slots.get(slot) == {"repos": v.get("repos"), "branches": PANE_BRANCHES} and v["filter"]["text"].startswith("#!")
@@ -1145,6 +1163,8 @@ def check_host_pane(host, v):
     J, P = {"Content-Type": "application/json"}, {"Content-Type": "application/x-git-receive-pack-request"}
     basic, token = "Basic dGVzdA==", "token test-token"
     pr = {"base": "main", "title": "t", "draft": True}
+    push, feat, readme = f"{git}.git/git-receive-pack", pkt("refs/heads/feat/x"), f"{api}/contents/README.md"
+    page = {"Origin": "https://evil.example"}
     passes = [
         ("fetches a listed repository's refs", "GET", f"{git}/info/refs?service=git-upload-pack", None, {}, (f"{git}/info/refs", basic)),
         ("fetches its objects", "POST", f"{git}.git/git-upload-pack", b"0000", {}, (f"{git}.git/git-upload-pack", basic)),
@@ -1211,19 +1231,33 @@ def check_host_pane(host, v):
         ("a read of a repository off the list", "GET", "/repos/x/pub", None, {}),
         ("the user's own account", "GET", "/user", None, {}),
         ("an encoded dot segment", "GET", f"{api}/%2e%2e/pulls", None, {}),
+        ("a dot segment", "GET", f"{api}/./pulls", None, {}),
+        ("a doubled slash", "GET", f"{api}//pulls", None, {}),
+        ("a parent segment from a repository off the list into a listed one", "GET", f"/x/pub/../{repo.split('/')[1]}/info/refs?service=git-upload-pack", None, {}),
+        ("a web page's push, posted as text/plain without a preflight", "POST", push, feat, {"Content-Type": "text/plain", **page, "Sec-Fetch-Site": "cross-site"}),
+        ("a push of git's content type with an Origin", "POST", push, feat, {**P, **page}),
+        ("a push of git's content type with an Origin of null", "POST", push, feat, {**P, "Origin": "null"}),
+        ("a push of git's content type that a browser fetched (Sec-Fetch-Site)", "POST", push, feat, {**P, "Sec-Fetch-Site": "same-origin"}),
+        ("a push posted as text/plain by no browser", "POST", push, feat, {"Content-Type": "text/plain"}),
+        ("a push posted as a form", "POST", push, feat, {"Content-Type": "application/x-www-form-urlencoded"}),
+        ("a push with no Content-Type", "POST", push, feat, {}),
+        ("a web page's read of a listed repository's file (Origin)", "GET", readme, None, page),
+        ("a browser's read of it from a typed address (Sec-Fetch-Site: none)", "GET", readme, None, {"Sec-Fetch-Site": "none"}),
+        ("a web page's comment", "POST", f"{api}/issues/5/comments", {"body": "b"}, {**J, **page}),
     ]
     got, elsewhere = pane_calls(host, v, [c[1:5] for c in passes] + [comment] + [c[1:] for c in refused])
     if elsewhere is None:
         check(False, f"{host}'s host site, filter and push site run ({got})")
         return
-    for (what, *_, want), (status, reached) in zip(passes, got):
-        check(status == 200 and [r[:2] for r in reached] == [want],
-              f"{host}'s host user {what}: {want[0]} reaches GitHub once, signed {want[1].split()[0]} ({status}, {[r[:2] for r in reached]})")
-    status, reached = got[len(passes)]
+    for (what, *_, want), (status, reached, cors) in zip(passes, got):
+        check(status == 200 and [r[:2] for r in reached] == [want] and cors is None,
+              f"{host}'s host user {what}: {want[0]} reaches GitHub once, signed {want[1].split()[0]}, and the answer names no "
+              f"origin a web page could read it from ({status}, {[r[:2] for r in reached]}, {cors})")
+    status, reached, _ = got[len(passes)]
     sent = [json.loads(b) for _, _, b in reached]
     check(status == 200 and [r[:2] for r in reached] == [(comment[1], token)] and sent == [{"body": f"{comment[2]['body']}\n\n-- {slot}"}],
           f"{host}'s host user comments on an issue or pull request, a grade too: it reaches GitHub once, signed with the token and the last line -- {slot} ({status}, {sent})")
-    for (what, *_), (status, reached) in zip(refused, got[len(passes) + 1:]):
+    for (what, *_), (status, reached, _) in zip(refused, got[len(passes) + 1:]):
         check(status == 403 and reached == [], f"{host}'s host site refuses {what}: 403, nothing reaches GitHub ({status}, {[r[:2] for r in reached]})")
     check(elsewhere is False, f"{host}'s host site listens on 127.0.0.1 alone: another address of the machine is refused its port, so no guest or LAN address reaches it ({elsewhere})")
 
@@ -1260,12 +1294,15 @@ def check_signer():
         loaded = dict(l.split(":", 1) for l in v["load"])
         read = set(re.findall(r"\{file\.([^}]+)\}", v["caddy"]))
         check(v["failing"] == [], f"{h} as committed fails no assertion ({v['failing']})")
-        check(GITHUB_SECRETS.items() <= loaded.items() and all(p.startswith("/run/") for p in loaded.values())
+        check(GITHUB_SECRETS.items() <= loaded.items() and all(p.startswith(CREDENTIAL_ROOTS) and ".." not in p.split("/") for p in loaded.values())
               and sorted(v["secrets"]) == sorted(GITHUB_SECRETS) and v["pre"] == [] and v["services"] == ["dev-env-egress"] and v["paths"] == []
               and {CREDENTIALS + n for n in GITHUB_SECRETS} <= read
               and all(f.startswith(CREDENTIALS) and f[len(CREDENTIALS):] in loaded for f in read),
-              f"{h}: the proxy loads the two GitHub secrets from /run/secrets and nothing from a home, runs no extraction, has no "
+              f"{h}: the proxy loads the two GitHub secrets from /run/secrets and nothing from outside {' and '.join(CREDENTIAL_ROOTS)}, runs no extraction, has no "
               f"path or second unit, and its Caddyfile reads only credentials the unit loads ({v['load']}, {v['pre']}, {v['services']}, {v['paths']}, {sorted(read)})")
+        check(GUARD_UNIT in v["order"]["requires"] and GUARD_UNIT in v["order"]["after"] and v["guardAlert"] == ["dev-env-alert@%n.service"],
+              f"{h}: the proxy requires the guard that keeps its 127.0.0.1 sites to the host user and starts after it, so it never "
+              f"listens without the uid rule, and a guard that fails pages ({v['order']}, {v['guardAlert']})")
         targets = set(re.findall(r"reverse_proxy (\S+)", "".join(s for n, s in sites_of(v["caddy"]).items() if n.startswith("github-"))))
         check(caddy_wrong(v["caddy"]) == [] and "4190" not in v["caddy"] and "X-Pool-Slot" not in v["caddy"]
               and targets and all(re.fullmatch(r"https://(api\.)?github\.com|unix//run/exec-pool-push-filter/" + re.escape(h) + r"-[a-z0-9-]+\.sock", t) for t in targets),

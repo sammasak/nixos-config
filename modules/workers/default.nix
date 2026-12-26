@@ -36,6 +36,11 @@ let
   slotNames = map (n: "dev${toString n}") (lib.range 1 cfg.slots);
   shells = lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
+  proxyListeners = lib.attrNames (
+    lib.filterAttrs (
+      _: l: l.host == hostName && lib.elem l.port (lib.mapAttrsToList (_: s: s.port) dev.egress)
+    ) config.sam.fleet.listeners
+  );
   filterSockets = "/run/exec-pool-push-filter";
   toFilter = i: "reverse_proxy unix/${filterSockets}/${slotId i}.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
@@ -127,6 +132,17 @@ let
         path_regexp ^/repos/[^/]+/[^/]+/?$
         method PATCH PUT DELETE
       }
+      ${lib.optionalString (isPane i) ''
+        @origin header Origin *
+        @fetch header Sec-Fetch-Site *
+        handle @origin {
+          respond 403
+        }
+        handle @fetch {
+          respond 403
+        }
+        header -Access-Control-Allow-Origin
+      ''}
       handle @odd {
         respond 403
       }
@@ -790,6 +806,10 @@ in
       {
         assertion = !config.sam.fleet.listeners ? github-egress;
         message = "sam.fleet.listeners has a github-egress entry: every slot host signs its own GitHub calls from sam.workers.ghTokenFile, and none serves them to another host (ADR 0099).";
+      }
+      {
+        assertion = proxyListeners == [ ];
+        message = "sam.fleet.listeners ${toString proxyListeners}: a port of services.devEnvironments.egress on ${hostName}, where the proxy answers its own instances and its own user, never another host (ADR 0099).";
       }
       {
         assertion =

@@ -168,7 +168,14 @@ let
     ]
     && !unit ? EnvironmentFile
     && unit.ExecStartPre or [ ] == [ ]
-    && lib.all (lc: lib.hasPrefix "/run/" (sourceOf lc)) (unit.LoadCredential or [ ]);
+    && lib.all (
+      lc:
+      lib.any (r: lib.hasPrefix r (sourceOf lc)) [
+        "/run/secrets/"
+        "/run/agents-lane/"
+      ]
+      && !lib.elem ".." (lib.splitString "/" (sourceOf lc))
+    ) (unit.LoadCredential or [ ]);
   pathOf = m: lib.head (lib.splitString ":" m);
 
   hostFacts =
@@ -438,7 +445,7 @@ let
         }
         { }
       ];
-    "a proxy that runs as the host user or root, reads an environment file or a home, or copies its credentials out first is refused" =
+    "a proxy that runs as the host user or root, reads an environment file, a home, a user's runtime directory or a path climbing out of /run/secrets, or copies its credentials out first is refused" =
       sealed "lukas" {
         DynamicUser = true;
         User = "dev-env-egress";
@@ -461,6 +468,14 @@ let
         {
           DynamicUser = true;
           LoadCredential = [ "token:/home/lukas/.config/gh/hosts.yml" ];
+        }
+        {
+          DynamicUser = true;
+          LoadCredential = [ "token:/run/user/1000/gh/hosts.yml" ];
+        }
+        {
+          DynamicUser = true;
+          LoadCredential = [ "token:/run/secrets/../../home/lukas/.config/gh/hosts.yml" ];
         }
         {
           DynamicUser = true;
