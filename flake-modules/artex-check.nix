@@ -13,6 +13,7 @@ let
   defaultEnv = "systemd.settings.Manager sets DefaultEnvironment";
   passEnv = "ARTEX's unit sets PassEnvironment";
   exec = "ARTEX's ExecStart is not the module's own";
+  metricsAddr = "the metrics listener binds the veth address only";
   cases = {
     real = {
       got = failing asus.config;
@@ -75,6 +76,12 @@ let
       });
       expect = [ named ];
     };
+    metrics-wildcard = {
+      got = seeded (artexEnv {
+        ARTEX_METRICS_ADDR = lib.mkForce ":8789";
+      });
+      expect = [ metricsAddr ];
+    };
     nix-inside = {
       got = seeded (inGuest {
         nix.enable = lib.mkForce true;
@@ -134,16 +141,19 @@ let
         meta nfproto ipv6 drop
         ip saddr 10.234.0.2 ip daddr 192.168.10.113 tcp dport 11540 accept
         ip saddr 10.234.0.2 ip daddr 10.234.0.1 tcp sport 8787 ct state established accept
+        ip saddr 10.234.0.2 ip daddr 10.234.0.1 tcp sport 8789 ct state established accept
         counter drop
       }
       chain output {
         type filter hook output priority filter; policy accept;
         tcp dport 11541 fib daddr type local reject with tcp reset
+        tcp dport 11542 fib daddr type local reject with tcp reset
         oifname != "artex0" ip daddr 10.234.0.2 counter drop
         oifname != "artex0" accept
         meta nfproto ipv6 drop
         ip saddr 192.168.10.113 tcp sport 11540 ip daddr 10.234.0.2 ct state established accept
         ip saddr 10.234.0.1 ip daddr 10.234.0.2 tcp dport 8787 meta skuid { root, artex-ui } accept
+        ip saddr 10.234.0.1 ip daddr 10.234.0.2 tcp dport 8789 meta skuid { root, artex-metrics } accept
         counter drop
       }
       chain forward {
@@ -162,14 +172,17 @@ let
     "input: meta nfproto ipv6 drop"
     "input: ip saddr 10.234.0.2 ip daddr 192.168.10.113 tcp dport 11540 accept"
     "input: ip saddr 10.234.0.2 ip daddr 10.234.0.1 tcp sport 8787 ct state established accept"
+    "input: ip saddr 10.234.0.2 ip daddr 10.234.0.1 tcp sport 8789 ct state established accept"
     "input: counter drop"
     "output: type filter hook output priority filter; policy accept;"
     "output: tcp dport 11541 fib daddr type local reject with tcp reset"
+    "output: tcp dport 11542 fib daddr type local reject with tcp reset"
     "output: oifname != \"artex0\" ip daddr 10.234.0.2 counter drop"
     "output: oifname != \"artex0\" accept"
     "output: meta nfproto ipv6 drop"
     "output: ip saddr 192.168.10.113 tcp sport 11540 ip daddr 10.234.0.2 ct state established accept"
     "output: ip saddr 10.234.0.1 ip daddr 10.234.0.2 tcp dport 8787 meta skuid { root, artex-ui } accept"
+    "output: ip saddr 10.234.0.1 ip daddr 10.234.0.2 tcp dport 8789 meta skuid { root, artex-metrics } accept"
     "output: counter drop"
     "forward: type filter hook forward priority filter; policy accept;"
     "forward: ip saddr 10.234.0.2 counter drop"

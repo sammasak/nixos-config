@@ -326,7 +326,7 @@ listener. What is observed wins over the text.
 | Veth, host side | `artex0` | `artexrun0` |
 | Table and set | `inet artex`, set `targets`, never written | `inet artexrun`, set `run_targets` |
 | Firewall unit | `artex-firewall.service` | `artexrun-firewall.service` |
-| Other units | the UI proxy socket | `artexrun-admit.service`, `artexrun-enroll.service` |
+| Other units | the UI and metrics proxy sockets | `artexrun-admit.service`, `artexrun-enroll.service` |
 | Package | `pkgs.artex`, built with the `embedui` tag | `pkgs.artex-run`, built without it |
 | Patches active | 1, and the standing parts of 2 | 1 to 4, the per-run parts of 2 |
 | Scope | none: the set is empty, for good | the manifest's tuples, for the window |
@@ -377,7 +377,8 @@ The per-run "Process and state" list does not apply by reference. This is the st
 - **PostgreSQL** inside the container, one auth line, `local artex artex peer`. No password exists.
 - **Environment, a named list held by a build check.** Set: `ARTEX_PG_DSN` (the socket), `ARTEX_JWT_KEY_DIR`,
   `ARTEX_LLM_PROVIDER=ollama`, `ARTEX_LLM_BASE_URL` (from the fleet listener), `ARTEX_LLM_MODEL` (from
-  `homelab.paddock`), the four budget variables below, `NORMA_DISABLE_RIPGREP=1`. Nothing else. In particular
+  `homelab.paddock`), the four budget variables below, `NORMA_DISABLE_RIPGREP=1`, `ARTEX_METRICS_ADDR` (see
+  "Metrics"). Nothing else. In particular
   not set: `ARTEX_UPDATE_CHECK`, `ARTEX_ARCHIVE_STORAGE`, `ARTEX_LLM_PROXY`, `ARTEX_TRUSTED_PROXIES`,
   `ARTEX_SECRET_KEY`, `ARTEX_CONFIG`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`. An assertion refuses a model URL
   that is not the fleet listener's.
@@ -396,7 +397,8 @@ The per-run "Process and state" list does not apply by reference. This is the st
 - **Network.** Private network, one extra veth `artex0`, a route to the host end and to asus's LAN address for
   Paddock, no default route. Table `inet artex`, loaded by `artex-firewall.service`, to which the container is
   bound: default deny in both directions on `artex0`; admitted are the container to Paddock's listener, the UI
-  proxy and root on the host to port 8787, and their replies. The set `targets` exists with rules keyed on it
+  proxy and root on the host to port 8787, the metrics proxy and root on the host to port 8789, and their
+  replies. The set `targets` exists with rules keyed on it
   in both directions, as in the run's table, and stays empty. No IPv6, ICMP, UDP or DNS.
 
 What differs from the run container: it is kept, starts at boot and restarts; it makes its own keys instead of
@@ -623,6 +625,24 @@ rule, for three reasons read from modules/core/network.nix.
 
 Inside the container the API listens on the veth address (`-addr`; the default is loopback,
 `cmd/artex/main.go:101`).
+
+### Metrics
+
+Amendment, 26 December 2026 (#2041). The fork's `homelabmetrics` package starts a second listener only when
+`ARTEX_METRICS_ADDR` is set; until now it was unset, so ARTEX served no metrics. The standing service sets it to
+the veth address, port 8789, so the listener is part of the standing service:
+
+- **What it serves.** `GET /metrics` only, the Prometheus text format; another method is 405 and another path 404,
+  so neither the API nor the UI is reachable on it. The series are counts and states: task runs and tasks by
+  outcome and status, findings by severity and status, the usage ledger's model calls, tokens and latency, the
+  database read and the build's rev. No label carries a finding's text, a target, a listener or a task name,
+  and none is added in this repo.
+- **Who reaches it.** A second fleet listener, `artex-metrics`, on asus, `from` black-pi, Prometheus's host, only,
+  through its own `systemd-socket-proxyd` socket under its own user, in the shape of `artex-ui`. The table
+  admits port 8789 from that user and root on the host, as 8787 from the UI proxy; the container's links and
+  routes do not change, and it gains no new destination. On asus no local process can open the socket: it
+  gets the output reject the UI port has.
+- **Where it shows.** Prometheus job `artex`, and the Grafana page `artex` on black-pi.
 
 ### First start, with no new secret
 
