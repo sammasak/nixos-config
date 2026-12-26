@@ -48,16 +48,25 @@ in
     { pkgs, system, ... }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
-        factory-pick = pkgs.runCommand "factory-pick" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          mkdir -p scripts pkgs/factory-outcomes
-          cp ${../pkgs/factory-outcomes/factory_outcomes.py} pkgs/factory-outcomes/factory_outcomes.py
-          cp ${../scripts/gate_probe.py} scripts/gate_probe.py
-          cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
-          python3 scripts/test-factory-pick.py ${
-            lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
-          } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --github-hosts ${githubHosts} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits}
-          touch $out
-        '';
+        factory-pick =
+          pkgs.runCommand "factory-pick"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+              passthru.selectedBy = [
+                ../hosts/acer-swift/configuration.nix
+                ../modules/homelab/factory-pick.nix
+              ];
+            }
+            ''
+              mkdir -p scripts pkgs/factory-outcomes
+              cp ${../pkgs/factory-outcomes/factory_outcomes.py} pkgs/factory-outcomes/factory_outcomes.py
+              cp ${../scripts/gate_probe.py} scripts/gate_probe.py
+              cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
+              python3 scripts/test-factory-pick.py ${
+                lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
+              } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --github-hosts ${githubHosts} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits}
+              touch $out
+            '';
       };
     };
 }
