@@ -19,6 +19,7 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from gate_probe import check, finish
 
@@ -129,12 +130,14 @@ class Prometheus(BaseHTTPRequestHandler):
     world = None
 
     def do_GET(self):
-        work = json.loads(pathlib.Path(type(self).world).read_text()).get("work", {})
+        world = json.loads(pathlib.Path(type(self).world).read_text())
+        name = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+        work = world.get("work" if name == "worker_work_entries" else "locked", {})
         if work == "down":
             self.send_response(500)
             self.end_headers()
             return
-        result = [{"metric": {"__name__": "worker_work_entries", "instance": k.split("/")[0], "job": "node",
+        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node",
                               "node": k.split("/")[0], "slot": k.split("/")[1]}, "value": [1797940800.5, str(v)]}
                   for k, v in work.items()] if isinstance(work, dict) else []
         body = b"garbage" if work == "garbage" else json.dumps(
@@ -1024,12 +1027,23 @@ def check_free(tmp):
             ("the machine is not running", {"machines": {"acer-swift/dev1": "closing"}}),
             ("a later claim holds the slot", {"comments": {"o/r#20": done, "o/r#30": [claim(7, "dev1", "triage")]}}),
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
+            ("a process in the guest holds or waits for the heavy-work lock", {"locked": {"acer-swift/dev1": 1}}),
             ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
             ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
                 **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "locked": {"acer-swift/dev1": 0, "acer-swift/dev2": 1}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE, f"a guest with the heavy-work lock closed, beside another slot that has it "
+                                           f"open, is freed as before ({r.units()}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 1)]}, "locked": {"acer-swift/dev1": 1}, "work": {"acer-swift/dev1": 0}},
+            slots=[slot("dev1")])
+    check(r.rc == 0 and not r.claims(), f"a slot whose guest has the heavy-work lock open gets no job, even with an "
+                                        f"empty work dir and no pane ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "locked": "down"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and not r.units() and "worker_heavy_lock_open" in r.err,
+          f"a failing lock query skips every slot, named in the log ({r.rc}, {r.units()}, {r.err[-300:]})")
     triage = {**world, "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: ready")]}}
     r = run(tmp, triage, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [post(20, "agent:pool-ready"), freed_on()] and not r.claims(),

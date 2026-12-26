@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import atexit
+import fcntl
 import importlib.util
 import os
 import shutil
@@ -111,6 +112,33 @@ def sleeper(cwd: Path) -> int:
     CHILDREN.append(pid)
     if not ready:
         raise OSError(f"sleeper could not enter {cwd}")
+    return pid
+
+
+def locker(lock: Path, wait: bool) -> int:
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(r)
+            fd = os.open(lock, os.O_RDONLY)
+            if not wait:
+                if os.fork() == 0:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    os._exit(0)
+                os.wait()
+            os.write(w, b"x")
+            if wait:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            time.sleep(600)
+        finally:
+            os._exit(0)
+    os.close(w)
+    ready = os.read(r, 1)
+    os.close(r)
+    CHILDREN.append(pid)
+    if not ready:
+        raise OSError(f"locker could not open {lock}")
     return pid
 
 
@@ -360,6 +388,27 @@ with tempfile.TemporaryDirectory() as tmp:
           " them in, duplicates not counted",
           task_rows(rows, "crowd"),
           sorted([info("crowd", "same", "1"), *(info("crowd", "r", str(i + 100)) for i in range(31))]))
+    check("without --heavy-lock no slot has a worker_heavy_lock_open series",
+          [k for k in rows if k.startswith("worker_heavy_lock_open")], [])
+    lock = host / "heavy-work.lock"
+    lock.touch()
+    in_cgroup(cg / "thaw.service" / "payload", sleeper(root), locker(lock, wait=False))
+    in_cgroup(cg / "nest.service" / "payload" / "user.slice", GONE_PID, locker(lock, wait=True))
+    slots = ["dev1", "thaw", "nest", "nesting", "dev4", "pi1"]
+    locked = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", lock, *slots])
+    got = dict(line.rpartition(" ")[::2] for line in (host / "lock.prom").read_text().splitlines()
+               if line.startswith("worker_heavy_lock_open"))
+    check("with --heavy-lock a running slot is 1 while a process in its cgroup tree holds the flock on the lock file, taken as the"
+          " guests' wrapper takes it, by a child that locked the shared fd and exited (thaw), or waits for it (nest), 0 with processes that have other files open (dev1); a slot whose cgroup"
+          " cannot be read (nesting) and a stopping or stopped one (dev4, pi1) have no series",
+          (locked.returncode, {s: got.get(f'worker_heavy_lock_open{{slot="{s}"}}') for s in slots}),
+          (0, {"dev1": "0", "thaw": "1", "nest": "1", "nesting": None, "dev4": None, "pi1": None}))
+    missing = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", host / "no.lock", "dev1"])
+    check("a --heavy-lock file that cannot be read gives no worker_heavy_lock_open series, one stderr line, and the"
+          " other series as before",
+          (missing.returncode, "worker_heavy_lock_open{" in (host / "lock.prom").read_text(),
+           'worker_up{slot="dev1"} 1' in (host / "lock.prom").read_text(), missing.stderr.count("heavy lock")),
+          (0, False, True, 1))
     text = out.read_text(encoding="utf-8")
     drop = [sys.executable, HERE / "worker-metrics.py", "--drop-stale", out]
     after = {}
@@ -429,7 +478,7 @@ with tempfile.TemporaryDirectory() as tmp:
           " ControlGroup; a lock line on another inode is ignored",
           idle, (0, "", {"worker_heavy_lock_held": "1", 'worker_heavy_lock_waiters{waiter="host"}': "0",
                          'worker_heavy_lock_waiters{waiter="dev1"}': "0", 'worker_heavy_lock_wait_seconds{waiter="host"}': "0",
-                         'worker_heavy_lock_wait_seconds{waiter="dev1"}': "0"}))
+                         'worker_heavy_lock_wait_seconds{waiter="dev1"}': "0", 'worker_heavy_lock_open{slot="dev1"}': "0"}))
     free = lock_rows([f"2: FLOCK  ADVISORY  WRITE 99 {other} 0 EOF"])
     check("a heavy lock nobody holds is held 0", free[2].get("worker_heavy_lock_held"), "0")
     rc, err, busy = lock_rows([f"1: FLOCK  ADVISORY  WRITE 4321 {key} 0 EOF",
@@ -442,6 +491,8 @@ with tempfile.TemporaryDirectory() as tmp:
           (rc, err, busy.get("worker_heavy_lock_held"),
            {w: busy.get(f'worker_heavy_lock_waiters{{waiter="{w}"}}') for w in ("host", "dev1", "pi1")}),
           (0, "", "1", {"host": "4", "dev1": "3", "pi1": None}))
+    check("a slot with a process blocked on the lock has it open, the host has no such series",
+          [(k, v) for k, v in busy.items() if k.startswith("worker_heavy_lock_open")], [('worker_heavy_lock_open{slot="dev1"}', "1")])
     ages = {w: int(busy.get(f'worker_heavy_lock_wait_seconds{{waiter="{w}"}}', "-1")) for w in ("host", "dev1")}
     check("the wait is the age of the oldest waiter of the group from btime and its start ticks, one with no cgroup file"
           " in host; a waiter whose stat is unreadable, or that is no flock process (a long-lived python), counts but has"
