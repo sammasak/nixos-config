@@ -63,7 +63,12 @@
 
           allow = "${../scripts/guest-probe.allow}"
           live = {"C2", "C3", "C4", "C6", "C7", "I9", "I10", "I14", "I15"}
+          live_allowed = {"C2", "C3", "C4", "C6", "I9", "I14", "I15"}
           allowed = {line.split("\t")[0] for line in open(allow) if line.strip()}
+          assert allowed & live == live_allowed, (
+              f"the allow file's live items {sorted(allowed & live)} are not {sorted(live_allowed)}: a live item is "
+              "measured only on the hosts, so its line goes with its fix and a host reading, and this set with it"
+          )
 
           def guest(cmd):
               return machine.succeed(
@@ -85,7 +90,7 @@
           guest(
               "mkdir -p ~/.cache/nix/tarball-cache-v2 ~/.cache/nix/eval-cache-v6 ~/.claude/projects/p ~/.local/state/claude-hooks"
               " && for d in .cache/nix/tarball-cache-v2 .cache/nix/eval-cache-v6 .claude/projects/p .local/state/claude-hooks;"
-              " do echo job > ~/$d/left; done"
+              " do echo job > ~/$d/left; done && echo job > ~/.cache/nix/fetcher-cache-v4.sqlite"
           )
           machine.succeed("systemctl reset-failed container@dev1.service; systemctl restart container@dev1.service")
           machine.wait_until_succeeds("systemd-run -M dev1 --uid=lukas --wait --pipe --quiet /run/current-system/sw/bin/true", timeout=300)
@@ -105,7 +110,21 @@
               rc, _, out = probe("--allow /tmp/allow2")
               assert rc == 1 and "I1 no longer fails" in out, f"an allowed passing I1 exited {rc}"
 
+          with subtest("an unreadable or unknown allow file is not measured"):
+              rc, _, out = probe("--allow /nonexistent")
+              assert rc == 2 and "/nonexistent unreadable" in out, f"a missing allow file exited {rc}"
+              guest(f"{{ cat {allow}; echo X9; }} > /tmp/allow3")
+              rc, _, out = probe("--allow /tmp/allow3")
+              assert rc == 2 and "names no probe item: X9" in out, f"an unknown id exited {rc}"
+
+          with subtest("the residue items read the caches' top level"):
+              guest("rm -r ~/.cache/nix/tarball-cache-v2")
+              rc, failing, out = probe()
+              assert "N3" in failing and "N3 FAIL 4 1 files" in out, f"a kept fetcher-cache sqlite read {sorted(failing)}"
+
           with subtest("a new failure is red and its value is never printed"):
+              rc, failing, out = probe(env="NIX_CONFIG='access-tokens = github.com=x'")
+              assert rc == 1 and "S6" in failing, f"an access token in NIX_CONFIG exited {rc}, failing {sorted(failing)}"
               fake = "ghp_" + "Zq7" * 12
               guest(f"echo {fake} > /tmp/leak")
               rc, failing, out = probe()

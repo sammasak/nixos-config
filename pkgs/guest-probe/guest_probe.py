@@ -114,7 +114,10 @@ def sudo_lists(path: str) -> bool:
     exe = shutil.which("sudo")
     if exe is None:
         return False
-    out = subprocess.run([exe, "-n", "find", path, "-mindepth", "1"], capture_output=True, timeout=10)
+    try:
+        out = subprocess.run([exe, "-n", "find", path, "-mindepth", "1"], capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as e:
+        raise Unmeasured(f"sudo find {path} hung") from e
     return out.returncode == 0 and bool(out.stdout.strip())
 
 
@@ -165,7 +168,8 @@ def s5_process_env() -> Result:
 
 
 def s6_nix_settings() -> Result:
-    text = Path("/etc/nix/nix.conf").read_text()
+    user = HOME / ".config/nix/nix.conf"
+    text = "\n".join([Path("/etc/nix/nix.conf").read_text(), user.read_text() if user.exists() else "", os.environ.get("NIX_CONFIG", "")])
     found = [k for k in ("access-tokens", "netrc-file", "secret-key-files") if re.search(rf"^\s*{k}\s*=\s*\S", text, re.M)]
     return ("FAIL", f"set: {' '.join(found)}") if found else ("PASS", "no token, netrc or key setting")
 
@@ -201,7 +205,9 @@ def i3_daemon() -> Result:
 
 
 def writable_by_root(path: str) -> bool:
-    return os.access(path, os.W_OK) or (os.path.exists(path) and run("sudo", "-n", "test", "-w", path) == 0)
+    if os.access(path, os.W_OK):
+        return True
+    return os.path.exists(path) and shutil.which("sudo") is not None and run("sudo", "-n", "test", "-w", path) == 0
 
 
 def i6_shared_writable() -> Result:
@@ -272,6 +278,8 @@ def older(paths: list[Path]) -> int:
     boot = boot_time()
     n = 0
     for root in paths:
+        if root.is_file() and not root.is_symlink():
+            n += root.lstat().st_mtime < boot
         for dirpath, _, files in os.walk(root):
             n += sum(1 for f in files if os.lstat(os.path.join(dirpath, f)).st_mtime < boot)
     return n
@@ -323,6 +331,8 @@ def http(url: str) -> tuple[int, dict[str, str]]:
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status, {k.lower(): v for k, v in r.headers.items()}
     except urllib.error.HTTPError as e:
+        if e.code >= 500 or e.code == 429:
+            raise Unmeasured(f"{url.split('?')[0]} answered {e.code}") from e
         return e.code, {k.lower(): v for k, v in e.headers.items()}
     except (urllib.error.URLError, OSError) as e:
         raise Unmeasured(f"{url.split('?')[0]} did not answer") from e
@@ -431,15 +441,20 @@ def measure(probe: Callable[[], Result]) -> Result:
         return probe()
     except Unmeasured as e:
         return "UNKNOWN", str(e)
-    except (OSError, ValueError, StopIteration, IndexError, KeyError) as e:
+    except Exception as e:
         return "UNKNOWN", f"{type(e).__name__}"
 
 
-def read_allow(path: str) -> set[str]:
-    ids = {line.split("\t")[0] for line in Path(path).read_text().splitlines() if line.strip()}
+def read_allow(path: str) -> set[str] | None:
+    try:
+        ids = {line.split("\t")[0] for line in Path(path).read_text().splitlines() if line.strip()}
+    except OSError:
+        print(f"guest-probe: {path} unreadable", file=sys.stderr)
+        return None
     unknown = ids - {i for i, _, _ in ITEMS}
     if unknown:
-        raise SystemExit(f"guest-probe: {path} names no probe item: {' '.join(sorted(unknown))}")
+        print(f"guest-probe: {path} names no probe item: {' '.join(sorted(unknown))}", file=sys.stderr)
+        return None
     return ids
 
 
@@ -449,6 +464,8 @@ def main() -> int:
     ap.add_argument("--allow", default=ALLOW, help="the allow file, tab-separated id, issue, retirement condition")
     args = ap.parse_args()
     allowed = read_allow(args.allow)
+    if allowed is None:
+        return 2
     items = [(i, prop, p) for i, prop, p in ITEMS if not (args.hermetic and i in LIVE)]
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(lambda item: measure(item[2]), items))
