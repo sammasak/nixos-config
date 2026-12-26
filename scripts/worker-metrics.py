@@ -14,9 +14,13 @@ that fails logs why, exits 1 and leaves no worker.prom; `--drop-stale` as the un
 after a kill (SERVICE_RESULT other than success). Per host, no slot label, the size and count of the regular files
 directly in <state-dir>/snapshots/kept (worker-reset-keep's archives, nixos-config#1890), read without following a
 symlink; a kept directory that is missing, unreadable or holds more than MAX_SCAN entries gives neither series, with
-one stderr line.
+one stderr line. With `--heavy-lock FILE` (nixos-config#2073), per active slot, whether a process in its cgroup tree
+has FILE open (an fd on FILE's device and inode in <proc>/<pid>/fd): it waits for the heavy-work flock or holds it,
+its build then running in the host's nix-daemon with the guest's own CPU flat. A FILE or cgroup that cannot be read
+gives no series, FILE with one stderr line.
 
-Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] SLOT...
+Usage: worker-metrics --out FILE --state-dir DIR --systemctl PATH [--cgroup-root DIR] [--proc DIR] [--heavy-lock FILE]
+       SLOT...
        | --drop-stale FILE | --list
 """
 
@@ -33,7 +37,8 @@ import sys
 from typing import Literal
 
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds",
-                 "worker_work_entries", "worker_task_info", "worker_kept_bytes", "worker_kept_archives"]
+                 "worker_work_entries", "worker_task_info", "worker_kept_bytes", "worker_kept_archives",
+                 "worker_heavy_lock_open"]
 METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
@@ -44,6 +49,7 @@ METRICS: dict[Metric, str] = {
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
     "worker_kept_bytes": "The bytes of the regular files directly in the host's snapshots/kept, the reset slots' kept archives.",
     "worker_kept_archives": "The number of regular files directly in the host's snapshots/kept.",
+    "worker_heavy_lock_open": "1 while a process in the slot has the host's heavy-work lock file open, waiting for its flock or holding it, else 0.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "CPUUsageNSec", "ActiveEnterTimestamp",
          "ControlGroup")
@@ -145,6 +151,30 @@ def worked_in(proc: str, pids: list[int], home: Ident) -> set[Ident]:
         finally:
             os.close(fd)
     return found
+
+
+def lock_open(proc: str, cgroup: str, lock: Ident) -> int | None:
+    try:
+        pids = slot_pids(cgroup)
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with os.scandir(f"{proc}/{pid}/fd") as fds:
+                if any((st := e.stat()).st_dev == lock[0] and st.st_ino == lock[1] for e in itertools.islice(fds, MAX_SCAN)):
+                    return 1
+        except OSError:
+            continue
+    return 0
+
+
+def lock_ident(path: str | None) -> Ident | None:
+    try:
+        st = os.stat(path) if path else None
+    except OSError as e:
+        print(f"worker-metrics: heavy lock {path} unreadable ({e.strerror}): unknown", file=sys.stderr)
+        return None
+    return (st.st_dev, st.st_ino) if st else None
 
 
 def read_head(work: int, name: str) -> tuple[Ident, bytes]:
@@ -257,7 +287,8 @@ def integer(slot: str, props: dict[str, str], key: str, prefix: str = "") -> int
     return int(digits)
 
 
-def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_root: str, proc: str) -> list[Row]:
+def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_root: str, proc: str,
+              lock: Ident | None = None) -> list[Row]:
     active = props["ActiveState"] == "active"
     rows: list[Row] = [("worker_up", int(active), {})]
     if "FreezerState" in props:
@@ -277,14 +308,17 @@ def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_
         rows.append(("worker_work_entries", entries, {}))
     if not active or not props.get("ControlGroup", "").startswith("/"):
         return rows
+    if lock and (held := lock_open(proc, cgroup_root + props["ControlGroup"], lock)) is not None:
+        rows.append(("worker_heavy_lock_open", held, {}))
     return rows + [("worker_task_info", 1, t) for t in tasks(state_dir / slot / "home", cgroup_root + props["ControlGroup"], proc)]
 
 
-def render(slots: list[str], state_dir: pathlib.Path, read: dict[str, dict[str, str]], cgroup_root: str, proc: str) -> str:
+def render(slots: list[str], state_dir: pathlib.Path, read: dict[str, dict[str, str]], cgroup_root: str, proc: str,
+           lock: Ident | None = None) -> str:
     rows: dict[str, list[str]] = {m: [] for m in METRICS}
     for slot in slots:
         if slot in read:
-            for metric, value, kv in slot_rows(slot, state_dir, read[slot], cgroup_root, proc):
+            for metric, value, kv in slot_rows(slot, state_dir, read[slot], cgroup_root, proc, lock):
                 rows[metric].append(series(metric, value, slot=slot, **kv))
         else:
             print(f"worker-metrics: container@{slot} not loaded or unreadable: unknown", file=sys.stderr)
@@ -315,6 +349,7 @@ def main() -> int:
     parser.add_argument("--systemctl")
     parser.add_argument("--cgroup-root", default="/sys/fs/cgroup")
     parser.add_argument("--proc", default="/proc")
+    parser.add_argument("--heavy-lock")
     parser.add_argument("slots", nargs="*")
     args = parser.parse_args()
     if args.list:
@@ -329,7 +364,7 @@ def main() -> int:
         parser.error("--out, --state-dir and --systemctl are required")
     try:
         write(args.out, render(args.slots, pathlib.Path(args.state_dir), units(args.systemctl, args.slots), args.cgroup_root,
-                               args.proc))
+                               args.proc, lock_ident(args.heavy_lock)))
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as e:
         print(f"worker-metrics: {e}; no worker.prom", file=sys.stderr)
         pathlib.Path(args.out).unlink(missing_ok=True)

@@ -1,0 +1,1 @@
+python	482	#2073	the label-driven picker (#1688), one statement over its count at #2073 for the read of worker_heavy_lock_open that keeps a slot waiting for or holding the heavy-work lock busy; retire when the picker loses a statement elsewhere

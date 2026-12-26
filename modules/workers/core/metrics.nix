@@ -61,6 +61,8 @@ in
               cfg.stateDir
               "--systemctl"
               "${config.systemd.package}/bin/systemctl"
+              "--heavy-lock"
+              "/run/work-locks/heavy-work.lock"
             ]
             ++ lib.attrNames cfg.instances
           );

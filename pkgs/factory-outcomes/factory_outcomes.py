@@ -38,8 +38,9 @@ and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue'
 to the merge are only Slot:, Job:, Grade: and Evidence: lines or a merge comment (unattended); a malformed state file
 is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the
 picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy
-while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more, else stuck: an idle claim's
-guest with no CPU reading is stuck, as before the reading existed.
+while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
+heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
+nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
@@ -558,7 +559,8 @@ def claims(kept: dict[str, tuple[str, str, float]]) -> set[tuple[str, str]]:
 
 
 def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]],
-          listed: set[tuple[str, str]], cpu: dict[tuple[str, str], float]) -> dict[tuple[str, str], int]:
+          listed: set[tuple[str, str]], cpu: dict[tuple[str, str], float],
+          locked: frozenset[tuple[str, str]] = frozenset()) -> dict[tuple[str, str], int]:
     busy = {(t.get("node"), t.get("slot")) for t in tasks if (t.get("repo", ""), t.get("issue", "")) in live}
     found: dict[tuple[str, str], int] = {}
     for m, entries in work:
@@ -566,7 +568,7 @@ def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]],
         if (host, slot) not in listed:
             continue
         found |= {(host, s): found.get((host, s), 0) for s in SLOT_STATES}
-        working = (host, slot) in busy or cpu.get((host, slot), 0.0) >= FLAT
+        working = (host, slot) in busy or cpu.get((host, slot), 0.0) >= FLAT or (host, slot) in locked
         st = "free" if entries == 0 and (host, slot) not in busy else "busy" if working else "stuck"
         found[host, st] += 1
     return found
@@ -664,7 +666,7 @@ def dump(state: State) -> str:
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
 WORK = "worker_work_entries and on (node, slot) (worker_up == 1)"
-TASKS = "worker_task_info"
+TASKS, LOCKED = "worker_task_info", "worker_heavy_lock_open == 1"
 
 
 def vector(url: str, promql: str) -> list[tuple[dict[str, str], float]]:
@@ -817,10 +819,11 @@ def main(argv: list[str] | None = None) -> int:
     hosts = json.loads(pathlib.Path(a.probes).read_text())
     try:
         work, tasks = vector(a.prometheus, WORK), [m for m, _ in vector(a.prometheus, TASKS)]
-        cpu, whole = {(m.get("node", ""), m.get("slot", "")): v for m, v in vector(a.prometheus, CPU)}, True
+        cpu, waiting, whole = {(m.get("node", ""), m.get("slot", "")): v for m, v in vector(a.prometheus, CPU)}, \
+            frozenset((m.get("node", ""), m.get("slot", "")) for m, _ in vector(a.prometheus, LOCKED)), True
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, subprocess.TimeoutExpired) as e:
         print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
-        work, tasks, cpu, whole = [], [], {}, False
+        work, tasks, cpu, waiting, whole = [], [], {}, frozenset(), False
     out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
     loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)))
     merged: list[tuple[str, str, float, list[str]]] = []
@@ -886,7 +889,7 @@ def main(argv: list[str] | None = None) -> int:
                 out.add("factory_state_dwell_seconds_bucket", n, repo=repo, state=s, le=le)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
     listed = {(e["host"], e["slot"]) for e in json.loads(pathlib.Path(a.slots).read_text())}
-    for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu).items()):
+    for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if unpinned:
         locked = pins(clone, a.owner)

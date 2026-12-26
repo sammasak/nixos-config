@@ -217,7 +217,8 @@ First: `systemctl --user status factory-pick` and `journalctl --user -u factory-
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
-background subagent, counts as busy. It goes to homelab-improvements, not the owner page.
+background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
+(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryNoDelivery

@@ -373,6 +373,10 @@ def check_states(fo, exe):
     check(got == want, f"an idle claim (work, no live task) whose guest used {fo.FLAT} cores or more over 15 min is "
           f"busy, not stuck (msi dev2 at 0.4 and at {fo.FLAT}); one whose guest was flat (0, or just under) is stuck; "
           f"an empty work dir is free whatever its CPU ({got})")
+    got = fo.slots(idle, [], set(), listed, cpu, frozenset({("msi-ms7758", "dev1"), ("acer-swift", "dev2")}))
+    check(got == {**want[0], ("msi-ms7758", "busy"): 2, ("msi-ms7758", "stuck"): 0},
+          f"an idle claim with a flat guest that has the heavy-work lock open (msi dev1: it waits for the flock, or "
+          f"holds it while the host builds) is busy, not stuck; the lock makes no empty slot busy ({got})")
     got = fo.slots([({"node": "msi-ms7758", "slot": "dev1"}, 0.0)], [{"node": "msi-ms7758", "slot": "dev1", "repo": "r",
                                                                       "issue": "2"}], {("r", "2")}, listed, {})
     check(got[("msi-ms7758", "busy")] == 1, f"a live claim is busy even with no work entries ({got})")
@@ -1178,6 +1182,13 @@ def check_loop(exe, fo, tmp, src, shas):
           f"cores is busy and dev1's, flat, is stuck ({got})")
     kept = json.loads((state / "deployed.json").read_text())
     check("live" not in kept, f"the state file keeps no probe-made live stamp ({sorted(kept)})")
+    a["vectors"][fo.LOCKED] = [({"node": "msi-ms7758", "slot": "dev1"}, 1)]
+    step("the same merge, read again with worker_heavy_lock_open 1 for msi dev1", waiting)
+    rows = series(out.read_text() if out.exists() else "")
+    got = {s: rows.get(key("factory_slots", host="msi-ms7758", state=s)) for s in ("busy", "free", "stuck")}
+    check(got == {"busy": 2, "free": 0, "stuck": 0}, f"through the CLI, msi dev1's flat guest with the heavy-work lock "
+          f"open is busy, not stuck ({got})")
+    del a["vectors"][fo.LOCKED]
     (deploy / "acer-swift.live").write_text(json.dumps({"102": {"sha": c4, "check": "x", "result": "fail", "at": 1797850600}}))
     (deploy / "black-pi.live").write_text(json.dumps({"101": {"sha": c4, "check": "x", "result": "pass", "at": 1797850600}}))
     step("a failed Live-check on acer and another PR's pass on black-pi leave 102 awaiting on both", waiting)

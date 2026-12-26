@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import atexit
+import fcntl
 import importlib.util
 import os
 import shutil
@@ -111,6 +112,29 @@ def sleeper(cwd: Path) -> int:
     CHILDREN.append(pid)
     if not ready:
         raise OSError(f"sleeper could not enter {cwd}")
+    return pid
+
+
+def locker(lock: Path, wait: bool) -> int:
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(r)
+            fd = os.open(lock, os.O_RDONLY)
+            if not wait:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            os.write(w, b"x")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            time.sleep(600)
+        finally:
+            os._exit(0)
+    os.close(w)
+    ready = os.read(r, 1)
+    os.close(r)
+    CHILDREN.append(pid)
+    if not ready:
+        raise OSError(f"locker could not open {lock}")
     return pid
 
 
@@ -360,6 +384,27 @@ with tempfile.TemporaryDirectory() as tmp:
           " them in, duplicates not counted",
           task_rows(rows, "crowd"),
           sorted([info("crowd", "same", "1"), *(info("crowd", "r", str(i + 100)) for i in range(31))]))
+    check("without --heavy-lock no slot has a worker_heavy_lock_open series",
+          [k for k in rows if k.startswith("worker_heavy_lock_open")], [])
+    lock = host / "heavy-work.lock"
+    lock.touch()
+    in_cgroup(cg / "thaw.service" / "payload", sleeper(root), locker(lock, wait=False))
+    in_cgroup(cg / "nest.service" / "payload" / "user.slice", GONE_PID, locker(lock, wait=True))
+    slots = ["dev1", "thaw", "nest", "nesting", "dev4", "pi1"]
+    locked = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", lock, *slots])
+    got = dict(line.rpartition(" ")[::2] for line in (host / "lock.prom").read_text().splitlines()
+               if line.startswith("worker_heavy_lock_open"))
+    check("with --heavy-lock a running slot is 1 while a process in its cgroup tree holds the flock on the lock file"
+          " (thaw) or waits for it (nest), 0 with processes that have other files open (dev1); a slot whose cgroup"
+          " cannot be read (nesting) and a stopping or stopped one (dev4, pi1) have no series",
+          (locked.returncode, {s: got.get(f'worker_heavy_lock_open{{slot="{s}"}}') for s in slots}),
+          (0, {"dev1": "0", "thaw": "1", "nest": "1", "nesting": None, "dev4": None, "pi1": None}))
+    missing = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", host / "no.lock", "dev1"])
+    check("a --heavy-lock file that cannot be read gives no worker_heavy_lock_open series, one stderr line, and the"
+          " other series as before",
+          (missing.returncode, "worker_heavy_lock_open{" in (host / "lock.prom").read_text(),
+           'worker_up{slot="dev1"} 1' in (host / "lock.prom").read_text(), missing.stderr.count("heavy lock")),
+          (0, False, True, 1))
     text = out.read_text(encoding="utf-8")
     drop = [sys.executable, HERE / "worker-metrics.py", "--drop-stale", out]
     after = {}
