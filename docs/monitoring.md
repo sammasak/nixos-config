@@ -85,6 +85,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 `/etc/grafana-dashboards` into the Observability folder.
 - A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
   hosts become its options, all selected; no dashboard lists a host by hand.
+- A stat or bar-gauge panel whose query returns nothing prints its "no data" in the theme's text colour, never in
+  the first threshold colour (green on most panels): `dashboards.nix` adds that value mapping to each one that has
+  none of its own (#2057).
 - Every panel carries a description, a sentence on what it shows and what a good or bad reading is; rows and text
   panels are exempt. `modules/homelab/monitoring/dashboard-descriptions.nix` fails black-pi's evaluation, and with
   it `grafana-dashboards`, when a panel without one is not in
