@@ -117,7 +117,7 @@ rec {
   '';
   check =
     c:
-    pkgs.runCommand "artex-rendered" { } ''
+    pkgs.runCommandLocal "artex-rendered" { } ''
       ${script}
       rendered ${args c}
       touch $out
