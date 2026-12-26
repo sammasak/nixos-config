@@ -92,6 +92,11 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   list in the same PR; a new exporter metric nothing reads fails until it is shown, alerted on or dropped. The list is
   what the fleet can export at build time (node-exporter's from its fixtures), not what black-pi holds: the live
   count is `curl -s $PROMETHEUS/api/v1/label/__name__/values` from acer or lenovo.
+- Every panel carries a description, a sentence on what it shows and what a good or bad reading is; rows and text
+  panels are exempt. `modules/homelab/monitoring/dashboard-descriptions.nix` fails black-pi's evaluation, and with
+  it `grafana-dashboards`, when a panel without one is not in
+  `modules/homelab/monitoring/panels-without-description.txt` or a listed panel has gained one. The list only
+  shrinks (#2057): 172 panels when it was written.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - The factory's front page (#2018) is generated in Nix: `modules/homelab/monitoring/dashboards/factory-map.nix` draws one Canvas panel per
