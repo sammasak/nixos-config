@@ -276,6 +276,26 @@ The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
 
+## FactoryCanScaleUp
+
+Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` or the oldest open ready
+item over 30 min, and `factory:slots_busy:ratio` over 0.8 for a full 2 h of samples) and the host's
+`factory:host_scale_verdict` is 1: its `factory_host_slot_headroom` is at least 1 and its memory pressure (some) is
+under 10 %. Capacity is floor(min(memory budget / peak slot memory, core budget / p95 slot cores)), the budget being the
+host's total less its own services' p95 (`modules/homelab/monitoring/rules/capacity-verdict.yaml`); `resource` names
+the smaller. A slot's cost is the host's costliest slot, by 24 h peak memory (one `nix` evaluation in a slot reaches 8 GiB, #2062)
+and p95 cores, or the fleet's for a host with slots but no reading yet, at least 256 MiB and 0.1 core. Model quota is not read yet. Any host at scale down makes the fleet verdict scale down.
+Info: it reaches no one, it shows on the factory map's Capacity row.
+First: the Capacity row on `/d/factory-map`, then add a slot on that host.
+
+## FactoryOverCommitted
+
+Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when memory pressure (full) stayed over
+5 % for 10 min, `oom` when a slot pool had an OOM kill in the last hour, `heavy-lock` when a heavy-lock waiter waited
+over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
+`factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
+First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
+
 ## LocalLaneRescueHigh
 
 Fires: for 30 min, one served model's share is under 30 % with at least 10 tasks in 7 days (#807). The served model is
