@@ -4,8 +4,17 @@ let
   inherit (look) ink status prom;
 
   job = ''job="node-exporter"'';
-  awaiting = "factory_pr_awaiting_live_timestamp_seconds{${job}}";
-  deployed = "factory_pr_deployed_timestamp_seconds{${job}}";
+  mine = ''${job},repo=~"$repo"'';
+  awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
+  deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
+  verified = "(max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{${mine}}) > time() - 86400)";
+  merged = "factory_pr_merged_timestamp_seconds{${mine}}";
+  opened = "factory_pr_opened_timestamp_seconds{${mine}}";
+  liveCount = "(count(${verified}) or vector(0))";
+  mergeToLive = "quantile(0.5, ${verified} - on (repo, pr) ${merged})";
+  stay =
+    state:
+    ''histogram_quantile(0.5, sum by (le) (increase(factory_state_dwell_seconds_bucket{${mine},state="${state}"}[24h])))'';
   undeployed = "(${awaiting} unless on (repo, pr, host) ${deployed})";
   unread = "(${awaiting} and on (repo, pr, host) ${deployed})";
   fresh = "(time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200)";
@@ -77,38 +86,38 @@ let
       line = "A work item is an issue and the change that closes it. It moves left to right; the lower row holds the detours.";
       columns = 7;
       rows = 5;
-      dive = state: "/d/factory-work-item?var-state=${state}";
+      dive = state: "/d/factory-work-item?var-state=${state}&\${repo:queryparam}";
       targets = [
         {
-          expr = "sum by (state) (factory_state_items{${job}})";
+          expr = "sum by (state) (factory_state_items{${mine}})";
           legend = "{{state}} items";
         }
         {
-          expr = "sum by (state) (factory_state_items{${job}}) - sum by (state) (factory_state_unassigned_items{${job}})";
+          expr = "sum by (state) (factory_state_items{${mine}}) - sum by (state) (factory_state_unassigned_items{${mine}})";
           legend = "{{state}} assigned";
         }
         {
-          expr = "max by (state) (factory_state_oldest_seconds{${job}})";
+          expr = "max by (state) (factory_state_oldest_seconds{${mine}})";
           legend = "{{state}} oldest";
         }
         {
-          expr = "max by (state) (factory_state_oldest_seconds{${job}}) / on (state) (${limitVector "work-item"})";
+          expr = "max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})";
           legend = "{{state}} load";
         }
         {
-          expr = "round(sum by (state) (increase(factory_state_dwell_seconds_count{${job}}[24h])))";
+          expr = "round(sum by (state) (increase(factory_state_dwell_seconds_count{${mine}}[24h])))";
           legend = "{{state}} left";
         }
         {
-          expr = "histogram_quantile(0.5, sum by (state, le) (increase(factory_state_dwell_seconds_bucket{${job}}[24h])))";
+          expr = "histogram_quantile(0.5, sum by (state, le) (increase(factory_state_dwell_seconds_bucket{${mine}}[24h])))";
           legend = "{{state}} median";
         }
         {
-          expr = ''sum(factory_issues{${job},state="unlabelled"})'';
+          expr = ''sum(factory_issues{${mine},state="unlabelled"})'';
           legend = "untriaged items";
         }
         {
-          expr = "factory:verified_deliveries:count24h";
+          expr = liveCount;
           legend = "completed items";
         }
       ];
@@ -430,11 +439,11 @@ let
           legend = "deployed load";
         }
         {
-          expr = "factory:verified_deliveries:count24h";
+          expr = liveCount;
           legend = "live items";
         }
         {
-          expr = "factory:merge_to_live_seconds:p50_24h";
+          expr = mergeToLive;
           legend = "live median";
         }
       ];
@@ -1107,35 +1116,251 @@ let
   step = color: value: { inherit color value; };
 
   overLimit = lib.concatStringsSep " or " [
-    "(max by (state) (factory_state_oldest_seconds{${job}}) / on (state) (${limitVector "work-item"}) > 1)"
+    "(max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"}) > 1)"
   ];
   problems = "(count(${overLimit}) or vector(0)) + (sum(factory_slots{${job},state=\"stuck\"}) or vector(0))";
+
+  byName = name: properties: {
+    matcher = {
+      id = "byName";
+      options = name;
+    };
+    inherit properties;
+  };
+  prop = id: value: { inherit id value; };
+  perRepo = refId: expr: {
+    datasource = prom;
+    inherit refId expr;
+    format = "table";
+    instant = true;
+    range = false;
+  };
+  everyRepo = "0 * count by (repo) (factory_state_items{${mine}})";
+  projectStates = map (
+    s: lib.findFirst (n: n.state == s) null machines.work-item.nodes
+  ) look.workItemOrder;
+  projectLink = n: {
+    title = "Open ${n.title} for \${__data.fields.repo}";
+    url = "/d/factory-work-item?var-state=${n.state}&var-repo=\${__data.fields.repo}";
+  };
+  projectColumns = [
+    {
+      field = "Value #NEW";
+      expr = ''sum by (repo) (factory_issues{${mine},state="unlabelled"})'';
+      properties = [
+        (prop "displayName" "New")
+        (prop "description" "New, not sorted: open issues with no label. No age is measured yet.")
+        (prop "links" [
+          {
+            title = "Open New, not sorted for \${__data.fields.repo}";
+            url = "/d/factory-work-item?var-state=untriaged&var-repo=\${__data.fields.repo}";
+          }
+        ])
+      ];
+    }
+  ]
+  ++ lib.concatMap (
+    n:
+    let
+      short = look.workItemShort.${n.state};
+      seconds = minutes n.limit * 60;
+    in
+    [
+      {
+        field = "Value #${n.state}";
+        expr = ''sum by (repo) (factory_state_items{${mine},state="${n.state}"})'';
+        properties = [
+          (prop "displayName" short)
+          (prop "description" "${n.title}: items in this state now.")
+          (prop "links" [ (projectLink n) ])
+        ];
+      }
+      {
+        field = "Value #${n.state}_oldest";
+        expr = ''max by (repo) (factory_state_oldest_seconds{${mine},state="${n.state}"})'';
+        properties = [
+          (prop "displayName" "${short} oldest")
+          (prop "description" "${n.title}: how long the oldest item has waited. Limit ${n.limit}; amber at 80 % of it, red past it.")
+          (prop "unit" "s")
+          (prop "decimals" 0)
+          (prop "custom.cellOptions" { type = "color-text"; })
+          (prop "thresholds" {
+            mode = "absolute";
+            steps = [
+              (step status.ok null)
+              (step status.near (seconds * 4 / 5))
+              (step status.over seconds)
+            ];
+          })
+          (prop "mappings" [
+            {
+              type = "value";
+              options."0" = {
+                text = "none";
+                color = status.empty;
+                index = 0;
+              };
+            }
+          ])
+          (prop "links" [ (projectLink n) ])
+        ];
+      }
+    ]
+  ) projectStates
+  ++ [
+    {
+      field = "Value #MERGED";
+      expr = "count by (repo) (${merged} > time() - 86400) or ${everyRepo}";
+      properties = [
+        (prop "displayName" "Merged, 24 h")
+        (prop "description" "Changes merged in the last 24 hours.")
+      ];
+    }
+    {
+      field = "Value #LIVE";
+      expr = "count by (repo) (${verified}) or 0 * count by (repo) (factory_pr_verified_live_timestamp_seconds{${mine}} or ${awaiting})";
+      properties = [
+        (prop "displayName" "Live, 24 h")
+        (prop "description" "Merged changes that passed a check on a host in the last 24 hours. Only the repository the hosts deploy from is followed to live; the others are done at merge.")
+        (prop "mappings" [
+          {
+            type = "special";
+            options = {
+              match = "null";
+              result = {
+                text = "not followed";
+                color = ink.dim;
+                index = 0;
+              };
+            };
+          }
+        ])
+      ];
+    }
+    {
+      field = "Value #PIN";
+      expr = "max by (repo) (factory_pin_behind_seconds{${mine}})";
+      properties = [
+        (prop "displayName" "Not pinned for")
+        (prop "description" "Age of the oldest merged change that the deploy repository does not pin yet, so it reaches no host. Limit 3 days. Empty for the deploy repository itself.")
+        (prop "unit" "s")
+        (prop "decimals" 0)
+        (prop "custom.cellOptions" { type = "color-text"; })
+        (prop "thresholds" {
+          mode = "absolute";
+          steps = [
+            (step status.ok null)
+            (step status.near (3 * 86400 * 4 / 5))
+            (step status.over (3 * 86400))
+          ];
+        })
+        (prop "mappings" [
+          {
+            type = "value";
+            options."0" = {
+              text = "pinned";
+              color = status.empty;
+              index = 0;
+            };
+          }
+          {
+            type = "special";
+            options = {
+              match = "null";
+              result = {
+                text = "deploys itself";
+                color = ink.dim;
+                index = 1;
+              };
+            };
+          }
+        ])
+      ];
+    }
+  ];
+  byProject = {
+    type = "table";
+    title = "By project";
+    description = "One row per repository: how many work items are in each state now and how long the oldest has waited, coloured by the state's limit. Select a number to open that state for that repository.";
+    datasource = prom;
+    gridPos = grid 0 12 24 8;
+    targets = map (c: perRepo (lib.removePrefix "Value #" c.field) c.expr) projectColumns;
+    transformations = [
+      { id = "merge"; }
+      {
+        id = "sortBy";
+        options.sort = [ { field = "repo"; } ];
+      }
+      {
+        id = "organize";
+        options = {
+          excludeByName.Time = true;
+          indexByName = lib.listToAttrs (
+            lib.imap0 (i: f: lib.nameValuePair f i) ([ "repo" ] ++ map (c: c.field) projectColumns)
+          );
+        };
+      }
+    ];
+    fieldConfig = {
+      defaults = {
+        unit = "none";
+        noValue = "no data";
+        color.mode = "thresholds";
+        thresholds = {
+          mode = "absolute";
+          steps = [ (step ink.primary null) ];
+        };
+        custom = {
+          align = "auto";
+          cellOptions.type = "auto";
+        };
+      };
+      overrides = [
+        (byName "repo" [
+          (prop "displayName" "Project")
+          (prop "custom.minWidth" 130)
+          (prop "links" [
+            {
+              title = "Show only \${__value.raw} on this page";
+              url = "/d/factory-map?var-repo=\${__value.raw}";
+            }
+          ])
+        ])
+      ]
+      ++ map (c: byName c.field c.properties) projectColumns;
+    };
+    options = {
+      showHeader = true;
+      cellHeight = "sm";
+      footer.show = false;
+    };
+  };
 
   flow = [
     {
       title = "Wait for a worker";
       description = "Median time an item waited in Ready for a worker before a worker slot took it, over 24 h.";
-      expr = "factory:issue_to_claim_seconds:p50_24h";
+      expr = stay "ready";
     }
     {
       title = "Build";
       description = "Median time from a worker taking an item to its change being opened for review, over 24 h.";
-      expr = "factory:claim_to_done_seconds:p50_24h";
+      expr = stay "running";
     }
     {
       title = "Wait for first review";
       description = "Median time from a change being opened to its first grade, over 24 h.";
-      expr = "factory:done_to_first_grade_seconds:p50_24h";
+      expr = "quantile(0.5, (factory_review_first_grade_timestamp_seconds{${mine}} > time() - 86400) - on (repo, pr) ${opened})";
     }
     {
       title = "Opened to merged";
       description = "Median time from a change being opened to its merge, over 24 h.";
-      expr = "factory:done_to_merge_seconds:p50_24h";
+      expr = "quantile(0.5, (${merged} > time() - 86400) - on (repo, pr) ${opened})";
     }
     {
       title = "Merged to live";
       description = "Median time from a merge to the first passing check on a host, over 24 h.";
-      expr = "factory:merge_to_live_seconds:p50_24h";
+      expr = mergeToLive;
     }
   ];
 in
@@ -1158,6 +1383,7 @@ in
   };
   timezone = "browser";
   timepicker.hidden = true;
+  templating.list = [ look.repoVariable ];
   panels = lib.imap1 (i: p: p // { id = i; }) (
     [
       (tile "Factory health"
@@ -1213,14 +1439,14 @@ in
         "Work items a worker or a reviewer is expected to move: ready, being built, in review, in a fix or approved."
         (grid 9 0 3 2)
         "none"
-        ''sum(factory_state_items{${job},state=~"ready|running|review|fix|mergeable"})''
+        ''sum(factory_state_items{${mine},state=~"ready|running|review|fix|mergeable"})''
         { }
       )
       (tile "Merged, not yet live"
         "Merged changes with no passing check on a host yet. The factory starts no new work above 2 by day."
         (grid 12 0 3 2)
         "none"
-        ''sum(factory_state_items{${job},state="merged_not_live"})''
+        ''sum(factory_state_items{${mine},state="merged_not_live"})''
         (alarm [
           (step ink.primary null)
           (step status.near 2)
@@ -1239,7 +1465,7 @@ in
       (tile "Live in 24 h" "Merged changes that passed a check on a host in the last 24 hours." (grid 18 0
         3
         2
-      ) "none" "factory:verified_deliveries:count24h" { })
+      ) "none" liveCount { })
       (tile "Data age"
         "Time since the exporter last read GitHub and the hosts. Numbers older than 20 min are not trusted."
         (grid 21 0 3 2)
@@ -1258,19 +1484,22 @@ in
         )
       )
       (canvas "work-item" (grid 0 2 24 10))
-      (canvas "slot" (grid 0 12 12 8))
-      (canvas "delivery" (grid 12 12 12 8))
-      (canvas "improvement" (grid 0 20 12 8))
+      byProject
+      (canvas "slot" (grid 0 20 12 8))
+      (canvas "delivery" (grid 12 20 12 8))
+      (canvas "improvement" (grid 0 28 12 8))
       {
         type = "text";
         title = "How to read this page";
-        gridPos = grid 12 20 12 8;
+        gridPos = grid 12 28 12 8;
         options = {
           mode = "markdown";
           content = ''
             The dark factory turns issues into changes that are live on the homelab, with no person in the loop for routine work. Four machines describe it. Each card on this page is one state of one machine.
 
             A card shows how many are in the state now, how many of them a worker holds (Assigned, n of m), how long the oldest has waited, and the limit for that wait. The stripe turns amber at 80 % of the limit and red past it. A card that is only an outline has no measurement yet; it is never shown as zero.
+
+            The Project menu at the top narrows every work item and delivery number to the repositories you pick; worker slots are shared and stay whole. The By project table shows all of them side by side.
 
             Select a card to open the page behind it, or start at the [work item deep dive](/d/factory-work-item). The states, limits and arrows come from [docs/factory-states.md](https://github.com/sammasak/nixos-config/blob/main/docs/factory-states.md); a check fails when this page and that document disagree.
           '';
@@ -1280,17 +1509,17 @@ in
         type = "row";
         title = "The last 24 hours";
         collapsed = false;
-        gridPos = grid 0 28 24 1;
+        gridPos = grid 0 36 24 1;
         panels = [ ];
       }
     ]
-    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 29 4 3) "s" f.expr { }) flow
+    ++ lib.imap0 (i: f: tile f.title f.description (grid (i * 4) 37 4 3) "s" f.expr { }) flow
     ++ [
       (tile "Unattended merges"
         "Share of merges in 24 h that needed no comment from a person between the worker's claim and the merge."
-        (grid 20 29 4 3)
+        (grid 20 37 4 3)
         "percentunit"
-        "factory:unattended_merge:ratio24h"
+        "sum(increase(factory_unattended_merges_total{${mine}}[24h])) / count(${merged} > time() - 86400)"
         { }
       )
       {
@@ -1298,12 +1527,12 @@ in
         title = "Was each work item state within its limit?";
         description = "One row per state. Grey: empty. Green: the oldest item was within the limit. Amber: past 80 % of it. Red: over it.";
         datasource = prom;
-        gridPos = grid 0 32 24 9;
+        gridPos = grid 0 40 24 9;
         targets = [
           {
             datasource = prom;
             refId = "A";
-            expr = "max by (state) (factory_state_oldest_seconds{${job}}) / on (state) (${limitVector "work-item"})";
+            expr = "max by (state) (factory_state_oldest_seconds{${mine}}) / on (state) (${limitVector "work-item"})";
             legendFormat = "{{state}}";
             range = true;
             instant = false;
