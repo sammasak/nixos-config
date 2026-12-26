@@ -11,12 +11,39 @@ let
 
   marked = {
     egress-proxy = [ "github-egress" ];
-    model-endpoint = [ "paddock-asus" ];
+    model-endpoint = [
+      "gateway-api"
+      "llm-gateway"
+      "paddock-asus"
+    ];
+    assessor = [
+      "artex"
+      "artex-metrics"
+      "artex-ui"
+    ];
+    get-writes = [ "ntfy" ];
+  };
+
+  siteUpstreams = {
+    artex = [
+      "authentik"
+      "artex-ui"
+    ];
+    auth = [ "authentik" ];
+    grafana = [
+      "authentik"
+      "grafana"
+    ];
+    herman = [ ];
+    llm-gateway = [ "gateway-api" ];
+    ntfy = [ "ntfy" ];
+    otlp = [ "alloy-otlp" ];
   };
 
   waivable = [
     "edge"
     "edge-site"
+    "fixed-relay"
     "served-beyond-listeners"
   ];
 
@@ -57,6 +84,9 @@ let
       filterAttrs (_: hit: hit) (
         lib.mapAttrs (_: names: elem name names) marked
         // {
+          get-writes = elem name marked.get-writes || review.writesOnGet;
+          fixed-relay = site && siteUpstreams.${name} or [ ] != [ ];
+          unlisted-site = site && !(siteUpstreams ? ${name});
           store-cache = elem name (map (h: "store-cache-${h}") caches);
           edge = l.host == fleet.edge;
           edge-site = site;
@@ -165,7 +195,7 @@ let
     };
 in
 {
-  inherit refusals;
+  inherit refusals siteUpstreams;
 
   resolve =
     args@{ config, selection }:
