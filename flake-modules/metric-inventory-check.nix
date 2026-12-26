@@ -32,7 +32,7 @@ in
               mkdir $out
               python3 -I ${../scripts/metric-inventory.py} ${self'.checks.grafana-dashboards}/exported "$dashboardsPath" \
                 "$otlpPath" ${../modules/homelab/monitoring/unused-metrics.txt} unused ${toString prom.rule_files}
-              sort -u unused > $out/unused
+              grep . unused | sort -u > $out/unused
             '';
       };
     };
