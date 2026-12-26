@@ -530,6 +530,59 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '1x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1x10 stale'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1x60'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready",le="+Inf"}'
+        values: '1x60'
+      - series: 'factory_state_dwell_seconds_count{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1x60'
+      - series: 'factory_issues{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="unlabelled",class="none"}'
+        values: '1x60'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '1x10 stale'
+      - series: 'factory_unattended_merges_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "2 of the series the factory map reads are absent"
+              description: "For 15 min 2 of the 8 series the factory map always reads have had no sample at all: the map shows no data there, and FactoryOutcomesStale is silent because it has nothing to compare. The query lists the series that are present; a name missing from it is absent. Next action, coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
+              query: 'count by (__name__) ({__name__=~"factory_(outcomes_last_run_timestamp_seconds|state_items|state_oldest_seconds|state_dwell_seconds_bucket|state_dwell_seconds_count|issues|slots|unattended_merges_total)",job="node-exporter"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymapseriesabsent"
+
+  - interval: 1m
+    input_series:
+      - series: 'node_load1{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "8 of the series the factory map reads are absent"
+              description: "For 15 min 8 of the 8 series the factory map always reads have had no sample at all: the map shows no data there, and FactoryOutcomesStale is silent because it has nothing to compare. The query lists the series that are present; a name missing from it is absent. Next action, coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
+              query: 'count by (__name__) ({__name__=~"factory_(outcomes_last_run_timestamp_seconds|state_items|state_oldest_seconds|state_dwell_seconds_bucket|state_dwell_seconds_count|issues|slots|unattended_merges_total)",job="node-exporter"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymapseriesabsent"
+
+  - interval: 1m
+    input_series:
       - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
         values: '3000+60x30'
       - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
