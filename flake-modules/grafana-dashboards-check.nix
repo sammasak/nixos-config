@@ -225,6 +225,9 @@ let
       };
     };
   mapMayBeEmpty = [
+    "factory_host_slot_capacity"
+    "factory_host_slot_headroom"
+    "factory_host_slots_configured"
     "factory_pin_behind_seconds"
     "factory_pr_awaiting_live_timestamp_seconds"
     "factory_pr_deployed_timestamp_seconds"
