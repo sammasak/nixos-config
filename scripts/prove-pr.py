@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """The PR-plus-main proof for a merge comment (nixos-config#1863): a fresh clone of sammasak/REPO, each PR in order
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
-each under the heavy-work lock, and for nixos-config nixos:push-eval first, then what each changed file selects
-(#1979), each run bounded by --timeout once it holds the lock: a `--rebuild` build (a cache hit is not a run) of
-every check the flake-modules file defining it declares (flake-parts' own definition locations, generated names
-included), and of every check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
+each under the heavy-work lock, stopping at the first failure unless --keep-going (#2087), and for nixos-config
+what each changed file selects (#1979), each run bounded by --timeout once it holds the lock: what a test file selects
+first, each check a `--rebuild` build (a cache hit is not a run), then nixos:push-eval and the --check commands, then
+what the other changed files select, its checks in one `nix build --keep-going` (a cached result on the same
+derivation is the same evidence), flake.nix and flake.lock selecting every check. A file selects every check the
+flake-modules file defining it declares (flake-parts' own definition locations, generated names included), and every
+check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
 monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/test-* file; a build of the liveChecks
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
@@ -59,6 +62,7 @@ DEFS = ("let f = builtins.getFlake (toString ./.); ev = f.inputs.flake-parts.lib
         "ev.debug.allSystems.x86_64-linux.allModuleArgs.options.checks.definitionsWithLocations")
 CHECK_DEFS = f"nix eval --impure --json --expr {shlex.quote(DEFS)}"
 LIVE = "liveChecks"
+FLAKE = ("flake.nix", "flake.lock")
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
@@ -133,8 +137,8 @@ def named_by(path: str) -> re.Pattern[str]:
 def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
     names = {n for own in owners.values() for n in own}
     scan = {"check-out-constant"} & names if SCANNED.fullmatch(path) else set()
-    if path in owners or path == "flake-modules/live-checks.nix":
-        return (set(owners[path]) if path in owners else {LIVE}) | scan
+    if path in owners or path in FLAKE or path == "flake-modules/live-checks.nix":
+        return names if path in FLAKE else (set(owners[path]) if path in owners else {LIVE}) | scan
     found = {n if n in names else f"{n} (no check)" for n in MONITORING} if RULES.fullmatch(path) else set()
     stem, refs = re.fullmatch(r"scripts/test-(.+)\.py", path), named_by(path)
     for module in sorted((clone / "flake-modules").glob("*.nix")):
@@ -168,7 +172,7 @@ def shown(label: str) -> str:
         if label.startswith("devenv:") else f"checks.x86_64-linux.{label}"
 
 
-def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, list[str]]:
+def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[str], int, list[str]]:
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     held = {f for f in changed if TEST_FILE.fullmatch(f) or RULES.fullmatch(f) or re.fullmatch(
         r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file() and "checks" in (clone / f).read_text()}
@@ -176,33 +180,37 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     for f in unknown:
         print(f"unmapped: {f} (deleted)")
     texts = [m.read_text() for m in (clone / "flake-modules").glob("*.nix")]
-    changed = [f for f in changed if f not in unknown and (f in held or SCANNED.fullmatch(f) and (clone / f).is_file()
-                                                           or any(named_by(f).search(t) for t in texts))]
+    changed = [f for f in changed if f not in unknown and (f in held or f in FLAKE or SCANNED.fullmatch(f) and (
+        clone / f).is_file() or any(named_by(f).search(t) for t in texts))]
     if not changed:
-        return [], 0, unknown
+        return [], [], 0, unknown
     p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)
     if p.returncode:
         print(f"[{CHECK_DEFS}] rc={p.returncode}")
         print("\n".join(p.stderr.splitlines()[-8:]))
-        return [], 1, unknown
+        return [], [], 1, unknown
     owners: dict[str, list[str]] = {}
     for d in json.loads(p.stdout):
         owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
-    found: list[str] = []
+    own, other = list[str](), list[str]()
     for f in changed:
         hit = sorted(mapped(clone, f, owners))
         named = [h for h in hit if not h.endswith("(no check)")]
         if named and (f not in held or named == hit) and not (
                 f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])):
             print(f"test {f} -> {', '.join(map(shown, named))}")
-            found += [h for h in named if h not in found]
+            (into := own if f in held else other).extend([h for h in named if h not in into])
         elif f in held:
             print(f"unmapped: {f}" + (f" (maps to {len(hit)}: {', '.join(hit)})" if hit else ""))
             unknown.append(f)
-    return [command(n, timeout) for n in found], 0, unknown
+    batch = [n for n in other if n not in own and n != LIVE and not n.startswith("devenv:")]
+    return [command(n, timeout) for n in own], [command(n, timeout) for n in other if n not in own + batch] + [
+        f"timeout -k 30 {timeout} nix build --no-link --keep-going "
+        + " ".join(f".#checks.x86_64-linux.{n}" for n in batch)][:len(batch)], 0, unknown
 
 
-def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> tuple[int, list[str]]:
+def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
+           keep_going: bool = False) -> tuple[int, list[str]]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -213,8 +221,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
         return 0, []
     if repo == "nixos-config":
-        extra, failed, unknown = test_checks(clone, lock, timeout)
-        cmds = [*cmds, *extra]
+        own, rest, failed, unknown = test_checks(clone, lock, timeout)
+        extra, cmds = [*own, *rest], [*own, *cmds, *rest] if keep_going or not failed else []
     for cmd in cmds:
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
                            text=True)
@@ -224,7 +232,10 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
             print("\n".join([ln for ln in lines if SUMMARY[repo].search(ln)][-3:]))
         if p.returncode:
             failed = 1
-            print("\n".join(lines[-8:]))
+            print("\n".join(lines[-30:]))
+            if not keep_going:
+                print(f"stopped at the first failure, [{cmd}] rc={p.returncode}; --keep-going runs the rest")
+                break
     if repo == "nixos-config":
         p = subprocess.run(["python3", "scripts/lint_ratchet.py", "glue"], cwd=clone, capture_output=True, text=True)
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
@@ -403,6 +414,7 @@ def main() -> int:
     ap.add_argument("--workdir", default=str(Path.home() / "scratch"))
     ap.add_argument("--lock", default="/run/work-locks/heavy-work.lock")
     ap.add_argument("--timeout", type=int, default=1500, help="seconds for each test check once it holds the lock")
+    ap.add_argument("--keep-going", action="store_true", help="run every check after a failure, not stop at the first")
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("repo")
     ap.add_argument("prs", nargs="+", type=int)
@@ -444,7 +456,7 @@ def main() -> int:
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
-                rc, unknown = checks(clone, a.repo, cmds, a.lock, a.timeout)
+                rc, unknown = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
         return report(clone, a, rc, unknown, round(time.monotonic() - start))
     finally:
         shutil.rmtree(clone, ignore_errors=True)

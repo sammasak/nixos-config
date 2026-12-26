@@ -289,8 +289,12 @@ with tempfile.TemporaryDirectory() as t:
          87: {"pkgs/tool/old.py": None, "modules/homelab/monitoring/dashboards/d2.json": None},
          88: {"scripts/test-fx.py": "2\n"}, 89: {"scripts/test-mix.py": "2\n"}})
 
+    def batched(out: str) -> list[str]:
+        return sorted({n for b in re.findall(r"nix build --no-link --keep-going ([^\]]+)\]", out)
+                       for n in re.findall(r"\.#checks\.x86_64-linux\.([a-z-]+)", b)})
+
     def built(out: str) -> list[str]:
-        return sorted(set(re.findall(r"nix path-info \.#checks\.x86_64-linux\.([a-z-]+) ", out)))
+        return sorted(set(re.findall(r"nix path-info \.#checks\.x86_64-linux\.([a-z-]+) ", out)) | set(batched(out)))
 
     p = prove(tmp, "nixos-config", bare, [81], [])
     check("a pkgs/<name>/ source rebuilds every check whose module names the directory, all of a module's when "
@@ -403,6 +407,58 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
     check("a failed check-definition eval fails the proof",
           (p.returncode, re.search(r"definitionsWithLocations'\] rc=5$", p.stdout, re.M) is not None), (1, True))
+
+    marker, flaky = tmp / "after-failure", tmp / "flaky-build"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
+                                     f"build) seq 1 40 | sed 's/^/build line /'; exit 7;;\nesac\n")
+    stops = []
+    for extra in ((), ("--keep-going",)):
+        marker.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [f"touch {marker}"], extra)
+        out = p.stdout.splitlines()
+        stop = [ln for ln in out if ln.startswith("stopped at the first failure")]
+        stops += stop
+        check(f"a failed test check {'with --keep-going still runs the rest' if extra else 'stops the proof'}",
+              (p.returncode, marker.exists(), "[devenv tasks run nixos:push-eval] rc=0" in out, out[-3:-2], len(stop)),
+              (1, bool(extra), bool(extra), ["verdict: FAIL"], 0 if extra else 1))
+        check(f"a failed check prints its last 30 lines{' (--keep-going)' if extra else ''}",
+              ("build line 11" in out, "build line 40" in out, "build line 10" in out), (True, True, False))
+    check("the stop names the check that failed and its rc",
+          stops, [f"stopped at the first failure, [{foo} >/dev/null 2>&1; then nix build --no-link --rebuild "
+                  ".#checks.x86_64-linux.foo; else nix build --no-link .#checks.x86_64-linux.foo; fi'] rc=7; "
+                  "--keep-going runs the rest"])
+    nix_runs.unlink(missing_ok=True)
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\n"
+                                     f"[ \"$1\" = eval ] && cat {defs}\nexit 0\n")
+    flakes, _ = remote(tmp, "flakes", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
+                                       "scripts/test-foo.py": "1\n", "flake.nix": "{ }\n", "flake.lock": "{}\n",
+                                       "pkgs/tool/main.py": "1\n", "flake-modules/tool-check.nix":
+                                       "{\n  checks = {\n    tool = run ''\n      ${../pkgs/tool/package.nix}\n"
+                                       "    '';\n  };\n}\n"},
+                       {101: {"flake.nix": "{ x = 1; }\n", "scripts/test-foo.py": "2\n"},
+                        102: {"flake.lock": "{ }\n"}, 103: {"pkgs/tool/main.py": "2\n"}})
+    every = sorted({n for v in owners.values() for n in v})
+    p = prove(tmp, "nixos-config", flakes, [101], [])
+    out = p.stdout.splitlines()
+    at = [next((i for i, ln in enumerate(out) if ln.startswith(k)), -1) for k in
+          ("[timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo ", "[devenv tasks run nixos:push-eval]",
+           "[timeout -k 30 1500 nix build --no-link --keep-going ")]
+    builds = [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
+    check("flake.nix with a test file: the test's check rebuilt first, then push-eval, then every other check in one "
+          "build with no --rebuild",
+          (p.returncode, built(p.stdout), batched(p.stdout), -1 not in at and at == sorted(at), builds[:1],
+           [b for b in builds[1:] if "--rebuild" in b], len(builds), out[-3:-2]),
+          (0, every, [n for n in every if n != "foo"], True, ["build --no-link --rebuild .#checks.x86_64-linux.foo"],
+           [], 2, ["verdict: PASS"]))
+    nix_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", flakes, [102], [])
+    out, builds = p.stdout.splitlines(), [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
+    check("flake.lock selects every check, built in one call with no --rebuild and no path-info",
+          (p.returncode, batched(p.stdout), len(builds), "--rebuild" in builds[0] if builds else None,
+           "path-info" in nix_runs.read_text(), out[-3:-2]), (0, every, 1, False, False, ["verdict: PASS"]))
+    p = prove(tmp, "nixos-config", flakes, [103], [])
+    check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),
+                                                             "--rebuild" in p.stdout), (0, ["tool"], False))
 
     bare, _ = remote(tmp, "herman", {"h": "x\n"}, {41: {"i": "1\n"}})
     p = prove(tmp, "herman", bare, [41], [f"echo $CARGO_TARGET_DIR $CARGO_PROFILE_DEV_DEBUG > {tmp / 'env'}"])
