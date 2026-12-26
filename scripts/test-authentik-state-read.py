@@ -1,0 +1,417 @@
+"""Run the Authentik state reader against a private seeded database: no secret reaches its output, and it cannot write."""
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
+
+CLIENT_ID = "canary-grafana-client-id-7d1f0c"
+CLIENT_SECRET = "canary-grafana-client-secret-91ab33"
+GATE_CLIENT_ID = "canary-gate-client-id-4e02aa"
+GATE_CLIENT_SECRET = "canary-gate-client-secret-b8c7d1"
+COOKIE_SECRET = "canary-gate-cookie-secret-0f9e8d"
+TOKEN = "canary-api-token-key-6a5b4c"
+PASSWORD = "canary-akadmin-password-3c2b1a"
+FORBIDDEN = re.compile(r"secret|key|token|password|client_id", re.IGNORECASE)
+ALLOWED = {
+    "client_id_matches_configured",
+    "access_token_validity",
+    "refresh_token_validity",
+    "has_usable_password",
+    "passwordless_flow",
+}
+TOP = {
+    "read",
+    "read_only_session",
+    "embedded_outpost",
+    "blueprints",
+    "grafana",
+    "domain_gate",
+    "authentication_flow",
+    "stages",
+    "setup",
+    "akadmin",
+    "counts",
+}
+WRITE_PROBE = (
+    "import os, django\n"
+    "os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'authentik.root.settings')\n"
+    "django.setup()\n"
+    "from authentik.core.models import Group\n"
+    "Group.objects.create(name='write-probe')\n"
+)
+
+
+def keys(value, path=""):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield f"{path}.{k}", k
+            yield from keys(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from keys(v, f"{path}[{i}]")
+
+
+def fail(**problem):
+    print(json.dumps(problem), flush=True)
+    sys.exit(1)
+
+
+def seed():
+    from authentik.blueprints.models import BlueprintInstance
+    from authentik.brands.models import Brand
+    from authentik.core.models import Group, Token, User
+    from authentik.crypto.builder import CertificateBuilder
+    from authentik.flows.models import Flow, FlowStageBinding
+    from authentik.outposts.apps import MANAGED_OUTPOST
+    from authentik.outposts.models import Outpost
+    from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
+    from authentik.providers.proxy.models import ProxyProvider
+    from authentik.stages.authenticator_validate.models import (
+        AuthenticatorValidateStage,
+    )
+    from authentik.stages.identification.models import IdentificationStage
+    from authentik.stages.password.models import PasswordStage
+    from authentik.stages.user_login.models import UserLoginStage
+
+    def flow(slug, designation):
+        return Flow.objects.create(
+            name=slug, slug=slug, title=slug, designation=designation
+        )
+
+    auth = flow("seed-authentication", "authentication")
+    authz = flow("seed-authorization", "authorization")
+    inval = flow("seed-invalidation", "invalidation")
+    passwordless = flow("seed-passwordless", "authentication")
+    builder = CertificateBuilder("seed-signing")
+    builder.build(validity_days=1)
+    signing = builder.save()
+    mapping = ScopeMapping.objects.create(
+        name="seed-openid", scope_name="openid", expression="return {}"
+    )
+    grafana = OAuth2Provider.objects.create(
+        name="grafana",
+        authorization_flow=authz,
+        invalidation_flow=inval,
+        client_type="confidential",
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+        signing_key=signing,
+        sub_mode="user_email",
+        _redirect_uris=[
+            {
+                "matching_mode": "strict",
+                "url": "https://grafana.example/login/generic_oauth",
+                "redirect_uri_type": "authorization",
+            }
+        ],
+    )
+    grafana.property_mappings.add(mapping)
+    gate = ProxyProvider.objects.create(
+        name="sammasak-domain-gate",
+        authorization_flow=authz,
+        invalidation_flow=inval,
+        external_host="https://auth.example",
+        mode="forward_domain",
+        cookie_domain="example",
+        client_id=GATE_CLIENT_ID,
+        client_secret=GATE_CLIENT_SECRET,
+        cookie_secret=COOKIE_SECRET,
+        access_token_validity="hours=24",
+        refresh_token_validity="days=30",
+    )
+    outpost, _ = Outpost.objects.update_or_create(
+        managed=MANAGED_OUTPOST,
+        defaults={
+            "name": "authentik Embedded Outpost",
+            "type": "proxy",
+            "_config": {"authentik_host": "https://auth.example/", "log_level": "info"},
+        },
+    )
+    outpost.providers.set([gate])
+    stages = [
+        IdentificationStage.objects.create(
+            name="seed-identification",
+            user_fields=["username"],
+            passwordless_flow=passwordless,
+        ),
+        PasswordStage.objects.create(
+            name="seed-password", backends=["authentik.core.auth.InbuiltBackend"]
+        ),
+        AuthenticatorValidateStage.objects.create(
+            name="seed-mfa",
+            not_configured_action="skip",
+            device_classes=["totp", "webauthn"],
+        ),
+        UserLoginStage.objects.create(
+            name="default-authentication-login", session_duration="hours=12"
+        ),
+    ]
+    for order, stage in zip((10, 20, 30, 100), stages, strict=True):
+        FlowStageBinding.objects.create(target=auth, stage=stage, order=order)
+    Brand.objects.filter(default=True).update(default=False)
+    Brand.objects.create(domain="seed.example", default=True, flow_authentication=auth)
+    BlueprintInstance.objects.create(
+        name="seed-grafana", path="custom/grafana.yaml", enabled=False, status="error"
+    )
+    admin = User.objects.create(username="akadmin", name="akadmin")
+    admin.set_password(PASSWORD)
+    admin.save()
+    Token.objects.create(
+        identifier="seed-canary", key=TOKEN, user=admin, intent="api", expiring=False
+    )
+    Group.objects.create(name="seed-group")
+    secrets = {
+        "grafana_client_id": CLIENT_ID,
+        "grafana_client_secret": CLIENT_SECRET,
+        "gate_client_id": GATE_CLIENT_ID,
+        "gate_client_secret": GATE_CLIENT_SECRET,
+        "gate_cookie_secret": COOKIE_SECRET,
+        "token": TOKEN,
+        "password": PASSWORD,
+        "password_hash": User.objects.get(pk=admin.pk).password,
+        "signing_key": signing.key_data,
+    }
+    for i, value in enumerate(Token.objects.values_list("key", flat=True)):
+        secrets[f"token_{i}"] = value
+    for i, value in enumerate(
+        OAuth2Provider.objects.values_list("client_secret", flat=True)
+    ):
+        secrets[f"oauth2_client_secret_{i}"] = value
+    for i, value in enumerate(
+        User.objects.exclude(password="").values_list("password", flat=True)
+    ):
+        secrets[f"user_password_{i}"] = value
+    return secrets
+
+
+def run(python, args, cwd, env):
+    return subprocess.run(
+        [python, "-I", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+
+
+def check(reader, package, env, secrets, configured):
+    result = run(
+        sys.executable,
+        [str(reader)],
+        package,
+        env | {"GF_AUTH_GENERIC_OAUTH_CLIENT_ID": configured},
+    )
+    seen = result.stdout + result.stderr
+    for name, value in secrets.items():
+        if value and value in seen:
+            fail(leak=name)
+    if result.returncode != 0:
+        fail(
+            reader="failed", returncode=result.returncode, stderr=result.stderr[-4000:]
+        )
+    lines = result.stdout.strip().splitlines()
+    if len(lines) != 1:
+        fail(reader="not one line", lines=len(lines))
+    state = json.loads(lines[0])
+    for path, name in keys(state):
+        if name not in ALLOWED and FORBIDDEN.search(name):
+            fail(forbidden_key=path)
+    if set(state) != TOP:
+        fail(top_level=sorted(set(state) ^ TOP))
+    return state
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=pathlib.Path)
+    parser.add_argument("reader", type=pathlib.Path)
+    parser.add_argument("runtime", type=pathlib.Path)
+    parser.add_argument("postgres_bin", type=pathlib.Path)
+    parser.add_argument("pgoptions")
+    args = parser.parse_args()
+    package = args.package.resolve()
+    runtime = args.runtime.resolve()
+    pg = args.postgres_bin.resolve()
+    assert runtime.is_relative_to(pathlib.Path(tempfile.gettempdir()).resolve())
+    assert runtime.is_dir() and not any(runtime.iterdir())
+    assert "default_transaction_read_only=on" in args.pgoptions
+    runtime.chmod(0o700)
+    socket = runtime / "socket"
+    os.environ.update(
+        {
+            "DJANGO_SETTINGS_MODULE": "authentik.root.settings",
+            "AUTHENTIK_SECRET_KEY": "isolated-synthetic-fixture-only",
+            "AUTHENTIK_POSTGRESQL__HOST": str(socket),
+            "AUTHENTIK_POSTGRESQL__NAME": "fixture",
+            "AUTHENTIK_POSTGRESQL__USER": "fixture",
+            "AUTHENTIK_ERROR_REPORTING__ENABLED": "false",
+            "AUTHENTIK_DISABLE_STARTUP_ANALYTICS": "true",
+            "AUTHENTIK_DISABLE_UPDATE_CHECK": "true",
+        }
+    )
+    os.environ.pop("PGOPTIONS", None)
+    base_env = dict(os.environ)
+    os.chdir(package)
+    import authentik
+
+    assert pathlib.Path(authentik.__file__).resolve().is_relative_to(package)
+    import django
+
+    django.setup()
+    from django.conf import settings
+    from django.core.management import call_command
+    from django.db import connections
+
+    db = settings.DATABASES["default"]
+    assert db["HOST"] == str(socket)
+    assert not os.access("/run/postgresql", os.R_OK)
+    assert not os.access("/run/secrets", os.R_OK)
+    data = runtime / "data"
+    socket.mkdir(mode=0o700)
+    started = False
+    with (runtime / "bootstrap.log").open("w") as log:
+        try:
+            for cmd in (
+                [
+                    str(pg / "initdb"),
+                    "-D",
+                    str(data),
+                    "--no-locale",
+                    "--encoding=UTF8",
+                    "--auth=trust",
+                    "--username=fixture",
+                ],
+                [
+                    str(pg / "pg_ctl"),
+                    "-D",
+                    str(data),
+                    "-l",
+                    str(runtime / "postgres.log"),
+                    "-o",
+                    f"-k {socket} -h '' -c shared_buffers=32MB -c max_connections=20",
+                    "-w",
+                    "start",
+                ],
+            ):
+                subprocess.run(cmd, stdout=log, stderr=log, check=True)
+            started = True
+            subprocess.run(
+                [str(pg / "createdb"), "-h", str(socket), "-U", "fixture", "fixture"],
+                stdout=log,
+                stderr=log,
+                check=True,
+            )
+            import psycopg
+            from lifecycle.system_migrations.install_id import (
+                Migration as InstallIdMigration,
+            )
+
+            with (
+                psycopg.connect(
+                    host=str(socket), dbname="fixture", user="fixture", autocommit=True
+                ) as boot,
+                boot.cursor() as cursor,
+            ):
+                InstallIdMigration(cursor, boot).run()
+            settings.TEST = True
+            with redirect_stdout(log), redirect_stderr(log):
+                call_command(
+                    "migrate_schemas", shared=True, interactive=False, verbosity=0
+                )
+            settings.TEST = False
+            secrets = seed()
+            connections.close_all()
+            print(json.dumps({"seeded": sorted(secrets)}), flush=True)
+            env = base_env | {"PGOPTIONS": args.pgoptions}
+            state = check(args.reader, package, env, secrets, CLIENT_ID)
+            assert state["grafana"]["client_id_matches_configured"] is True, state[
+                "grafana"
+            ]
+            assert state["grafana"]["sub_mode"] == "user_email"
+            assert state["grafana"]["property_mappings"] == ["seed-openid"]
+            assert state["embedded_outpost"]["providers"] == ["sammasak-domain-gate"]
+            assert (
+                state["embedded_outpost"]["authentik_host"] == "https://auth.example/"
+            )
+            assert state["domain_gate"]["mode"] == "forward_domain"
+            assert [b["stage"] for b in state["authentication_flow"]["bindings"]] == [
+                "seed-identification",
+                "seed-password",
+                "seed-mfa",
+                "default-authentication-login",
+            ]
+            assert (
+                state["stages"]["identification"][0]["passwordless_flow"]
+                == "seed-passwordless"
+            )
+            assert {
+                "name": "seed-grafana",
+                "enabled": False,
+                "status": "error",
+            }.items() <= next(
+                b for b in state["blueprints"] if b["name"] == "seed-grafana"
+            ).items()
+            assert state["akadmin"] == {
+                "exists": True,
+                "is_active": True,
+                "has_usable_password": True,
+            }
+            assert isinstance(state["setup"], bool)
+            assert state["counts"]["users"] >= 1 and state["counts"]["groups"] >= 1
+            print(json.dumps({"matching": "passed", "state": state}), flush=True)
+            other = check(args.reader, package, env, secrets, "a-different-client-id")
+            assert other["grafana"]["client_id_matches_configured"] is False
+            print(json.dumps({"different_client_id": "passed"}), flush=True)
+            writable = run(sys.executable, [str(args.reader)], package, base_env)
+            assert writable.returncode != 0 and "not read-only" in writable.stderr, (
+                writable.stderr[-2000:]
+            )
+            print(json.dumps({"refuses_writable_session": "passed"}), flush=True)
+            probe = run(sys.executable, ["-c", WRITE_PROBE], package, env)
+            assert probe.returncode != 0 and "read-only transaction" in probe.stderr, (
+                probe.stderr[-2000:]
+            )
+            from authentik.core.models import Group
+
+            assert not Group.objects.filter(name="write-probe").exists()
+            print(
+                json.dumps({"write_under_read_only_session": "failed as required"}),
+                flush=True,
+            )
+        except Exception as exc:
+            log.flush()
+            print(
+                json.dumps({"fixture": "failed", "type": type(exc).__name__}),
+                flush=True,
+            )
+            print((runtime / "bootstrap.log").read_text()[-6000:], flush=True)
+            raise
+        finally:
+            connections.close_all()
+            if started:
+                subprocess.run(
+                    [
+                        str(pg / "pg_ctl"),
+                        "-D",
+                        str(data),
+                        "-m",
+                        "immediate",
+                        "-w",
+                        "stop",
+                    ],
+                    stdout=log,
+                    stderr=log,
+                    check=True,
+                )
+
+
+if __name__ == "__main__":
+    main()
