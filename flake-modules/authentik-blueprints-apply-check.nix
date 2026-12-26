@@ -64,6 +64,24 @@ in
                 cat seeded.jsonl
                 exit 1
               }
+              mkdir -p "$TMPDIR/unlocked" "$TMPDIR/unlocked-runtime"
+              cp -r "$dir" "$TMPDIR/unlocked/blueprints"
+              chmod -R u+w "$TMPDIR/unlocked"
+              lock="$TMPDIR/unlocked/blueprints/custom/user-settings-lock.yaml"
+              sed -i '/can-change-/s/: false$/: true/' "$lock"
+              [ "$(grep -c 'can-change-.*: true$' "$lock")" = 2 ] || {
+                echo "authentik-blueprints-apply: the unlocked seed does not grant both changes" >&2
+                exit 1
+              }
+              if run unlocked-runtime "$TMPDIR/unlocked/blueprints" > unlocked.jsonl; then
+                cat unlocked.jsonl
+                echo "authentik-blueprints-apply: username and email changes allowed by the brand passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"user_settings_wrong": {"email": true, "name": true, "username": true}}' unlocked.jsonl || {
+                cat unlocked.jsonl
+                exit 1
+              }
               cp -r "$dir" "$TMPDIR/linked/blueprints"
               chmod -R u+w "$TMPDIR/linked"
               ln -s ${seed} "$TMPDIR/linked/blueprints/custom/${linkName}"
