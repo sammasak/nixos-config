@@ -140,6 +140,21 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2073",host="black-pi"}'
+        values: '0x5800'
+    alert_rule_test:
+      - eval_time: 5761m
+        alertname: FactoryNotLiveOnHost
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: black-pi}
+            exp_annotations:
+              summary: "Merged PRs not live on black-pi: 1"
+              description: "black-pi has 1 merged PR(s) not found live, the oldest awaiting live there nixos-config#2073 merged 1970-01-01 00:00:00 +0000 UTC: each deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+              query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
+
+  - interval: 1m
+    input_series:
       - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
         values: '0+60x10 600x50'
     alert_rule_test:
@@ -512,6 +527,59 @@ tests:
         exp_samples:
           - labels: 'factory:output_tokens_per_delivery:p50_24h'
             value: 500
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '1x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1x10 stale'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1x60'
+      - series: 'factory_state_dwell_seconds_bucket{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready",le="+Inf"}'
+        values: '1x60'
+      - series: 'factory_state_dwell_seconds_count{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1x60'
+      - series: 'factory_issues{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="unlabelled",class="none"}'
+        values: '1x60'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '1x10 stale'
+      - series: 'factory_unattended_merges_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "2 of the series the factory map reads are absent"
+              description: "For 15 min 2 of the 8 series the factory map always reads have had no sample at all: the map shows no data there, and FactoryOutcomesStale is silent because it has nothing to compare. The query lists the series that are present; a name missing from it is absent. Next action, coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
+              query: 'count by (__name__) ({__name__=~"factory_(outcomes_last_run_timestamp_seconds|state_items|state_oldest_seconds|state_dwell_seconds_bucket|state_dwell_seconds_count|issues|slots|unattended_merges_total)",job="node-exporter"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymapseriesabsent"
+
+  - interval: 1m
+    input_series:
+      - series: 'node_load1{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryMapSeriesAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "8 of the series the factory map reads are absent"
+              description: "For 15 min 8 of the 8 series the factory map always reads have had no sample at all: the map shows no data there, and FactoryOutcomesStale is silent because it has nothing to compare. The query lists the series that are present; a name missing from it is absent. Next action, coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
+              query: 'count by (__name__) ({__name__=~"factory_(outcomes_last_run_timestamp_seconds|state_items|state_oldest_seconds|state_dwell_seconds_bucket|state_dwell_seconds_count|issues|slots|unattended_merges_total)",job="node-exporter"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymapseriesabsent"
 
   - interval: 1m
     input_series:

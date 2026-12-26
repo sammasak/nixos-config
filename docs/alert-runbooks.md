@@ -162,8 +162,9 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 ## FactoryNotLiveOnHost
 
-Fires: a nixos-config merge since `--live-since` awaits live on a scheduled host (`homelab.deployUnits.hosts` with
-inside-names probes: acer-swift, black-pi), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
+Fires: a nixos-config merge after `--await-since` (#2042's merge, 25 Dec) awaits live on a scheduled host its files
+reach (`homelab.deployUnits.hosts` with inside-names probes: acer-swift, black-pi; a merge whose files are all hostless
+or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
@@ -198,6 +199,16 @@ While it fires, FactoryPrReadyToMerge, FactoryNotLiveOnHost and FactoryPinBehind
 fire nor clear on news.
 First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
 login gone, the unit's MemoryMax, a hung `gh api`).
+
+## FactoryMapSeriesAbsent
+
+Fires: for 15 min at least one of the series the factory map always reads has had no sample at all (`absent()`), so
+its cards and tables say "no data". FactoryOutcomesStale does not cover this: it compares a stamp that exists. All
+eight absent: node-exporter on lenovo is not scraped, or the textfile is gone. Only the `factory_state_*` ones: no
+repository was read whole in the last run. Only `factory_slots`: the slots file or the Prometheus query failed.
+First, coordinator: the alert's query lists the series that are present. Then `systemctl status factory-outcomes
+prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The list of series is held to the map by
+`checks.x86_64-linux.grafana-dashboards`.
 
 ## FactoryPickStale
 

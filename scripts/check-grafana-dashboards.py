@@ -9,6 +9,8 @@ names; any other host label carries the fleet's hosts), and each literal value o
 label_values with literal, such as factory-outcomes' result) one it writes.
 With SPEC factory_states (docs/factory-states.md), the dashboard with uid factory-map has a canvas node per state with
 its limit, no other node, and draws only the doc's transitions.
+With SPEC series_labels (a file of `name label ...` lines, the labels an exporter's fixture runs wrote on each metric),
+a matcher on such a metric names only a label it carries or one the scrape adds (job, instance, node).
 Black-pi's alert and recording rules (SPEC alert_rules, YAML: run with PyYAML) are held to the same names and jobs.
 A name selected with a literal job="X" must come from that job: X's expositions or X's name literals (a record, a
 builtin series, or a job the check has no vocabulary for, is not held to it).
@@ -59,6 +61,10 @@ for f in spec["loki_job_sources"]:
     text = open(f).read()
     loki_jobs |= set(re.findall(r'\bjob\s*[=:]\s*\\?"([a-z][a-z-]*)', text))
     loki_jobs |= set(re.findall(r'"service\.name"\], "([a-z][a-z-]*)"', text))
+written = {}
+if spec.get("series_labels"):
+    for line in open(spec["series_labels"]):
+        written[line.split()[0]] = set(line.split()[1:]) | {"job", "instance", "node", "__name__"}
 failed = []
 
 # PromQL's keywords, in any case
@@ -178,6 +184,7 @@ def check_expr(where, expr, variables, loki):
             else:
                 fail(where, f"unknown metric {name}: no exporter, record or scraped service provides it")
     check_jobs(where, expr)
+    check_labels(where, expr)
 
 
 NODE = re.compile(r"\$\{node(?::\w+)?\}|\$node(?!\w)|\[\[node\]\]")
@@ -225,6 +232,14 @@ def check_literal_matchers(where, expr):
                         fail(where, f"{label}{op}{value!r} matches no {label} value {v['source']}")
 
 
+def check_labels(where, expr):
+    """Each matcher on a metric SPEC series_labels lists names a label the exporter's fixture runs wrote on it."""
+    for sel in re.finditer(r"([A-Za-z_:][\w:]*)\s*\{([^}]*)\}", substitute(expr)):
+        for label in re.findall(r"(\w+)\s*(?:=~|!~|!=|=)", re.sub(QUOTED, '""', sel.group(2))):
+            if label not in written.get(sel.group(1), {label}):
+                fail(where, f"label {label} is not on {sel.group(1)} in its exporter's fixture runs")
+
+
 def check_rule(where, expr):
     """An alert or recording rule: its jobs scraped, its metric names provided (hosts may be named: a rule is per host)."""
     for m in re.finditer(r"\bjob\s*=\s*(?:" + QUOTED + ")", expr):
@@ -238,6 +253,7 @@ def check_rule(where, expr):
             else:
                 fail(where, f"unknown metric {name}: no exporter, record or scraped service provides it")
     check_jobs(where, expr)
+    check_labels(where, expr)
 
 
 uids = {}
