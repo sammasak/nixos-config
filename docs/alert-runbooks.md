@@ -122,7 +122,7 @@ and `journalctl -u flake-check -n 50`.
 
 ## FlakeCheckTimerSilent
 
-Fires: `flake-check.timer` has not fired for 18 hours, four of its 4-hourly triggers (it fires whether or not main
+Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
@@ -264,7 +264,8 @@ First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.s
 Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
-background subagent, counts as busy. It goes to homelab-improvements, not the owner page.
+background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
+(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryNoDelivery
