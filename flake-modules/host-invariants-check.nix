@@ -322,6 +322,39 @@ in
           assert hostFacts "asus-b460m";
           pkgs.writeText "fleet-endpoints-asus-b460m" "";
 
+        ram-budget-asus =
+          let
+            c = hosts.asus-b460m.config;
+            user = c.systemd.slices.user.sliceConfig;
+            msg = "hosts/asus-b460m: with homelab.paddock on";
+            x = expect "ram-budget-asus";
+          in
+          assert x "asus's RAM assertion holds" (!fails msg c);
+          assert x "user.slice is throttled before its 2G cap" (
+            user.MemoryHigh < user.MemoryMax && user.MemoryMax == 2 * GiB
+          );
+          assert x "user.slice's swap is at most a quarter of its cap" (
+            user.MemorySwapMax * 4 <= user.MemoryMax
+          );
+          assert x "Paddock is the kernel OOM killer's last victim" (
+            c.systemd.services.paddock.serviceConfig.OOMScoreAdjust < 0
+          );
+          assert x "seeded: a 3G user.slice exceeds the RAM assertion" (
+            fails msg (
+              extend "asus-b460m" [
+                ({ lib, ... }: { systemd.slices.user.sliceConfig.MemoryMax = lib.mkForce (3 * GiB); })
+              ]
+            )
+          );
+          assert x "the gaming boot leaves user.slice uncapped" (
+            !(
+              (extend "asus-b460m" [ ({ lib, ... }: { homelab.paddock.enable = lib.mkForce false; }) ])
+              .systemd.slices.user.sliceConfig
+                ? MemoryMax
+            )
+          );
+          pkgs.writeText "ram-budget-asus" "";
+
         build-bounds-lenovo =
           let
             c = hosts.lenovo.config;

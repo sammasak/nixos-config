@@ -217,15 +217,21 @@ in
   };
   homelab.paddock.enable = true;
   homelab.artex.enable = true;
+  systemd.slices.user.sliceConfig = lib.mkIf config.homelab.paddock.enable {
+    MemoryHigh = 1879048192;
+    MemoryMax = 2147483648;
+    MemorySwapMax = 536870912;
+  };
   assertions = [
     {
       # Paddock's 19.8 GiB of experts and up to 2.5 GiB of K/V pinned cannot be reclaimed or swapped; 3G is the
-      # host's own and the on-host deploy builds. MemTotal is 31.26 GiB, and the workers' slice exists only with an instance
+      # host's own and the on-host deploy builds, 2G of it user.slice's cap. MemTotal is 31.26 GiB, and the workers' slice exists only with an instance
       assertion =
         !config.homelab.paddock.enable
         ||
           23
-          + 3
+          + 1
+          + config.systemd.slices.user.sliceConfig.MemoryMax / 1073741824
           + (if config.homelab.artex.enable then 1 else 0)
           + (
             if config.services.devEnvironments.instances == { } then
@@ -233,7 +239,7 @@ in
             else
               config.services.devEnvironments.pool.memory / 1073741824
           ) <= 31;
-      message = "hosts/asus-b460m: with homelab.paddock on, its 23G pinned, ARTEX's 1G (homelab.artex), the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
+      message = "hosts/asus-b460m: with homelab.paddock on, its 23G pinned, ARTEX's 1G (homelab.artex), the workers' pool.memory while it has instances, user.slice's MemoryMax and 1G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
     }
   ];
 }
