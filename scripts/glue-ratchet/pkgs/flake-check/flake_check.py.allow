@@ -1,0 +1,1 @@
+python	228	#1316	the scheduled gate as capped units, each holding the heavy-work lock only while it runs (gate-lock, 23 Dec), deferring an --in-window host while its builder window is shut and rerunning it once open; retire when nix can refuse a local build of a derivation meant for a remote builder
