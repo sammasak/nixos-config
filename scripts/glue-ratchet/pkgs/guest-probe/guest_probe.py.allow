@@ -1,0 +1,1 @@
+python	302	#2022	the guest probe suite (#2038), read-only probes of one worker guest against scripts/guest-probe.allow; retire when its last allowed item is fixed and the live items run as a host-side unit, or when the hardening slices make it a systemd-analyze security check

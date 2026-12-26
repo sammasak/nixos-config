@@ -109,6 +109,12 @@ let
       counters = true;
     }
     {
+      prefix = "artex_";
+      strip = "";
+      job = "artex";
+      src = asus-b460m.pkgs.artex.src;
+    }
+    {
       prefix = "gen_ai_";
       strip = "";
       job = "paddock";
@@ -225,6 +231,9 @@ let
       };
     };
   mapMayBeEmpty = [
+    "factory_host_slot_capacity"
+    "factory_host_slot_headroom"
+    "factory_host_slots_configured"
     "factory_pin_behind_seconds"
     "factory_pr_awaiting_live_timestamp_seconds"
     "factory_pr_deployed_timestamp_seconds"
@@ -768,8 +777,11 @@ in
               && lib.hasPrefix (discard "${asus-b460m.pkgs.paddockRunner}/bin/") (
                 discard asus-b460m.config.systemd.services.paddock.serviceConfig.ExecStart
               )
+              && lib.hasPrefix (discard "${asus-b460m.pkgs.artex}/bin/") (
+                discard asus-b460m.config.containers.artex.config.systemd.services.artex.serviceConfig.ExecStart
+              )
             )
-            "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy, llm-gateway or asus's Paddock is not the source this check reads";
+            "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy, llm-gateway or asus's Paddock or ARTEX is not the source this check reads";
           assert lib.assertMsg (!badNodeEvaluated)
             "grafana-dashboards: a dashboard listing the node variable's hosts by hand, or declaring it without multi or includeAll, evaluated";
           assert lib.assertMsg

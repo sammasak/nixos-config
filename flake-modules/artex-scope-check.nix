@@ -2,6 +2,7 @@
 let
   fleetModule = ../modules/core/fleet.nix;
   scope = import ../lib/artex-scope.nix lib;
+  written = (import ../modules/homelab/artex-eligible.nix).homelab.artex.eligible;
   patched =
     patch: args:
     let
@@ -65,19 +66,20 @@ let
   rejected =
     patch: eligible:
     !(builtins.tryEval (builtins.deepSeq (eval patch eligible).homelab.artex.eligible true)).success;
-  resolves =
-    eligible: selection:
+  resolvesIn =
+    patch: eligible: selection:
     let
       tuples = scope.resolve {
-        config = eval fixture eligible;
+        config = eval patch eligible;
         inherit selection;
       };
     in
     builtins.tryEval (builtins.deepSeq tuples tuples);
-  refusedBy =
-    eligible: selection:
+  resolves = resolvesIn fixture;
+  refusedByIn =
+    patch: eligible: selection:
     scope.refusals {
-      config = eval fixture eligible;
+      config = eval patch eligible;
       inherit selection;
     };
   expect = name: ok: lib.assertMsg ok "artex-scope: ${name}";
@@ -92,10 +94,11 @@ let
       version = 1;
       listeners = [ name ];
     }).success;
-  refuses =
-    eligible: selection: reason:
-    lib.any (lib.hasInfix reason) (refusedBy eligible selection)
-    && !(resolves eligible selection).success;
+  refusesIn =
+    patch: eligible: selection: reason:
+    lib.any (lib.hasInfix reason) (refusedByIn patch eligible selection)
+    && !(resolvesIn patch eligible selection).success;
+  refuses = refusesIn fixture;
   one = {
     artex-fixture = review;
   };
@@ -113,8 +116,8 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         artex-scope = pkgs.writeText "artex-scope" (
-          assert expect "the eligible list as written fails ${toString (failing { } { })}" (
-            failing { } { } == [ ]
+          assert expect "the eligible list as written fails ${toString (failing { } written)}" (
+            failing { } written == [ ]
           );
           assert expect "the fixture listeners fail ${toString (failing fixture two)}" (
             failing fixture two == [ ]
@@ -243,6 +246,39 @@ in
             refuses { github-egress = review; } (select [
               "github-egress"
             ]) "github-egress is never eligible: egress-proxy"
+          );
+          assert expect "the committed eligible list is node-exporter-asus-b460m alone" (
+            builtins.attrNames written == [ "node-exporter-asus-b460m" ]
+          );
+          assert expect "the committed eligible list resolves node-exporter-asus-b460m alone" (
+            resolvesIn { } written (select [ "node-exporter-asus-b460m" ]) == {
+              success = true;
+              value = [
+                {
+                  listener = "node-exporter-asus-b460m";
+                  scheme = "http";
+                  name = "node-exporter-asus-b460m.fleet.sammasak.dev";
+                  address = "192.168.10.113";
+                  port = 9100;
+                  protocol = "tcp";
+                }
+              ];
+            }
+          );
+          assert expect "a real listener off the committed eligible list is selected" (
+            refusesIn { } written (select [
+              "alertmanager"
+            ]) "selection: alertmanager is not on the eligible list"
+          );
+          assert expect "a never-eligible egress proxy is selected off the committed list" (
+            refusesIn { } written (select [
+              "github-egress"
+            ]) "selection: github-egress is not on the eligible list"
+          );
+          assert expect "a never-eligible model endpoint is selected off the committed list" (
+            refusesIn { } written (select [
+              "paddock-asus"
+            ]) "selection: paddock-asus is not on the eligible list"
           );
           "ok"
         );
