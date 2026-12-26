@@ -18,7 +18,6 @@ from pathlib import Path
 from gate_probe import check, finish
 
 ROOT = Path(__file__).resolve().parent.parent
-KINDS = ("triage", "implement", "review", "fix")
 
 
 def source(name, path):
@@ -36,6 +35,14 @@ X_PATH, P_PATH = ROOT / "pkgs/factory-outcomes/factory_outcomes.py", ROOT / "pkg
 X_SRC, P_SRC = X_PATH.read_text(), P_PATH.read_text()
 X, P = source("factory_outcomes", X_PATH), source("factory_pick", P_PATH)
 T = fm.TABLE
+
+
+def kinds_of(pattern):
+    m = re.search(r"Job: \(([a-z|]+)\)", pattern)
+    return tuple(m.group(1).split("|")) if m else ()
+
+
+KINDS = kinds_of(P.CLAIM.pattern)
 
 
 def states(table, machine):
@@ -106,6 +113,8 @@ def load_error(data=None, text=None):
         fm.load(text if text is not None else json.dumps(data))
     except fm.Bad as e:
         return str(e)
+    except Exception as e:
+        return e
     return None
 
 
@@ -154,6 +163,14 @@ def load_mutants():
     add("alias of no state", "alias", lambda d: d["aliases"].append(["slot", "idle", "resting"]))
     add("alias equal to a state", "alias", lambda d: d["aliases"].append(["slot", "free", "working"]))
     add("size of no state", "size", lambda d: d["sizes"].append(["work-item", "sleeping", "size:l", 200]))
+    add("states 5", "not all lists", lambda d: d.__setitem__("states", 5))
+    add("rows null", "not all lists", lambda d: d.__setitem__("rows", None))
+    add("size of a list machine", "not a string", lambda d: d["sizes"].append([["work-item"], "running", "size:l", 9]))
+    add("alias Bu sy", "no name", lambda d: d["aliases"].append(["slot", "Bu sy", "working"]))
+    add("duplicate alias", "duplicate alias", lambda d: d["aliases"].append(["slot", "busy", "working"]))
+    add("duplicate size", "duplicate size", lambda d: d["sizes"].append(["work-item", "running", "size:s", 80]))
+    add("empty size label", "no size label", lambda d: d["sizes"].append(["work-item", "running", "", 80]))
+    add("edge to edge", "goes from", lambda d: d["rows"].insert(2, ["work-item", "[*]", "noop", "", "[*]", "nobody", None]))
     return out
 
 
@@ -192,6 +209,27 @@ def doc_problems(table, doc):
     return bad
 
 
+def chart_problems(table, doc):
+    bad = []
+    for m, letter in fm.MACHINES.items():
+        drawn = set(re.findall(r"^\s+(\w+) --> (\w+)", section(doc, letter), re.M))
+        want = {(r.state, r.next) for r in table.rows if r.machine == m and fm.EDGE not in (r.state, r.next)}
+        if drawn != want:
+            bad.append(f"{m}: edges outside the table {sorted(drawn - want)}, table edges not drawn {sorted(want - drawn)}")
+    return bad
+
+
+def glossary_problems(table, doc):
+    bad = []
+    for m, letter in fm.MACHINES.items():
+        para = re.search(r"^\*\*Moves\.\*\* .*?(?=\n\n|\Z)", section(doc, letter), re.M | re.S)
+        named = set(re.findall(r"`([a-z][a-z0-9_]*)`:", para.group(0))) if para else set()
+        want = {r.event for r in table.rows if r.machine == m} | {r.guard for r in table.rows if r.machine == m} - {""}
+        if named != want:
+            bad.append(f"{m}: **Moves.** lacks {sorted(want - named)}, names no event or guard {sorted(named - want)}")
+    return bad
+
+
 def exporter_problems(table, x, src):
     bad = []
     limits = {s.name: s.limit for s in table.states if s.machine == "work-item"}
@@ -209,19 +247,19 @@ def exporter_problems(table, x, src):
     return bad
 
 
-def literals(node, allow_kind):
+def literals(node, kinds):
     if isinstance(node, ast.Constant):
         return [node.value] if isinstance(node.value, str) else [], True
     if isinstance(node, ast.IfExp):
-        a, ok_a = literals(node.body, allow_kind)
-        b, ok_b = literals(node.orelse, allow_kind)
+        a, ok_a = literals(node.body, kinds)
+        b, ok_b = literals(node.orelse, kinds)
         return a + b, ok_a and ok_b
-    if allow_kind and isinstance(node, ast.Name) and node.id == "kind":
-        return list(KINDS), True
+    if kinds and isinstance(node, ast.Name) and node.id == "kind":
+        return list(kinds), True
     return [], False
 
 
-def job_problems(src, table):
+def job_problems(src, table, kinds=KINDS):
     bad, known, seen = [], events(table), 0
     tree = ast.parse(src)
     jobs = [f for outer in ast.walk(tree) if isinstance(outer, ast.FunctionDef)
@@ -232,7 +270,7 @@ def job_problems(src, table):
     if not jobs:
         bad.append("no nested def job")
     for v in values:
-        found, ok = literals(v, True)
+        found, ok = literals(v, kinds)
         seen += len(found)
         if not ok:
             bad.append(f"line {v.lineno}: job {ast.unparse(v)} is not a literal")
@@ -251,10 +289,23 @@ def constant_problems(table, p):
             bad.append(f"{r}: bound is not BOUND {p.BOUND}")
         if (r.event, r.guard) in (("park", ""), ("grade", "rounds_spent")) and r.bound != f"{p.ROUNDS}x":
             bad.append(f"{r}: bound is not ROUNDS {p.ROUNDS}")
+    bad += [f"no {e} row binds its bound" for e in ("timeout", "hold", "park") if not any(r.event == e for r in table.rows)]
     return bad
 
 
-def edge_problems(src, table):
+CLAIMED = {"triage": "untriaged", "implement": "running", "review": "review", "fix": "fix"}
+
+
+def timeout_problems(table, p, kinds=KINDS):
+    bad = [f"claim kind {k} has no claimed work-item state" for k in kinds if k not in CLAIMED]
+    for k in kinds:
+        _, (effect,) = fm.step("work-item", CLAIMED.get(k, ""), "timeout", (), table)
+        if (effect.kind == "transition") != (k in p.LIMITED):
+            bad.append(f"a {k} claim times out in the picker: {k in p.LIMITED}, in the table: {effect.kind}")
+    return bad
+
+
+def edge_problems(src, table, kinds=KINDS):
     bad = []
     lists = [v for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Dict)
              for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant) and k.value == "edge"]
@@ -267,7 +318,7 @@ def edge_problems(src, table):
             bad.append(f"{at} is not a list of machine, state, event")
             continue
         m = v.elts[0].value if isinstance(v.elts[0], ast.Constant) and isinstance(v.elts[0].value, str) else None
-        (froms, ok_s), (evs, ok_e) = literals(v.elts[1], True), literals(v.elts[2], True)
+        (froms, ok_s), (evs, ok_e) = literals(v.elts[1], kinds), literals(v.elts[2], kinds)
         if m is None or not (ok_s and ok_e and froms and evs):
             bad.append(f"{at}: machine, state and event are not literals")
             continue
@@ -297,6 +348,12 @@ check(step_problems(fm.Table(T.states, tuple(reversed(T.rows)), T.sizes, T.alias
 check(unmatched_problems(T) == [], f"unmatched input stays put with one unmatched effect {unmatched_problems(T)}")
 check(unmatched_problems(T._replace(rows=(*T.rows, fm.Row("work-item", "completed", "grade", "", "fix", "slot", None))))
       != [], "mutant: a completed grade row fails the unmatched case")
+for holds, want in (("xnine_or_more_x", "fix"), ("nine_or_more", "mergeable"), (None, "fix"), ([["x"]], "fix")):
+    try:
+        got = fm.step("work-item", "review", "grade", holds)[0]
+    except Exception as e:
+        got = repr(e)
+    check(got == want, f"step review grade with holds {holds!r} gives {want}, as one guard name or none: {got}")
 
 check(property_problems(T) == [], f"every state x event of its machine moves by a row or stays put {property_problems(T)[:3]}")
 check(property_problems(T._replace(states=(*T.states, fm.State("work-item", "limbo", "nobody", None)))) != [],
@@ -304,7 +361,7 @@ check(property_problems(T._replace(states=(*T.states, fm.State("work-item", "lim
 
 for name, expect, data, text in load_mutants():
     got = load_error(data, text)
-    check(got is not None and expect in got, f"load mutant {name} raises Bad naming {expect!r}: {got!r}")
+    check(isinstance(got, str) and expect in got, f"load mutant {name} raises Bad naming {expect!r}: {got!r}")
 
 check(doc_problems(T, DOC) == [], f"the doc's state tables match the table's states, limits and owners {doc_problems(T, DOC)}")
 check(doc_problems(T, mutant(DOC, "| off | The picker cannot", "| limbo | x | picker | x | none | x |\n| off | The picker cannot"))
@@ -316,6 +373,18 @@ check(doc_problems(T, mutant(DOC, "| `agent:pool-ready` | picker | `Slot: <host>
 
 check(fm.render(DOC) == DOC, "the doc's mermaid and event tables are the table rendered")
 check(fm.render(fm.render(DOC)) == fm.render(DOC), "render is idempotent")
+check(chart_problems(T, DOC) == [], f"each section's drawn edges are its table's edges {chart_problems(T, DOC)}")
+teleport = mutant(DOC, "\n**Assigned.**", "\n  ready --> completed: teleport\n\n**Assigned.**")
+check(fm.render(teleport) == teleport and chart_problems(T, teleport) != [],
+      "mutant: an edge line outside the generated fence renders unchanged and fails the drawn edges")
+fence = mutant(DOC, "\n**Assigned.**", "\n```mermaid\nstateDiagram-v2\n  ready --> completed: teleport\n```\n\n**Assigned.**")
+check(chart_problems(T, fence) != [], "mutant: a second mermaid fence with an extra edge fails the drawn edges")
+check(chart_problems(T._replace(rows=tuple(r for r in T.rows if r.event != "reset")), DOC) != [],
+      "mutant: a table with one edge less fails the drawn edges")
+check(glossary_problems(T, DOC) == [], f"each section's **Moves.** names each event and guard once {glossary_problems(T, DOC)}")
+check(glossary_problems(T, mutant(DOC, "`mode_boot`:", "`mode boot`:")) != [], "mutant: a guard missing from **Moves.** fails")
+check(glossary_problems(T._replace(rows=tuple(r for r in T.rows if r.event != "reset")), DOC) != [],
+      "mutant: **Moves.** naming an event no row has fails")
 dropped = mutant(DOC, "  running --> ready: timeout\n", "")
 edited = mutant(DOC, "| hold | drop |  | dropped | coordinator |  |\n", "| hold | drop |  | ready | coordinator |  |\n")
 check(fm.render(dropped) != dropped and fm.render(dropped) == DOC, "mutant: a removed mermaid line differs and renders back")
@@ -350,6 +419,19 @@ check(constant_problems(T, P) == [], f"TIMEOUT, ROUNDS and BOUND are the table's
 for name, value in (("TIMEOUT", 60 * 60), ("ROUNDS", 4), ("BOUND", 2)):
     changed = types.SimpleNamespace(**{**vars(P), name: value})
     check(constant_problems(T, changed) != [], f"mutant: {name} {value} fails")
+for event in ("timeout", "hold", "park"):
+    check(constant_problems(T._replace(rows=tuple(r for r in T.rows if r.event != event)), P) != [],
+          f"mutant: a table with no {event} row fails the loop bounds")
+
+check(len(KINDS) > 1, f"the claim kinds are read from the picker's CLAIM group {KINDS}")
+check(timeout_problems(T, P) == [], f"a claim kind times out in the table as LIMITED says {timeout_problems(T, P)}")
+check(timeout_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("work-item", "fix", "timeout"))), P) != [],
+      "mutant: a table with no fix timeout fails")
+review = types.SimpleNamespace(**{**vars(P), "LIMITED": {*P.LIMITED, "review"}})
+check(timeout_problems(T, review) != [], "mutant: a picker that times out review claims fails")
+deploy = kinds_of(P.CLAIM.pattern.replace("|fix)", "|fix|deploy)"))
+check(timeout_problems(T, P, deploy) != [] and edge_problems('{"edge": ["slot", "free", kind]}', T, deploy) != [],
+      "mutant: a claim kind deploy fails with no claimed state and no slot free deploy row")
 
 check(edge_problems(P_SRC, T) == [], f"every picker edge literal names a row {edge_problems(P_SRC, T)}")
 GOOD = '''

@@ -74,6 +74,7 @@
   ["work-item", "fix", "head_pushed", "", "review", "slot", null],
   ["work-item", "fix", "park", "", "hold", "picker", "3x"],
   ["work-item", "fix", "unparsed", "", "hold", "picker", null],
+  ["work-item", "fix", "timeout", "", "fix", "picker", "90m"],
   ["work-item", "fix", "hold", "", "hold", "picker", "3x"],
   ["work-item", "mergeable", "conflict", "", "fix", "coordinator", null],
   ["work-item", "mergeable", "head_pushed", "", "review", "coordinator", null],

@@ -17,6 +17,8 @@ OWNERS = {"picker", "slot", "coordinator", "timer", "nobody"}
 EDGE = "[*]"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")
+SIZE = re.compile(r"size:[a-z]+")
+LISTS = ("states", "sizes", "aliases", "rows")
 EVENTS = ("| State | Event | Guard | Next | Owner | Bound |", "| --- | --- | --- | --- | --- | --- |")
 
 
@@ -92,6 +94,8 @@ def load(source: str) -> Table:
         raise Bad(f"keys are not {sorted(KEYS)}")
     if data["columns"] != list(COLUMNS) or data["state_columns"] != list(STATE_COLUMNS):
         raise Bad(f"wrong columns: {data['columns']!r} {data['state_columns']!r}")
+    if not all(isinstance(data[k], list) for k in LISTS):
+        raise Bad(f"{', '.join(LISTS)} are not all lists")
     states: list[State] = []
     for cell in data["states"]:
         m, name, owner, limit = cells(cell, 4, "state")
@@ -109,6 +113,8 @@ def load(source: str) -> Table:
             raise Bad(f"unknown machine in {cell!r}")
         if not {r.state, r.next} <= names[r.machine] | {EDGE}:
             raise Bad(f"state or next of {cell!r} is no state of {r.machine}")
+        if r.state == r.next == EDGE:
+            raise Bad(f"row {cell!r} goes from {EDGE} to {EDGE}")
         if not NAME.fullmatch(r.event) or not (r.guard == "" or NAME.fullmatch(r.guard)):
             raise Bad(f"bad event or guard in {cell!r}")
         if r.owner not in OWNERS:
@@ -137,15 +143,19 @@ def load(source: str) -> Table:
             raise Bad(f"{m} states {sorted(own - seen)} are unreachable from {EDGE}")
     sizes: list[tuple[str, str, str, int]] = []
     for cell in data["sizes"]:
-        m, s, label, limit = cells(cell, 4, "size")
-        if s not in names.get(m, set()) or not isinstance(label, str):
-            raise Bad(f"size {cell!r} names no state")
+        (m, s, label), limit = [text(c, "size cell") for c in cells(cell, 4, "size")[:3]], cell[3]
+        if s not in names.get(m, set()) or not SIZE.fullmatch(label):
+            raise Bad(f"size {cell!r} names no state, or no size label")
+        if any(x[:3] == (m, s, label) for x in sizes):
+            raise Bad(f"duplicate size {cell!r}")
         sizes.append((m, s, label, minutes(limit, f"size {label}", empty=False) or 0))
     aliases: list[tuple[str, str, str]] = []
     for cell in data["aliases"]:
-        m, alias, s = cells(cell, 3, "alias")
-        if s not in names.get(m, set()) or not isinstance(alias, str) or alias in names[m]:
-            raise Bad(f"alias {cell!r} names no state, or is one")
+        m, alias, s = [text(c, "alias cell") for c in cells(cell, 3, "alias")]
+        if s not in names.get(m, set()) or not NAME.fullmatch(alias) or alias in names[m]:
+            raise Bad(f"alias {cell!r} is no name, names no state, or is one")
+        if any(x[:2] == (m, alias) for x in aliases):
+            raise Bad(f"duplicate alias {cell!r}")
         aliases.append((m, alias, s))
     return Table(tuple(states), tuple(rows), tuple(sizes), tuple(aliases))
 
@@ -155,8 +165,10 @@ TABLE = load((Path(__file__).resolve().parent / "table.json").read_text())
 
 def step(machine: str, state: str, event: str, holds: Collection[str] = (),
          table: Table = TABLE) -> tuple[str, tuple[Effect, ...]]:
+    held = (holds,) if isinstance(holds, str) else holds if isinstance(holds, Collection) else ()
     for r in table.rows:
-        if (r.machine, r.state, r.event) == (machine, state, event) and (r.guard == "" or r.guard in holds):
+        if (r.machine, r.state, r.event) == (machine, state, event) and (
+                r.guard == "" or any(r.guard == h for h in held)):
             return r.next, (Effect("transition", machine, state, event, r.next),)
     return state, (Effect("unmatched", machine, state, event, state),)
 

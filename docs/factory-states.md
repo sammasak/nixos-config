@@ -54,6 +54,7 @@ stateDiagram-v2
   fix --> review: head_pushed
   fix --> hold: park
   fix --> hold: unparsed
+  fix --> fix: timeout
   fix --> hold: hold
   mergeable --> fix: conflict
   mergeable --> review: head_pushed
@@ -117,6 +118,7 @@ fails a hand edit.
 | fix | head_pushed |  | review | slot |  |
 | fix | park |  | hold | picker | 3x |
 | fix | unparsed |  | hold | picker |  |
+| fix | timeout |  | fix | picker | 90m |
 | fix | hold |  | hold | picker | 3x |
 | mergeable | conflict |  | fix | coordinator |  |
 | mergeable | head_pushed |  | review | coordinator |  |
@@ -130,6 +132,23 @@ fails a hand edit.
 | hold | drop |  | dropped | coordinator |  |
 | completed | archived |  | [*] | nobody |  |
 | dropped | archived |  | [*] | nobody |  |
+
+**Moves.** `opened`: an issue is opened. `pr_opened`: a PR is opened with no issue. `linked`: an issue is linked in
+the PR body. `pr_linked`: a PR is opened by hand with `Closes`. `close`: the claim's closing line, `Triage:` on a
+triage claim and `Done:` on an implement claim; with no guard it is any other Triage class (a hold), or `Done: none`
+(back to untriaged). `triage_ready`: the class is `ready`. `done_pr`: `Done: PR #<n> (head <sha>)`. `next_hold`: the
+old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `Slot:` with `Job: implement`.
+`timeout`: an implement or fix claim over 90 min old with no closing line, on a host the picker reads; running goes
+back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
+`unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
+result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim. `nine_or_more`: 9 or 10 on the head.
+`rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
+prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
+`closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
+`park`: the third grade on a fix, the last under 9: the picker adds `agent:pool-parked`. `conflict`: `CONFLICTING`, a
+red check or a failed proof. `prove`: the picker starts the proof and posts `Prove: <host> (head <sha>)`. `settled`:
+a reading on every scheduled host, or `Live: PASS (<sha>) none`. `released`: the hold's reason is gone and the
+coordinator relabels ready. `drop`: a `Drop: <reason>` line. `archived`: the item leaves the factory.
 
 **Assigned.** An item is assigned while a `worker_task_info` names its number: a slot's checkout on branch
 `pool/<repo>-<N>`. The exporter counts the rest per state as `factory_state_unassigned_items`, with the oldest one's
@@ -231,6 +250,15 @@ stateDiagram-v2
 | closing | stuck |  | stuck | picker | 2x |
 | stuck | reset |  | free | coordinator |  |
 
+**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>` and
+`Job: implement`, then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
+`fix`: the same with `Job: fix`. `triage`: the same with `Job: triage`. `host_off`: the host is off or the machine is
+not `running`. `host_read`: the host is read again. `close`: the claim's closing line. `timeout`: `Timeout: <slot>`
+at 90 min, implement and fix claims only. `pane_gone`: the pane is gone with no closing line. `pane_exited`: the
+pane exited and the work dir is not empty. `free`: from exiting, the pane exited and the work dir is empty; from
+closing, `Freed: <host>-<slot>`. `stuck`: a unit refused, so `Stuck: <host>-<slot>` with `Unit: <unit>`; after the
+second the picker stops retrying. `reset`: the coordinator starts `worker-reset@<slot>`.
+
 All slot hosts should run the same deployed sha. `factory_slot_host_deployed_info{host,sha}` names each slot host's
 deploy record; `FactoryFleetSkew` fires when they name different shas for 90 min.
 
@@ -304,6 +332,14 @@ stateDiagram-v2
 | failed_live | live_pass |  | live | coordinator |  |
 | live | archived |  | [*] | nobody |  |
 | reverted | archived |  | [*] | nobody |  |
+
+**Moves.** `merge`: `gh pr merge`. `deployed`: the host's deploy record says `result=ok`. `mode_boot`: the record
+says `mode=boot`, so the change runs only after a reboot. `failed`: the record says `result=fail`. `skipped`: the
+timer run deployed nothing (host unreachable or unhealthy, builder window shut, main red on the gate, or
+`deploy-acer-swift.service` failed). `canary_held`: the canary unit is failed, so the host is not due until its next
+good deploy. `reverted`: a revert PR merged. `rebooted`: the host booted the staged generation. `live_pass`: the
+reading passed, a `Live: PASS` line or the PR's own `Live-check:`. `live_fail`: `Live: FAIL (<sha>) <host>`.
+`live_unknown`: the live check wrote `unknown`, or none ran. `archived`: the delivery leaves the factory.
 
 Guards:
 
@@ -380,6 +416,12 @@ stateDiagram-v2
 | kept | archived |  | [*] | nobody |  |
 | reverted | archived |  | [*] | nobody |  |
 | dropped | archived |  | [*] | nobody |  |
+
+**Moves.** `filed`: an issue with `Metric:`, `Before:` and `Check:`. `stop_label`: a stop label is added.
+`released`: `agent:pool-ready`; from held, the reason is gone. `drop`: a `Drop: <reason>` line. `held`: machine A
+ends in hold. `delivered`: machines A and C are done. `keep`: `After: <value>, <command>, keep`, with the `Check:`
+path on main. `revert`: `After: <value>, <command>, revert`. `reverted`: the revert PR merged. `archived`: the
+improvement leaves the factory.
 
 Guards, each written so a test can hold it:
 
