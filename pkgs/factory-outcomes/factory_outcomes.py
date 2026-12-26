@@ -42,6 +42,10 @@ while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores o
 heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
 nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
+Assignment (nixos-config#2054), only when Prometheus was read: per repository read whole and state but hold, the items
+no worker_task_info names by repo and number (unassigned) and the age of the oldest; per job kind of --slots, the free
+slots taking it; and per --slots host with a deploy record its deployed sha, whatever Prometheus said.
+
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --prometheus URL --probes FILE --slots FILE
        [--remote URL] [--days N] [--now ISO8601] [--max-pages N] [--deadline-seconds N]
@@ -151,6 +155,11 @@ METRICS = {
     "factory_state_dwell_seconds_count": "Items that left the state.",
     "factory_state_dwell_seconds_bucket": "Items that left the state after at most le seconds in it.",
     "factory_slots": "Worker slots by host and busy, free or stuck.",
+    "factory_state_unassigned_items": "Items in each state but hold that no worker_task_info names (no open claim).",
+    "factory_state_unassigned_oldest_seconds": "Age in its state of the oldest unassigned item in each state, 0 when "
+    "none.",
+    "factory_free_slots": "Free picker slots that take each job kind.",
+    "factory_slot_host_deployed_info": "1 per picker slot host with a deploy record, labelled with its deployed sha.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
     "lines or merge comments from its implement claim to the merge.",
@@ -170,6 +179,7 @@ LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("
 ITEM_STATES = tuple(dict.fromkeys(s for s, _ in LIMITS))
 EXEMPT = {"needs-owner", "tracking", "epic"}
 SLOT_STATES = ("busy", "free", "stuck")
+ASSIGNABLE = tuple(s for s in ITEM_STATES if s != "hold")
 FLAT = 0.05
 MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Evidence):.*")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
@@ -558,20 +568,42 @@ def claims(kept: dict[str, tuple[str, str, float]]) -> set[tuple[str, str]]:
             if "#" in key and s in ("running", "fix")}
 
 
-def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]],
-          listed: set[tuple[str, str]], cpu: dict[tuple[str, str], float],
-          locked: frozenset[tuple[str, str]] = frozenset()) -> dict[tuple[str, str], int]:
+def slot_states(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]],
+                listed: set[tuple[str, str]], cpu: dict[tuple[str, str], float],
+                locked: frozenset[tuple[str, str]] = frozenset()) -> dict[tuple[str, str], str]:
     busy = {(t.get("node"), t.get("slot")) for t in tasks if (t.get("repo", ""), t.get("issue", "")) in live}
-    found: dict[tuple[str, str], int] = {}
+    found: dict[tuple[str, str], str] = {}
     for m, entries in work:
         host, slot = m.get("node", ""), m.get("slot", "")
         if (host, slot) not in listed:
             continue
-        found |= {(host, s): found.get((host, s), 0) for s in SLOT_STATES}
         working = (host, slot) in busy or cpu.get((host, slot), 0.0) >= FLAT or (host, slot) in locked
-        st = "free" if entries == 0 and (host, slot) not in busy else "busy" if working else "stuck"
+        found[host, slot] = "free" if entries == 0 and (host, slot) not in busy else "busy" if working else "stuck"
+    return found
+
+
+def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]], live: set[tuple[str, str]],
+          listed: set[tuple[str, str]], cpu: dict[tuple[str, str], float],
+          locked: frozenset[tuple[str, str]] = frozenset()) -> dict[tuple[str, str], int]:
+    found: dict[tuple[str, str], int] = {}
+    for (host, _), st in slot_states(work, tasks, live, listed, cpu, locked).items():
+        found |= {(host, s): found.get((host, s), 0) for s in SLOT_STATES}
         found[host, st] += 1
     return found
+
+
+def free_by_kind(states: dict[tuple[str, str], str], picked: list[dict[str, Any]]) -> dict[str, int]:
+    """Per job kind of the --slots list, the free slots that take it, 0 when none."""
+    kinds = dict.fromkeys(k for e in picked for k in e.get("kinds", []))
+    return {k: sum(k in e.get("kinds", []) and states.get((e["host"], e["slot"])) == "free" for e in picked)
+            for k in kinds}
+
+
+def unassigned(current: dict[str, Item], tasks: list[dict[str, str]]) -> dict[str, Item]:
+    """The items not on hold that no worker_task_info names: repo#N or repo!N by its repo and number N."""
+    named = {(t.get("repo", ""), t.get("issue", "")) for t in tasks}
+    return {k: it for k, it in current.items()
+            if it.state in ASSIGNABLE and (it.repo, re.split("[#!]", k, maxsplit=1)[1]) not in named}
 
 
 def paused(timelines: dict[int, Timeline], cut: bool) -> bool | None:
@@ -888,9 +920,21 @@ def main(argv: list[str] | None = None) -> int:
                 n = state.counters.get(f"dwell_bucket\t{repo}\t{s}\t{le}", 0.0)
                 out.add("factory_state_dwell_seconds_bucket", n, repo=repo, state=s, le=le)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
-    listed = {(e["host"], e["slot"]) for e in json.loads(pathlib.Path(a.slots).read_text())}
+    picked = json.loads(pathlib.Path(a.slots).read_text())
+    listed = {(e["host"], e["slot"]) for e in picked}
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
+    if whole:
+        for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu, waiting), picked).items()):
+            out.add("factory_free_slots", n, kind=kind)
+        loose = unassigned(current, tasks)
+        for repo in sorted(read):
+            for s in ASSIGNABLE:
+                ages = [now.timestamp() - it.since for it in loose.values() if (it.repo, it.state) == (repo, s)]
+                out.add("factory_state_unassigned_items", len(ages), repo=repo, state=s)
+                out.add("factory_state_unassigned_oldest_seconds", max(ages, default=0.0), repo=repo, state=s)
+    for host in sorted({e["host"] for e in picked} & deploys.keys()):
+        out.add("factory_slot_host_deployed_info", 1, host=host, sha=deploys[host][0])
     if unpinned:
         locked = pins(clone, a.owner)
         out.add("factory_outcomes_source_failed", 0 if locked is not None else 1, source="flake-lock")

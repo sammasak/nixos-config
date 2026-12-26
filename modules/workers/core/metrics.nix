@@ -31,7 +31,7 @@ in
     systemd = {
       tmpfiles.rules = [ "d ${dir} 0755 root root -" ];
       services.worker-metrics = {
-        description = "Each worker slot's state, memory, uptime and tasks, for node-exporter";
+        description = "Each worker slot's state, memory, uptime and tasks, and the heavy-work lock's holder and waiters, for node-exporter";
         serviceConfig = {
           Type = "oneshot";
           TimeoutStartSec = 10;
@@ -62,7 +62,7 @@ in
               "--systemctl"
               "${config.systemd.package}/bin/systemctl"
               "--heavy-lock"
-              "/run/work-locks/heavy-work.lock"
+              "${cfg.sharedLocks}/heavy-work.lock"
             ]
             ++ lib.attrNames cfg.instances
           );
