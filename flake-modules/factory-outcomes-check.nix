@@ -21,7 +21,7 @@
                 lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })
               } ${lib.getExe' pkgs.prometheus.cli "promtool"} "$PWD/labels"
               mkdir $out
-              cp labels $out/labels
+              grep . labels | sort -u > $out/labels
             '';
       };
     };
