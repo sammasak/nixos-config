@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
-`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/forks.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -132,6 +132,20 @@ generation itself), is over 21 days old for an hour. The newest wins, so a host 
 fire it; no host serving the series does not fire it either.
 First: `nix flake metadata --json | jq .locks.nodes.nixpkgs.locked` on main for the lock's date; if main is fresh, a
 deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the weekly nixpkgs update is stuck.
+
+## ForkBehindUpstream
+
+Fires: a fork we run (`run = true` in `lib/forks.nix`) has `fork_behind_commits` above 0 on its patch branch against
+its parent's default branch, and `fork_last_sync_timestamp_seconds`, the last time the branch is known to have held all
+of upstream, is over 14 days old, for an hour. Lenovo's `fork-metrics.service` (`modules/homelab/fork-metrics.nix`,
+hourly) reads both from GitHub's compare API: while behind, the sync time is the later of the merge base's committer
+time and that of the oldest upstream commit the branch lacks (commit dates are not topological, so this can be older than the true sync and fire early, never late); when not behind, the
+run's own time. A fork the collector could not read has no series and fails the unit (NodeSystemdUnitFailed, also on a
+timeout), so it does not fire this.
+First: `gh api 'repos/sammasak/<fork>/compare/<patch branch>...<parent owner>:<default branch>' --jq '{behind: .ahead_by, ahead: .behind_by}'`
+(the collector's own compare),
+then merge the parent's default branch into the patch branch by a PR on the fork (a merge, never a rebase); a conflict
+gets a ticket naming the patch it hit.
 
 ## FactoryPrReadyToMerge
 
