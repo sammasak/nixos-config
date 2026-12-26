@@ -329,13 +329,21 @@ pkgs.testers.runNixOSTest {
         print(f"PASS: black-pi reads GET /metrics through artex-metrics ({len(series)} artex series), "
               "POST is 405, / is not the UI, no other host")
 
-    with subtest("edge identity is on and no setup token is made"):
-        status, out = inside(
-            "journalctl -u artex -o cat --grep 'edge identity sign-in is on'")
-        assert status == 0, out
+    with subtest("edge identity is on, no setup token; the guest journal stays in the guest"):
+        LINE = "edge identity sign-in is on"
+        status, out = inside(f"journalctl -u artex -o cat --grep '{LINE}'")
+        assert status == 0 and LINE in out, out
         status, out = inside("journalctl -u artex -o cat --grep 'Setup token'")
         assert status == 1, out
-        print("PASS: edge identity is on and no setup token is made")
+        host_log = asus.succeed("journalctl -m -o cat --no-pager")
+        assert LINE not in host_log, "the guest journal reached the host's journal"
+        on_disk = asus.succeed(
+            "find /var/log/journal /var/lib/nixos-containers/artex/var/log "
+            "-name '*.journal' -newer /etc/machine-id 2>/dev/null | "
+            f"xargs -r grep -l '{LINE}' || true")
+        assert on_disk.strip() == "", on_disk
+        print("PASS: edge identity is on, no setup token; the guest journal holds the start line, "
+              "the host journal and every journal file on disk do not")
 
     with subtest("through artex-ui the edge's username signs in; another path does not"):
         STATUS = f"http://{ASUS}:11541/api/auth/status"

@@ -337,7 +337,7 @@ listener. What is observed wins over the text.
 | Scope | none: the set is empty, for good | the manifest's tuples, for the window |
 | Reaches | Paddock, nothing else | Paddock and the manifest's tuples |
 | Operator | browser: edge and Authentik; ARTEX takes the Authentik username | root on asus, the typed program; no browser |
-| Secrets | ARTEX's own key files; no password exists | per run, by descriptor; setup refused |
+| Secrets | ARTEX's own key files; no password needed | per run, by descriptor; setup refused |
 | State | one state directory on asus, kept | a fresh run directory, never mounted again |
 
 No object is shared and no name is shared. Every per-run section above uses the right-hand names; the run's kill
@@ -443,7 +443,7 @@ ARTEX registered 285 routes at `ab40834` (`server/server.go:755-1056`, `server/f
 |---|---|---|
 | `GET /api/auth/status` | served | status, and the edge identity sign-in |
 | `GET /api/health`, `/ready`, `/stats` | served | status |
-| `POST /api/auth/login` | refused | no password exists; Authentik signs in |
+| `POST /api/auth/login` | refused | no password needed; Authentik signs in |
 | `POST /api/auth/init` | refused | no first password; ARTEX makes no setup token while edge identity is on |
 | `POST /api/tasks` | served | create a task; what it writes is listed below |
 | `POST /api/tasks/{id}/control` | served | `pause` or `resume` only (`server/server.go:1279`) |
@@ -601,8 +601,12 @@ PR C is not proposed for merge until the package the module uses includes patch 
 - **Authentik admits any of its users; ARTEX admits a list.** The gate's application has no policy binding
   (domain-gate.yaml:23-32), so every Authentik user passes the edge. ARTEX signs in only the usernames in
   `homelab.artex.edgeUsers`: the owner's, `sammasak`, and the coordinator's check login, `claude-coordinator`,
-  which the owner's request for a Playwright check needs. Any other Authentik user gets 403 from
-  `GET /api/auth/status` and no session.
+  which the owner's request for a Playwright check needs. A user whose username is not on the list gets 403
+  from `GET /api/auth/status` and no session. The match is on the username, which can change; see "Residual
+  risk".
+- **`claude-coordinator` is an AI check login.** Once listed it has full use of ARTEX, as the owner has. It is
+  listed because the owner asked for the Playwright verification through it, and deleting its one entry from
+  `homelab.artex.edgeUsers` removes it.
 - **TLS ends on our Caddy on acer.** The certificate is a Let's Encrypt wildcard by DNS-01 (edge.nix:119-120,
   modules/homelab/acme.nix:1,37). Cloudflare hosts the DNS zone and sees the challenge record, not the traffic.
 - **Nothing fronts the edge in this repo**: no tunnel, proxy or CDN is declared. Inside, lenovo's AdGuard
@@ -698,7 +702,9 @@ the veth address, port 8789, so the listener is part of the standing service:
 
 ### First start, with no new secret
 
-No sops secret, token or recipient is added. ARTEX makes its own keys, and no password exists.
+No sops secret, token or recipient is added. ARTEX makes its own keys, and no password is needed. On an
+instance where one was set before 26 December 2026 it stays in the database: password login and change are
+refused at the edge, so it is unreachable from a browser, and the edge session simply carries its version.
 
 1. On first start ARTEX writes `jwt.key` and `secret.key`, mode 0600, into its key directory
    (`server/auth.go:78-128`, `db/secrets.go:33-34,274`). The module sets `ARTEX_JWT_KEY_DIR` to a directory
@@ -811,7 +817,7 @@ From the amendment:
   edge, so per-browser counting is not needed.
 - **Authentik, not an ARTEX password, signs in.** The owner asked for it on 26 December. ARTEX's own password
   gave a second factor only against an Authentik user who was not the owner; the list of allowed usernames does
-  that now, and the edge's output rule and the asus firewall keep anyone else from asserting a username.
+  that now while each listed name is held by its intended person, and the edge's output rule and the asus firewall keep anyone else from asserting a username.
 - **Inline script is allowed by the site's policy.** The static export needs it. Images, frames, connections,
   fonts, objects and workers are held to the site itself.
 
@@ -853,7 +859,7 @@ From the amendment:
 | No setup token, no password; Authentik signs in | fork gate tests; artex-vm: no token logged, the header signs in |
 | Only the UI proxy's address may name the user | assertion and artex-eval seeds; artex-vm: inside the container, no session |
 | The upstream gets the outpost's username only | artex-edge-vm: a forged header in any case never arrives |
-| Only listed Authentik users get a session | fork gate tests; artex-vm: an unlisted user gets 403 |
+| Only listed Authentik usernames get a session | fork gate tests; artex-vm: an unlisted user gets 403 |
 | Standing environment is the named list | PR B: build check on the unit's environment; no update check |
 | One task cannot hold Paddock without end | PR B: budget variables in the list. Patch 2: timeout clamp test |
 | The UI listener admits the edge host only | PR B: network.nix's listener rule; VM: another source is refused |
@@ -887,8 +893,10 @@ From the amendment:
   Their tests fail loudly when one stops holding.
 - asus runs ARTEX around the clock. It shares Paddock's one slot with the Pi agents whenever a task runs.
 - The edge gains a seventh site, and a list of 104 served routes to re-decide whenever the pin moves.
-- No ARTEX password exists. Whoever holds a listed Authentik login holds ARTEX; adding or removing one is a PR to
-  `homelab.artex.edgeUsers`.
+- No ARTEX password is needed. Whoever holds a listed Authentik username holds ARTEX; adding or removing one is
+  a PR to `homelab.artex.edgeUsers`. Removal stops new sessions at the next deploy; a session already issued
+  stays valid for up to seven days unless `jwt.key` is rotated (root on asus deletes it, then restarts the
+  container).
 - A UI page that calls a refused route shows an error. Chat, the file manager, MCP, skills, notifications and
   every settings form are such pages. That is the design, not a defect.
 - Stopping the standing service before a run is a manual step for the owner. A switch or reboot of asus during
@@ -928,12 +936,30 @@ From the amendment:
   gains is bounded by the container: Paddock only, no binary.
 - **Paddock can be asked for anything.** A task or a refused route that did run can send Paddock any request,
   POST included. Paddock has no key. Its drain and shutdown routes are the exposure; see "Not verified".
-- **Holding a listed Authentik login is holding ARTEX.** Authentik admits every user it has; ARTEX admits the
+- **Holding a listed Authentik username is holding ARTEX.** Authentik admits every user it has; ARTEX admits the
   owner and `claude-coordinator`. That check login's password is in sops, readable by the owner's key only.
+- **ARTEX trusts the Authentik username, and an Authentik user can change it.** The header is
+  `X-Authentik-Username`, not a stable id. Live reading by the coordinator's check login on 26 December 2026,
+  Authentik 2026.5.6: `GET /api/v3/flows/executor/default-user-settings-flow/` offers `username` as an editable
+  field (type `username`, not read-only). `/api/v3/admin/settings/` answers 403 to that login, so the system
+  setting itself was not read.
+- **A listed name is safe only while its intended person holds it.** Authentik keeps usernames unique, so a
+  listed name can be taken only while it is free. `claude-coordinator` exists (read from
+  `/api/v3/core/users/me/`). `sammasak` was taken from the vault, not from Authentik, and is confirmed only when
+  the owner's own sign-in works. If it were free, any Authentik user could rename to it and sign in; and if a
+  listed user renames themselves, the old name becomes free for anyone. So "a user not on the list gets 403"
+  holds only while every listed name is held by its intended person. Open gate, not done here: turn off username
+  change in Authentik (an owner-only setting), or set `ARTEX_EDGE_USER_HEADER` to `X-Authentik-Uid` and pin the
+  two uids in `homelab.artex.edgeUsers`. The fork patch already takes any header name and `copy_headers` already
+  strips and sets `X-Authentik-Uid`, so the second is a nixos-config-only change.
 - **Plain HTTP between acer and asus.** A LAN observer on that path reads the username header and the session
-  token. asus admits port 11541 by acer's source address, so a LAN host that can take over acer's address (ARP
-  spoofing) could send its own header and be signed in; before edge identity it would also have needed the
-  password.
+  token, as it could read the password before. asus admits port 11541 by acer's source address, so a LAN host
+  that takes acer's address could send its own header and be signed in: by ARP spoofing while acer is up, or by
+  simply configuring `192.168.10.110` while acer is off or asleep, with no spoofing at all. Before edge identity
+  it would also have needed the password.
+- **Root inside the container can pose as the peer.** It could add `10.234.0.1` inside the container's network
+  namespace and connect from it. ARTEX itself runs with no capabilities, so this needs root in the container,
+  which already owns ARTEX's state.
 - **A session lasts seven days**, is held in browser storage and a `SameSite=Lax` cookie, and ARTEX also
   accepts a token in a query string. CORS is open, as before. The cookie means a request forged by another
   `sammasak.dev` page can create or pause a task; it cannot reach a refused route. `GET /api/auth/status` now
@@ -965,8 +991,9 @@ From the amendment:
 | The filesystem piece that caps the run directories on asus | slice 3 |
 | Paddock's GET surface; drain and shutdown are POST in a checkout older than the deployed runner | not relied on |
 | The 25 December model reading and test build | slices 1 and 7 repeat them |
-| No setup token is logged; volatile guest journal is not linked or shipped | PR B's VM test |
-| The owner's Authentik username is `sammasak` (the vault's 2026-07-06 Authentik postmortem); not read from Authentik | the coordinator's live sign-in |
+| No setup token is logged; volatile guest journal is not linked or shipped | artex-vm: "edge identity is on, no setup token; the guest journal stays in the guest" |
+| The owner's Authentik username is `sammasak` (the vault's 2026-07-06 Authentik postmortem); not read from Authentik | the owner's own sign-in |
+| Authentik's username change is off, or the header is `X-Authentik-Uid` with pinned uids | open gate; see "Residual risk" |
 | The UI is usable with only the served routes | PR C's VM, then the owner's first visit |
 | Served `GET` handlers do no work below the handler body | PR C's VM: sinks and process list |
 | A tailnet client reaches the site with a LAN source address | PR D |
