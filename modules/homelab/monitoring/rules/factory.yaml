@@ -13,15 +13,17 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
       - alert: FactoryNotLiveOnHost
         expr: |
-          (time() - factory_pr_deployed_timestamp_seconds{job="node-exporter"} > 2 * 3600)
-            and on (job, instance, node, repo, pr, host) factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""}
-          or time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} > 4 * 86400
+          count by (job, instance, node, host) (
+            (time() - factory_pr_deployed_timestamp_seconds{job="node-exporter"} > 2 * 3600)
+              and on (job, instance, node, repo, pr, host) factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""}
+            or time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} > 4 * 86400
+          )
         labels:
           severity: warning
           team: shipping
         annotations:
-          summary: "{{ $labels.repo }}#{{ $labels.pr }} is not live on {{ $labels.host }}"
-          description: "{{ $labels.repo }}#{{ $labels.pr }} has not been found live on {{ $labels.host }} for {{ $value | humanizeDuration }}: deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit's journal on lenovo and the host's inside-names probes."
+          summary: "Merged PRs not live on {{ $labels.host }}: {{ $value }}"
+          description: '{{ $labels.host }} has {{ $value }} merged PR(s) not found live, the oldest awaiting live there {{ with printf "bottomk(1, factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host=%q})" $labels.host | query }}{{ with first . }}{{ .Labels.repo }}#{{ .Labels.pr }} merged {{ .Value | humanizeTimestamp }}{{ end }}{{ else }}unknown{{ end }}: each deployed there over 2 h ago with a reboot pending or a probe of the host failing since, or still not live 4 days after the merge (its scheduled deploys skipped or failed). Read the deploy unit''s journal on lenovo and the host''s inside-names probes.'
           query: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",host!=""} or factory_pr_deployed_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynotliveonhost"
       - alert: FactoryStateOverLimit
@@ -91,6 +93,36 @@ groups:
           description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
           query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
+      - alert: FactoryStateUnassigned
+        expr: |
+          factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"} > 15 * 60
+            and on (job, instance, node) factory_free_slots{job="node-exporter",kind="implement"} > 0
+          or factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 45 * 60
+            and on (job, instance, node) factory_free_slots{job="node-exporter",kind="review"} > 0
+          or factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="fix"} > 60 * 60
+            and on (job, instance, node) factory_free_slots{job="node-exporter",kind="fix"} > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $labels.repo }} has an unassigned {{ $labels.state }} item for {{ $value | humanizeDuration }}"
+          description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
+      - alert: FactoryFleetSkew
+        expr: count by (job, instance, node) (count by (job, instance, node, sha) (factory_slot_host_deployed_info{job="node-exporter"})) > 1
+        for: 90m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "Picker slot hosts run {{ $value }} different deployed shas"
+          description: "For 90 min the deploy records of the picker slot hosts have named {{ $value }} different shas: the slots build and review on different code, and a fleet listener on one may refuse the other (acer refused msi with 403 on 25 Dec). Deploy origin/main to the host that is behind (just deploy HOST on lenovo) and read its deploy unit's journal for why its timer did not."
+          query: 'factory_slot_host_deployed_info{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryfleetskew"
       - alert: FactorySlotStuck
         expr: factory_slots{job="node-exporter",state="stuck"} > 0
         for: 30m

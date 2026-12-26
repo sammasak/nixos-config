@@ -89,6 +89,12 @@ let
       src = acer-swift.pkgs.caddy.src;
     }
     {
+      prefix = "container_";
+      strip = "";
+      job = "cadvisor";
+      src = msi-ms7758.pkgs.cadvisor.src;
+    }
+    {
       prefix = "probe_";
       strip = "";
       job = "blackbox";
@@ -183,6 +189,23 @@ let
           ];
         }
       ];
+    };
+  factoryMap =
+    edit:
+    let
+      d = dashboards."factory-map.json";
+    in
+    {
+      file = "factory-map.json";
+      dashboard = d // {
+        panels = map (
+          p:
+          if p.type or null == "canvas" then
+            lib.recursiveUpdate p { options.root.elements = edit p.options.root.elements; }
+          else
+            p
+        ) d.panels;
+      };
     };
   seeds = {
     unknown-metric = {
@@ -381,6 +404,49 @@ let
       };
       reason = "duplicate uid";
     };
+    map-state-missing = factoryMap (lib.filter (e: e.name != "work-item/fix")) // {
+      reason = "state work-item/fix of docs/factory-states.md has no node on the map";
+    };
+    map-node-not-a-state =
+      factoryMap (
+        es:
+        es
+        ++ [
+          {
+            name = "slot/bogus";
+            type = "rectangle";
+          }
+        ]
+      )
+      // {
+        reason = "node slot/bogus is not a state of docs/factory-states.md";
+      };
+    map-edge-not-a-transition =
+      factoryMap (
+        map (
+          e:
+          if e.name == "work-item/ready" then
+            e // { connections = e.connections or [ ] ++ [ { targetName = "work-item/completed"; } ]; }
+          else
+            e
+        )
+      )
+      // {
+        reason = "edge work-item/ready -> work-item/completed is not a transition of docs/factory-states.md";
+      };
+    map-limit-wrong =
+      factoryMap (
+        map (
+          e:
+          if e.name == "work-item/ready limit" then
+            lib.recursiveUpdate e { config.text.fixed = "20 min"; }
+          else
+            e
+        )
+      )
+      // {
+        reason = "work-item/ready shows limit '20 min', docs/factory-states.md says '15 min'";
+      };
   };
   renders =
     v:
@@ -655,6 +721,7 @@ in
               amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
+                factory_states = builtins.readFile ../docs/factory-states.md;
                 label_values =
                   let
                     otlp = {
@@ -812,6 +879,7 @@ in
               python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
               # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
               python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
+              python3 -I ${../scripts/fork-metrics.py} --list > fork.prom
               # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
               python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
@@ -828,7 +896,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=fork.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
                 node-exporter=${pkgs.writeText "factory-pick.prom" "${pickStamp}\n"}
                 node-exporter=${compactionInfo}

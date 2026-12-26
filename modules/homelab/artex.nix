@@ -57,6 +57,7 @@ let
     table inet artex {
       chain input {
         type filter hook input priority filter; policy accept;
+        iifname != "${veth}" ip saddr ${guest} counter drop
         iifname != "${veth}" accept
         meta nfproto ipv6 drop
         ip saddr ${guest} ip daddr ${paddockAddress} tcp dport ${toString paddock.port} accept
@@ -66,6 +67,7 @@ let
       chain output {
         type filter hook output priority filter; policy accept;
         tcp dport ${toString ui.port} fib daddr type local reject with tcp reset
+        oifname != "${veth}" ip daddr ${guest} counter drop
         oifname != "${veth}" accept
         meta nfproto ipv6 drop
         ip saddr ${paddockAddress} tcp sport ${toString paddock.port} ip daddr ${guest} ct state established accept
@@ -74,6 +76,8 @@ let
       }
       chain forward {
         type filter hook forward priority filter; policy accept;
+        ip saddr ${guest} counter drop
+        ip daddr ${guest} counter drop
         iifname != "${veth}" oifname != "${veth}" accept
         counter drop
       }

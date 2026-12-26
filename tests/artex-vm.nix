@@ -465,6 +465,75 @@ pkgs.testers.runNixOSTest {
         inside(f"{IP} route del default")
         print("PASS: the table has no set and forwards nothing for artex0")
 
+    with subtest("the container's links are exactly lo and artex0"):
+        _, links = inside(f"{IP} -o link")
+        names = sorted(
+            line.split(":")[1].strip().split("@")[0] for line in links.splitlines())
+        assert names == ["artex0", "lo"], links
+        print("PASS: the container's links are exactly lo and artex0")
+
+    with subtest("the guest's address has no path off artex0"):
+        def hits(chain, rule):
+            out = " ".join(asus.succeed(f"nft list chain inet artex {chain}").split())
+            m = re.search(re.escape(rule) + r" counter packets (\d+)", out)
+            assert m, (chain, rule, out)
+            return int(m.group(1))
+
+        SPOOF = "ip netns exec spoof"
+        rp = asus.succeed("sysctl -n net.ipv4.conf.all.rp_filter").strip()
+        asus.succeed("systemctl stop firewall.service", timeout=T)
+        asus.succeed(
+            "sysctl -w net.ipv4.conf.all.rp_filter=0 && "
+            "ip netns add spoof && "
+            "ip link add ve-spoof type veth peer name sp0 netns spoof && "
+            "sysctl -w net.ipv4.conf.ve-spoof.rp_filter=0 && "
+            "ip addr add 10.236.0.1/24 dev ve-spoof && ip link set ve-spoof up && "
+            f"ip -n spoof addr add {GUEST}/32 dev sp0 && "
+            "ip -n spoof link set lo up && ip -n spoof link set sp0 up && "
+            "ip -n spoof route add default via 10.236.0.1 dev sp0 onlink && "
+            "ip netns add other && "
+            "ip link add vb-other type veth peer name ot0 netns other && "
+            "sysctl -w net.ipv4.conf.vb-other.rp_filter=0 && "
+            "ip addr add 10.237.0.1/24 dev vb-other && ip link set vb-other up && "
+            "ip -n other addr add 10.237.0.2/24 dev ot0 && "
+            "ip -n other link set ot0 up && "
+            "ip -n other route add default via 10.237.0.1 && "
+            f"ip route add {GUEST}/32 dev ve-spoof table 100 && "
+            f"ip rule add to {GUEST} ipproto tcp dport 9101 lookup 100 && "
+            f"systemd-run --unit spoof-sink {SPOOF} ${lib.getExe pkgs.socat} -u "
+            f"TCP-LISTEN:9101,bind={GUEST},fork,reuseaddr "
+            "OPEN:/tmp/sink-spoof,creat,append")
+        asus.wait_until_succeeds(f"{SPOOF} ss -Hltn 'sport = :9101' | grep -q LISTEN")
+        probes = (
+            ("input", f'iifname != "artex0" ip saddr {GUEST}',
+             f"{SPOOF} {CURL} --silent --max-time 5 --interface {GUEST} http://{ASUS}:9100/"),
+            ("forward", f"ip saddr {GUEST}",
+             f"{SPOOF} {CURL} --silent --max-time 5 --interface {GUEST} http://{EDGE}:80/"),
+            ("forward", f"ip daddr {GUEST}",
+             f"ip netns exec other {CURL} --silent --max-time 5 "
+             f"http://{GUEST}:8787/api/ready"),
+            ("output", f'oifname != "artex0" ip daddr {GUEST}',
+             f"{CURL} --silent --max-time 5 http://{GUEST}:9101/"),
+        )
+        inside(f"{IP} route replace default via {HOST_END} dev artex0")
+        for chain, rule, cmd in probes:
+            before = hits(chain, rule)
+            status, out = asus.execute(cmd, timeout=T)
+            assert status == 28, (cmd, status, out)
+            assert hits(chain, rule) > before, (chain, rule, before)
+        inside(f"{IP} route del default")
+        spoofed = asus.succeed("cat /tmp/sink-spoof 2>/dev/null || true")
+        assert spoofed == "", spoofed
+        sinks_empty()
+        asus.succeed(
+            "systemctl stop spoof-sink && "
+            f"ip rule del to {GUEST} ipproto tcp dport 9101 lookup 100 && "
+            "ip route flush table 100 && ip link del ve-spoof && ip netns del spoof && "
+            "ip link del vb-other && ip netns del other && "
+            f"sysctl -w net.ipv4.conf.all.rp_filter={rp}")
+        asus.succeed("systemctl start firewall.service", timeout=T)
+        print("PASS: the guest's address has no path off artex0")
+
     with subtest("a per-run unit's Conflicts stops the container for good"):
         asus.succeed("systemctl start artex-run-fixture.service", timeout=T)
         asus.succeed("sleep 45")

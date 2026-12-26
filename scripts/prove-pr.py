@@ -7,9 +7,12 @@ every check the flake-modules file defining it declares (flake-parts' own defini
 included), and of every check whose module names the file, its pkgs/<name>/ directory or, for scripts/test-NAME.py,
 `test "NAME"` (the enclosing check, else all of that module's), monitoring rules and dashboards selecting the
 monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/test-* file; a build of the liveChecks
-packages for flake-modules/live-checks.nix. A test file (a flake-modules check or test module, a tests/*.nix, a
+packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
+or lib/, the files it scans (#2025). A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
-ratchet. It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
+ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
+docs Markdown, no rule, skill or agent file) passes at once, no check run (#2073). It prints main, then per PR its
+head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
 in a persistent per-host CARGO_TARGET_DIR, so the next proof is warm. It never pushes or merges and deletes only its
 own clone, by its literal path.
@@ -60,6 +63,7 @@ LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concat
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
 MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]
+SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
@@ -127,11 +131,10 @@ def named_by(path: str) -> re.Pattern[str]:
 
 
 def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
-    if path in owners:
-        return set(owners[path])
-    if path == "flake-modules/live-checks.nix":
-        return {LIVE}
     names = {n for own in owners.values() for n in own}
+    scan = {"check-out-constant"} & names if SCANNED.fullmatch(path) else set()
+    if path in owners or path == "flake-modules/live-checks.nix":
+        return (set(owners[path]) if path in owners else {LIVE}) | scan
     found = {n if n in names else f"{n} (no check)" for n in MONITORING} if RULES.fullmatch(path) else set()
     stem, refs = re.fullmatch(r"scripts/test-(.+)\.py", path), named_by(path)
     for module in sorted((clone / "flake-modules").glob("*.nix")):
@@ -142,7 +145,7 @@ def mapped(clone: Path, path: str, owners: dict[str, list[str]]) -> set[str]:
             if refs.search(ln) and not ln.lstrip().startswith("#"):
                 at = next((n for j, n in reversed(defs) if j <= i and inside(lines, j, i)), None)
                 found |= {at} if at else set(owners.get(rel, [])) or {f"{rel}:{i + 1} (no check)"}
-    return found | (task_of(clone, path) if stem else set())
+    return found | scan | (task_of(clone, path) if stem else set())
 
 
 def inside(lines: list[str], start: int, at: int) -> bool:
@@ -173,7 +176,8 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     for f in unknown:
         print(f"unmapped: {f} (deleted)")
     texts = [m.read_text() for m in (clone / "flake-modules").glob("*.nix")]
-    changed = [f for f in changed if f not in unknown and (f in held or any(named_by(f).search(t) for t in texts))]
+    changed = [f for f in changed if f not in unknown and (f in held or SCANNED.fullmatch(f) and (clone / f).is_file()
+                                                           or any(named_by(f).search(t) for t in texts))]
     if not changed:
         return [], 0, unknown
     p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)
@@ -188,7 +192,8 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], int, l
     for f in changed:
         hit = sorted(mapped(clone, f, owners))
         named = [h for h in hit if not h.endswith("(no check)")]
-        if named and (f not in held or named == hit):
+        if named and (f not in held or named == hit) and not (
+                f in held and hit == ["check-out-constant"] and "check-out-constant" not in owners.get(f, [])):
             print(f"test {f} -> {', '.join(map(shown, named))}")
             found += [h for h in named if h not in found]
         elif f in held:
@@ -203,6 +208,10 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int) -> 
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
     failed, unknown, extra, given = 0, list[str](), list[str](), [f"[{c}]" for c in cmds if c != PUSH_EVAL]
+    changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
+        print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
+        return 0, []
     if repo == "nixos-config":
         extra, failed, unknown = test_checks(clone, lock, timeout)
         cmds = [*cmds, *extra]
