@@ -1419,6 +1419,16 @@ def check_prove(tmp):
             ({**world([stale]), "fail": {"gh": ["statuses"]}}, "an unread status")]:
         r = run(tmp, w, slots=[slot("dev1")], args=prove)
         check(r.rc == 0 and proves(r) == [], f"{what} on the head starts no second proof ({proves(r)}, {r.err[-200:]})")
+    w = world([stale], spaces={"w4": "prove"}, procs={"w4:p1": [{"argv": ["python3"], "name": "python3", "pid": 3}]})
+    w["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
+    check(r.rc == 0 and proves(r) == [], f"a stale proof still running on acer is not doubled on an idle second "
+                                         f"--prove host ({proves(r)}, {r.err[-200:]})")
+    w = world([stale])
+    w["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w, slots=[slot("dev1")], args=("--prove", "msi-ms7758", *prove))
+    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})"],
+          f"a head is proved once more only on the host of its last Prove: ({proves(r)}, {r.err[-200:]})")
 
 
 def check_unit(tmp, path):

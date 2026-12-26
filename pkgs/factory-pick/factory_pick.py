@@ -133,9 +133,9 @@ def author(raw: Any) -> Any:
     return user.get("login") if isinstance(user, dict) else None
 
 
-def proves(it: Item) -> list[int]:
-    line = rf"Prove: \S+ \(head {re.escape(it.sha)}\)"
-    return [i for i, b in it.comments if re.fullmatch(line, b.split("\n", 1)[0].rstrip())]
+def proves(it: Item) -> list[tuple[int, str]]:
+    line = re.compile(rf"Prove: (\S+) \(head {re.escape(it.sha)}\)")
+    return [(i, m.group(1)) for i, b in it.comments if (m := line.fullmatch(b.split("\n", 1)[0].rstrip()))]
 
 
 def read(repo: str) -> list[Item]:
@@ -373,7 +373,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if it.repo not in PROVEN or not re.fullmatch("[0-9a-f]{40}", it.sha):
                 return None
             ids = proves(it)
-            fresh = bool(ids) and now - it.times.get(ids[-1], now) < REPROVE
+            fresh = bool(ids) and now - it.times.get(ids[-1][0], now) < REPROVE
             return None if ids and (it.verdict is not False or fresh or len(ids) >= 2) else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
@@ -505,7 +505,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                          if kind == "implement" else [])])
     for host in prove:
         h = hosts.get(host)
-        proof = next((it for k, it in pool if k == "prove" and it.key not in taken), None)
+        proof = next((it for k, it in pool if k == "prove" and it.key not in taken
+                      and (not (ids := proves(it)) or ids[-1][1] == host)), None)
         if h is None or proof is None:
             continue
         pane = h.roots.get("prove")
