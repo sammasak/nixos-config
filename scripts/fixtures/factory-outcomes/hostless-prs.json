@@ -829,6 +829,43 @@
   }
  },
  {
+  "case": "module-one-second-after-the-cut",
+  "want": "awaiting",
+  "pr": {
+   "number": 24,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T08:30:01Z",
+   "mergedAt": "2026-12-21T08:30:01Z",
+   "mergeCommit": {
+    "oid": "0000024000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "modules/core/fleet.nix"
+     }
+    ]
+   }
+  }
+ },
+ {
   "case": "before-the-cut-read-live",
   "want": "complete",
   "verified": [

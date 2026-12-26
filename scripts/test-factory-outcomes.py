@@ -1116,6 +1116,14 @@ def check_hostless(fo, tmp):
     check(got == want, f"a merge no host's closure reads is complete at merge, keeping a Live: reading it got as verified "
           f"live; one under hosts/<dir>/ awaits live on that dir's scheduled host alone, one merged before the loop's "
           f"since nowhere, any other on each scheduled host ({got})")
+    pr = {"number": 2042, "createdAt": "2026-12-25T18:00:00Z", "mergedAt": "2026-12-25T18:52:31Z", "state": "MERGED",
+          "mergeCommit": {"oid": "6098793c" + "0" * 32}, "body": "", "comments": {"nodes": []},
+          "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+    out = fo.Out()
+    fo.emit(out, "nixos-config", pr, {}, tmp, fo.State({}, set()), fo.epoch("2026-12-21T00:00:00Z"),
+            fo.Loop(targets, {}, fo.epoch("2026-12-25T18:52:31Z")))
+    check("factory_pr_awaiting_live_timestamp_seconds" not in out.rows, f"#2042 itself, merged at GitHub's mergedAt "
+          f"18:52:31Z, the --await-since cut, awaits live nowhere ({out.rows.get('factory_pr_awaiting_live_timestamp_seconds')})")
 
 
 def check_markers(fo, tmp):
@@ -1253,7 +1261,76 @@ def check_loop(exe, fo, tmp, src, shas):
           f"record's sha ({left})")
     a["down"] = False
     a["vectors"] = {}
+    kept, kept_state, kept_out = tmp / "kept-deploy", tmp / "kept-state", tmp / "kept" / "factory.prom"
+    for d in (kept, kept_state, kept_out.parent):
+        d.mkdir()
+    top = "/nix/store/" + "d" * 32 + "-nixos-system.drv"
+    (kept / "acer-swift.sha").write_text(c4 + "\n")
+    (kept / "acer-swift.top").write_text(f"{c4} {top} {c3} {top}\n")
+    (kept_state / "deployed.json").write_text(json.dumps({"deployed": {}, "hosts": ["acer-swift"]}))
+    r = run(exe, tmp, kept, clone, kept_state, kept_out, "nixos-config", prometheus=url)
+    same = json.loads((kept_state / "deployed.json").read_text()).get("same")
+    rows = series(kept_out.read_text() if kept_out.exists() else "")
+    owed = sorted(k.split('host="')[1].split('"')[0] for k in rows
+                  if k.startswith("factory_pr_awaiting_live_") and 'pr="102"' in k)
+    check(r.returncode == 0 and same == ["nixos-config#102@acer-swift"] and owed == ["black-pi"],
+          f"through the CLI, acer's .top saying its deploy of c4 kept c3's toplevel drvPath takes 102 off acer, kept "
+          f"in the state file ({same}, {owed}, {r.stderr[-300:]})")
     server.shutdown()
+
+
+def check_closure(fo, tmp, shas):
+    """emit() on check_loop's clone, PR M merged between acer's previous deploy S0 and its deploy S1, a module file
+    reaching both scheduled hosts: when acer's .top says S1 kept the toplevel drvPath of S0, the deploy just before, M
+    awaits black-pi only, and still after a state round trip; any unknown (another drv, an unknown drv for S1 or S0, no
+    .top or an old or other-rev one, no previous sha or one the clone lacks, a first-seen host, M already in the
+    previous deploy, a file the deploy wrapper reads, files not read whole) leaves it awaiting on both."""
+    s0, m, s1, _ = shas
+    clone, deploy = tmp / "loop.git", tmp / "closure-deploy"
+    deploy.mkdir()
+    d, d2 = "/nix/store/" + "d" * 32 + "-nixos-system.drv", "/nix/store/" + "e" * 32 + "-nixos-system.drv"
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    pr = {"number": 7, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+          "mergeCommit": {"oid": m}, "body": "", "comments": {"nodes": []},
+          "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+
+    def awaits(top, hosts=("acer-swift", "black-pi"), state=None, files=None):
+        for f in deploy.iterdir():
+            f.unlink()
+        (deploy / "acer-swift.sha").write_text(s1 + "\n")
+        if top is not None:
+            (deploy / "acer-swift.top").write_text(top + "\n")
+        deploys = fo.records(deploy)
+        st = state or fo.State({}, set(hosts))
+        out = fo.Out()
+        fo.emit(out, "nixos-config", {**pr, **({"files": files} if files else {})}, deploys, clone, st,
+                fo.epoch("2026-12-21T00:00:00Z"), fo.Loop(targets, {}), kept=fo.closures(deploy, deploys))
+        return sorted(r.split('host="')[1].split('"')[0]
+                      for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", [])), st
+
+    got, st = awaits(f"{s1} {d} {s0} {d}")
+    (tmp / "closure-state.json").write_text(fo.dump(st))
+    again, _ = awaits(f"{s1} {d2} {m} unknown", state=fo.load_state(tmp / "closure-state.json"))
+    check(got == again == ["black-pi"], f"a deploy that kept the toplevel drvPath of the deploy before it leaves M owed "
+          f"on black-pi alone, and a later run keeps that from the state file ({got}, {again})")
+    cases = {"another drv": awaits(f"{s1} {d2} {s0} {d}")[0],
+             "no top": awaits(None)[0],
+             "unknown top": awaits(f"{s1} unknown {s0} {d}")[0],
+             "unknown drv before, a revert across an unknown deploy": awaits(f"{s1} {d} {s0} unknown")[0],
+             "old two-field top": awaits(f"{s1} {d}")[0],
+             "top of another rev": awaits(f"{s0} {d} {s0} {d}")[0],
+             "no previous sha": awaits(f"{s1} {d} none {d}")[0],
+             "previous sha not in the clone": awaits(f"{s1} {d} {'f' * 40} {d}")[0],
+             "first-seen host": awaits(f"{s1} {d} {s0} {d}", hosts=("black-pi",))[0],
+             "merge already in the previous deploy, a missed run": awaits(f"{s1} {d} {m} {d}")[0],
+             "a file the deploy wrapper reads": awaits(f"{s1} {d} {s0} {d}", files={
+                 "pageInfo": {"hasNextPage": False},
+                 "nodes": [{"path": "modules/core/fleet.nix"}, {"path": "flake.lock"}]})[0],
+             "files not read whole": awaits(f"{s1} {d} {s0} {d}", files={
+                 "pageInfo": {"hasNextPage": True}, "nodes": [{"path": "modules/core/fleet.nix"}]})[0]}
+    check(all(v == ["acer-swift", "black-pi"] for v in cases.values()),
+          f"every unknown leaves M owed on both hosts ({cases})")
 
 
 def check_write_atomic(exe, tmp):
@@ -1376,6 +1453,7 @@ def main():
         check_hostless(fo, tmp)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
+        check_closure(fo, tmp, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)
