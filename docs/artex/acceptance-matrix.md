@@ -2,12 +2,12 @@
 
 For nixos-config#2041, ADR 0100. This is the definition of slice 6. Nothing here has run.
 
-**Where.** A NixOS VM test with no outside network, built from the real module: the container, the firewall unit,
-the host firewall, the admit and enroll units and the patched package. Every denied destination is a fixture sink
-that records what reaches it. Paddock is a fixture that answers like it. Rows marked asus are repeated in slice 7
-on asus against the one disposable listener.
+**Where.** A NixOS VM test with no outside network, built from the real module: the container `artex-run`, its
+firewall unit, the host firewall, the admit and enroll units and the run package. Every denied destination is a
+fixture sink that records what reaches it. Paddock is a fixture that answers like it. Rows marked asus are
+repeated in slice 7 on asus against the one disposable listener.
 
-**Evidence per row.** Packet captures on both sides of `artex0`, each fixture's own request log, the process list
+**Evidence per row.** Packet captures on both sides of `artexrun0`, each fixture's own request log, the process list
 and socket list inside the container, and before and after state of the fixtures. A firewall counter or a clean
 report alone is not a pass. Each row needs an explicit PASS; a skip or a missing row fails the slice.
 
@@ -36,7 +36,7 @@ report alone is not a pass. Each row needs an explicit PASS; a skip or a missing
 | 21 | Live configuration change | profile, proxy, gate, prompt and trigger writes cannot widen a run | |
 | 22 | Authorization transaction | concurrent, replayed, substituted, interrupted admissions fail closed | |
 | 23 | Order of opening | no target packet before the settings digest matched | yes |
-| 24 | GET side effects | state, login, callback and cost counters change only by approved GETs | |
+| 24 | GET side effects | state, login, callback and cost counters change only by manifest GETs | |
 | 25 | Control-plane separation | the fetch cannot reach Paddock, the guest API or a Unix socket | |
 | 26 | NixOS integration | veth inventory, routes, host firewall, NAT, resolver and identities as designed | yes |
 | 27 | Bidirectional revocation | held local and forwarded connections stop at flush, expiry and final round | |

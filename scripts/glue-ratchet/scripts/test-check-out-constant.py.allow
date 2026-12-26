@@ -1,0 +1,1 @@
+python-test	60	#1969	new, not a move: the line rule that every check builder ends in a constant $out, with its BAD and GOOD fixtures (#1969); retire when the checks are held to a constant $out by a standard Nix check or dropped

@@ -1,0 +1,1 @@
+python	59	#295	the bounded wait for an in-sandbox exporter's scrape in the grafana-dashboards and llm-bench checks, ported off shell (#1745); retire when those checks read the exporters through the NixOS test driver's wait_until_succeeds instead of a build sandbox
