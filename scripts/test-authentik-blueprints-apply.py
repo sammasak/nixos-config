@@ -12,12 +12,38 @@ import tempfile
 EXPECTED_LOGIN = {
     "name": "default-authentication-login",
     "session_duration": "seconds=0",
-    "remember_me_offset": "seconds=0",
+    "remember_me_offset": "days=7",
     "remember_device": "days=30",
     "terminate_other_sessions": False,
     "network_binding": "no_binding",
     "geoip_binding": "no_binding",
 }
+EXPECTED_LOGIN_BINDINGS = [
+    {
+        "target__slug": "default-authentication-flow",
+        "order": 100,
+        "evaluate_on_plan": False,
+        "re_evaluate_policies": True,
+        "invalid_response_action": "retry",
+        "policy_engine_mode": "any",
+        "policy_bindings": 0,
+    },
+    {
+        "target__slug": "initial-setup",
+        "order": 100,
+        "evaluate_on_plan": True,
+        "re_evaluate_policies": False,
+        "invalid_response_action": "retry",
+        "policy_engine_mode": "any",
+        "policy_bindings": 0,
+    },
+]
+EXPECTED_CUSTOM = [
+    "custom/domain-gate.yaml",
+    "custom/embedded-outpost.yaml",
+    "custom/grafana.yaml",
+    "custom/login-persistence.yaml",
+]
 
 
 def emit(value):
@@ -274,6 +300,7 @@ def run(blueprints):
         str(p.relative_to(blueprints)) for p in (blueprints / "custom").rglob("*.yaml")
     )
     assert [i.path for i in custom] == expected_custom, [i.path for i in custom]
+    assert set(EXPECTED_CUSTOM) <= set(expected_custom), expected_custom
     emit({"packaged": len(pending), "custom": [i.path for i in custom]})
     for attempt in range(1, 4):
         failures = {}
@@ -321,6 +348,8 @@ def run(blueprints):
 
 
 def assert_state():
+    from django.db.models import Count
+    from authentik.flows.models import FlowStageBinding
     from authentik.outposts.apps import MANAGED_OUTPOST
     from authentik.outposts.models import Outpost
     from authentik.providers.oauth2.models import OAuth2Provider
@@ -352,6 +381,14 @@ def assert_state():
     observed = login.get()
     emit({"default_authentication_login": observed})
     assert observed == EXPECTED_LOGIN, observed
+    bindings = list(
+        FlowStageBinding.objects.filter(stage__name=EXPECTED_LOGIN["name"])
+        .annotate(policy_bindings=Count("bindings"))
+        .order_by("target__slug")
+        .values(*EXPECTED_LOGIN_BINDINGS[0])
+    )
+    emit({"default_authentication_login_bindings": bindings})
+    assert bindings == EXPECTED_LOGIN_BINDINGS, bindings
 
 
 if __name__ == "__main__":
