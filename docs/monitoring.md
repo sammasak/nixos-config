@@ -85,6 +85,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 `/etc/grafana-dashboards` into the Observability folder.
 - A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
   hosts become its options, all selected; no dashboard lists a host by hand.
+- `nix run .#dashboard-review -- DIR` renders every dashboard of the working tree to screenshots from a throwaway
+  anonymous Grafana on loopback; [the review loop](dashboard-review.md) of #2057 reads them.
 - Every panel carries a description, a sentence on what it shows and what a good or bad reading is; rows and text
   panels are exempt. `modules/homelab/monitoring/dashboard-descriptions.nix` fails black-pi's evaluation, and with
   it `grafana-dashboards`, when a panel without one is not in
