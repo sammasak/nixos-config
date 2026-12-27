@@ -3,12 +3,12 @@ metadata:
   name: Grafana OIDC Provider
 entries:
   - model: authentik_core.group
-    id: home-owners
+    id: grafana-viewers
     state: present
     identifiers:
-      name: home-owners
+      name: grafana-viewers
     attrs:
-      name: home-owners
+      name: grafana-viewers
 
   - model: authentik_core.group
     id: grafana-admins
@@ -70,7 +70,7 @@ entries:
     state: present
     identifiers:
       target: !KeyOf grafana-application
-      group: !KeyOf home-owners
+      group: !KeyOf grafana-viewers
     attrs:
       order: 0
       enabled: true

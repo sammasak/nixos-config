@@ -49,18 +49,28 @@ LOCKED = {
     "goauthentik.io/user/can-change-email": False,
     "goauthentik.io/user/can-change-username": False,
 }
-OWNER_APP = {
+DENIED = dict.fromkeys(
+    (
+        "superuser",
+        "grafana-viewer",
+        "grafana-admin",
+        "artex-operator",
+        "home-owner",
+        "friend",
+        "stranger",
+        "internal",
+    ),
+    False,
+)
+GRAFANA_ACCESS = DENIED | {
     "superuser": True,
-    "owner": True,
-    "operator": True,
-    "friend": False,
-    "stranger": False,
-    "internal": False,
+    "grafana-viewer": True,
+    "grafana-admin": True,
 }
 EXPECTED_ACCESS = {
-    "grafana": OWNER_APP,
-    "sammasak-domain-gate": OWNER_APP,
-    "open-webui": dict.fromkeys(OWNER_APP, False),
+    "grafana": GRAFANA_ACCESS,
+    "sammasak-domain-gate": GRAFANA_ACCESS | {"artex-operator": True},
+    "open-webui": DENIED,
 }
 
 
@@ -401,15 +411,29 @@ def assert_bindings():
     superusers, _ = Group.objects.get_or_create(
         name="isolated-superusers", defaults={"is_superuser": True}
     )
-    friends, _ = Group.objects.get_or_create(name="home-friends")
     personas = {
         "superuser": (superusers, UserTypes.INTERNAL),
-        "owner": (Group.objects.get(name="home-owners"), UserTypes.INTERNAL),
-        "operator": (Group.objects.get(name="grafana-admins"), UserTypes.INTERNAL),
-        "friend": (friends, UserTypes.EXTERNAL),
+        "grafana-viewer": (
+            Group.objects.get(name="grafana-viewers"),
+            UserTypes.INTERNAL,
+        ),
+        "grafana-admin": (Group.objects.get(name="grafana-admins"), UserTypes.INTERNAL),
+        "artex-operator": (
+            Group.objects.get(name="artex-operators"),
+            UserTypes.INTERNAL,
+        ),
+        "home-owner": (
+            Group.objects.get_or_create(name="home-owners")[0],
+            UserTypes.INTERNAL,
+        ),
+        "friend": (
+            Group.objects.get_or_create(name="home-friends")[0],
+            UserTypes.EXTERNAL,
+        ),
         "stranger": (None, UserTypes.EXTERNAL),
         "internal": (None, UserTypes.INTERNAL),
     }
+    assert set(personas) == set(DENIED), personas
     users = {}
     for name, (group, kind) in personas.items():
         user = User.objects.create(username=f"isolated-persona-{name}", type=kind)

@@ -3,12 +3,12 @@ metadata:
   name: Domain Gate Proxy Provider
 entries:
   - model: authentik_core.group
-    id: home-owners
+    id: grafana-viewers
     state: present
     identifiers:
-      name: home-owners
+      name: grafana-viewers
     attrs:
-      name: home-owners
+      name: grafana-viewers
 
   - model: authentik_core.group
     id: grafana-admins
@@ -17,6 +17,14 @@ entries:
       name: grafana-admins
     attrs:
       name: grafana-admins
+
+  - model: authentik_core.group
+    id: artex-operators
+    state: present
+    identifiers:
+      name: artex-operators
+    attrs:
+      name: artex-operators
 
   - model: authentik_policies_expression.expressionpolicy
     id: superusers
@@ -71,7 +79,7 @@ entries:
     state: present
     identifiers:
       target: !KeyOf domain-gate-application
-      group: !KeyOf home-owners
+      group: !KeyOf grafana-viewers
     attrs:
       order: 0
       enabled: true
@@ -95,9 +103,21 @@ entries:
     state: present
     identifiers:
       target: !KeyOf domain-gate-application
-      policy: !KeyOf superusers
+      group: !KeyOf artex-operators
     attrs:
       order: 20
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf domain-gate-application
+      policy: !KeyOf superusers
+    attrs:
+      order: 30
       enabled: true
       negate: false
       timeout: 30

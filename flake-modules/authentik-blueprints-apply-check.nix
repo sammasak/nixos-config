@@ -140,7 +140,7 @@ in
               cp -r "$dir" "$TMPDIR/gateless/blueprints"
               chmod -R u+w "$TMPDIR/gateless"
               sed '/model: authentik_policies.policybinding/,$d' ${gate} > "$TMPDIR/gateless/blueprints/custom/${gateName}"
-              if [ "$(grep -c policybinding ${gate})" != 3 ] || grep -q policybinding "$TMPDIR/gateless/blueprints/custom/${gateName}"; then
+              if [ "$(grep -c policybinding ${gate})" != 4 ] || grep -q policybinding "$TMPDIR/gateless/blueprints/custom/${gateName}"; then
                 echo "authentik-blueprints-apply: the gateless seed still holds a policy binding" >&2
                 exit 1
               fi
