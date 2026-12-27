@@ -3,7 +3,12 @@
 { lib, inputs, ... }:
 {
   perSystem =
-    { pkgs, self', ... }:
+    {
+      pkgs,
+      self',
+      system,
+      ...
+    }:
     let
       dirs = lib.attrNames (lib.filterAttrs (_: t: t == "directory") (builtins.readDir ../pkgs));
       # a dir its own flake package or overlay entry builds, with the inputs it is called with there
@@ -26,8 +31,8 @@
       );
     in
     {
-      legacyPackages.pkgsDir = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform) (
-        called // lib.filterAttrs (d: _: lib.elem d dirs) built
-      );
+      legacyPackages.pkgsDir =
+        lib.filterAttrs (_: p: system == "x86_64-linux" || lib.meta.availableOn pkgs.stdenv.hostPlatform p)
+          (called // lib.filterAttrs (d: _: lib.elem d dirs) built);
     };
 }
