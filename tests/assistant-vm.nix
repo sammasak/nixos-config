@@ -95,6 +95,7 @@ acerPkgs.testers.runNixOSTest {
     };
     environment.systemPackages = [
       acerPkgs.sqlite
+      acerPkgs.espeak-ng
       signin
     ];
     networking.hosts."127.0.0.1" = [ idp ];
@@ -104,6 +105,7 @@ acerPkgs.testers.runNixOSTest {
   testScript = ''
     import json
     import shlex
+    import time
 
     PORT = ${toString port}
     BASE = f"http://127.0.0.1:{PORT}"
@@ -343,6 +345,26 @@ acerPkgs.testers.runNixOSTest {
         return owner
 
 
+    def speech_to_text(owner):
+        got = {}
+        for lang, words in (("en", "Hello, this is a test of the assistant."), ("sv", "Hej, vi testar assistenten idag.")):
+            machine.succeed(f"espeak-ng -v {lang} -w /tmp/speech-{lang}.wav {shlex.quote(words)}")
+            seconds = int(machine.succeed(f"stat -c %s /tmp/speech-{lang}.wav")) / 44100
+            start = time.monotonic()
+            out = machine.succeed(
+                f"curl -s -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' "
+                f"-F 'file=@/tmp/speech-{lang}.wav;type=audio/wav' {BASE}/api/v1/audio/transcriptions"
+            )
+            elapsed = time.monotonic() - start
+            text, _, status = out.rpartition("\n")
+            body = json.loads(text) if text.startswith("{") else {"detail": text}
+            got[lang] = {"status": int(status), "body": body, "audio_s": round(seconds, 1), "elapsed_s": round(elapsed, 1)}
+        peak = show("assistant.service", "MemoryPeak")["MemoryPeak"]
+        print(f"assistant-vm: speech to text {got}, MemoryPeak {peak}")
+        assert got["en"]["status"] == 200 and "test" in got["en"]["body"].get("text", "").lower(), (
+            f"assistant-vm: speech to text failed offline: {got}")
+
+
     machine.start()
     machine.wait_for_unit("multi-user.target")
 
@@ -357,6 +379,7 @@ acerPkgs.testers.runNixOSTest {
         prompt_cut(owner)
         declared(owner)
         owner = admin_write(owner)
+        speech_to_text(owner)
         status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
         assert status == 200, (status, text)
         chat = json.loads(text)["id"]

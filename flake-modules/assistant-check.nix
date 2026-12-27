@@ -134,6 +134,18 @@ in
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: an admin write reached the database" ];
         };
+        assistant-vm-whisper-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-whisper-seed";
+          drv =
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.WHISPER_MODEL = lib.mkForce "small";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-vm: speech to text failed offline"
+            "outgoing traffic has been disabled"
+          ];
+        };
       };
     };
 }
