@@ -278,7 +278,7 @@ def moved(was, new, event):
 def kinds_problems(fo, tmp):
     bad = [] if {p: r.event for p, r in fo.OBSERVED.items()} == WANT else [f"OBSERVED {fo.OBSERVED}"]
     for (was, new), event in WANT.items():
-        prom = tmp / f"kind-{id(fo)}-{was}-{new}.prom"
+        prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / f"kind-{was}-{new}.prom"
         lines, rows = observe(fo, {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}, prom)
         line = f"factory-transition machine=work-item from={was} to={new} event={event} item=r#1 by=exporter result=transition"
         if lines != [line] or rows.get(moved(was, new, event)) != 1:
@@ -293,7 +293,7 @@ def quiet_problems(fo, tmp):
                                 ("first-seen", {}, {"r#1": ("review", 1.5e9)}),
                                 ("vanished", {"r#1": ("mergeable", 1e9)}, {}),
                                 ("unread", {"r#1": ("review", 1e9)}, {"r#1": ("fix", 1.5e9)})):
-        prom = tmp / f"quiet-{id(fo)}-{name}.prom"
+        prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / f"quiet-{name}.prom"
         lines, _ = observe(fo, kept, current, prom, read=() if name == "unread" else ("r",))
         if lines or prom.exists():
             bad.append(f"{name}: {lines}")
@@ -303,7 +303,7 @@ def quiet_problems(fo, tmp):
 def unmatched_problems(fo, tmp):
     bad = []
     for was, new in (("review", "hold"), ("ready", "mergeable")):
-        prom = tmp / f"unmatched-{id(fo)}-{was}-{new}.prom"
+        prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / f"unmatched-{was}-{new}.prom"
         lines, rows = observe(fo, {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}, prom)
         kind = f"{was}->{new}"
         if (lines != [f"factory-transition machine=work-item from={was} to={was} event={kind} item=r#1 by=exporter "
@@ -315,7 +315,7 @@ def unmatched_problems(fo, tmp):
 
 
 def count_problems(fo, tmp):
-    prom = tmp / f"count-{id(fo)}.prom"
+    prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / "count.prom"
     observe(fo, {"r#1": ("review", 1e9)}, {"r#1": ("fix", 1.5e9)}, prom)
     _, rows = observe(fo, {"r#2": ("review", 1e9)}, {"r#2": ("fix", 1.5e9)}, prom)
     want = {moved(was, new, e): 2 if (was, new) == ("review", "fix") else 0 for (was, new), e in WANT.items()}
