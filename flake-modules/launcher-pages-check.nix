@@ -12,11 +12,6 @@ let
     home-friends = [ ];
     home-owners = [ "herman" ];
   };
-  links =
-    html:
-    lib.sort lib.lessThan (
-      map lib.head (lib.filter lib.isList (builtins.split ''href="([^"]*)"'' html))
-    );
   opens =
     t: g: n:
     let
@@ -34,20 +29,35 @@ let
       } n
     ) t.networks;
   hrefKey = builtins.match "https://([a-z0-9-]+)\\.${lib.escapeRegex domain}/[A-Za-z0-9._~/-]*";
-  words =
-    text:
-    " ${lib.concatStringsSep " " (lib.filter lib.isString (builtins.split "[^a-z0-9-]+" (lib.toLower text)))} ";
-  mentions = html: w: lib.hasInfix (words w) (words html);
+  entities = [
+    "&quot;"
+    "&apos;"
+    "&lt;"
+    "&gt;"
+    "&amp;"
+  ];
+  blank = map (_: "");
+  occurrences = needle: text: lib.length (lib.splitString needle text) - 1;
+  metas = map lib.toLower [
+    ''<meta charset="utf-8">''
+    ''<meta name="viewport" content="width=device-width, initial-scale=1">''
+    ''<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">''
+    ''<meta name="referrer" content="no-referrer">''
+  ];
+  attribute = "[^a-z0-9-](href|src|srcset|action|formaction|http-equiv|content|ping|poster|background|data|manifest|style|on[a-z]+)[[:space:]]*=";
   banned = [
     "<script"
     "<link"
     "<img"
     "<iframe"
     "<form"
-    " src="
+    "<meta"
+    "<base"
+    "<object"
+    "<embed"
     "url("
     "@import"
-    "http://"
+    "//"
     "{{"
   ];
   problems =
@@ -58,30 +68,47 @@ let
       pageProblems =
         g: html:
         let
+          lower = lib.toLower html;
           allowed = lib.sort lib.lessThan (lib.filter (opens t g) (lib.attrNames rows));
-          denied = lib.subtractLists allowed (lib.attrNames rows);
-          hrefs = links html;
-          cardHrefs = lib.remove signOut hrefs;
-          keys = lib.sort lib.lessThan (
-            map (h: lib.head (hrefKey h)) (lib.filter (h: hrefKey h != null) cardHrefs)
+          denied = lib.intersectLists (lib.subtractLists allowed (lib.attrNames rows)) (
+            lib.attrNames t.sites
+          );
+          cardUrl = n: "https://${n}.${domain}${rows.${n}.launcher.path}";
+          want = map (l: ''href="${lib.toLower l}"'') ([ signOut ] ++ map cardUrl allowed);
+          rest = lib.replaceStrings (want ++ metas) (blank (want ++ metas)) lower;
+          scan = lib.replaceStrings (map (n: lib.toLower rows.${n}.launcher.name) allowed) (blank allowed) (
+            lib.replaceStrings entities [
+              ''"''
+              "'"
+              "<"
+              ">"
+              "&"
+            ] rest
           );
         in
-        lib.optional (lib.count (h: h == signOut) hrefs != 1)
-          "${g}: carries the sign-out link ${toString (lib.count (h: h == signOut) hrefs)} times"
-        ++ map (h: "${g}: href ${h} is not https://<site>.${domain}/<plain path>") (
-          lib.filter (h: hrefKey h == null) cardHrefs
+        map (n: "${g}: the table path of ${n} is not https://<site>.${domain}/<plain path>") (
+          lib.filter (n: hrefKey (cardUrl n) == null) allowed
         )
-        ++ lib.optional (
-          keys != allowed || lib.length cardHrefs != lib.length allowed
-        ) "${g}: links ${toString hrefs}, expected one card each for ${toString allowed}"
-        ++ map (b: "${g}: carries ${b}") (lib.filter (b: lib.hasInfix b (lib.toLower html)) banned)
+        ++ lib.concatMap (
+          w:
+          lib.optional (
+            occurrences w lower != 1
+          ) "${g}: carries ${w} ${toString (occurrences w lower)} times, expected once"
+        ) want
+        ++ lib.optional (lib.hasInfix "&" (
+          lib.replaceStrings entities (blank entities) rest
+        )) "${g}: carries an entity the renderer does not emit"
+        ++ map (a: "${g}: carries the attribute ${lib.head a}=") (
+          lib.filter lib.isList (builtins.split attribute rest)
+        )
+        ++ map (b: "${g}: carries ${b}") (lib.filter (b: lib.hasInfix b rest) banned)
         ++ lib.concatMap (
           n:
-          lib.optional (mentions html n) "${g}: names ${n}, which it may not open"
+          lib.optional (lib.hasInfix n scan) "${g}: names ${n}, which it may not open"
           ++ lib.optional (
-            rows.${n}.launcher.eligible && mentions html rows.${n}.launcher.name
+            rows.${n}.launcher.eligible && lib.hasInfix (lib.toLower rows.${n}.launcher.name) scan
           ) "${g}: shows the label of ${n}, which it may not open"
-        ) (lib.intersectLists denied (lib.attrNames t.sites));
+        ) denied;
     in
     lib.optional (
       lib.attrNames pages != groups
@@ -100,19 +127,23 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      renderWith =
-        s: t:
+      renderAt =
+        d: s: t:
         pkgs.callPackage ../modules/homelab/access/launcher.nix { } {
           table = t;
           sites = s;
-          inherit domain;
+          domain = d;
         };
+      renderWith = renderAt domain;
       render = renderWith sites;
       refused = r: !(builtins.tryEval (builtins.deepSeq r.pages true)).success;
       base = render table;
       inject =
         g: text:
         base.pages // { ${g} = lib.replaceStrings [ "<main>" ] [ "<main>${text}" ] base.pages.${g}; };
+      admin = lib.mapAttrs (
+        _: lib.replaceStrings [ ''.${domain}/"'' ] [ ''.${domain}/admin/"'' ]
+      ) base.pages;
       grant = site "herman" {
         groups = [
           "home-owners"
@@ -142,7 +173,7 @@ in
           );
           assert red "a Grafana card on the friends page" table
             (inject "home-friends" ''<a href="https://grafana.${domain}/">Grafana</a>'')
-            "home-friends: links";
+            "home-friends: carries the attribute href=";
           assert red "an ARTEX label without a link on the owners page" table (inject "home-owners" "ARTEX")
             "home-owners: shows the label of artex";
           assert red "a hidden element naming ARTEX by key on the friends page" table
@@ -153,9 +184,33 @@ in
             "home-friends: names grafana";
           assert red "a userinfo link to another host on the Grafana page" table
             (inject "grafana-viewers" ''<a href="https://grafana.${domain}@example.org/">x</a>'')
-            "grafana-viewers: href https://grafana.${domain}@example.org/";
+            "grafana-viewers: carries the attribute href=";
           assert red "a second sign-out link" table (inject "home-friends" ''<a href="${signOut}">x</a>'')
-            "home-friends: carries the sign-out link 2 times";
+            "home-friends: carries href=\"${signOut}\" 2 times, expected once";
+          assert red "a meta refresh to another site on the friends page" table
+            (inject "home-friends" ''<meta http-equiv="refresh" content="0;url=https://example.org/">'')
+            "home-friends: carries <meta";
+          assert red "visible text naming denied apps with suffixes on the friends page" table
+            (inject "home-friends" "<p>ARTEX-admin, Grafana-admin and ntfy-topics are hidden.</p>")
+            "home-friends: names ntfy";
+          assert red "a denied label split by an entity on the friends page" table
+            (inject "home-friends" "A&#82;TEX")
+            "home-friends: carries an entity the renderer does not emit";
+          assert red "a single-quoted href on the owners page" table
+            (inject "home-owners" "<a href='https://herman.${domain}/'>x</a>")
+            "home-owners: carries the attribute href=";
+          assert red "every card sent to /admin/" table admin
+            ''grafana-viewers: carries href="https://grafana.${domain}/" 0 times, expected once'';
+          assert expect "a domain with userinfo renders" (
+            refused (renderAt "${domain}@example.org" sites table)
+          );
+          assert expect "a site key outside [a-z0-9-] renders" (
+            refused (
+              renderWith (sites ++ [ "Graf_x" ]) (
+                lib.recursiveUpdate table { sites.Graf_x = table.sites.grafana; }
+              )
+            )
+          );
           assert expect "a table path with userinfo renders" (
             refused (render (site "grafana" { launcher.path = "@example.org/"; }))
           );
@@ -174,7 +229,7 @@ in
             "artex-operators"
           ]) "expected one per group";
           assert red "pages from a table that grants Herman to friends" table granted.pages
-            "home-friends: links";
+            "home-friends: names herman";
           assert expect "granting Herman to friends leaves their page unchanged" (
             granted.pages.home-friends != base.pages.home-friends
             && lib.hasInfix "https://herman.${domain}/" granted.pages.home-friends
@@ -184,7 +239,7 @@ in
             revoked.pages.home-owners != base.pages.home-owners
             && !lib.hasInfix "herman.${domain}" revoked.pages.home-owners
           );
-          assert red "pages from a table that revokes Herman" revoke base.pages "home-owners: links";
+          assert red "pages from a table that revokes Herman" revoke base.pages "home-owners: names herman";
           assert expect "owners and Grafana viewers get the same page" (
             base.pages.home-owners != base.pages.grafana-viewers
           );
