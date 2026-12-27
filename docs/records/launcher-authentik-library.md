@@ -110,11 +110,21 @@ So the pages are static, from `modules/homelab/access/launcher.nix`: one `<group
 cards exactly `cards` of the table for that group on any of its networks, no script, no asset, no personal text,
 and a CSP meta tag. The renderer refuses a card whose host is not one of `sam.fleet.sites` and a path outside
 `/[A-Za-z0-9._~/-]*`, so a table value cannot send a card off its own host or break out of the `href` attribute.
-`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves each card's href is
-`https://<site>.<domain>/<plain path>` for exactly the sites the group may open, and that no denied site is named by
-key or label in any case anywhere in the page. Its seeds: a leaked card, a leaked label, a hidden element and a
-comment naming a denied key, a userinfo link, a second sign-out link, a script, an off-site asset, a missing page, a
-grant, a revoke, hostile name and description text, and table paths and hosts the renderer must refuse.
+`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves, per page: each card the
+group may open appears exactly once as `href="https://<site>.<domain><table path>"`, with the sign-out link once.
+Once those exact links and the page's four static meta tags are removed, the page has no other `href`, `src`,
+`srcset`, `action`, `formaction`, `http-equiv`, `content`, `data`, `style` or `on*` attribute in any quoting, no
+`<meta>`, `<base>`, `<script>`, `<img>`, `<iframe>`, `<form>`, `<object>` or `<embed>`, no `//`, and no entity other
+than the five `escapeXML` emits. With those entities decoded and the allowed cards' labels removed, no denied site's key
+or label appears as a substring in any case. The removal of allowed labels means a denied key that is part of an allowed
+label is not reported. Its seeds include:
+
+- a leaked card, a leaked label, a hidden element and a comment naming a denied key;
+- visible `ARTEX-admin` text, and a label split by a numeric entity;
+- a meta refresh, a single-quoted href, a userinfo link, every card sent to `/admin/`, and a second sign-out link;
+- a script, an off-site asset, a missing page, a grant and a revoke;
+- hostile name and description text;
+- table paths, hosts and a domain the renderer must refuse.
 
 Open questions, answered for the edge PR:
 
