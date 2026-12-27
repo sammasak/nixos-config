@@ -1,0 +1,17 @@
+version: 1
+metadata:
+  name: User settings lock
+entries:
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers:
+        name: Default - Brand
+      required: false
+  - model: authentik_brands.brand
+    state: present
+    identifiers:
+      domain: authentik-default
+    attrs:
+      attributes:
+        goauthentik.io/user/can-change-username: false
+        goauthentik.io/user/can-change-email: false

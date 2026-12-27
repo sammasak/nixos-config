@@ -507,7 +507,7 @@ let
         mkdir "$dir/out"
         opts=(--no-write-lock-file --option allow-import-from-derivation false --override-input target .)
         per=8 heap=3G
-        alone='["llm-gateway-asus","llm-gateway-pi-lane","llm-gateway-settings-seeds-acer-swift","rf-lab-boundary","rf-lab-boundary-off"]'
+        alone='["llm-gateway-asus","llm-gateway-assistant","llm-gateway-pi-lane","llm-gateway-settings-seeds-acer-swift","rf-lab-boundary","rf-lab-boundary-off"]'
         lane() {
           local rc=0 shard=$1
           printf '%s\n' "$shard" >"$dir/shard.json"

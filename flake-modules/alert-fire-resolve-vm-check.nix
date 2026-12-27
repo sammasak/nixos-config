@@ -153,7 +153,11 @@ in
               imports = [ (on ntfy.host) ];
               services.ntfy-sh = {
                 enable = true;
-                inherit (lenovo.services.ntfy-sh) settings;
+                settings = lenovo.services.ntfy-sh.settings // {
+                  auth-access = lenovo.services.ntfy-sh.settings.auth-access ++ [
+                    "everyone:${topic}-raw:read-only"
+                  ];
+                };
                 environmentFile = "${auth}/ntfy.env";
               };
               networking.firewall.allowedTCPPorts = [ ntfy.port ];
@@ -216,6 +220,7 @@ in
               with subtest("without the guard Alertmanager sends that body as an object and ntfy refuses it"):
                   assert pages(${py "${topic}-raw"}) == [], pages(${py "${topic}-raw"})
                   refused = alerting.succeed("journalctl -u alertmanager --no-pager | grep 'ntfy-raw' | grep -m1 '400'")
+                  alerting.fail("journalctl -u alertmanager --no-pager | grep 'ntfy-raw' | grep 'status code 403'")
                   print("raw colon page:", refused)
 
               alerting.succeed("echo 'homelab_synthetic_fire 0' > /run/textfile/synthetic.prom")

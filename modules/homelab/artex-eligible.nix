@@ -14,6 +14,7 @@
       authentication = "none: no --web.config.file is passed (modules/homelab/monitoring/node-exporter.nix); the firewall admits black-pi only (sam.fleet scraped), and ARTEX would reach it through its own artexrun0 public entry (ADR 0100, Network).";
       forwards = false;
       callsOut = false;
+      writesOnGet = false;
       worstCaseGet = "One full scrape: reads /proc, /sys and the .prom files in every --collector.textfile.directory asus sets (/var/lib/worker-metrics, /run/journal-metrics, /var/lib/nav-metrics, /var/lib/nav-metrics-guests, /var/lib/herdr-metrics, /run/node-exporter-textfile and the store's nixpkgs-lock.prom), whose labels (repo, issue, unit names) reach the local model, and asks systemd for unit state over the local system D-Bus (systemd collector), no network call; or one /debug/pprof/profile or /debug/pprof/trace held for its seconds parameter, which no server write timeout bounds, under MemoryMax 64M, where the worst end is the exporter killed and restarted after RestartSec 5, losing scrapes. It writes nothing.";
       reviewedIn = "sammasak/nixos-config#2103";
     };

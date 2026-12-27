@@ -234,12 +234,46 @@ table inet artexrun {
 ### Scope: opt-in, reviewed, selected on the host
 
 - **Eligible is a reviewed list in this repo**, one PR per listener, each with a short review record: the methods
-  it answers, its routes, how it authenticates, whether it forwards, whether it calls out, and the worst a GET can
-  cost. The shape is `docs/artex/scope.example.json`.
-- **Never eligible, by assertion:** egress proxies (`github-egress` and any like it), the store caches, Paddock,
-  the edge and its sites, SSH, DNS, and any listener whose record says it forwards or calls out. A check feeds
-  each of these to the evaluation and requires the failure.
-- **The selection for a run is a file on asus**, root-owned, never committed: a version and a list of listener
+  it answers, its routes, how it authenticates, whether it forwards, whether it calls out, whether a GET writes,
+  and the worst a GET can cost. The shape is `docs/artex/scope.example.json`.
+- **Never eligible, by assertion:** egress proxies (`github-egress` and any like it), the store caches, the
+  model endpoint (Paddock, the gateway's listener and its site), ARTEX itself (its site and its listeners), a
+  name whose GET writes (the ntfy site), a port that is not TCP or is zero, and any entry whose record says it
+  forwards, calls out or writes on GET. No entry can waive these. Every listener on the edge host, and every
+  listener on a port `sam.fleet.public` also opens (SSH, DNS, the tailnet), is never eligible either: a listener
+  can waive nothing. A check feeds each of these to the evaluation and requires the failure.
+- **A site, refused unless its entry waives it:** a `sam.fleet.sites` name is refused for the edge host, the site
+  name and the edge's 443 that `sam.fleet.public` opens, and, when Caddy proxies it, for `fixed-relay`. The owner
+  allowed the seven edge sites on 26 Dec 2026: no name under the domain has a public record, so a site is reached
+  from the LAN and the tailnet only. A site's entry passes a class only by naming it in `waives`, once, and its
+  reason is in the PR its `reviewedIn` names. A waiver of a class the entry is not refused for fails, so a waiver
+  opens that class for that site and nothing else.
+- **A proxy to fixed upstreams is not forwarding (decided 26 Dec 2026, nixos-config#2213).** Six of the seven
+  sites are Caddy reverse proxies, so a record that called every relay forwarding left only `herman` enrollable.
+  The fetch's guarantee is that the model cannot add a destination, a credential or time (Residual risk). An
+  egress proxy adds a destination and a credential and the model endpoint adds self-invocation; a vhost that
+  dials only addresses fixed in this repo adds neither, its upstream is simply the target. So `forwards` and
+  `callsOut` stay unwaivable and mean what a GET with no credential can make an entry relay to or call beyond the
+  fixed upstreams `lib/artex-scope.nix` lists per site. The check holds that list to the text of the edge's Caddy
+  sites as `modules/homelab/edge.nix` sets it: each site's `reverse_proxy` lines and its `import authentik` must
+  dial exactly the listed upstreams at their addresses from `sam.fleet`, one upstream a line; any other import,
+  `forward_auth`, `php_fastcgi`, `invoke`, `copy_response`, a `to` or `dynamic` upstream, a network log output or
+  `tracing` in a site fails, as does a virtual host beyond the sites, a site alias, a virtual host served under a
+  name other than its own, Caddy settings or a Caddyfile given beside the text, or shared Caddy text that dials
+  anything but Authentik. It reads the option values, not the Caddyfile. Such a site is refused for `fixed-relay`
+  until its entry waives it and describes the upstream a credential-less GET reaches and the gate that stops it.
+  A plain waiver of `forwards` was rejected: it is a reviewer's say-so and treats ntfy like Grafana.
+- **Three sites stay out whatever their record says.** `llm-gateway` fronts Paddock, the model ARTEX runs on.
+  `artex` is the assessor itself; the Grafana site shows the same edge and Authentik path. `ntfy` takes a publish
+  by GET from anyone on every topic but the fleet's (`modules/homelab/ntfy.nix`, `auth-default-access`), the
+  first residual risk, a GET that is not a read; `writesOnGet` gives that a field for every entry. `auth`,
+  `grafana`, `otlp` and `herman` can be enrolled, each by its own reviewed PR.
+- **One enrolled site opens the edge's 443 at the network layer for all seven,** since `run_targets` holds
+  address and port. Only the fetch's exact host comparison keeps a run off the other sites; the fork owes a
+  fixture test that a manifest holding one site refuses another site's name at the same address and port.
+- **An entry named like a site is the site,** never a listener of the same name: `<site>.<domain>` over HTTPS at
+  the edge host's address, port 443. A site `sam.fleet.public` does not open on that port is refused.
+- **The selection for a run is a file on asus**, root-owned, never committed: a version and a list of entry
   names. Address and port come from the eligible list and `sam.fleet`, never from the file.
 
 ### Authorization and order
@@ -841,6 +875,7 @@ From the amendment:
 | A window too short is refused | slice 5's test: fetch end under 10 minutes away admits nothing |
 | Network holds without ARTEX | VM sinks on every denied destination; held connections stop on flush |
 | Never-eligible listeners cannot be enrolled | the evaluation check feeds each class and requires the failure |
+| A waiver opens its class for its site only | the evaluation check: each class kept, a listener waiving, each unwaivable class waived |
 | No live work without authorization | VM: missing, expired, replayed, substituted, concurrent, interrupted |
 | Settings are the reviewed ones, then frozen | enrollment's digest; VM seeds a difference, then tries to change one |
 | Runs do not see each other | VM: a second run finds no rows, files, sessions or pending work |

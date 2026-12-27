@@ -46,15 +46,20 @@
               pool.memory = "3G";
               hostEgress = lib.mkForce [ ];
               instances.dev1.egress.github.repos = lib.mkForce [ ];
-              egress.anthropic.secrets.claude_oauth_token = lib.mkForce "/etc/stub-claude-token";
+              egress.anthropic.secrets.claude_oauth_token = lib.mkForce "/run/secrets/stub-claude-token";
             };
-            environment.etc.stub-claude-token.text = "stub";
+            systemd = {
+              tmpfiles.rules = [
+                "d /run/secrets 0751 root root -"
+                "f /run/secrets/stub-claude-token 0400 root root - stub"
+              ];
+              services.systemd-time-wait-sync.wantedBy = lib.mkForce [ ];
+              services."container@dev1".serviceConfig.TimeoutStartSec = lib.mkForce "10min";
+            };
             services.prometheus.exporters.node = {
               enable = true;
               extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
             };
-            systemd.services.systemd-time-wait-sync.wantedBy = lib.mkForce [ ];
-            systemd.services."container@dev1".serviceConfig.TimeoutStartSec = lib.mkForce "10min";
             networking.interfaces.eth1.ipv4.addresses = [
               {
                 address = "192.168.10.250";
