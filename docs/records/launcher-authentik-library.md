@@ -91,21 +91,30 @@ Open questions:
 
 ## Revisited 2026-12-27: internal-type friends, and the pages built (#2199)
 
-Making friends internal so the native library becomes their launcher stays ruled out. What the type gates on 2026.5.6
-(source read on msi, not a fixture run): `/if/user/` and `/if/admin/` are both `BrandDefaultRedirectView` (Authentik's
-core URL table), so an internal friend gets the admin interface shell as well as the library, with only RBAC on the API
-behind it; the session-end page offers internal users the overview link; enterprise views admit internal users only.
-Nothing else branches on it, so the type buys a friend the two interfaces and the settings pages behind them
-(`modules/homelab/authentik/blueprints/custom/user-settings-lock.yaml` locks username and email, the name stays editable), and the tenant's default avatars are
-`gravatar,initials`, a third-party request from the library page. It costs the one attribute that tells a friend from
-an owner apart from group membership: the access table's classes declare it (`effectiveGroups`) and the Google
-source's planned controls require external, though no Authentik binding checks it today.
+Making friends internal so the native library becomes their launcher stays ruled out, on one ground. User type is
+the only marker besides group membership that separates a friend from an owner: the access table's classes declare it
+(`effectiveGroups`), the Google source's planned controls require external, and the epic plan's challenge 1 says not
+to make friends internal for the library. No Authentik binding checks it today. Kept external, a friend gets no
+library at all (2026.5.6 source read on msi): `/if/user/` and `/if/admin/` send external users only to the brand's
+default application, which opens one app and is no launcher.
+
+Two grounds first given for this (#2249) do not hold, and are withdrawn:
+
+- `/if/admin/` would serve an internal friend only the admin shell: the web interface turns away a user who is
+  neither superuser nor holds `access_admin_interface`, and the API behind it is permission-gated.
+- The library's gravatar request is natively avoidable: the tenant's `avatars` setting (default `gravatar,initials`)
+  takes `initials`. Follow-up: the repo never sets it, so owners using the library today already send an email hash
+  to gravatar.com.
 
 So the pages are static, from `modules/homelab/access/launcher.nix`: one `<group>/index.html` per declared group,
 cards exactly `cards` of the table for that group on any of its networks, no script, no asset, no personal text,
-and a CSP meta tag. `checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves the link
-set per group against the table and seeds a leaked card, a leaked label, a script, an off-site asset, a missing page,
-a grant, a revoke and a hostile description.
+and a CSP meta tag. The renderer refuses a card whose host is not one of `sam.fleet.sites` and a path outside
+`/[A-Za-z0-9._~/-]*`, so a table value cannot send a card off its own host or break out of the `href` attribute.
+`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves each card's href is
+`https://<site>.<domain>/<plain path>` for exactly the sites the group may open, and that no denied site is named by
+key or label in any case anywhere in the page. Its seeds: a leaked card, a leaked label, a hidden element and a
+comment naming a denied key, a userinfo link, a second sign-out link, a script, an off-site asset, a missing page, a
+grant, a revoke, hostile name and description text, and table paths and hosts the renderer must refuse.
 
 Open questions, answered for the edge PR:
 

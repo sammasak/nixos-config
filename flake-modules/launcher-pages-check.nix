@@ -2,7 +2,7 @@
 let
   matrix = import ../modules/homelab/access/matrix.nix lib;
   table = import ../modules/homelab/access/table.nix;
-  inherit (config.flake.nixosConfigurations.acer-swift.config.sam.fleet) domain;
+  inherit (config.flake.nixosConfigurations.acer-swift.config.sam.fleet) domain sites;
   signOut = "/outpost.goauthentik.io/sign_out";
   expected = {
     artex-operators = [ "artex" ];
@@ -33,6 +33,11 @@ let
         inherit type network;
       } n
     ) t.networks;
+  hrefKey = builtins.match "https://([a-z0-9-]+)\\.${lib.escapeRegex domain}/[A-Za-z0-9._~/-]*";
+  words =
+    text:
+    " ${lib.concatStringsSep " " (lib.filter lib.isString (builtins.split "[^a-z0-9-]+" (lib.toLower text)))} ";
+  mentions = html: w: lib.hasInfix (words w) (words html);
   banned = [
     "<script"
     "<link"
@@ -53,21 +58,30 @@ let
       pageProblems =
         g: html:
         let
-          allowed = lib.filter (opens t g) (lib.attrNames rows);
+          allowed = lib.sort lib.lessThan (lib.filter (opens t g) (lib.attrNames rows));
           denied = lib.subtractLists allowed (lib.attrNames rows);
-          want = lib.sort lib.lessThan (
-            [ signOut ] ++ map (n: "https://${n}.${domain}${rows.${n}.launcher.path}") allowed
+          hrefs = links html;
+          cardHrefs = lib.remove signOut hrefs;
+          keys = lib.sort lib.lessThan (
+            map (h: lib.head (hrefKey h)) (lib.filter (h: hrefKey h != null) cardHrefs)
           );
         in
-        lib.optional (links html != want) "${g}: links ${toString (links html)}, expected ${toString want}"
-        ++ map (b: "${g}: carries ${b}") (lib.filter (b: lib.hasInfix b html) banned)
+        lib.optional (lib.count (h: h == signOut) hrefs != 1)
+          "${g}: carries the sign-out link ${toString (lib.count (h: h == signOut) hrefs)} times"
+        ++ map (h: "${g}: href ${h} is not https://<site>.${domain}/<plain path>") (
+          lib.filter (h: hrefKey h == null) cardHrefs
+        )
+        ++ lib.optional (
+          keys != allowed || lib.length cardHrefs != lib.length allowed
+        ) "${g}: links ${toString hrefs}, expected one card each for ${toString allowed}"
+        ++ map (b: "${g}: carries ${b}") (lib.filter (b: lib.hasInfix b (lib.toLower html)) banned)
         ++ lib.concatMap (
           n:
-          lib.optional (lib.hasInfix "${n}.${domain}" html) "${g}: names the host of ${n}, which it may not open"
+          lib.optional (mentions html n) "${g}: names ${n}, which it may not open"
           ++ lib.optional (
-            rows.${n}.launcher.eligible && lib.hasInfix rows.${n}.launcher.name html
+            rows.${n}.launcher.eligible && mentions html rows.${n}.launcher.name
           ) "${g}: shows the label of ${n}, which it may not open"
-        ) denied;
+        ) (lib.intersectLists denied (lib.attrNames t.sites));
     in
     lib.optional (
       lib.attrNames pages != groups
@@ -86,12 +100,15 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      render =
-        t:
+      renderWith =
+        s: t:
         pkgs.callPackage ../modules/homelab/access/launcher.nix { } {
           table = t;
+          sites = s;
           inherit domain;
         };
+      render = renderWith sites;
+      refused = r: !(builtins.tryEval (builtins.deepSeq r.pages true)).success;
       base = render table;
       inject =
         g: text:
@@ -105,7 +122,14 @@ in
       revoke = site "herman" { status = "inactive"; };
       granted = render grant;
       revoked = render revoke;
-      hostile = render (site "grafana" { launcher.description = ''<script>alert("x")</script>''; });
+      hostile = render (
+        site "grafana" {
+          launcher = {
+            name = ''Graf "a" & <b>'';
+            description = ''<script>alert("x")</script> & co'';
+          };
+        }
+      );
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
@@ -121,6 +145,26 @@ in
             "home-friends: links";
           assert red "an ARTEX label without a link on the owners page" table (inject "home-owners" "ARTEX")
             "home-owners: shows the label of artex";
+          assert red "a hidden element naming ARTEX by key on the friends page" table
+            (inject "home-friends" ''<li hidden data-app="artex"></li>'')
+            "home-friends: names artex";
+          assert red "a comment naming Grafana in capitals on the friends page" table
+            (inject "home-friends" "<!-- GRAFANA -->")
+            "home-friends: names grafana";
+          assert red "a userinfo link to another host on the Grafana page" table
+            (inject "grafana-viewers" ''<a href="https://grafana.${domain}@example.org/">x</a>'')
+            "grafana-viewers: href https://grafana.${domain}@example.org/";
+          assert red "a second sign-out link" table (inject "home-friends" ''<a href="${signOut}">x</a>'')
+            "home-friends: carries the sign-out link 2 times";
+          assert expect "a table path with userinfo renders" (
+            refused (render (site "grafana" { launcher.path = "@example.org/"; }))
+          );
+          assert expect "a table path with a quote renders" (
+            refused (render (site "grafana" { launcher.path = ''/a"b''; }))
+          );
+          assert expect "a card for a host outside the fleet's sites renders" (
+            refused (renderWith (lib.remove "grafana" sites) table)
+          );
           assert red "a script on the friends page" table (inject "home-friends" "<script></script>")
             "home-friends: carries <script";
           assert red "an off-site asset" table
@@ -147,9 +191,11 @@ in
           assert expect "Grafana viewers and admins differ though the table treats them alike" (
             base.pages.grafana-viewers == base.pages.grafana-admins
           );
-          assert expect "a hostile description is not escaped" (
+          assert expect "a hostile name or description is not escaped" (
             !lib.hasInfix "<script" hostile.pages.grafana-viewers
-            && lib.hasInfix "&lt;script&gt;" hostile.pages.grafana-viewers
+            && !lib.hasInfix "<b>" hostile.pages.grafana-viewers
+            && lib.hasInfix "<strong>Graf &quot;a&quot; &amp; &lt;b&gt;</strong>" hostile.pages.grafana-viewers
+            && lib.hasInfix "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; co" hostile.pages.grafana-viewers
           );
           base.out;
       };
