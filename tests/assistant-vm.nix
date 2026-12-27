@@ -44,6 +44,7 @@ acerPkgs.testers.runNixOSTest {
 
   testScript = ''
     import json
+    import shlex
 
     PORT = ${toString port}
     BASE = f"http://127.0.0.1:{PORT}"
@@ -65,7 +66,7 @@ acerPkgs.testers.runNixOSTest {
         unit = show("assistant.service", "StateDirectory", "RuntimeDirectory", "CacheDirectory",
                     "LogsDirectory", "ConfigurationDirectory", "DynamicUser", "User",
                     "WorkingDirectory", "ExecStartPre", "Environment")
-        env = dict(kv.split("=", 1) for kv in unit.pop("Environment").split())
+        env = dict(kv.split("=", 1) for kv in shlex.split(unit.pop("Environment")))
         got = {**unit, **{k: env.get(k) for k in ("DATA_DIR", "STATIC_DIR", "HOME")}}
         want = {
             "StateDirectory": "assistant", "RuntimeDirectory": "assistant", "CacheDirectory": "",
