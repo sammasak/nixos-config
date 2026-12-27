@@ -111,9 +111,13 @@ let
       ] "lan";
       allow = [
         "auth"
+        "chat"
         "herman"
       ];
-      cards = [ "herman" ];
+      cards = [
+        "chat"
+        "herman"
+      ];
     };
     otlp-relay = {
       who = machine "otlp-bearer" "fleet";
@@ -196,9 +200,9 @@ in
           ) "wiki is served (sam.fleet.sites) but has no access rule";
           assert red "a site dropped from sam.fleet.sites" table (lib.remove "otlp" sites)
             "otlp has an active access rule but is not in sam.fleet.sites";
-          assert red "chat served while reserved" table (
-            sites ++ [ "chat" ]
-          ) "chat is served but its access rule is inactive";
+          assert red "chat served while inactive" (site "chat" {
+            status = "inactive";
+          }) sites "chat is served but its access rule is inactive";
           assert red "an exposed machine endpoint" (site "otlp" {
             networks = [
               "fleet"

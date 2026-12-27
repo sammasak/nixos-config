@@ -48,6 +48,9 @@ whose firewall admits black-pi, by `reaches` in `lib/firewall.nix`: a listener's
 the `publicOn` and `opens` `network.nix` also renders from (docs/adr/0050-inside-listener-probes.md,
 docs/adr/0051-inside-names-resolve-as-agents-do.md); flake-modules/fleet-contract-check.nix holds the job to each host's rendered rules (`insideNames` in `lib/firewall.nix`, shared with the job); the
 exporter logs at warn (docs/adr/0052-blackbox-logs-at-warn.md).
+`chat` expects 200 on Open WebUI's unauthenticated `/health`, through the edge's LAN guard, so `probe_success` for it
+reads the route and the backend together; a 502 there before `homelab.assistant.enable` on acer means the route is
+served and nothing listens on the assistant's port.
 
 GPU power metrics distinguish the requested software limit
 (`nvidia_smi_power_limit_watts`) from the effective enforced limit
