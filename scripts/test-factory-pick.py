@@ -2047,6 +2047,52 @@ def check_transitions(tmp):
           and moves(r)[0]["item"] == "o/r#31" and "slot" not in moves(r)[0]
           and counted(path).get(series("work-item", "unlinked", "unlinked", "unlinked")) == 1,
           f"an Unlinked: comment prints unlinked to unlinked once, with no slot ({moves(r)}, {r.err[-300:]})")
+    herman = json.loads(json.dumps(ready()).replace("nixos-config", "herman"))
+    for what, world, repo, merged in [
+            ("a deploy-repo PR", ready(), MERGE_REPO, [("work-item", "mergeable", "merged_not_live", "merge")]),
+            ("a herman PR", herman, "sammasak/herman", [("work-item", "mergeable", "completed", "merge")])]:
+        path.unlink(missing_ok=True)
+        merge = ("--repo", repo, "--prove", "acer-swift", "--merge", "--apply", "--transitions", str(path))
+        r = run(tmp, world, slots=[], args=merge)
+        seen.extend(moves(r))
+        n = counted(path)
+        check(r.rc == 0 and len(r.merges()) == 1 and edges(r) == merged and moves(r)[0]["item"] == f"{repo}#21"
+              and n.get(series(*merged[0][:2], "merge", merged[0][2])) == 1
+              and sum(v for k, v in n.items() if 'event="merge"' in k) == 1,
+              f"an applied picker merge of {what} prints {merged} and counts it once ({edges(r)}, {n}, {r.err[-300:]})")
+        r = run(tmp, world, slots=[], args=merge[:5])
+        check(r.rc == 0 and not moves(r) and [p.get("edge") for p in r.plan] == [
+                  ["work-item", "mergeable", "merge", *(["deploy_repo"] if repo == MERGE_REPO else [])], None],
+              f"a dry run merge of {what} prints no line and only its merge step carries the edge ({r.plan}, {r.err[-300:]})")
+    path.unlink(missing_ok=True)
+    merge = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--transitions", str(path))
+    for what, world in [("GitHub refuses the merge", {**ready(), "fail": {"gh": ["pr merge"]}}),
+                        ("the PR moved since the read",
+                         ready(moved={f"repos/{MERGE_REPO}/pulls/21": [2, {"head": {"ref": "x", "sha": OLD_HEAD}}]}))]:
+        r = run(tmp, world, slots=[], args=merge)
+        check(r.rc == 1 and not r.merges()[1:] and not moves(r) and not path.exists(),
+              f"{what}: no line and no count ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, {**ready(), "fail": {"gh": ["body=Picker merge"]}}, slots=[], args=merge)
+    check(r.rc == 1 and len(r.merges()) == 1 and edges(r) == [("work-item", "mergeable", "merged_not_live", "merge")],
+          f"a merge whose comment fails still prints its merge ({edges(r)}, {r.err[-300:]})")
+    prove = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--apply", "--transitions", str(path))
+    unproved = ready(comments=reviewed(comment(1, EVIDENCED)))
+    path.unlink(missing_ok=True)
+    r = run(tmp, unproved, slots=[], args=prove)
+    seen.extend(moves(r))
+    check(r.rc == 0 and edges(r) == [("work-item", "mergeable", "mergeable", "prove")]
+          and moves(r)[0]["slot"] == "acer-swift-prove"
+          and counted(path).get(series("work-item", "mergeable", "prove", "mergeable")) == 1,
+          f"an applied Prove: prints mergeable to mergeable on prove once ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, ready(), slots=[], args=prove)
+    check(r.rc == 0 and not moves(r) and counted(path).get(series("work-item", "mergeable", "prove", "mergeable")) == 1,
+          f"a head with its Prove: starts no proof and prints no second line ({edges(r)}, {r.err[-300:]})")
+    for what, fail in [("a failed launch", {"herdr": ["pane run"]}), ("a failed Prove: comment", {"gh": ["body=Prove:"]})]:
+        r = run(tmp, {**unproved, "fail": fail}, slots=[], args=prove)
+        check(r.rc == 1 and not moves(r), f"{what} prints no prove line ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, unproved, slots=[], args=prove[:4])
+    check([p.get("edge") for p in r.plan] == [None, ["work-item", "mergeable", "prove"]] and not moves(r),
+          f"a dry run proof prints no line and the Prove: step carries the edge ({r.plan}, {r.err[-300:]})")
     fired = {(m["machine"], m["from"], m["event"]) for m in seen}
     check(seen and not [m for m in seen if m["result"] != "transition"] and fired <= picker,
           f"no run printed result=unmatched, and every fired machine, state and event is a picker row of the table "
