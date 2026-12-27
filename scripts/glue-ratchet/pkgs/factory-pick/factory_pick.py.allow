@@ -7,3 +7,6 @@ python	+8	#2176	the Unmatched: count and the second-tick reap of a slot whose pa
 python	+12	#2176	the Waits: result of an idle-restart its ExecCondition skipped in this start (~/work empty), retried next tick for up to 90 min after the claim's last comment, then Stuck, and the free of a slot with no pane and an empty work dir under the heavy-work lock (#2176)
 python	+43	#2298	the free of a slot with leftover work, no pane and no open claim, through its last claim on a recently closed item read only while such a slot exists, and a reap still waiting on /exit as a wait, not a failed tick (#2298)
 python	+8	#2298	the leftover free of a slot whose open claim was already freed, by the task of the last Unmatched: pane after that Freed: (acer dev1, 27 Dec) (#2298)
+python	+2	#2320	the agent:no-auto-merge kill switch and the grade's Evidence: line quoted in the picker's squash-merge comment (#2320 slice 1)
+python	+37	#2320	one main merge in the prove pane for a conflicting 9/10 PR, its Main-merge:, Main-merged: and Main-merge-failed: reads, and the grade carried over it on the parents and compare API (#2320 slice 2)
+python	+1	#2320	the hotfix label first in the job order (#2320 slice 3)
