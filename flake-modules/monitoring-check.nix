@@ -152,6 +152,17 @@ let
       }
     ];
   };
+  recordsOnly.groups = [
+    {
+      name = "seed";
+      rules = [
+        {
+          record = "seed:value";
+          expr = "vector(1)";
+        }
+      ];
+    }
+  ];
   annotationSeeds = {
     no-query = {
       files = [ (annotationSeed { query = ""; }) ];
@@ -180,6 +191,20 @@ let
         { groups = [ ]; }
       ];
       reason = "seed-empty-file-1.json: no alert";
+    };
+    empty-beside-records = {
+      files = [
+        recordsOnly
+        {
+          groups = [
+            {
+              name = "seed";
+              rules = [ ];
+            }
+          ];
+        }
+      ];
+      reason = "seed-empty-beside-records-1.json: no alert";
     };
     upstream-other-page = {
       upstream = true;
@@ -530,6 +555,10 @@ in
             ''
               check() { python3 -I ${../scripts/check-alert-annotations.py} ${../docs} "$@"; }
               check ${toString (map ruleArg loadedRules)} ${../modules/homelab/loki-rules/fake/homelab.yaml}
+              check ${builtins.toFile "seed-records-only.json" (builtins.toJSON recordsOnly)} || {
+                echo "monitoring-alert-annotations: a file of recording rules only failed" >&2
+                exit 1
+              }
               ${lib.concatStrings (
                 lib.mapAttrsToList (name: s: ''
                   if check ${
