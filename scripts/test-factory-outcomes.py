@@ -688,11 +688,11 @@ def check_states(fo, exe):
              pr(44, issue=9, merged=4, on_issue=[*issued, (35, f"Done: PR #44 (head {sha})\nAlso fix x.")],
                 comments=reviewed),
              pr(45, issue=9, merged=4, on_issue=[*issued, (35, "Looks good.\n-- sammasak")], comments=reviewed),
-             pr(46, issue=9, merged=4, on_issue=issued, comments=reviewed[:3])
+             pr(46, issue=9, merged=4, on_issue=issued, comments=reviewed)
              | {"reviews": {"nodes": [{"body": "Also fix x.", "createdAt": ago(15)}]}},
              pr(47, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, f"> {fo.PICKED}\nWhy?")])]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, True, False, False, True, True, False, False, True, True], f"unattended picker merge: "
+    check(got == [True, True, False, False, True, True, False, False, False, True], f"unattended picker merge: "
           f"Done:, Freed:, Timeout:, Prove:, Prove-retry: and Main: lines are machine lines, a comment whose last line is "
           f"a slot's push-filter signature `-- <slot>` is a slot's, and a PR holding a Picker merge (#2101) comment "
           f"counts only when its own comments and reviews to the merge are such comments too; a human comment on the "
