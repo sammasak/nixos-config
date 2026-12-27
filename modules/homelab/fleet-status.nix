@@ -56,6 +56,13 @@ in
       }
       {
         assertion =
+          !lib.any (c: lib.hasInfix "$" c || lib.hasInfix "SSH_ORIGINAL_COMMAND" c) (
+            lib.attrValues cfg.checks
+          );
+        message = "modules/homelab/fleet-status.nix: a check's command expands a variable; the client's command line (SSH_ORIGINAL_COMMAND) must never reach it.";
+      }
+      {
+        assertion =
           !lib.any (r: lib.any (u: lib.elem u (r.users or [ ])) (lib.attrNames users)) (
             config.security.sudo.extraRules or [ ]
           );
