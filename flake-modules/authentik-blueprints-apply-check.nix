@@ -49,7 +49,7 @@ in
               mkdir -p "$HOME" "$TMPDIR/tree" "$TMPDIR/seeded" "$TMPDIR/seeded-runtime" "$TMPDIR/linked" "$TMPDIR/linked-runtime"
               ruff check --isolated --no-cache --select E4,E7,E9,F,B ${script}
               run() {
-                ${python} -I ${script} ${package} "$TMPDIR/$1" ${acer.services.postgresql.package}/bin "$2"
+                ${python} -I ${script} ${package} "$TMPDIR/$1" ${acer.services.postgresql.package}/bin "$2" "''${@:3}"
               }
               dir=$(jq -er .blueprints_dir ${authentikConfig})
               run tree "$dir" > tree.jsonl || {
@@ -116,8 +116,38 @@ in
                 cat owui.jsonl
                 exit 1
               }
-              grep -Fx '{"open_webui_access": {"member": true, "outsider": false, "superuser": false}}' owui.jsonl || {
+              grep -Fx '{"assistant_owners": ["sammasak"]}' owui.jsonl &&
+                grep -Fx '{"assistant_owners_after_reapply": ["sammasak"]}' owui.jsonl &&
+                grep -Fx '{"open_webui_access": {"coordinator": false, "hand-added": false, "outsider": false, "owner": true, "superuser": false}}' owui.jsonl || {
                 cat owui.jsonl
+                exit 1
+              }
+              mkdir -p "$TMPDIR/ownerless-runtime" "$TMPDIR/swapped" "$TMPDIR/swapped-runtime"
+              if run ownerless-runtime "$TMPDIR/owui/blueprints" --seed no-owner > ownerless.jsonl; then
+                cat ownerless.jsonl
+                echo "authentik-blueprints-apply: open-webui applied with no user sammasak" >&2
+                exit 1
+              fi
+              grep -F '"invalid": "custom/${openWebuiName}"' ownerless.jsonl | grep -F "Serializer errors {'users'" > /dev/null &&
+                grep -Fx '{"assistant_owners": null}' ownerless.jsonl &&
+                grep -Fx '{"failed": ["custom/${openWebuiName}"]}' ownerless.jsonl || {
+                cat ownerless.jsonl
+                exit 1
+              }
+              cp -r "$dir" "$TMPDIR/swapped/blueprints"
+              chmod -R u+w "$TMPDIR/swapped"
+              sed 's/\[username, sammasak\]/[username, claude-coordinator]/' ${openWebui} > "$TMPDIR/swapped/blueprints/custom/${openWebuiName}"
+              [ "$(grep -c 'username, claude-coordinator' "$TMPDIR/swapped/blueprints/custom/${openWebuiName}")" = 1 ] || {
+                echo "authentik-blueprints-apply: the swapped seed does not name the coordinator" >&2
+                exit 1
+              }
+              if run swapped-runtime "$TMPDIR/swapped/blueprints" > swapped.jsonl; then
+                cat swapped.jsonl
+                echo "authentik-blueprints-apply: open-webui owned by the coordinator passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"assistant_owners_wrong": ["claude-coordinator"]}' swapped.jsonl || {
+                cat swapped.jsonl
                 exit 1
               }
               cp -r "$dir" "$TMPDIR/unbound/blueprints"
@@ -132,7 +162,7 @@ in
                 echo "authentik-blueprints-apply: open-webui without its group binding passed" >&2
                 exit 1
               fi
-              grep -Fx '{"open_webui_access_wrong": {"member": true, "outsider": true, "superuser": true}}' unbound.jsonl || {
+              grep -Fx '{"open_webui_access_wrong": {"coordinator": true, "hand-added": true, "outsider": true, "owner": true, "superuser": true}}' unbound.jsonl || {
                 cat unbound.jsonl
                 exit 1
               }
@@ -153,7 +183,7 @@ in
                 cat gateless.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl unbound.jsonl gateless.jsonl
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl
               touch "$out"
             '';
         authentik-restore-rehearsal =

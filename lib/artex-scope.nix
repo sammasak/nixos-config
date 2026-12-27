@@ -30,6 +30,7 @@ let
       "artex-ui"
     ];
     auth = [ "authentik" ];
+    chat = [ "assistant" ];
     grafana = [
       "authentik"
       "grafana"

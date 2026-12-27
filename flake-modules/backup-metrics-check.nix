@@ -6,6 +6,7 @@ let
   service = host: unit: host.systemd.services.${unit}.serviceConfig;
   spec = {
     units = {
+      assistant-backup = service acer "assistant-backup";
       authentik-backup = service acer "authentik-backup";
       authentik-offhost = service lenovo "authentik-offhost";
       llm-gateway-backup = service acer "llm-gateway-backup";

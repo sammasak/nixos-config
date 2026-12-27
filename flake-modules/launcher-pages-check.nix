@@ -6,7 +6,7 @@ let
   signOut = "/outpost.goauthentik.io/sign_out";
   expected = {
     artex-operators = [ "artex" ];
-    assistant-owners = [ ];
+    assistant-owners = [ "chat" ];
     grafana-admins = [ "grafana" ];
     grafana-viewers = [ "grafana" ];
     home-friends = [ ];

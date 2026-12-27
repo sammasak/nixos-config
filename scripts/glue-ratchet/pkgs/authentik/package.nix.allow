@@ -1,0 +1,1 @@
+writeShellScript	2	docs/adr/0103-authentik-carried-package.md	nixpkgs' apiGoVendorHook, carried unchanged in the copy; retire with pkgs/authentik, once nixpkgs carries 2026.8.7, or 2026.5.10 in 2026.5

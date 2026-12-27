@@ -67,6 +67,7 @@ let
   sites = [
     "artex"
     "auth"
+    "chat"
     "grafana"
     "herman"
     "llm-gateway"
@@ -97,6 +98,7 @@ let
   at = l: "${hosts.${l.host}.address}:${toString l.port}";
   upstream = {
     authentik = "127.0.0.1:${toString edge.homelab.authentik.port}";
+    assistant = "127.0.0.1:${toString edge.homelab.assistant.port}";
     artex-ui = at listeners.artex-ui;
     grafana = at listeners.grafana;
     gateway-api = "127.0.0.1:${toString listeners.gateway-api.port}";
@@ -401,7 +403,7 @@ in
               "github-egress"
             ]) "github-egress is never eligible: egress-proxy"
           );
-          assert expect "the seven sites are not sam.fleet.sites ${toString (eval { } { }).sam.fleet.sites}" (
+          assert expect "the eight sites are not sam.fleet.sites ${toString (eval { } { }).sam.fleet.sites}" (
             (eval { } { }).sam.fleet.sites == sites
           );
           assert expect "lib/artex-scope.nix lists other sites than sam.fleet.sites" (
@@ -677,19 +679,31 @@ in
               "grafana"
             ]) "selection: grafana is not on the eligible list"
           );
-          assert expect "the committed eligible list is other than herman and node-exporter-asus-b460m" (
-            builtins.attrNames written == [
-              "herman"
-              "node-exporter-asus-b460m"
-            ]
-          );
-          assert expect "the committed eligible list resolves to other than its two tuples" (
+          assert expect
+            "the committed eligible list is other than grafana, herman and node-exporter-asus-b460m"
+            (
+              builtins.attrNames written == [
+                "grafana"
+                "herman"
+                "node-exporter-asus-b460m"
+              ]
+            );
+          assert expect "the committed eligible list resolves to other than its three tuples" (
             resolvesIn { } written (select [
               "node-exporter-asus-b460m"
               "herman"
+              "grafana"
             ]) == {
               success = true;
               value = [
+                {
+                  listener = "grafana";
+                  scheme = "https";
+                  name = "grafana.sammasak.dev";
+                  address = "192.168.10.110";
+                  port = 443;
+                  protocol = "tcp";
+                }
                 {
                   listener = "herman";
                   scheme = "https";
@@ -709,9 +723,18 @@ in
               ];
             }
           );
-          assert expect "the committed herman entry waives other than a static site's three classes" (
-            written.herman.waives == static
+          assert expect "a committed site entry waives other than the classes its kind is refused for" (
+            written.herman.waives == static && written.grafana.waives == waivable
           );
+          assert expect "the committed grafana entry stands without the 404 on the outpost's check paths" (
+            lib.hasInfix "respond /outpost.goauthentik.io/auth/* 404" caddy.extraConfig
+          );
+          assert expect
+            "the committed grafana entry stands without the 400 on a request target forward auth cannot parse"
+            (
+              lib.hasInfix "@fragment vars_regexp {http.request.uri} ^[^/]|[#]\n" caddy.extraConfig
+              && lib.hasInfix "respond @fragment 400\n" caddy.extraConfig
+            );
           assert expect "a real listener off the committed eligible list is selected" (
             refusesIn { } written (select [
               "alertmanager"

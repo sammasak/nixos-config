@@ -11,6 +11,7 @@ let
   me = config.networking.hostName;
   siteUrl = name: "https://${name}.${config.sam.fleet.domain}";
   probeExceptions = {
+    chat.path = "/health";
     ntfy.path = "/v1/health";
     llm-gateway = {
       path = "/v1/models";
