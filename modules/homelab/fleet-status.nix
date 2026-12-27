@@ -33,7 +33,7 @@ in
       failed = "${systemctl} --failed --no-pager --plain";
       generation = "${lib.getExe' pkgs.coreutils "readlink"} /run/current-system";
     };
-    description = "The read-only status checks the assistant's host (sam.fleet.edge) runs here over SSH: one system user fleet-status-<check> per check, whose only key is the edge's host key with from= its LAN address, restrict, and command= this fixed command, so the client's command line never reaches a shell (docs/adr/0106-assistant-fleet-status.md).";
+    description = "The read-only status checks the assistant's host (sam.fleet.edge) runs here over SSH: one system user fleet-status-<check> per check, whose only key is the edge's host key with from= its LAN address, restrict, and command= this fixed command, so the client's command line never reaches a shell (docs/adr/0107-assistant-fleet-status.md).";
   };
 
   config = {
