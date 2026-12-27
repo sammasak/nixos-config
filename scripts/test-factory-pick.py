@@ -2161,6 +2161,7 @@ def check_merge(tmp):
           f"a conflict whose main merge started 5 min ago waits for its result ({r.plan}, {r.err[-300:]})")
     w = ready(pr={"mergeable": False})
     w["pulls"][MERGE_REPO][0]["head"]["ref"] = "pool/x;rm -rf ~"
+    w["pulls"][MERGE_REPO][0]["body"] = "Refs #20"
     r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
     check(not [p for p in r.plan if p["job"] == "mainmerge"] and "no plain ref" in r.err,
           f"a conflicting PR whose branch is no plain ref gets no main merge ({r.plan}, {r.err[-300:]})")
