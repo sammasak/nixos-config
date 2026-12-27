@@ -26,6 +26,10 @@ Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Clo
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
 systemd links: pending while one differs; when both agree the .boot goes; half a reading keeps it; neither reboots.
+A staged boot (#2151): the .boot keeps the pre-boot sha, a second staged deploy keeps the first's; after the boot
+(--pending, or a live deploy after a wake) it moves to STATE/HOST.booted, the next due check is due on the same head,
+--run deploys nothing, --live compares from the pre-boot sha and runs the checks once, --record fires no second
+merged deployed, and the host is not due again.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
 import http.server
@@ -893,6 +897,92 @@ def main():
                   f"--live with {why}: nothing asked or recorded, exit 0 ({rc}, {got}, {err!r})")
         rc, err = run("--live", "lenovo", "--flake", flake, "--target", "localhost", "--", str(bins / "nix"))
         check(rc == 2 and "--github" in err, f"--live without --github is a usage error ({rc}, {err!r})")
+
+        bstate = t / "booted"
+        bstate.mkdir()
+        (bstate / "lenovo.sha").write_text(OTHER + "\n")
+        (bstate / "lenovo.rev").write_text(HEAD + "\n")
+        one = {"FAKE_GH_SUBJECTS": compare("Merge pull request #11 from sammasak/pool/x-11"),
+               "FAKE_GH_BODIES": json.dumps(bodies), "FAKE_LIVE": json.dumps(fixture)}
+
+        def staged_run(links):
+            (t / "nix-argv").unlink(missing_ok=True)
+            rc, err = run("--state", str(bstate), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--",
+                          str(bins / "nix"), FAKE_LINKS=" ".join(links))
+            return rc, err, (t / "nix-argv").exists()
+
+        def staged_live():
+            for f in ("nix-argv.gh", "live-ran"):
+                (t / f).unlink(missing_ok=True)
+            rc, err = run("--state", str(bstate), "--live", "lenovo", "--flake", flake, "--target", "localhost",
+                          "--github", "o/r", "--", str(bins / "nix"), **one)
+            asked = [json.loads(x) for x in (t / "nix-argv.gh").read_text().splitlines()] \
+                if (t / "nix-argv.gh").exists() else []
+            return rc, err, json.loads((bstate / "lenovo.live").read_text()), asked
+
+        def staged_record():
+            journal.unlink(missing_ok=True)
+            moves()
+            rc, err = run("--repo", "x", "--state", str(bstate), "--record", "lenovo", FAKE_START_USEC="1")
+            return rc, err, journal.read_text().strip(), moves()
+
+        def text(name):
+            f = bstate / name
+            return f.read_text() if f.exists() else None
+
+        rc, err, ran_rs = staged_run([OLD_SYSTEMD, KERNEL])
+        check(rc == 0 and ran_rs and (text("lenovo.boot") or "").startswith(f"{OTHER} -> {HEAD[:12]}: systemd and kernel "),
+              f"a boot deploy keeps the pre-boot sha in STATE/HOST.boot, OLD -> NEW ({rc}, {text('lenovo.boot')!r})")
+        rc, err, got, asked = staged_live()
+        check(rc == 0 and got["11"]["result"] == "unknown" and not (t / "live-ran").exists(),
+              f"--live while staged runs nothing and leaves #11 unknown ({got}, {err!r})")
+        rc, err, rec, got = staged_record()
+        check(rc == 0 and rec.endswith("mode=boot live=unknown") and text("lenovo.sha") == HEAD + "\n",
+              f"--record of the staged deploy writes the new sha, mode=boot ({rec!r})")
+        (bstate / "lenovo.rev").write_text(HEAD + "\n")
+        rc, err, ran_rs = staged_run([OLD_SYSTEMD, KERNEL])
+        check(rc == 0 and ran_rs and (text("lenovo.boot") or "").startswith(f"{OTHER} -> "),
+              f"a second boot deploy while staged keeps the first one's pre-boot sha, not STATE/HOST.sha "
+              f"({text('lenovo.boot')!r})")
+        (bstate / "lenovo.rev").unlink()
+        rc, err = run("--state", str(bstate), "--pending", "lenovo", "--target", "lenovo",
+                      FAKE_LINKS=f"{KERNEL} {SYSTEMD} {KERNEL} {SYSTEMD}")
+        moves()
+        check(rc == 1 and text("lenovo.boot") is None and text("lenovo.booted") == OTHER + "\n",
+              f"--pending after the boot removes the .boot and keeps its pre-boot sha in STATE/HOST.booted "
+              f"({rc}, {text('lenovo.booted')!r}, {err!r})")
+        rc, err = run("--repo", "x", "--state", str(bstate), "lenovo", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
+        check(rc == 0 and text("lenovo.rev") == HEAD + "\n",
+              f"the first due check after the boot: due though main's head is the recorded sha, the staged PRs' live "
+              f"checks are owed ({rc}, {err!r})")
+        rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
+        check(rc == 0 and not ran_rs and "since its boot" in err and text("lenovo.heavy") is not None,
+              f"--run of the rev the host already booted: counted, no deploy-rs, exit 0 ({rc}, {err!r})")
+        rc, err, got, asked = staged_live()
+        check(rc == 0 and got["11"] == {**got["11"], "sha": HEAD, "result": "pass"} and "run" not in got
+              and asked and asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
+              and text("lenovo.booted") is None,
+              f"--live after the boot compares from the pre-boot sha, runs #11's check once and drops STATE/HOST.booted "
+              f"({got}, {asked}, {err!r})")
+        rc, err, rec, got = staged_record()
+        check(rc == 0 and rec.endswith("mode=switch live=pass")
+              and moved(got, err, "deployed", "live_pass", "live", f"lenovo@{HEAD}"),
+              f"--record after the boot says live=pass and fires deployed live_pass alone, no second merged deployed "
+              f"({rec!r}, {got}, {err!r})")
+        rc, err = run("--repo", "x", "--state", str(bstate), "lenovo", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
+        check(rc == 1 and "already runs main's head" in err, f"the live checks ran once: not due again ({rc}, {err!r})")
+        (bstate / "lenovo.rev").write_text(HEAD + "\n")
+        rc, err, got, asked = staged_live()
+        check(rc == 0 and asked == [] and "no live checks" in err, f"--live again: nothing owed ({asked}, {err!r})")
+        (bstate / "lenovo.boot").write_text(f"{OTHER} -> {HEAD[:12]}: systemd and kernel a b -> c d\n")
+        (bstate / "lenovo.sha").write_text(HEAD[:39] + "c\n")
+        rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
+        check(rc == 0 and ran_rs and text("lenovo.boot") is None and text("lenovo.booted") == OTHER + "\n",
+              f"a live deploy onto a host that booted its staged deploy without --pending (a wake) keeps the pre-boot "
+              f"sha in STATE/HOST.booted ({rc}, {text('lenovo.booted')!r}, {err!r})")
+        rc, err, got, asked = staged_live()
+        check(rc == 0 and asked and asked[0][2] == f"repos/o/r/compare/{OTHER}...{HEAD}" and text("lenovo.booted") is None,
+              f"--live of that deploy compares from the pre-boot sha ({asked}, {err!r})")
 
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
