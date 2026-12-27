@@ -59,7 +59,7 @@ let
     ];
     BindPaths = [ state ];
     InaccessiblePaths = [
-      "/run/secrets"
+      "-/run/secrets"
       "-/run/secrets.d"
       "-/run/keys"
       "-/run/credentials"

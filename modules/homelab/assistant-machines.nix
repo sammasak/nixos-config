@@ -77,7 +77,7 @@ in
             ExecStart = "${lib.getExe' pkgs.openssh "ssh-keygen"} -q -t ed25519 -N \"\" -C assistant-machines@${edge} -f ${keyFile}";
             StateDirectory = baseNameOf keyDir;
             StateDirectoryMode = "0711";
-            UMask = "0077";
+            UMask = "0022";
             PrivateNetwork = true;
             PrivateTmp = true;
             ProtectSystem = "strict";
