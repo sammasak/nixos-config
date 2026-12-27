@@ -140,6 +140,17 @@ created but never load while `ENABLE_TOOLS` and `ENABLE_FUNCTIONS` are off. `ass
 and cannot see acer's; a drift there shows in a live read, as the assistant user on acer:
 `sqlite3 /var/lib/assistant/data/webui.db 'SELECT id FROM model'`, empty while no model is overridden.
 
+Voice input (#2297) runs in assistant.service, under its `MemoryMax`: the package already ships faster-whisper, and a
+separate speech service would take its cap out of the same budget. The model is Systran/faster-whisper-small
+(multilingual, so English and Swedish; 484 MB `model.bin`), four files fetched by hash from Hugging Face at a pinned
+revision into one store path, which faster-whisper loads as a directory without asking the hub. It loads at the first
+transcription and stays. In `assistant-vm` (2 vCPUs) a 2.4 s English clip took 20 s cold, a second clip 16 s warm,
+and the unit's `MemoryPeak` was 1685 MiB, which counts the model file's page cache. `base` (145 MB) would be about
+three times faster and lighter, but much weaker in Swedish; it is a four-hash change here if `small` proves too slow on
+the phone. The microphone needs a secure context, which chat.sammasak.dev is; the edge's chat route sets no CSP,
+Permissions-Policy or body limit. The unit has no ffmpeg: faster-whisper decodes the browser's WebM or MP4 itself,
+and only a recording over Open WebUI's 20 MB limit (many minutes) would need ffmpeg to compress it, and fails.
+
 Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
 and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is
 accepted and not a sign-out: the browser session is Open WebUI's own cookie (`BROWSER_SESSION_MAX_AGE`), and the row
