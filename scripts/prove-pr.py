@@ -31,12 +31,21 @@ flake.nix pins no rev for it (#1916) (the weekly lane's refusal rule), the ances
 the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
 the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
 
-Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin] REPO N...
+With --carry M --head H (nixos-config, one PR, #2101) a passing proof made on main M is carried to origin/main without
+running the selected checks when the fetched head is H, M is an ancestor of origin/main and no file main changed
+since merge-base(head, M), or from M to origin/main, is one the PR changes or, while the PR selects a check,
+flake.nix, flake.lock, a pkgsDir file while a package is selected, a devenv file while a devenv task is selected, a
+file whose own selection (the same rules) meets the PR's, or a .py file under scripts/ or pkgs/<name>/ that sits in
+the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval and the
+glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
+
+Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--timeout S] [--pin]
+                   [--carry M --head H] REPO N...
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
-`UNKNOWN main=...`, never success; a stack posts none, its tree is no single head's, nor does a host without gh. A
-failed post is printed and leaves rc as the checks set it. Its last
-line is `prove-pr: rc=N main=<sha12> seconds=S`.
+`UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack posts
+none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
+checks set it. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on a host without gh exits 2.
@@ -44,6 +53,7 @@ Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pi
 
 import argparse
 import fcntl
+import functools
 import importlib.util
 import json
 import os
@@ -198,6 +208,55 @@ def shown(label: str) -> str:
         else f"checks.x86_64-linux.{label}"
 
 
+@functools.cache
+def owners_of(clone: Path, lock: str) -> dict[str, list[str]] | None:
+    p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)
+    if p.returncode:
+        print(f"[{CHECK_DEFS}] rc={p.returncode}")
+        print("\n".join(p.stderr.splitlines()[-8:]))
+        return None
+    owners: dict[str, list[str]] = {}
+    for d in json.loads(p.stdout):
+        owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
+    return owners
+
+
+def imported(clone: Path, g: str) -> bool:
+    stem = re.escape(Path(g).stem)
+    return git(clone, "grep", "-qE", rf"^[[:space:]]*(from|import)[[:space:]]+{stem}([^A-Za-z0-9_]|$)", "--", "*.py").returncode != 1
+
+
+def carries(clone: Path, old: str, labels: list[str], lock: str, head: str = "") -> bool:
+    fetched = git(clone, "rev-parse", "HEAD^2").stdout.strip()
+    if not head or fetched != head:
+        print(f"needs proof on new main: the fetched head {fetched[:12]} is not the proved head {head[:12] or 'unnamed'}")
+        return False
+    m1 = git(clone, "rev-parse", "--verify", "--quiet", f"{old}^{{commit}}").stdout.strip()
+    base = git(clone, "merge-base", "HEAD^2", m1).stdout.strip() if m1 else ""
+    diffs = [git(clone, "diff", "--no-renames", "--name-only", a, b)
+             for a, b in ((base, "HEAD^2"), (base, "origin/main"), (m1, "origin/main"))]
+    if not base or git(clone, "merge-base", "--is-ancestor", m1, "origin/main").returncode or any(
+            d.returncode for d in diffs):
+        print(f"needs proof on new main: main {old} is no ancestor of origin/main here, or a read failed")
+        return False
+    pr, went = set(diffs[0].stdout.split()), set(diffs[1].stdout.split() + diffs[2].stdout.split())
+    owners = owners_of(clone, lock) if labels else {}
+    both = sorted(pr & went)
+    hit = sorted(g for g in went if labels and owners is not None and (
+        g in ("flake.nix", "flake.lock") or PKG_FILE.fullmatch(g) and any(n.startswith("pkg:") for n in labels)
+        or g in ("devenv.nix", "devenv.lock", "devenv.yaml") and any(n.startswith("devenv:") for n in labels)
+        or set(labels) & mapped(clone, g, owners, set())
+        or re.fullmatch(r"(?:scripts|pkgs/[^/]+)/.+\.py", g) and (
+            any(str(Path(f).parent) == str(Path(g).parent) for f in pr) or imported(clone, g))))
+    if both or hit or owners is None:
+        print(f"needs proof on new main: since {base[:12]} main changed {', '.join(both) or 'none'} of the PR's files "
+              f"and {', '.join(hit) or 'none'} of its selected checks' inputs" + (", owners unread" * (owners is None)))
+        return False
+    print(f"carried from main {old}: main changed {len(went)} file(s) since {base[:12]}, none the PR's, none an input "
+          f"of {', '.join(map(shown, labels)) or 'no selected check'}")
+    return True
+
+
 def moved(clone: Path, lock: str, timeout: int) -> set[str] | None:
     was, now = drv_diff(clone, lock, timeout, "checks.x86_64-linux")
     if was is None or now is None:
@@ -212,7 +271,7 @@ def package_drvs(clone: Path, lock: str, timeout: int) -> set[str] | None:
     return None if was is None or now is None else {f"pkg:{n}" for n, d in now.items() if was.get(n) != d}
 
 
-def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[str], int, list[str]]:
+def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[str], int, list[str], list[str]]:
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     held = {f for f in changed if TEST_FILE.fullmatch(f) or RULES.fullmatch(f) or re.fullmatch(
         r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file() and "checks" in (clone / f).read_text()}
@@ -223,15 +282,10 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     changed = [f for f in changed if f not in unknown and (f in held or f in FLAKE or PKG_FILE.fullmatch(f) or SCANNED.fullmatch(
         f) and (clone / f).is_file() or any(named_by(f).search(t) for t in texts))]
     if not changed:
-        return [], [], 0, unknown
-    p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)
-    if p.returncode:
-        print(f"[{CHECK_DEFS}] rc={p.returncode}")
-        print("\n".join(p.stderr.splitlines()[-8:]))
-        return [], [], 1, unknown
-    owners: dict[str, list[str]] = {}
-    for d in json.loads(p.stdout):
-        owners.setdefault(re.sub(r"^/nix/store/[^/]+/|, via .*$", "", d["file"]), []).extend(d["names"])
+        return [], [], 0, unknown, []
+    owners = owners_of(clone, lock)
+    if owners is None:
+        return [], [], 1, unknown, []
     drvs = moved(clone, lock, timeout) if set(changed) & set(FLAKE) else set()
     pkgs = package_drvs(clone, lock, timeout) if any(PKG_FILE.fullmatch(f) for f in changed) else set()
     own, other = list[str](), list[str]()
@@ -254,11 +308,11 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     return [command(n, timeout) for n in own], [command(n, timeout) for n in other if n not in own + batch] + [
         f"timeout -k 30 {timeout} nix build --no-link --keep-going "
         + " ".join(f".#checks.x86_64-linux.{n}" for n in batch[i:i + CHUNK]) for i in range(0, len(batch), CHUNK)], \
-        0, unknown
+        0, unknown, [*own, *other]
 
 
-def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
-           keep_going: bool = False) -> tuple[int, list[str]]:
+def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, keep_going: bool = False,
+           old: str = "", head: str = "") -> tuple[int, list[str], str]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -267,11 +321,18 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
-        return 0, []
+        return 0, [], ""
+    carried = ""
+    if old and repo != "nixos-config":
+        print(f"needs proof on new main: {repo} has no path rules")
     if repo == "nixos-config":
-        own, rest, failed, unknown = test_checks(clone, lock, timeout)
+        own, rest, failed, unknown, labels = test_checks(clone, lock, timeout)
         if failed and not keep_going:
             print(f"stopped at the first failure, a selection eval; not run: {' '.join(map(shlex.quote, cmds))}")
+        if old and (failed or unknown):
+            print("needs proof on new main: the PR's checks could not be selected")
+        elif old and carries(clone, old, labels, lock, head):
+            carried, own, rest = old[:12], [], []
         extra, cmds = [*own, *rest], [*own, *cmds, *rest] if keep_going or not failed else []
     for cmd in cmds:
         p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
@@ -293,7 +354,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int,
         failed |= p.returncode != 0
         print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
-    return failed, unknown
+    return failed, unknown, carried
 
 
 def gh(*args: str) -> object:
@@ -434,7 +495,7 @@ def held_by_ancestor(lock: str) -> int | None:
     return None
 
 
-def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int) -> int:
+def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "") -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
     if rc in (0, 1) and len(a.prs) > 1:
         print("status: none posted, a stack's tree is no single PR's")
@@ -448,7 +509,9 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
             head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
             p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
                                 f"state={state}", "-f", "context=prove/pr-plus-main", "-f",
-                                f"description={'UNKNOWN ' if unknown else ''}main={main} tree={tree} {seconds}s"],
+                                f"description={'UNKNOWN ' if unknown else ''}main={main} "
+                                f"{f'from={carried} ' if carried else ''}"
+                                f"tree={tree} {seconds}s"],
                                capture_output=True, text=True)
             print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
                   + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
@@ -466,11 +529,19 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=1500, help="seconds for each test check once it holds the lock")
     ap.add_argument("--keep-going", action="store_true", help="run every check after a failure, not stop at the first")
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
+    ap.add_argument("--carry", default="",
+                    help="the main of the head's last passing proof: carry it to origin/main when the path rules allow")
+    ap.add_argument("--head", default="", help="with --carry: the head whose proof passed; another fetched head is proved")
     ap.add_argument("repo")
     ap.add_argument("prs", nargs="+", type=int)
     a = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", a.repo):
         print(f"prove-pr: {a.repo!r} is not a repository name", file=sys.stderr)
+        return 2
+    if a.carry and (not re.fullmatch("[0-9a-f]{12,40}", a.carry) or a.pin or len(a.prs) != 1) or a.head and (
+            not a.carry or not re.fullmatch("[0-9a-f]{40}", a.head)):
+        print("prove-pr: --carry takes a 12 to 40 hex main and one PR, without --pin; --head a 40 hex sha with --carry",
+              file=sys.stderr)
         return 2
     if a.pin and (a.repo != "nixos-config" or len(a.prs) != 1):
         print("prove-pr: --pin takes nixos-config and one PR", file=sys.stderr)
@@ -497,6 +568,7 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
+        carried = ""
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
@@ -506,8 +578,8 @@ def main() -> int:
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
-                rc, unknown = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
-        return report(clone, a, rc, unknown, round(time.monotonic() - start))
+                rc, unknown, carried = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going, a.carry, a.head)
+        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried)
     finally:
         shutil.rmtree(clone, ignore_errors=True)
 
