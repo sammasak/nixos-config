@@ -100,6 +100,10 @@ class Stuck(Failed):
     pass
 
 
+class Waits(Failed):
+    pass
+
+
 @dataclass
 class Item:
     repo: str
@@ -510,7 +514,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         s = named.get(c.slot)
         h, entries = (hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))) if s else (None, None)
         if not (s and h and max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c
-                and (reaped or c.slot not in busy) and h.machines.get(s["slot"]) == "running"
+                and (reaped or c.slot not in busy or not h.runs.get(s["slot"]) and entries == 0)
+                and h.machines.get(s["slot"]) == "running"
                 and entries is not None and not marked(it, c, ("Freed",)) and marked(it, c, ("Stuck",)) < 2):
             return []
         name, n = task or (it.repo.split("/")[1], str(linked.get(it.key, it).number))
@@ -728,9 +733,14 @@ def apply(step: dict[str, Any]) -> None:
         try:
             if step["do"] == "unit":
                 run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
-            elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult,Result", step["unit"]])).split() != [
-                    "ConditionResult=yes", "Result=success"]:
-                raise Failed(f"{step['unit']}: {got.split()}, so the work dir stayed full or the home was not emptied")
+            elif (got := run([*ssh, "systemctl", "show", "-p", "ConditionResult,Result", step["unit"]]).split()) == [
+                    "ConditionResult=no", "Result=exec-condition"]:
+                raise Waits(f"{step['unit']}: ~/work is empty, but a session or unit still runs in the guest, "
+                            "freed on a later tick")
+            elif got != ["ConditionResult=yes", "Result=success"]:
+                raise Failed(f"{step['unit']}: {got}, so the work dir stayed full or the home was not emptied")
+        except Waits:
+            raise
         except Failed as e:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
@@ -874,7 +884,7 @@ def main() -> int:
                     apply(step)
                 except Failed as e:
                     log(f"{e}; {step['item']}'s {step.get('job', 'reap')} skipped")
-                    rc = rc if isinstance(e, Stuck) else 1
+                    rc = rc if isinstance(e, (Stuck, Waits)) else 1
                     if isinstance(e, Stuck) and step.get("stuck"):
                         factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
                                              by="picker", prom=a.transitions)

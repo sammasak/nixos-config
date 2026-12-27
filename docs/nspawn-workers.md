@@ -163,10 +163,12 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
-  skips the wipe with `Result=exec-condition`, so Stuck:, not Freed:), then comments `Freed: <host>-<slot>`
-  on the item (#1879). With `worker_work_entries` at exactly 0 it starts `container-idle-restart-<slot>` alone (no
-  reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no reading nothing; a slot being freed takes
-  no new job in that pass (#1933). Host, slot, repository and N
+  skips the wipe with `ConditionResult=no` and `Result=exec-condition`, which, as its `~/work` condition passed, means
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, #2176), then
+  comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
+  `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
+  reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,
+  #2176); a slot being freed takes no new job in that pass (#1933). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
   line, and the pass goes on to the other slots and still exits 0 (#1879); a `Freed:` after the claim ends the freeing for that claim. One `Stuck:` is retried once on the next pass, with
