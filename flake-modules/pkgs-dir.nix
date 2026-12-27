@@ -31,8 +31,8 @@
       );
     in
     {
-      legacyPackages.pkgsDir =
-        lib.filterAttrs (_: p: system == "x86_64-linux" || lib.meta.availableOn pkgs.stdenv.hostPlatform p)
-          (called // lib.filterAttrs (d: _: lib.elem d dirs) built);
+      legacyPackages.pkgsDir = lib.filterAttrs (
+        _: p: system == "x86_64-linux" || lib.meta.availableOn pkgs.stdenv.hostPlatform p
+      ) (called // lib.filterAttrs (d: _: lib.elem d dirs) built);
     };
 }
