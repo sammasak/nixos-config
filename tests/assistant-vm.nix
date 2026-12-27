@@ -1,5 +1,4 @@
 {
-  pkgs,
   acerPkgs,
   seed ? { },
 }:
@@ -12,10 +11,9 @@ let
     "/var/lib/backup-metrics/open-webui-backup"
   ];
 in
-pkgs.testers.runNixOSTest {
+acerPkgs.testers.runNixOSTest {
   name = "assistant-vm";
   globalTimeout = 1800;
-  node.pkgs = acerPkgs;
 
   nodes.machine = {
     imports = [

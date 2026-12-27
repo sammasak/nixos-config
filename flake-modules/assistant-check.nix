@@ -2,9 +2,9 @@
 let
   acer = config.flake.nixosConfigurations.acer-swift;
   test =
-    pkgs: seed:
+    seed:
     import ../tests/assistant-vm.nix {
-      inherit pkgs seed;
+      inherit seed;
       acerPkgs = acer.pkgs;
     };
 in
@@ -13,10 +13,10 @@ in
     { pkgs, system, ... }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
-        assistant-vm = test pkgs { };
+        assistant-vm = test { };
         assistant-vm-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-seed";
-          drv = test pkgs {
+          drv = test {
             systemd.services.assistant.serviceConfig.StateDirectory = lib.mkForce "open-webui";
           };
           expectedBuilderLogEntries = [ "assistant-vm: retired path or wrong unit paths" ];
