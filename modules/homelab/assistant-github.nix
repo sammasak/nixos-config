@@ -62,8 +62,12 @@ in
           "list_pull_requests"
           "pull_request_read"
         ];
-        memoryMax = 128;
       };
+
+      sam.memory.expendable."assistant-github.slice" =
+        "the assistant's GitHub tool: stateless, so a kill fails one GitHub read and the unit restarts; the assistant keeps answering";
+
+      systemd.slices.assistant-github.sliceConfig.MemoryMax = "128M";
 
       systemd.services.assistant-github = {
         description = "github-mcp-server, read-only, behind mcp-proxy on loopback for the assistant";
@@ -79,7 +83,8 @@ in
           DynamicUser = true;
           Restart = "on-failure";
           RestartSec = 5;
-          MemoryMax = "${toString cfg.toolServers.github.memoryMax}M";
+          Slice = "assistant-github.slice";
+          OOMScoreAdjust = 500;
           UMask = "0077";
           ProtectSystem = "strict";
           ProtectHome = true;

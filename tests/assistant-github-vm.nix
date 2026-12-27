@@ -53,6 +53,7 @@ acerPkgs.testers.runNixOSTest {
         ../modules/core/fleet.nix
         ../modules/homelab/assistant.nix
         ../modules/homelab/assistant-github.nix
+        ../modules/core/memory-budget.nix
         seed
       ];
       virtualisation = {
@@ -176,8 +177,9 @@ acerPkgs.testers.runNixOSTest {
       with subtest("the server listens on loopback only, as a dynamic user, with the token out of every environment"):
           listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{GH_PORT}'").strip().splitlines()]
           assert listen == [f"127.0.0.1:{GH_PORT}"], f"assistant-github-vm: not on loopback only: {listen}"
-          unit = show("assistant-github.service", "DynamicUser", "Environment", "IPAddressDeny", "IPAddressAllow", "LoadCredential")
+          unit = show("assistant-github.service", "DynamicUser", "Environment", "IPAddressDeny", "IPAddressAllow", "LoadCredential", "Slice", "OOMScoreAdjust")
           assert unit["DynamicUser"] == "yes" and unit["Environment"] == "", unit
+          assert unit["Slice"] == "assistant-github.slice" and unit["OOMScoreAdjust"] == "500", unit
           assert "192.168.0.0/16" in unit["IPAddressDeny"] and "10.0.0.0/8" in unit["IPAddressDeny"], unit
           assert "127.0.0.0/8" in unit["IPAddressAllow"], unit
           assert "servers:" in unit["LoadCredential"], unit
@@ -220,7 +222,7 @@ acerPkgs.testers.runNixOSTest {
           status, text = api("GET", "/api/v1/tools/", owner)
           assert status == 200 and "server:mcp:github" in [t["id"] for t in json.loads(text)], f"assistant-github-vm: the owner has no github tool: {status} {text}"
           chat(owner)
-          print("assistant-github-vm: memory", show("assistant-github.service", "MemoryMax", "MemoryPeak"), show("assistant.service", "MemoryMax", "MemoryPeak"))
+          print("MEASURED: assistant-github-vm memory", show("assistant-github.slice", "MemoryMax", "MemoryPeak"), show("assistant-github.service", "OOMScoreAdjust"), show("assistant.service", "MemoryMax", "MemoryPeak"))
           machine.succeed("systemctl stop assistant-github.service")
           since = machine.succeed("date +%s").strip()
           chat(owner)

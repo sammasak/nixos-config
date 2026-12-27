@@ -153,7 +153,7 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port, and its memoryMax comes out of assistant.service's cap.";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
       type = types.attrsOf (
         types.submodule {
           options = {
@@ -191,10 +191,6 @@ in
               type = types.listOf (types.strMatching "[a-z_]+");
               default = [ ];
               description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
-            };
-            memoryMax = mkOption {
-              type = types.ints.positive;
-              description = "The MiB the server's units may use (its MemoryMax), taken out of assistant.service's cap so the host's memory budget does not move; the server's module sets its own cap from this.";
             };
           };
         }
@@ -244,9 +240,7 @@ in
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "${
-          toString (1920 - lib.foldl' (sum: s: sum + s.memoryMax) 0 (lib.attrValues cfg.toolServers))
-        }M";
+        MemoryMax = "1920M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

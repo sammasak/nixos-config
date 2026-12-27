@@ -22,11 +22,7 @@ let
       (builtins.fromJSON c.systemd.services.assistant.environment.DEFAULT_MODEL_METADATA).toolIds or [ ]
     );
     assistantMax = c.systemd.services.assistant.serviceConfig.MemoryMax;
-    budget = "${
-      toString (
-        1920 - lib.foldl' (sum: s: sum + s.memoryMax) 0 (lib.attrValues c.homelab.assistant.toolServers)
-      )
-    }M";
+    expendable = c.sam.memory.expendable ? "assistant-github.slice";
   };
   absent = facts acer.config;
   on = present { };
@@ -59,7 +55,8 @@ in
               && absent.server == null
               && absent.connections == [ ]
               && !absent.attached
-              && absent.assistantMax == absent.budget
+              && absent.assistantMax == "1920M"
+              && !absent.expendable
             )
             "assistant-github-eval: acer without secrets/github/assistant-read.yaml declares a GitHub server, secret, connection or tool: ${builtins.toJSON absent}";
           assert lib.assertMsg
@@ -86,8 +83,12 @@ in
                   }
                 ]
               && onFacts.attached
-              && onFacts.assistantMax == onFacts.budget
-              && unit.MemoryMax == "128M"
+              && onFacts.assistantMax == "1920M"
+              && onFacts.expendable
+              && on.systemd.slices.assistant-github.sliceConfig.MemoryMax == "128M"
+              && unit.Slice == "assistant-github.slice"
+              && unit.OOMScoreAdjust == 500
+              && !(unit ? MemoryMax)
               && unit.DynamicUser
               && unit.LoadCredential == "servers:${fixture}"
               && lib.hasSuffix "--named-server-config %d/servers" unit.ExecStart
@@ -98,7 +99,7 @@ in
               && !lib.hasInfix "github_pat_" rendered
               && !lib.hasInfix "GITHUB_PERSONAL_ACCESS_TOKEN" rendered
             )
-            "assistant-github-eval: with a token config acer does not declare exactly one admin-only GitHub connection, its unit with the config as a credential and the memory taken from the assistant, or a token reaches a rendered unit: ${builtins.toJSON onFacts} ${toString (failed on)}";
+            "assistant-github-eval: with a token config acer does not declare exactly one admin-only GitHub connection, its unit with the config as a credential in its own expendable 128M slice beside the assistant's untouched 1920M, or a token reaches a rendered unit: ${builtins.toJSON onFacts} ${toString (failed on)}";
           pkgs.writeText "assistant-github-eval" "ok";
         assistant-github-eval-seed =
           assert lib.assertMsg
