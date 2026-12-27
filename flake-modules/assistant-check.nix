@@ -125,6 +125,15 @@ in
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: a non-owner became admin on an empty database" ];
         };
+        assistant-vm-persistent-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-persistent-seed";
+          drv =
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.ENABLE_PERSISTENT_CONFIG = lib.mkForce "True";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [ "assistant-vm: an admin write reached the database" ];
+        };
       };
     };
 }

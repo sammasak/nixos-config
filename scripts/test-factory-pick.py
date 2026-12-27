@@ -2155,11 +2155,11 @@ def check_unit(tmp, path, github_hosts):
     check(all(s["host"] in github_hosts for s in slots),
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
-    want = [slot(d, ["implement", "review", "fix"], host=h) for h in ("acer-swift", "msi-ms7758") for d in ("dev1", "dev2")]
+    want = [slot(d, ["implement", "review", "fix"], host="acer-swift") for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer and on msi, implement, review and fix, no Pi slot, no asus slot; a "
-          f"host that leaves the always-on set drops out, which fails closed ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer, implement, review and fix, no Pi slot, no asus slot, no msi slot "
+          f"while msi keeps its power window; a host that leaves the always-on set drops out, which fails closed ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -2175,12 +2175,12 @@ def check_unit(tmp, path, github_hosts):
                         "sammasak/nixos-config": [issue(4, 1, "agent:pool-ready")]},
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
-    got = [item for _, item, _ in r.claims()]
-    check(r.rc == 0 and sorted(got[:2]) == ["sammasak/herman#6", "sammasak/herman#7"] and got[2:] == ["sammasak/nixos-config#4"]
+    got = {item: sid for sid, item, _ in r.claims()[:2]}
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 2
           and {job for _, _, job in r.claims()} == {"implement"}
-          and len({sid for sid, _, _ in r.claims()}) == 3,
-          f"the unit's own command implements herman's two ready issues before the older nixos-config one, each on "
-          f"its own slot, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
+          and len(set(got.values())) == 2,
+          f"the unit's own command implements herman's two ready issues on the two slots before the older "
+          f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
     world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
              "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
              "comments": {"sammasak/nixos-config#8": [claim(1, "dev1", "implement"),

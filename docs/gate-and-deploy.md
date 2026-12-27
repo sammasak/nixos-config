@@ -74,7 +74,7 @@ label, a ready mark or a merge is not on that site and needs a host with a login
 lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
 (`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer hourly 08:50 to 19:50, so a slow
 last run ends before the 21:00 quiet, msi, asus and black-pi hourly Mon-Fri 09:10, 09:50 and 09:30 to 16:10, 16:50 and 16:30, each last run's 2 h bound at least two hours before
-power-off; while msi and asus are on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those three timers keep their hours and run every day, weekends included). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
+power-off; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those three timers keep their hours and run every day, weekends included). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
 magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 2 h), behind
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it

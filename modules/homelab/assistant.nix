@@ -20,6 +20,7 @@ let
     WEBUI_URL = url;
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
+    ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
     OFFLINE_MODE = "True";
     ENABLE_OLLAMA_API = "False";
     ENABLE_OPENAI_API = "True";
@@ -70,6 +71,28 @@ let
     ENABLE_CALENDAR = "False";
     ENABLE_AUTOMATIONS = "False";
     ENABLE_CODE_INTERPRETER = "False";
+    ENABLE_CODE_EXECUTION = "True";
+    CODE_EXECUTION_ENGINE = "pyodide";
+    ENABLE_TOOLS = "False";
+    ENABLE_FUNCTIONS = "False";
+    ENABLE_TOOL_SERVERS = "True";
+    TOOL_SERVER_CONNECTIONS = "[]";
+    MACHINE_CONNECTIONS = "[]";
+    ENABLE_TETHER = "False";
+    ENABLE_SUBAGENTS = "False";
+    ENABLE_WEB_SEARCH = "False";
+    WEB_SEARCH_ENGINE = "";
+    ENABLE_SEARCH_QUERY_GENERATION = "False";
+    ENABLE_IMAGE_GENERATION = "False";
+    ENABLE_IMAGE_EDIT = "False";
+    ENABLE_IMAGE_PROMPT_GENERATION = "False";
+    ENABLE_VIDEO_GENERATION = "False";
+    ENABLE_GOOGLE_DRIVE_INTEGRATION = "False";
+    ENABLE_ONEDRIVE_INTEGRATION = "False";
+    CONTENT_EXTRACTION_ENGINE = "";
+    AUDIO_STT_ENGINE = "";
+    AUDIO_TTS_ENGINE = "";
+    AUDIO_REALTIME_ENABLED = "False";
   };
   env = config.systemd.services.assistant.environment;
   forbidden =
