@@ -108,9 +108,22 @@ let
   linesOf = text: map lib.trim (lib.splitString "\n" text);
   dialing =
     words: text:
-    map (line: lib.last (lib.filter (w: w != "" && w != "{") (lib.splitString " " line))) (
-      lib.filter (line: lib.any (w: lib.hasPrefix "${w} " line) words) (linesOf text)
-    );
+    lib.concatMap (
+      line:
+      map (
+        word:
+        lib.filter (w: w != "" && w != "{" && w != "*" && !lib.hasPrefix "@" w && !lib.hasPrefix "/" w) (
+          lib.splitString " " (lib.removePrefix "${word} " line)
+        )
+      ) (lib.filter (word: lib.hasPrefix "${word} " line) words)
+    ) (linesOf text);
+  stray =
+    text:
+    lib.any (line: lib.hasPrefix "to " line || lib.hasPrefix "dynamic " line) (linesOf text)
+    || lib.any (word: lib.hasInfix word text) [
+      "output net"
+      "tracing"
+    ];
   dials =
     text:
     let
@@ -119,7 +132,9 @@ let
     in
     if
       times "reverse_proxy" text != lib.length proxied
+      || !lib.all (upstreams: lib.length upstreams == 1) proxied
       || times "import" text != authed
+      || stray text
       || lib.any (word: lib.hasInfix word text) [
         "forward_auth"
         "php_fastcgi"
@@ -129,7 +144,9 @@ let
     then
       null
     else
-      lib.sort lib.lessThan (lib.unique (proxied ++ lib.optional (authed > 0) upstream.authentik));
+      lib.sort lib.lessThan (
+        lib.unique (map lib.head proxied ++ lib.optional (authed > 0) upstream.authentik)
+      );
   unwaivable = {
     egress-proxy = "github-egress";
     model-endpoint = "paddock-asus";
@@ -384,6 +401,11 @@ in
               "import other\nfile_server"
               "handle { reverse_proxy ${upstream.grafana} }"
               "invoke other"
+              "route {\n  import authentik\n  reverse_proxy ${at listeners.paddock-asus} ${upstream.grafana}\n}"
+              "reverse_proxy ${upstream.authentik} {\n  to ${at listeners.paddock-asus}\n}"
+              "reverse_proxy ${upstream.authentik} {\n  dynamic a ${at listeners.paddock-asus}\n}"
+              "file_server\nlog {\n  output net ${at listeners.paddock-asus}\n}"
+              "file_server\ntracing"
             ]
           );
           assert expect "a site of the edge's Caddy dials other upstreams than lib/artex-scope.nix lists" (
@@ -392,7 +414,9 @@ in
               let
                 vhost = caddy.virtualHosts."${name}.${edge.sam.fleet.domain}";
               in
-              dials vhost.extraConfig == listed name && vhost.serverAliases == [ ]
+              dials vhost.extraConfig == listed name
+              && vhost.serverAliases == [ ]
+              && !lib.hasInfix "output net" vhost.logFormat
             ) sites
           );
           assert expect "the edge's Caddy serves a name beside its sites, the unserved names and its metrics"
@@ -406,15 +430,22 @@ in
               )
             );
           assert expect "the edge's shared Caddy text dials more than Authentik or holds a site" (
-            lib.unique (
-              dialing [
-                "reverse_proxy"
-                "forward_auth"
-              ] caddy.extraConfig
-            ) == [ upstream.authentik ]
+            dialing [ "reverse_proxy" "forward_auth" ] caddy.extraConfig == [
+              [ upstream.authentik ]
+              [ upstream.authentik ]
+            ]
             && times "reverse_proxy" caddy.extraConfig + times "forward_auth" caddy.extraConfig == 2
             && times "import" caddy.extraConfig == 0
+            && !stray caddy.extraConfig
             && !lib.hasInfix edge.sam.fleet.domain caddy.extraConfig
+          );
+          assert expect "the shared text's parser misses a second upstream" (
+            dialing [ "reverse_proxy" ] "reverse_proxy /outpost.goauthentik.io/* a ${upstream.authentik} {" == [
+              [
+                "a"
+                upstream.authentik
+              ]
+            ]
           );
           assert expect "the enrollable sites, each waiving its classes, fail ${
             toString (failing { } (lib.genAttrs enrollable site))
