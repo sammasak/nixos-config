@@ -1926,7 +1926,7 @@ def check_transitions(tmp):
           and counted(path).get(series("work-item", "unlinked", "unlinked", "unlinked")) == 1,
           f"an Unlinked: comment prints unlinked to unlinked once, with no slot ({moves(r)}, {r.err[-300:]})")
     herman = json.loads(json.dumps(ready()).replace("nixos-config", "herman"))
-    for what, world, repo, want in [
+    for what, world, repo, merged in [
             ("a deploy-repo PR", ready(), MERGE_REPO, [("work-item", "mergeable", "merged_not_live", "merge")]),
             ("a herman PR", herman, "sammasak/herman", [("work-item", "mergeable", "completed", "merge")])]:
         path.unlink(missing_ok=True)
@@ -1934,10 +1934,10 @@ def check_transitions(tmp):
         r = run(tmp, world, slots=[], args=merge)
         seen.extend(moves(r))
         n = counted(path)
-        check(r.rc == 0 and len(r.merges()) == 1 and edges(r) == want and moves(r)[0]["item"] == f"{repo}#21"
-              and n.get(series(*want[0][:2], "merge", want[0][2])) == 1
+        check(r.rc == 0 and len(r.merges()) == 1 and edges(r) == merged and moves(r)[0]["item"] == f"{repo}#21"
+              and n.get(series(*merged[0][:2], "merge", merged[0][2])) == 1
               and sum(v for k, v in n.items() if 'event="merge"' in k) == 1,
-              f"an applied picker merge of {what} prints {want} and counts it once ({edges(r)}, {n}, {r.err[-300:]})")
+              f"an applied picker merge of {what} prints {merged} and counts it once ({edges(r)}, {n}, {r.err[-300:]})")
         r = run(tmp, world, slots=[], args=merge[:5])
         check(r.rc == 0 and not moves(r) and [p.get("edge") for p in r.plan] == [
                   ["work-item", "mergeable", "merge", *(["deploy_repo"] if repo == MERGE_REPO else [])], None],
