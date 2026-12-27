@@ -689,25 +689,25 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if prior is None:
             log(f"{sid}: {entries:g} entries in its work dir, no open claim and no closed one to free it by")
             continue
-        freed = max((i for i, b in prior.item.comments if i > prior.id and b.split("\n", 1)[0] == f"Freed: {sid}"),
-                    default=0)
-        if held is not None and not freed:
+        freed_at = max((i for i, b in prior.item.comments if i > prior.id and b.split("\n", 1)[0] == f"Freed: {sid}"),
+                       default=0)
+        if held is not None and not freed_at:
             continue
-        since = max(prior.id, freed)
-        pane = max(((i, m) for i, b in prior.item.comments
+        since = max(prior.id, freed_at)
+        seen = max(((i, m) for i, b in prior.item.comments
                     if i > since and (m := PANE.fullmatch(b)) and m.group(1) == sid), key=lambda x: x[0], default=None)
-        name = pane[1].group(2) if pane else prior.item.repo.split("/")[1]
+        name = seen[1].group(2) if seen else prior.item.repo.split("/")[1]
         ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", prior.item.ref)
-        n = pane[1].group(3) if pane else "" if freed else ref.group(1) if ref else (
+        n = seen[1].group(3) if seen else "" if freed_at else ref.group(1) if ref else (
             next(iter(LINK.findall(prior.item.body)), "") if prior.item.pr else str(prior.item.number))
         if sum(i > since and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments) >= 2 \
                 or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
             log(f"{sid}: {entries:g} entries in its work dir, its last claim on {prior.item.key} names no plain "
-                f"task{' after its Freed: and no Unmatched: pane' if freed and not pane else ''} or is stuck twice, "
+                f"task{' after its Freed: and no Unmatched: pane' if freed_at and not seen else ''} or is stuck twice, "
                 f"not freed")
             continue
         log(f"{sid}: {entries:g} entries in its work dir, its last claim on {prior.item.key}"
-            f"{' freed' if freed else ''}: task {name}-{n} freed (#2298)")
+            f"{' freed' if freed_at else ''}: task {name}-{n} freed (#2298)")
         groups.append(free({"slot": sid, "job": "free", "item": prior.item.key, "host": s["host"]}, s["slot"],
                            f"{name}-{n}", True))
     taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
