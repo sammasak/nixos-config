@@ -76,7 +76,6 @@ let
         file_context = true;
       };
     };
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";

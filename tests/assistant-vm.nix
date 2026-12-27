@@ -62,6 +62,7 @@ acerPkgs.testers.runNixOSTest {
     imports = [
       ../modules/core/fleet.nix
       ../modules/homelab/assistant.nix
+      ../modules/homelab/assistant-knowledge.nix
       seed
     ];
     virtualisation = {
@@ -312,7 +313,7 @@ acerPkgs.testers.runNixOSTest {
             f"runuser -u assistant -- sqlite3 {DB} "
             f"\"SELECT json_extract(data, '$.status') || '|' || json_extract(data, '$.content') FROM file WHERE id='{file_id}'\""
         ).strip()
-        assert row == "completed|assistant-vm-attachment", f"assistant-vm: an attached text file is not kept as text without embeddings: {row} {out}"
+        assert row == "completed|assistant-vm-attachment", f"assistant-vm: an attached text file is not kept as text: {row} {out}"
 
 
     def declared(owner):
@@ -323,6 +324,54 @@ acerPkgs.testers.runNixOSTest {
         got["audio"] = {k: config["audio"][k]["engine"] for k in ("stt", "tts")}
         want = {**DECLARED, "code": "pyodide", "audio": {"stt": "", "tts": ""}}
         assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
+
+
+    def memory(label):
+        peak = int(show("assistant.service", "MemoryPeak")["MemoryPeak"])
+        cap = int(show("assistant.service", "MemoryMax")["MemoryMax"])
+        stat = dict(line.split(" ", 1) for line in machine.succeed(
+            "cat /sys/fs/cgroup/system.slice/assistant.service/memory.stat").splitlines())
+        events = dict(line.split(" ", 1) for line in machine.succeed(
+            "cat /sys/fs/cgroup/system.slice/assistant.service/memory.events").splitlines())
+        mib = {k: int(stat[k]) >> 20 for k in ("anon", "file")}
+        print(f"assistant-vm: {label}: MemoryPeak {peak >> 20} MiB of {cap >> 20} MiB, now {mib} MiB, oom_kill {events['oom_kill']}")
+        assert events["oom_kill"].strip() == "0" and peak < cap, f"assistant-vm: {label} hit MemoryMax: {peak} {events}"
+
+
+    def knowledge(owner, stranger, name):
+        failed = "assistant-vm: knowledge retrieval failed offline"
+        status, text = api("POST", "/api/v1/knowledge/create", owner, {"name": name, "description": "assistant-vm"})
+        assert status == 200, f"{failed}: create {status} {text}"
+        kb = json.loads(text)["id"]
+        paragraphs = [
+            "The spare key to the garden shed hangs on a brass hook behind the blue door in the hallway. " * 6,
+            "Sourdough needs a ripe starter, flour, water and salt, folded every half hour and baked hot. " * 6,
+            "The bicycle chain was oiled in March and the tyres take four and a half bar of pressure. " * 6,
+        ]
+        machine.succeed(f"printf %s {shlex.quote((chr(10) * 2).join(paragraphs))} > /tmp/{name}.txt")
+        start = time.monotonic()
+        out = machine.succeed(
+            f"curl -s -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' "
+            f"-F file=@/tmp/{name}.txt '{BASE}/api/v1/files/?process_in_background=false'"
+        )
+        text, _, status = out.rpartition("\n")
+        assert int(status) == 200, f"{failed}: upload {status} {text}"
+        file_id = json.loads(text)["id"]
+        status, text = api("POST", f"/api/v1/knowledge/{kb}/file/add", owner, {"file_id": file_id})
+        assert status == 200, f"{failed}: add {status} {text}"
+        embedded = time.monotonic() - start
+        status, text = api("POST", "/api/v1/retrieval/query/collection", owner,
+                           {"collection_names": [kb], "query": "Where does the spare key hang?", "k": 1})
+        result = json.loads(text) if text.startswith("{") else {"detail": text}
+        top = (result.get("documents") or [[""]])[0]
+        print(f"assistant-vm: knowledge {name}: embedded in {embedded:.1f} s, top {top} {result.get('distances')}")
+        assert status == 200 and len(top) == 1 and "spare key" in top[0] and "Sourdough" not in top[0], (
+            f"{failed}: {status} {text}")
+        for method, path, body in (("GET", "/api/v1/knowledge/", None), ("GET", f"/api/v1/knowledge/{kb}", None),
+                                   ("POST", "/api/v1/retrieval/query/collection",
+                                    {"collection_names": [kb], "query": "spare key"})):
+            got = api(method, path, stranger, body)[0]
+            assert got == 401, f"assistant-vm: a pending user reaches the owner's knowledge at {path}: {got}"
 
 
     def admin_write(owner):
@@ -384,10 +433,14 @@ acerPkgs.testers.runNixOSTest {
 
     with subtest("empty database: a non-owner signing in first gets no admin and no access, the owner gets admin"):
         owner, stranger = first_signins()
+        knowledge(owner, stranger, "notes")
+        memory("knowledge after boot")
         prompt_cut(owner)
         declared(owner)
         owner = admin_write(owner)
         speech_to_text(owner)
+        knowledge(owner, stranger, "notes-after-voice")
+        memory("knowledge after voice")
         status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
         assert status == 200, (status, text)
         chat = json.loads(text)["id"]

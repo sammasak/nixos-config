@@ -21,7 +21,6 @@ let
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
     DEFAULT_MODEL_METADATA = ''{"capabilities":{"builtin_tools":false,"file_context":true}}'';
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
@@ -133,6 +132,19 @@ in
               systemd.services.assistant.environment.ENABLE_PERSISTENT_CONFIG = lib.mkForce "True";
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: an admin write reached the database" ];
+        };
+        assistant-vm-knowledge-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-knowledge-seed";
+          drv =
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.EMBEDDING_MODEL =
+                lib.mkForce "sentence-transformers/all-MiniLM-L6-v2";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-vm: knowledge retrieval failed offline"
+            "outgoing traffic has been disabled"
+          ];
         };
         assistant-vm-whisper-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-whisper-seed";
