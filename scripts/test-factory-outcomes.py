@@ -940,6 +940,18 @@ def check_containment(fo, d, shas):
     check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
+FAKE_JOURNAL = """import os, sys
+args = sys.argv[1:]
+log = os.environ.get("JOURNAL_ARGS")
+if log:
+    open(log, "a").write(" ".join(args) + "\\n")
+src = os.environ.get("JOURNAL")
+if src == "fail":
+    sys.exit(1)
+sys.stdout.write(open(src).read() if src else "")
+"""
+
+
 def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheus="http://127.0.0.1:1", bindir="bin",
         more=None):
     probes = tmp / "probes.json"
@@ -948,6 +960,10 @@ def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheu
     picked = tmp / "slots.json"
     picked.write_text(json.dumps(SLOTS))
     extra = ("--prometheus", prometheus, "--probes", str(probes), "--slots", str(picked), *extra)
+    journalctl = tmp / bindir / "journalctl"
+    if (tmp / bindir).is_dir() and not journalctl.exists():
+        journalctl.write_text(f"#!{sys.executable}\n" + FAKE_JOURNAL)
+        journalctl.chmod(0o755)
     env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / bindir}:{os.environ['PATH']}", **(more or {})}
     env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
     try:
@@ -1753,8 +1769,8 @@ def check_loop(exe, fo, tmp, src, shas):
         (deploy / f"{host}.sha").write_text(sha + "\n")
         os.utime(deploy / f"{host}.sha", (at, at))
 
-    def step(what, want, failed=0, stderr=""):
-        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", prometheus=url)
+    def step(what, want, failed=0, stderr="", more=None):
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", prometheus=url, more=more)
         rows = series(out.read_text() if out.exists() else "")
         got = {k.split("{")[0].removeprefix("factory_pr_").removesuffix("_live_timestamp_seconds") + "@"
                + k.split('host="')[1].split('"')[0]: v for k, v in rows.items()
@@ -1823,6 +1839,34 @@ def check_loop(exe, fo, tmp, src, shas):
           f"a refusing Prometheus leaves the unassigned and free-slot series out, never 0, and keeps the deploy "
           f"record's sha ({left})")
     a["down"] = False
+    entry = lambda at, msg: json.dumps({"__REALTIME_TIMESTAMP": str(at * 1000000), "MESSAGE": msg})
+    (tmp / "journal.json").write_text("\n".join([
+        entry(1797850800, f"node=black-pi result=ok seconds=9 sha={c4[:7]} prev={c3[:7]} heavy_builds=0 mode=switch "
+                          "live=pass"),
+        entry(1797850900, f"node=black-pi result=fail seconds=9 sha={c4[:7]} prev={c3[:7]} heavy_builds=0 "
+                          "mode=switch live=fail"),
+        json.dumps({"__REALTIME_TIMESTAMP": "1797850950", "MESSAGE": [1, 2]})]) + "\n")
+    args = tmp / "journal-args"
+    step("a platform-deploy record of black-pi with live=pass on a deploy holding 102 (short shas) makes it live there "
+         "at the record's time; a result=fail record is no reading",
+         {"verified@acer-swift": 1797850700, "verified@black-pi": 1797850800},
+         more={"JOURNAL": str(tmp / "journal.json"), "JOURNAL_ARGS": str(args)})
+    rows = series(out.read_text())
+    wip = {k: v for k, v in rows.items() if k.startswith("factory_wip_batches")}
+    hosts = [k.split('host="')[1].split('"')[0] for k in wip if "host=" in k]
+    total = rows.get("factory_wip_batches_total")
+    check(sorted(hosts) == sorted(TARGETS) and total == sum(v for k, v in wip.items() if "host=" in k)
+          and rows.get(key("factory_outcomes_source_failed", source="deploy-journal")) == 0
+          and "-t platform-deploy" in args.read_text() and "--since=@1797811200" in args.read_text(),
+          f"through the CLI, a read journal (asked for platform-deploy since --await-since) gives each host's batch "
+          f"count and their sum ({wip}, {args.read_text()})")
+    step("a journalctl that fails is no reading", {"verified@acer-swift": 1797850700, "awaiting@black-pi": 1797843600},
+         more={"JOURNAL": "fail"}, stderr="deploy journal")
+    rows = series(out.read_text())
+    check(rows.get(key("factory_outcomes_source_failed", source="deploy-journal")) == 1
+          and not any(k.startswith("factory_wip_batches") for k in rows),
+          f"a failed journal read is a failed source and leaves the batch counts out, never 0 "
+          f"({ {k: v for k, v in rows.items() if 'journal' in k or 'wip' in k} })")
     a["vectors"] = {}
     kept, kept_state, kept_out = tmp / "kept-deploy", tmp / "kept-state", tmp / "kept" / "factory.prom"
     for d in (kept, kept_state, kept_out.parent):
@@ -1840,6 +1884,54 @@ def check_loop(exe, fo, tmp, src, shas):
           f"through the CLI, acer's .top saying its deploy of c4 kept c3's toplevel drvPath takes 102 off acer, kept "
           f"in the state file ({same}, {owed}, {r.stderr[-300:]})")
     server.shutdown()
+
+
+def check_batches(fo, src, shas):
+    """batches() and emit() on deploy batches (#2320), merges c2, c3 and c4 of make_repo's line, each reaching every
+    host: a live=fail record over c1..c3 makes c2 and c3 await live on acer as one batch and c4, in no deploy yet, a
+    second; black-pi, with no record, owes one pending batch. A later live=pass record over c3..c4 clears all three on
+    acer, though c2 and c3 are outside its span; a mode=same record clears only its span; a fail after a pass owes
+    only the fail's span. A record that is not ok,
+    or whose sha the clone lacks, is no batch, and prev=none spans every commit."""
+    c1, c2, c3, c4 = shas
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    rec = lambda at, sha, prev, live, mode="switch", result="ok", node="acer-swift": (
+        f"{at} node={node} result={result} seconds=9 sha={sha} prev={prev} heavy_builds=0 mode={mode} live={live}")
+
+    def owed(lines):
+        loop = fo.Loop(targets, {}, 0.0, fo.batches(src, lines, 0.0))
+        got = {}
+        for n, m in ((2, c2), (3, c3), (4, c4)):
+            out = fo.Out()
+            pr = {"number": n, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z",
+                  "state": "MERGED", "mergeCommit": {"oid": m}, "body": "", "comments": {"nodes": []},
+                  "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+            fo.emit(out, "nixos-config", pr, {}, src, fo.State({}, set()), 0.0, loop)
+            for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []):
+                got.setdefault(r.split('host="')[1].split('"')[0], []).append(n)
+        return got, {h: len(v) for h, v in loop.owing.items()}
+
+    failed = [rec(1797850000, c3[:7], c1[:7], "fail")]
+    cases = {"failed batch": (owed(failed), ({"acer-swift": [2, 3, 4], "black-pi": [2, 3, 4]},
+                                             {"acer-swift": 2, "black-pi": 1})),
+             "then a pass": (owed(failed + [rec(1797851000, c4, c3, "pass")]),
+                             ({"black-pi": [2, 3, 4]}, {"black-pi": 1})),
+             "same only its span": (owed([rec(1797850000, c4, c3, "none", mode="same")]),
+                                    ({"acer-swift": [2, 3], "black-pi": [2, 3, 4]},
+                                     {"acer-swift": 1, "black-pi": 1})),
+             "a pass, then a fail over later merges": (
+                 owed([rec(1797849000, c2, c1, "pass"), rec(1797850000, c4, c2, "fail")]),
+                 ({"acer-swift": [3, 4], "black-pi": [2, 3, 4]}, {"acer-swift": 1, "black-pi": 1})),
+             "not ok, unknown sha, a bad line": (
+                 owed([rec(1797850000, c4, c1, "pass", result="fail"), rec(1797850000, "f" * 40, c1, "pass"),
+                       rec(1797850000, c4, "e" * 7, "pass"), "1797850000 node=acer-swift"]),
+                 ({"acer-swift": [2, 3, 4], "black-pi": [2, 3, 4]}, {"acer-swift": 1, "black-pi": 1}))}
+    spans = fo.batches(src, [rec(1797850000, c3, "none", "unknown", mode="boot")], 0.0)
+    check(all(g == w for g, w in cases.values()) and spans["acer-swift"][0].span >= {c1, c2, c3}
+          and c4 not in spans["acer-swift"][0].reach,
+          f"deploy batches clear or owe their merges as one row per batch ("
+          f"{ {k: v for k, v in cases.items() if v[0] != v[1]} }, {spans})")
 
 
 def check_closure(fo, tmp, shas):
@@ -2021,6 +2113,7 @@ def main():
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
         check_closure(fo, tmp, shas)
+        check_batches(fo, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)
