@@ -80,7 +80,7 @@ GRAFANA_ACCESS = DENIED | {
 EXPECTED_ACCESS = {
     "grafana": GRAFANA_ACCESS,
     "sammasak-domain-gate": GRAFANA_ACCESS | {"artex-operator": True},
-    "open-webui": DENIED | {"owner": True},
+    "open-webui": DENIED | {"owner": True, "coordinator": True},
 }
 HOST = "auth.sammasak.dev"
 OWNER_EMAIL = "owner@example.invalid"
