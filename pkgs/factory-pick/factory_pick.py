@@ -681,22 +681,22 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if h is None or sid in busy or not entries or h.machines.get(s["slot"]) != "running" \
                 or any(c.slot == sid for c in claims):
             continue
-        last = max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
+        prior = max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
                     if (m := CLAIM.fullmatch(b)) and m.group(1) == sid), key=lambda c: c.id, default=None)
-        if last is None:
+        if prior is None:
             log(f"{sid}: {entries:g} entries in its work dir, no open claim and no closed one to free it by")
             continue
-        name = last.item.repo.split("/")[1]
-        ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", last.item.ref)
-        n = ref.group(1) if ref else (next(iter(LINK.findall(last.item.body)), "") if last.item.pr
-                                      else str(last.item.number))
-        if marked(last.item, last, ("Freed",)) or marked(last.item, last, ("Stuck",)) >= 2 \
+        name = prior.item.repo.split("/")[1]
+        ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", prior.item.ref)
+        n = ref.group(1) if ref else (next(iter(LINK.findall(prior.item.body)), "") if prior.item.pr
+                                      else str(prior.item.number))
+        if marked(prior.item, prior, ("Freed",)) or marked(prior.item, prior, ("Stuck",)) >= 2 \
                 or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
-            log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {last.item.key} is freed, "
+            log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {prior.item.key} is freed, "
                 f"stuck twice or names no plain task, not freed")
             continue
-        log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {last.item.key}: freed (#2298)")
-        groups.append(free({"slot": sid, "job": "free", "item": last.item.key, "host": s["host"]}, s["slot"],
+        log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {prior.item.key}: freed (#2298)")
+        groups.append(free({"slot": sid, "job": "free", "item": prior.item.key, "host": s["host"]}, s["slot"],
                            f"{name}-{n}", True))
     taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
         c.slot for c in claims if marked(c.item, c, ("Stuck",)) and not marked(c.item, c, ("Freed",))
