@@ -153,7 +153,7 @@ tailnet and link-local ranges and `IPAddressAllow` for loopback and the LAN reso
 name api.github.com, so public addresses stay open, and the binary's only host is api.github.com. Only root and the
 assistant user open its port (`modules/homelab/assistant-port.nix`). Of its 22 read-only tools five reach the model
 (`get_file_contents`, `issue_read`, `list_issues`, `list_pull_requests`, `pull_request_read`; about 2400 tokens of
-schema per request). Its 128M cap comes out of assistant.service's 1920M, so acer's budget sum does not move. Until
+schema per request). Its 128M cap (mcp-proxy and the Go server peaked at 66 and 25 MiB resident in a local probe) comes out of assistant.service's cap: 1920M less fleet status 96M and GitHub 128M leaves 1696M, so acer's budget sum does not move. Until
 the owner runs `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret github-assistant'` and the file is committed
 and deployed, acer declares no server, connection, port or secret. A stopped server or a dead token costs only the
 tools: the chat logs `Failed to connect to MCP server 'github'` or the call returns an error, and the reply comes.
