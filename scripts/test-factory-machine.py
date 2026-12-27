@@ -169,7 +169,8 @@ def load_mutants():
     add("alias Bu sy", "no name", lambda d: d["aliases"].append(["slot", "Bu sy", "working"]))
     add("duplicate alias", "duplicate alias", lambda d: d["aliases"].append(["slot", "busy", "working"]))
     add("duplicate size", "duplicate size", lambda d: d["sizes"].append(["work-item", "running", "size:s", 80]))
-    add("empty size label", "no size label", lambda d: d["sizes"].append(["work-item", "running", "", 80]))
+    add("empty size label", "no label", lambda d: d["sizes"].append(["work-item", "running", "", 80]))
+    add("label Needs Owner", "no label", lambda d: d["sizes"].append(["work-item", "hold", "Needs Owner", 80]))
     add("edge to edge", "goes from", lambda d: d["rows"].insert(2, ["work-item", "[*]", "noop", "", "[*]", "nobody", None]))
     return out
 
@@ -239,6 +240,8 @@ def exporter_problems(table, x, src):
         if want != n:
             bad.append(f"LIMITS[{s!r}, {size!r}] is {n}, the table says {want}")
     bad += [f"ITEM_STATES {s} is no work-item state" for s in x.ITEM_STATES if s not in limits]
+    bad += [f"label {label} is no size label or class of the exporter" for _, _, label, _ in table.sizes
+            if not label.startswith("size:") and label not in x.CLASSES]
     for m, names in (("work-item", x.STATES), ("slot", x.SLOT_STATES)):
         known = set(states(table, m)) | {a for mc, a, _ in table.aliases if mc == m}
         bad += [f"{m} name {s} in the exporter is no state or alias" for s in names if s not in known]
@@ -410,6 +413,8 @@ check(exporter_problems(T, idle, X_SRC) != [], "mutant: SLOT_STATES with idle fa
 twenty = types.SimpleNamespace(**{**vars(X), "LIMITS": {**X.LIMITS, ("ready", ""): 20}})
 check(exporter_problems(T, twenty, X_SRC) != [], "mutant: LIMITS ready 20 fails")
 check(exporter_problems(T, X, X_SRC.replace('"parked"', '"parkd"')) != [], "mutant: no parked string in the exporter fails")
+urgent = T._replace(sizes=(*T.sizes, ("work-item", "hold", "urgent", 60)))
+check(exporter_problems(urgent, X, X_SRC) != [], "mutant: a hold limit for label urgent, no class of the exporter, fails")
 
 check(job_problems(P_SRC, T) == [], f"every picker job literal is an event of the table {job_problems(P_SRC, T)}")
 check(job_problems(mutant(P_SRC, 'return "review"', 'return "frobnicate"'), T) != [], "mutant: return frobnicate fails")

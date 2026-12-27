@@ -39,7 +39,8 @@
  "sizes": [
   ["work-item", "running", "size:xs", 45],
   ["work-item", "running", "size:s", 75],
-  ["work-item", "running", "size:m", 120]
+  ["work-item", "running", "size:m", 120],
+  ["work-item", "hold", "needs-owner", 1440]
  ],
  "aliases": [
   ["work-item", "parked", "hold"],

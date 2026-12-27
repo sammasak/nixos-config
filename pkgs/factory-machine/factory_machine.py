@@ -17,7 +17,7 @@ OWNERS = {"picker", "slot", "coordinator", "timer", "nobody"}
 EDGE = "[*]"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")
-SIZE = re.compile(r"size:[a-z]+")
+LABEL = re.compile(r"size:[a-z]+|[a-z]+(?:-[a-z]+)*")
 LISTS = ("states", "sizes", "aliases", "rows")
 EVENTS = ("| State | Event | Guard | Next | Owner | Bound |", "| --- | --- | --- | --- | --- | --- |")
 
@@ -144,8 +144,8 @@ def load(source: str) -> Table:
     sizes: list[tuple[str, str, str, int]] = []
     for cell in data["sizes"]:
         (m, s, label), limit = [text(c, "size cell") for c in cells(cell, 4, "size")[:3]], cell[3]
-        if s not in names.get(m, set()) or not SIZE.fullmatch(label):
-            raise Bad(f"size {cell!r} names no state, or no size label")
+        if s not in names.get(m, set()) or not LABEL.fullmatch(label):
+            raise Bad(f"size {cell!r} names no state, or no label")
         if any(x[:3] == (m, s, label) for x in sizes):
             raise Bad(f"duplicate size {cell!r}")
         sizes.append((m, s, label, minutes(limit, f"size {label}", empty=False) or 0))
