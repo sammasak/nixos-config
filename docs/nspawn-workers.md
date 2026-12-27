@@ -174,7 +174,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   heavy-work lock closed and no claim on an open item takes the same full chain through its last claim on one of each
   repository's 30 most recently updated closed items (read only while such a slot exists): the task of that item, or
   for a PR of its `pool/<repo>-<N>` branch or first `Closes #N`, and `Freed:` or `Stuck:` on that item; a last claim
-  already freed or stuck twice, or none found, is logged and left (#2298). A reap whose pane still runs its session 30 s
+  stuck twice, or none found, is logged and left (#2298). A slot whose last claim, on an open item, already has its
+  `Freed:` takes the chain too when an `Unmatched:` after that `Freed:` names the pane's item, for that item's task
+  (a session started after the free and reaped, acer dev1, 27 Dec); with none it is logged and left. A reap whose pane still runs its session 30 s
   after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
