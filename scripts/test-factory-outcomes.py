@@ -489,6 +489,40 @@ def check_states(fo, exe):
                   "pause-unknown": None},
           f"a 9 on the head is ready to merge only when GitHub says MERGEABLE and the repository is read as not paused: "
           f"a CONFLICTING, UNKNOWN or unread mergeable, a paused repository or an unknown pause give no ready time ({got})")
+    nine = pr(27) | {"mergeable": "MERGEABLE"}
+    got = {m: fo.pr_state(nine | {"mergeable": m}, good, False, None, now) for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
+    kept = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 120), now)
+            for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
+    stale = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 900), now) for m in ("CONFLICTING", "UNKNOWN")}
+    low = fo.pr_state(nine | {"mergeable": "CONFLICTING"}, [fo.Grade(5, head, ago(5))], False, None, now)
+    check(got == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)}
+          and kept == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now - 120),
+                       "UNKNOWN": ("fix", now - 120)}
+          and stale == {"CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)} and low == ("fix", now - 300),
+          f"a 9 on the head is mergeable when GitHub says MERGEABLE and fix when CONFLICTING, since first read so; UNKNOWN "
+          f"keeps the kept state, a fix of the same run of grades staying fix and anything else mergeable; a fix kept "
+          f"from before the run of 9s is not kept; under 9 stays fix since its grade ({got}, {kept}, {stale}, {low})")
+    st = fo.State({}, set())
+    for m in ("CONFLICTING", "UNKNOWN", "MERGEABLE"):
+        fo.settle(st, fo.items("r", {}, [(nine, fo.pr_state(nine | {"mergeable": m}, good, False,
+                                                               (lambda w: w and (w[1], w[2]))(st.items.get("r!27")), now))]),
+                  {"r"}, now + 60)
+        if m == "UNKNOWN":
+            unknown = st.items["r!27"]
+    check(unknown == ("r", "fix", now) and st.items["r!27"] == ("r", "mergeable", now - 300)
+          and st.counters.get("dwell_count\tr\tfix") == 1,
+          f"over runs a CONFLICTING 9 is fix, an UNKNOWN read next keeps it fix since the same time, and MERGEABLE makes "
+          f"it mergeable, the fix's dwell counted once ({unknown}, {st.items}, {st.counters})")
+    nodes = {n: pr(n, issue=i) | {"mergeable": "MERGEABLE"} for n, i in ((40, 1), (41, 2), (42, None))}
+    every = fo.paused(held | {3: fo.timeline(issue((30, "agent:pool-ready")), start, now)}, False)
+    stamps = {n: fo.ready(p, good, every) for n, p in nodes.items()}
+    steps = [sys.modules["factory_machine"].step("work-item", "ready", "implement", "paused"), sys.modules["factory_machine"].step("work-item", "mergeable", "merge",
+                                                                                ("paused", "deploy_repo"))]
+    check(every is True and stamps == dict.fromkeys(nodes) and [s for s, _ in steps] == ["ready", "mergeable"]
+          and {r.guard for r in fo.TABLE.rows if r.guard == "paused"} == {"paused"},
+          f"one issue with agent:pool-pause pauses the whole repository: every issue's PR, the paused issue's, another "
+          f"issue's and one with no issue, gets no ready time, and the table's one paused guard keeps ready from "
+          f"implement and mergeable from merge ({every}, {stamps}, {steps})")
 
     machine = [(60, "Triage: s, implement."), (50, "Slot: acer-swift-dev1\nJob: implement"),
                (20, "Grade: 9/10 (head " + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10")]

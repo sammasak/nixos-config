@@ -36,6 +36,7 @@ stateDiagram-v2
   untriaged --> review: pr_linked
   untriaged --> hold: unparsed
   untriaged --> hold: hold
+  ready --> ready: implement if paused
   ready --> running: implement
   ready --> hold: hold
   running --> review: close if done_pr
@@ -60,6 +61,7 @@ stateDiagram-v2
   mergeable --> fix: conflict
   mergeable --> review: head_pushed
   mergeable --> mergeable: prove
+  mergeable --> mergeable: merge if paused
   mergeable --> merged_not_live: merge if deploy_repo
   mergeable --> completed: merge
   mergeable --> hold: unparsed
@@ -101,6 +103,7 @@ fails a hand edit.
 | untriaged | pr_linked |  | review | coordinator |  |
 | untriaged | unparsed |  | hold | picker |  |
 | untriaged | hold |  | hold | picker | 3x |
+| ready | implement | paused | ready | picker |  |
 | ready | implement |  | running | picker |  |
 | ready | hold |  | hold | picker | 3x |
 | running | close | done_pr | review | picker |  |
@@ -125,6 +128,7 @@ fails a hand edit.
 | mergeable | conflict |  | fix | coordinator |  |
 | mergeable | head_pushed |  | review | coordinator |  |
 | mergeable | prove |  | mergeable | picker |  |
+| mergeable | merge | paused | mergeable | coordinator |  |
 | mergeable | merge | deploy_repo | merged_not_live | coordinator |  |
 | mergeable | merge |  | completed | coordinator |  |
 | mergeable | unparsed |  | hold | picker |  |
@@ -140,6 +144,8 @@ the PR body. `unlinked`: the picker comments `Unlinked: no open issue` on a PR w
 triage claim and `Done:` on an implement claim; with no guard it is any other Triage class (a hold), or `Done: none`
 (back to untriaged). `triage_ready`: the class is `ready`. `done_pr`: `Done: PR #<n> (head <sha>)`. `next_hold`: the
 old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `Slot:` with `Job: implement`.
+`paused`: an open issue of the repository holds `agent:pool-pause`; the whole repository is paused, so no implement
+starts and nothing is ready to merge.
 `timeout`: an implement or fix claim over 90 min old with no closing line, on a host the picker reads; running goes
 back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
