@@ -22,7 +22,7 @@
         "fixed-relay"
         "served-beyond-listeners"
       ];
-      reviewedIn = "sammasak/nixos-config#2041";
+      reviewedIn = "sammasak/nixos-config#2255";
     };
     herman = {
       methods = [
