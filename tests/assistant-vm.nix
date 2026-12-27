@@ -347,6 +347,7 @@ acerPkgs.testers.runNixOSTest {
 
     def speech_to_text(owner):
         got = {}
+        texts: dict[str, str] = {}
         for lang, words in (("en", "Hello, this is a test of the assistant."), ("sv", "Hej, vi testar assistenten idag.")):
             machine.succeed(f"espeak-ng -v {lang} -w /tmp/speech-{lang}.wav {shlex.quote(words)}")
             seconds = int(machine.succeed(f"stat -c %s /tmp/speech-{lang}.wav")) / 44100
@@ -358,10 +359,11 @@ acerPkgs.testers.runNixOSTest {
             elapsed = time.monotonic() - start
             text, _, status = out.rpartition("\n")
             body = json.loads(text) if text.startswith("{") else {"detail": text}
+            texts[lang] = str(body.get("text", ""))
             got[lang] = {"status": int(status), "body": body, "audio_s": round(seconds, 1), "elapsed_s": round(elapsed, 1)}
         peak = show("assistant.service", "MemoryPeak")["MemoryPeak"]
         print(f"assistant-vm: speech to text {got}, MemoryPeak {peak}")
-        assert got["en"]["status"] == 200 and "test" in got["en"]["body"].get("text", "").lower(), (
+        assert got["en"]["status"] == 200 and "test" in texts["en"].lower(), (
             f"assistant-vm: speech to text failed offline: {got}")
 
 
