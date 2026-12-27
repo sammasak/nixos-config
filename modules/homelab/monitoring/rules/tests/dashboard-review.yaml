@@ -1,0 +1,13 @@
+rule_files: [../dashboard-review.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    promql_expr_test:
+      - expr: count(dashboard_review:score < 0 or dashboard_review:score > 10 or dashboard_review:score{counted!~"yes|no"} or dashboard_review:score{review!~"[0-9][0-9]"})
+        eval_time: 1m
+        exp_samples: []
+      - expr: count(count by (review) (dashboard_review:score)) == bool count(dashboard_review:score)
+        eval_time: 1m
+        exp_samples:
+          - labels: '{}'
+            value: 1

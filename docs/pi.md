@@ -79,6 +79,13 @@ check) and appends the project to the gateway's config only with
 stops the gateway. The key (#1211) is a `pi-lane` entry in the project-keys secret
 (`secrets/homelab/llm-gateway.yaml`).
 
+The `assistant` project (#2172, for the Open WebUI assistant of #2150) follows the same pattern in
+`modules/homelab/llm-gateway-assistant.nix`: `priority = "interactive"`, `rpm = 30`, `tiers = [3]`,
+`models = ["local"]`, so it reaches the self-hosted Paddock model only and the gateway refuses `auto`, `best` and any
+cloud model for it. `llm-gateway.nix` asserts the four values (seeded by the `llm-gateway-assistant` check) and adds
+the project only with `homelab.llmGateway.assistant.enable` (default off, and it requires
+`homelab.llmGateway.asus.enable`); its key is a later `assistant` entry in the same secret.
+
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
 alone, so no host decrypts it at activation. The Pi-only entries
