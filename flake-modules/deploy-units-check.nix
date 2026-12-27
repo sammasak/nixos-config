@@ -447,6 +447,9 @@ in
           let
             real = piAt "Mon-Fri 09..16:30" [ ];
             justOpen = piAt "Mon-Fri 08:41" [ ];
+            asusOnDuty = piAt "Mon-Fri 09..16:30" [
+              { sam.fleet.hosts.asus-b460m.alwaysOnUntilOwnerSays = lib.mkForce "2026-12-21"; }
+            ];
             conds = real.systemd.services.deploy-black-pi.serviceConfig.ExecCondition;
             gate =
               lib.lists.findFirstIndex
@@ -469,7 +472,7 @@ in
             (
               real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10"
               && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:30"
-              && real.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:50"
+              && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:50"
               && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
               &&
                 (onDutyAt "Mon-Fri 08:41" [ ]).systemd.timers.deploy-black-pi.timerConfig.OnCalendar
