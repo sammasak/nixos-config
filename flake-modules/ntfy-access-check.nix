@@ -3,9 +3,24 @@ let
   hosts = lib.mapAttrs (_: h: h.config) config.flake.nixosConfigurations;
   inherit (hosts) lenovo black-pi;
   settings = lenovo.services.ntfy-sh.settings;
-  fleetTopics = map (e: lib.elemAt (lib.splitString ":" e) 1) (
-    lib.filter (lib.hasPrefix "everyone:") settings.auth-access
-  );
+  fleetTopics = import ../modules/homelab/ntfy-topics.nix;
+  anonymousReads = [
+    "homelab-alerts"
+    "homelab-improvements"
+    "homelab-owner"
+    "homelab-urgent"
+  ];
+  grantsOf = who: lib.filter (lib.hasPrefix "${who}:") settings.auth-access;
+  probeTopics = fleetTopics ++ [
+    "personal-test"
+    "personal-assistant"
+    "homelab-alerts-raw"
+  ];
+  seededGrants = [
+    "everyone:homelab-*:read-only"
+    "everyone:personal-test:write-only"
+    "fleet-publisher:*:read-write"
+  ];
   owner = lib.head (
     map (e: lib.head (lib.splitString ":" e)) (
       lib.filter (lib.hasSuffix ":*:read-write") settings.auth-access
@@ -63,12 +78,16 @@ let
       lib.elem (topicOf lenovo.sam.fleet.pageUrl) fleetTopics;
     "cluster-watchdog's topic is a fleet topic" =
       lib.elem lenovo.homelab.clusterWatchdog.topic fleetTopics;
-    "every other topic stays read-write without a login" = settings.auth-default-access == "read-write";
-    "anyone reads a fleet topic, the fleet publisher also writes it" = lib.all (
-      t:
-      lib.elem "everyone:${t}:read-only" settings.auth-access
-      && lib.elem "fleet-publisher:${t}:read-write" settings.auth-access
-    ) fleetTopics;
+    "a topic no grant names is denied to everyone" = settings.auth-default-access == "deny-all";
+    "the fleet publisher only writes, and only the fleet topics" =
+      grantsOf "fleet-publisher" == map (t: "fleet-publisher:${t}:write-only") fleetTopics;
+    "anonymous clients only read, and only the four topics the phone and alert-finding subscribe to" =
+      grantsOf "everyone" == map (t: "everyone:${t}:read-only") anonymousReads;
+    "only the owner's grant is a wildcard" =
+      lib.filter (e: lib.hasInfix "*" e) settings.auth-access == [ "${owner}:*:read-write" ];
+    "only the owner, the fleet publisher and everyone hold grants" =
+      lib.length settings.auth-access
+      == 1 + lib.length (grantsOf "fleet-publisher") + lib.length (grantsOf "everyone");
     "a token or hash rotation restarts ntfy-sh" =
       lib.all (n: lib.elem "ntfy-sh.service" lenovo.sops.secrets.${n}.restartUnits)
         [
@@ -171,38 +190,62 @@ in
               password=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
               ohash=$(printf '%s\n' "$password" | mkpasswd -s -m bcrypt -R 10)
               otoken=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
+              spass=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+              shash=$(printf '%s\n' "$spass" | mkpasswd -s -m bcrypt -R 10)
               e=$(<"$envTemplate"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
               e=''${e//"${ph."ntfy/owner_hash"}"/"$ohash"}; e=''${e//"${ph."ntfy/owner_token"}"/"$otoken"}
               printf '%s\n' "$e" >ntfy.env
               h=$(<"$headerTemplate"); printf '%s\n' "''${h//"${ph."ntfy/publish_token"}"/"$token"}" >header
               set -a; . ./ntfy.env; set +a
-              NTFY_LISTEN_HTTP=127.0.0.1:${toString lenovo.sam.fleet.ntfy.port} NTFY_CACHE_FILE=$PWD/cache.db NTFY_AUTH_FILE=$PWD/user.db \
-                NTFY_ATTACHMENT_CACHE_DIR=$PWD/attachments ntfy serve -c ${
-                  lenovo.environment.etc."ntfy/server.yml".source
-                } &
-              u=http://127.0.0.1:${toString lenovo.sam.fleet.ntfy.port}
-              for _ in $(seq 50); do curl -sf $u/v1/health >/dev/null && break; sleep 0.2; done
+              export NTFY_AUTH_USERS="$NTFY_AUTH_USERS,stranger:$shash:user" NTFY_VISITOR_REQUEST_LIMIT_EXEMPT_HOSTS=127.0.0.1
+              pids=
               code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
               expect() { got=$(code "''${@:3}"); [ "$got" = "$2" ] || { echo "FAIL $1: $got, expected $2"; exit 1; }; echo "ok $1: $got"; }
-              for t in ${lib.escapeShellArgs fleetTopics}; do
-                expect "$t: anonymous publish" 403 -d anon $u/$t
-                expect "$t: a wrong token's publish" 401 -H "Authorization: Bearer tk_$(printf 'x%.0s' $(seq 29))" -d wrong $u/$t
-                expect "$t: the header's publish" 200 -H @header -d "fleet $t" $u/$t
-                expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
-                curl -sf "$u/$t/json?poll=1" | grep -q "\"message\":\"fleet $t\"" || { echo "FAIL $t: the published page is not read back"; exit 1; }
-              done
-              for t in personal-test homelab-alerts-raw; do
-                expect "$t: anonymous publish" 200 -d anon $u/$t
-                expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
-              done
-              for t in ${lib.escapeShellArgs fleetTopics} personal-test; do
-                expect "$t: the owner token's publish" 200 -H "Authorization: Bearer $otoken" -d owner $u/$t
-                expect "$t: the owner token's read" 200 -H "Authorization: Bearer $otoken" "$u/$t/json?poll=1"
-              done
-              expect "homelab-urgent: the owner's app login publishes" 200 -u "${owner}:$password" -d app $u/homelab-urgent
+              serve() {
+                mkdir -p "$1"
+                NTFY_LISTEN_HTTP=127.0.0.1:$2 NTFY_CACHE_FILE=$PWD/$1/cache.db NTFY_AUTH_FILE=$PWD/$1/user.db \
+                  NTFY_ATTACHMENT_CACHE_DIR=$PWD/$1/attachments ntfy serve -c "$3" >"$1/log" 2>&1 &
+                pids="$pids $!"
+                for _ in $(seq 50); do curl -sf http://127.0.0.1:$2/v1/health >/dev/null && return; sleep 0.2; done
+                echo "FAIL: ntfy $1 did not start"; cat "$1/log"; exit 1
+              }
+              matrix() {
+                local u=$1 bad=0 t r fleet anon got
+                want() { got=$(code "''${@:3}"); if [ "$got" = "$2" ]; then echo "ok $1: $got"; else echo "MISMATCH $1: $got, expected $2"; bad=1; fi; }
+                for t in ${lib.escapeShellArgs probeTopics}; do
+                  want "$t: the owner token's publish" 200 -H "Authorization: Bearer $otoken" -d "cached $t" $u/$t
+                done
+                for t in ${lib.escapeShellArgs probeTopics}; do
+                  fleet=403; anon=403
+                  case " ${toString fleetTopics} " in *" $t "*) fleet=200 ;; esac
+                  case " ${toString anonymousReads} " in *" $t "*) anon=200 ;; esac
+                  want "$t: anonymous publish" 403 -d anon $u/$t
+                  want "$t: anonymous PUT" 403 -X PUT -d anon $u/$t
+                  want "$t: the stranger's publish" 403 -u "stranger:$spass" -d stranger $u/$t
+                  want "$t: a wrong token's publish" 401 -H "Authorization: Bearer tk_$(printf 'x%.0s' $(seq 29))" -d wrong $u/$t
+                  want "$t: the fleet header's publish" $fleet -H @header -d "fleet $t" $u/$t
+                  want "$t: the owner's app login publishes" 200 -u "${owner}:$password" -d app $u/$t
+                  for r in json sse raw; do
+                    want "$t/$r: anonymous cached read" $anon "$u/$t/$r?poll=1&since=all"
+                    want "$t/$r: the stranger's cached read" $anon -u "stranger:$spass" "$u/$t/$r?poll=1&since=all"
+                    want "$t/$r: the fleet header's cached read" 403 -H @header "$u/$t/$r?poll=1&since=all"
+                    want "$t/$r: the owner token's cached read" 200 -H "Authorization: Bearer $otoken" "$u/$t/$r?poll=1&since=all"
+                  done
+                  want "$t: the owner's app login reads" 200 -u "${owner}:$password" "$u/$t/json?poll=1&since=all"
+                  curl -s -H "Authorization: Bearer $otoken" "$u/$t/json?poll=1&since=all" | grep -q "\"message\":\"cached $t\"" \
+                    || { echo "MISMATCH $t: the owner does not read the cached message back"; bad=1; }
+                done
+                want "a multi-topic read with one denied topic, anonymous" 403 "$u/homelab-alerts,homelab-watchdog/json?poll=1&since=all"
+                want "a multi-topic read of two allowed topics, anonymous" 200 "$u/homelab-alerts,homelab-owner/json?poll=1&since=all"
+                return $bad
+              }
+              u=http://127.0.0.1:${toString lenovo.sam.fleet.ntfy.port}
+              serve live ${toString lenovo.sam.fleet.ntfy.port} ${lenovo.environment.etc."ntfy/server.yml".source}
+              matrix $u || { echo "FAIL: lenovo's ntfy breaks the access matrix"; exit 1; }
               printf '%s' "$token" >ntfy_publish_token
               sed "s|@TOKENDIR@|$PWD|g" "$egressCaddyfile" >egress.Caddyfile
               HOME=$PWD caddy run --adapter caddyfile --config egress.Caddyfile >caddy.log 2>&1 &
+              caddy=$!
               ${lib.concatImapStrings (i: h: ''
                 e=http://127.0.0.1:${toString (egressPort + i)}
                 for _ in $(seq 50); do [ "$(code -X POST $e/)" = 403 ] && break; sleep 0.2; done
@@ -213,10 +256,11 @@ in
                   if h == "lenovo" then "200" else "403"
                 } -d "owner via ${h}" $e/homelab-owner
               '') egressHosts}
-              curl -sf "$u/homelab-owner/json?poll=1" | grep -q '"message":"owner via lenovo"' || { echo "FAIL: lenovo's owner page is not read back"; exit 1; }
-              ! curl -sf "$u/homelab-owner/json?poll=1" | grep -q '"message":"owner via acer-swift"' || { echo "FAIL: acer's owner page reached ntfy"; exit 1; }
+              owned() { curl -sf -H "Authorization: Bearer $otoken" "$u/homelab-owner/json?poll=1"; }
+              owned | grep -q '"message":"owner via lenovo"' || { echo "FAIL: lenovo's owner page is not read back"; exit 1; }
+              ! owned | grep -q '"message":"owner via acer-swift"' || { echo "FAIL: acer's owner page reached ntfy"; exit 1; }
               echo "ok only lenovo's egress pages the owner"
-              kill %2
+              kill $caddy
               account=$(curl -s -H @header $u/v1/account)
               case "$account" in *fleet-publisher*) ;; *) echo "FAIL: the fleet token reads no account"; exit 1 ;; esac
               case "$account" in *'$2'*) echo "FAIL: the fleet token's account view holds a hash"; exit 1 ;; esac
@@ -224,7 +268,24 @@ in
               got=$(code -H @header $u/v1/users)
               [ "$got" != 200 ] || { echo "FAIL: the fleet token lists users"; exit 1; }
               echo "ok the fleet token cannot list users or their hashes: $got"
-              kill %1
+              ${lib.concatImapStrings (
+                i: g:
+                let
+                  port = toString (egressPort + 10 + i);
+                in
+                ''
+                  serve seeded-${toString i} ${port} ${
+                    (pkgs.formats.yaml { }).generate "seeded-${toString i}.yml" (
+                      settings // { auth-access = settings.auth-access ++ [ g ]; }
+                    )
+                  }
+                  if matrix http://127.0.0.1:${port} >seeded-${toString i}/matrix; then
+                    echo ${lib.escapeShellArg "FAIL: the matrix passes with the seeded grant ${g}"}; exit 1
+                  fi
+                  echo ${lib.escapeShellArg "ok the seeded grant ${g} fails:"} "$(grep -m1 MISMATCH seeded-${toString i}/matrix)"
+                ''
+              ) seededGrants}
+              kill $pids
               touch $out
             '';
       };
