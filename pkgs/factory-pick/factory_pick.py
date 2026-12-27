@@ -597,8 +597,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         steps = [] if timeout else swap
         if timeout and not marked(it, c, ("Timeout",)):
             log(f"{c.slot}: {it.key}'s {c.job} claim is over {TIMEOUT // 60} min old with no Done:, timed out")
+            fixed = c.job == "fix" and state(it) == "fix"
             steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}",
-                          **({"edge": ["work-item", "fix", "timeout"]} if c.job == "fix" and state(it) == "fix" else {})})
+                          **({"edge": ["work-item", "fix", "timeout"]} if fixed else {})})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
         reaped = False
