@@ -64,8 +64,8 @@ in
       ram = "15672M";
       caps = {
         "user.slice" = {
-          max = "9G";
-          swapMax = "2G";
+          max = "7424M";
+          swapMax = "1856M";
         };
         "system-nixwork.slice" = {
           max = "6G";
