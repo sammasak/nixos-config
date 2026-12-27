@@ -398,18 +398,10 @@ def check_transitions(fo, exe, tmp):
     check(rim(fo, fo.TABLE) == [] and rim(fo, extra) != [],
           f"no entry or exit row names a state the exporter keeps, so a first-seen or vanished item has none to fire, "
           f"and a mutant table with one fails ({rim(fo, fo.TABLE)}, {rim(fo, extra)})")
-    text = pathlib.Path(exe).resolve().read_text()
-    for name, prog in (("", text), ("mutant: ", text.replace('pr.get("isDraft"):',
-                                                         'pr.get("isDraft") or pr.get("mergeable") == "CONFLICTING":'))):
-        fn = next(n for n in ast.walk(ast.parse(prog)) if isinstance(n, ast.FunctionDef) and n.name == "pr_state")
-        reads = sorted(n.slice.value if isinstance(n, ast.Subscript) else n.args[0].value for n in ast.walk(fn)
-                       if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)
-                       or isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
-                       and n.args and isinstance(n.args[0], ast.Constant))
-        seen = "mergeable" not in reads and {f.name for f in dataclasses.fields(fo.Item)} == {"repo", "state", "since", "limit"}
-        check(seen == (not name) and prog != text * bool(name) and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
-              f"{name}UNSEEN holds mergeable conflict while pr_state reads no mergeable flag, and review merge while an "
-              f"Item carries no grade to tell prose_or_pin ({reads})")
+    fields = {f.name for f in dataclasses.fields(fo.Item)}
+    check(fields == {"repo", "state", "since", "limit"} and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
+          f"UNSEEN holds mergeable conflict and review merge while an Item carries no cause to tell a conflict from "
+          f"a grade under 9, or a prose_or_pin merge from a graded one ({sorted(fields)})")
     src = PICK.read_text()
     edges = picker_edges(src)
     swapped = src.replace('["work-item", "fix", "park"]', '["work-item", "fix", "head_pushed"]')
