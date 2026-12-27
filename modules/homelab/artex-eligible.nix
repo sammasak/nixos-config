@@ -5,12 +5,12 @@
         "GET"
         "HEAD"
       ];
-      routes = "Every path of herman.<domain>: a file of pkgs.hermanWeb when one exists, /index.html for any other path (the SPA fallback), except a missing *.wasm, *.js, *.css, /manifest.json or /favicon.ico, which is a 404. The site is the herman block of modules/homelab/edge.nix: root, two headers, one rewrite, encode gzip and file_server, which answers GET and HEAD alone.";
-      authentication = "none: the herman block imports no forward auth and has no source rule (modules/homelab/edge.nix); sam.fleet.public says the edge's 443 serves herman unauthenticated. No name under the domain has a public record, so it is reached from the LAN and the tailnet.";
+      routes = "Every path of herman.<domain>: a file of pkgs.hermanWeb when one exists; a path ending in / that names a directory gets that directory's index.html, so / gives /index.html and, at herman 6fb2fc7, /snippets/ and every directory under it give 404; any other path is rewritten to /index.html (the SPA fallback), except a missing *.wasm, *.js, *.css, /manifest.json or /favicon.ico, which is a 404. The site is the herman block of modules/homelab/edge.nix: root, two headers, one rewrite, encode gzip and file_server, which serves a file to GET and HEAD alone, answers another method 405 (Allow: GET, HEAD) on a file and 404 where no file is served.";
+      authentication = "none: the herman block imports no forward auth and has no source rule (modules/homelab/edge.nix); sam.fleet.public opens the edge's 443 to any source and says it serves herman unauthenticated (modules/core/fleet.nix). The owner states no name under the domain has a public record (ADR 0100, Scope), so it is reached from the LAN and the tailnet; the repo cannot show this (ADR 0100, Edge and Authentik).";
       forwards = false;
       callsOut = false;
       writesOnGet = false;
-      worstCaseGet = "One read of one file of the herman build in the Nix store, the wasm bundle being the largest, sent precompressed when a .gz sits beside it and gzipped by Caddy otherwise, and one line in Caddy's access log on the edge. No upstream is dialed and nothing else is written.";
+      worstCaseGet = "One read of one file of the herman build in the Nix store, the largest at herman 6fb2fc7 being the 3.96 MB wasm bundle, sent whole to a client that accepts no gzip and as its 1.63 MB .gz sidecar otherwise; a file with no .gz beside it is gzipped in memory by Caddy when its type is compressible; and one line in Caddy's access log on the edge, where the line that crosses 100 MiB rolls the log, gzips the rolled file and drops the oldest past ten. No upstream is dialed and nothing else is written.";
       waives = [
         "edge"
         "edge-site"

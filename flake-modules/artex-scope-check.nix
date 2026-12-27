@@ -677,7 +677,7 @@ in
               "grafana"
             ]) "selection: grafana is not on the eligible list"
           );
-          assert expect "the committed eligible list is herman and node-exporter-asus-b460m alone" (
+          assert expect "the committed eligible list is other than herman and node-exporter-asus-b460m" (
             builtins.attrNames written == [
               "herman"
               "node-exporter-asus-b460m"
