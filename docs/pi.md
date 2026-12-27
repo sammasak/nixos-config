@@ -84,7 +84,7 @@ The `assistant` project (#2172, for the Open WebUI assistant of #2150) follows t
 `models = ["local"]`, so it reaches the self-hosted Paddock model only and the gateway refuses `auto`, `best` and any
 cloud model for it. `llm-gateway.nix` asserts the four values (seeded by the `llm-gateway-assistant` check) and adds
 the project only with `homelab.llmGateway.assistant.enable` (default off, and it requires
-`homelab.llmGateway.asus.enable`); its key is a later `assistant` entry in the same secret.
+`homelab.llmGateway.asus.enable`); its key is the `assistant` entry in the same secret, and acer enables it.
 
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
