@@ -40,7 +40,8 @@ POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
-PROVEN = {f"{AUTHOR}/herman", f"{AUTHOR}/nixos-config"}
+DEPLOY = f"{AUTHOR}/nixos-config"
+PROVEN = {f"{AUTHOR}/herman", DEPLOY}
 SHELLS = {"fish", "bash", "zsh", "sh"}
 ROUNDS = 3
 BOUND = 3
@@ -608,7 +609,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                    f"{made and made.group(1)}") + f", merged into main {it.main}")
         groups.append([{**ctx, "do": "merge", "sha": it.sha, "main": it.main, "labels": sorted(it.labels),
                         "issue": linked[it.key].number, "issue_labels": sorted(linked[it.key].labels),
-                        "proof": list(it.proof or ("", "")), "graded": counted_at},
+                        "proof": list(it.proof or ("", "")), "graded": counted_at,
+                        "edge": ["work-item", "mergeable", "merge", *(["deploy_repo"] if it.repo == DEPLOY else [])]},
                        {**ctx, "do": "comment", "body": body}])
     groups += [[{"slot": "", "job": "unlinked", "item": it.key, "do": "comment",
                  "body": f"Unlinked: no open issue\nAdd Refs #N to the PR body, or name the branch "
@@ -671,7 +673,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         carry = f"--carry {old.group(1)} --head {proof.sha} " if old and merging else ""
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane,
                         "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry)},
-                       {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}"}])
+                       {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}",
+                        "edge": ["work-item", "mergeable", "prove"]}])
     return groups
 
 
