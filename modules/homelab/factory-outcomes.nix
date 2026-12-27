@@ -82,6 +82,8 @@ in
         config.homelab.factoryPick.slotsFile
         "--loki"
         listeners.loki.url
+        "--transitions"
+        "${dir}/factory-transitions.prom"
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";

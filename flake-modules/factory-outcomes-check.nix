@@ -17,7 +17,8 @@
               ];
             }
             ''
-              mkdir -p scripts/fixtures
+              mkdir -p scripts/fixtures pkgs/factory-pick
+              cp ${../pkgs/factory-pick/factory_pick.py} pkgs/factory-pick/factory_pick.py
               cp ${../scripts/gate_probe.py} scripts/gate_probe.py
               cp ${../scripts/test-factory-outcomes.py} scripts/test-factory-outcomes.py
               cp -r ${../scripts/fixtures/factory-outcomes} scripts/fixtures/factory-outcomes

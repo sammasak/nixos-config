@@ -86,7 +86,7 @@ from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "factory-machine"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from factory_machine import EDGE, TABLE
+from factory_machine import EDGE, TABLE, fire
 
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
@@ -216,6 +216,14 @@ LIMITS = {**{(s.name, ""): s.limit for s in TABLE.states if s.machine == "work-i
 EXEMPT = {"needs-owner", "tracking", "epic"}
 SLOT_STATES = ("busy", "free", "stuck")
 ASSIGNABLE = tuple(s for s in ITEM_STATES if s != "hold")
+FOREIGN = ("picker", "timer")
+UNSEEN = (("mergeable", "conflict"), ("review", "merge"))
+ROWS = [r for r in TABLE.rows if r.machine == "work-item" and (r.state, r.event) not in UNSEEN]
+PAIRS = [(r.state, r.next) for r in ROWS]
+OBSERVED = {(r.state, r.next): r for r in ROWS if r.owner not in FOREIGN
+            and r.state != r.next and {r.state, r.next} <= set(ITEM_STATES) and PAIRS.count((r.state, r.next)) == 1}
+SILENT = set(PAIRS) - {(r.state, r.next) for r in ROWS if r.owner not in FOREIGN}
+SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in OBSERVED.values() else r for r in TABLE.rows))
 FLAT = 0.05
 MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Evidence):.*")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
@@ -614,12 +622,15 @@ def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, A
     return found
 
 
-def settle(state: State, current: dict[str, Item], read: set[str], now: float) -> None:
+def settle(state: State, current: dict[str, Item], read: set[str], now: float
+           ) -> list[tuple[str, str, list[str], str]]:
     """Fold this run's items of the repositories read into the kept ones: an item that left its state adds the time
     to its next state's start (now when none) to the dwell sum and count and one to each bucket it fits, an item past
     its limit one breach per entry, each marked so no later run counts it again. An unread repository's items stay as
-    they were."""
-    c = state.counters
+    they were. Returned to fire once the state is saved: a kept item seen in another state as its OBSERVED row, or an
+    unmatched `<from>-><to>` unless only the picker or the timer has rows for that pair, the rows of UNSEEN left out;
+    a first-seen or vanished item and a moved since give nothing."""
+    c, fired = state.counters, list[tuple[str, str, list[str], str]]()
     for key, (repo, was, since) in state.items.items():
         new = current.get(key)
         if repo in read and (new is None or (new.state, new.since) != (was, since)):
@@ -628,6 +639,10 @@ def settle(state: State, current: dict[str, Item], read: set[str], now: float) -
             c[f"dwell_count\t{repo}\t{was}"] = c.get(f"dwell_count\t{repo}\t{was}", 0.0) + 1
             for le in (b for b in DWELL_LE if left - since <= float(b)):
                 c[f"dwell_bucket\t{repo}\t{was}\t{le}"] = c.get(f"dwell_bucket\t{repo}\t{was}\t{le}", 0.0) + 1
+        if repo in read and new is not None and new.state != was:
+            r = OBSERVED.get((was, new.state))
+            if r or (was, new.state) not in SILENT:
+                fired.append((was, r.event if r else f"{was}->{new.state}", [r.guard] if r else [], key))
     for key, it in current.items():
         mark = f"{key}\t{it.state}\t{it.since!r}"
         if it.limit is not None and now - it.since > it.limit and mark not in state.breached:
@@ -636,6 +651,12 @@ def settle(state: State, current: dict[str, Item], read: set[str], now: float) -
     state.items = {k: v for k, v in state.items.items() if v[0] not in read}
     state.items |= {k: (it.repo, it.state, it.since) for k, it in current.items()}
     state.breached &= {f"{k}\t{s}\t{t!r}" for k, (_, s, t) in state.items.items()}
+    return fired
+
+
+def emit_fired(fired: list[tuple[str, str, list[str], str]], prom: pathlib.Path | None) -> None:
+    for was, event, holds, key in fired:
+        fire("work-item", was, event, holds, item=key, by="exporter", prom=prom, table=SEEN)
 
 
 def claims(kept: dict[str, tuple[str, str, float]]) -> set[tuple[str, str]]:
@@ -951,6 +972,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--loki")
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
+    p.add_argument("--transitions", type=pathlib.Path)
     p.add_argument("--max-pages", type=int, default=20)
     p.add_argument("--deadline-seconds", type=float, default=220)
     a = p.parse_args(argv)
@@ -1020,7 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
         if timelines is not None and not capped and not truncated:
             read.add(repo)
             current |= items(repo, timelines, prs)
-    settle(state, current, read, now.timestamp())
+    fired = settle(state, current, read, now.timestamp())
     state.unattended = {k: t for k, t in state.unattended.items() if t >= since}
     for repo in sorted(read):
         for s in ITEM_STATES:
@@ -1076,6 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, dump(state))
+        emit_fired(fired, a.transitions)
         write_atomic(pathlib.Path(a.out), out.text())
     except OSError as e:
         print(f"factory-outcomes: cannot write: {e}", file=sys.stderr)

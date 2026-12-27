@@ -231,18 +231,14 @@ def glossary_problems(table, doc):
 
 
 def exporter_problems(table, x, src):
-    bad = []
-    limits = {s.name: s.limit for s in table.states if s.machine == "work-item"}
-    sizes = {(s, label): n for m, s, label, n in table.sizes if m == "work-item"}
-    for (s, size), n in x.LIMITS.items():
-        want = limits.get(s) if size == "" else sizes.get((s, size))
-        if want != n:
-            bad.append(f"LIMITS[{s!r}, {size!r}] is {n}, the table says {want}")
-    bad += [f"ITEM_STATES {s} is no work-item state" for s in x.ITEM_STATES if s not in limits]
+    tree = ast.parse(src)
+    built = {t.id: {i.id for i in ast.walk(n.value) if isinstance(i, ast.Name)} for n in tree.body
+             if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    bad = [f"{name} is not built from TABLE" for name in ("LIMITS", "ITEM_STATES") if "TABLE" not in built.get(name, ())]
     for m, names in (("work-item", x.STATES), ("slot", x.SLOT_STATES)):
         known = set(states(table, m)) | {a for mc, a, _ in table.aliases if mc == m}
         bad += [f"{m} name {s} in the exporter is no state or alias" for s in names if s not in known]
-    consts = {n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    consts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     bad += [f"alias {a} is no string in the exporter" for _, a, _ in table.aliases if a not in consts]
     return bad
 
@@ -404,11 +400,12 @@ with tempfile.TemporaryDirectory() as tmp:
         check(rc == 1 and out.startswith("---") and "\n+" in out, f"main exits 1 with a unified diff on the {name}")
         check(run_main("--write", str(path)) == (0, "") and path.read_text() == DOC, f"main --write repairs the {name}")
 
-check(exporter_problems(T, X, X_SRC) == [], f"the exporter's LIMITS and state names match the table {exporter_problems(T, X, X_SRC)}")
+check(exporter_problems(T, X, X_SRC) == [], f"the exporter builds LIMITS and ITEM_STATES from TABLE, its state names are table names {exporter_problems(T, X, X_SRC)}")
 idle = types.SimpleNamespace(**{**vars(X), "SLOT_STATES": ("idle", "free", "stuck")})
 check(exporter_problems(T, idle, X_SRC) != [], "mutant: SLOT_STATES with idle fails")
-twenty = types.SimpleNamespace(**{**vars(X), "LIMITS": {**X.LIMITS, ("ready", ""): 20}})
-check(exporter_problems(T, twenty, X_SRC) != [], "mutant: LIMITS ready 20 fails")
+check(exporter_problems(T, X, X_SRC + '\nLIMITS = {("ready", ""): 20}\n') != [], "mutant: a literal LIMITS fails")
+check(exporter_problems(T, X, X_SRC + '\nITEM_STATES = ("ready", "running")\n') != [],
+      "mutant: a literal ITEM_STATES fails")
 check(exporter_problems(T, X, X_SRC.replace('"parked"', '"parkd"')) != [], "mutant: no parked string in the exporter fails")
 
 check(job_problems(P_SRC, T) == [], f"every picker job literal is an event of the table {job_problems(P_SRC, T)}")

@@ -79,6 +79,7 @@
   ["work-item", "fix", "timeout", "", "fix", "picker", "90m"],
   ["work-item", "fix", "hold", "", "hold", "picker", "3x"],
   ["work-item", "mergeable", "conflict", "", "fix", "coordinator", null],
+  ["work-item", "mergeable", "grade", "", "fix", "slot", null],
   ["work-item", "mergeable", "head_pushed", "", "review", "coordinator", null],
   ["work-item", "mergeable", "prove", "", "mergeable", "picker", null],
   ["work-item", "mergeable", "merge", "paused", "mergeable", "coordinator", null],

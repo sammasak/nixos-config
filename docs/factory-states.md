@@ -59,6 +59,7 @@ stateDiagram-v2
   fix --> fix: timeout
   fix --> hold: hold
   mergeable --> fix: conflict
+  mergeable --> fix: grade
   mergeable --> review: head_pushed
   mergeable --> mergeable: prove
   mergeable --> mergeable: merge if paused
@@ -126,6 +127,7 @@ fails a hand edit.
 | fix | timeout |  | fix | picker | 90m |
 | fix | hold |  | hold | picker | 3x |
 | mergeable | conflict |  | fix | coordinator |  |
+| mergeable | grade |  | fix | slot |  |
 | mergeable | head_pushed |  | review | coordinator |  |
 | mergeable | prove |  | mergeable | picker |  |
 | mergeable | merge | paused | mergeable | coordinator |  |
@@ -146,10 +148,12 @@ triage claim and `Done:` on an implement claim; with no guard it is any other Tr
 old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `Slot:` with `Job: implement`.
 `paused`: an open issue of the repository holds `agent:pool-pause`; the whole repository is paused, so no implement
 starts and nothing is ready to merge.
-`timeout`: an implement or fix claim over 90 min old with no closing line, on a host the picker reads; running goes
+`timeout`: an implement or fix claim, or any claim whose slot has no pane, over 90 min old with no closing line, on a
+host the picker reads; running goes
 back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
-result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim. `nine_or_more`: 9 or 10 on the head.
+result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim; from mergeable, a later
+grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head.
 `rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
 prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
 `closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
@@ -236,7 +240,7 @@ stateDiagram-v2
 | working | A pane runs the guest shell; the claim is not closed | the slot | A closing line, or `Timeout: <slot>` at 90 min for implement and fix. After `Unparsed:` the picker never exits the pane; the coordinator does | 90 min; review and `Unparsed:` none (MISSING, #1941) | EXISTS: `factory_slots{state="busy"}` |
 | stuck | No pane; `worker_work_entries` above 0; a `Stuck:` line after the latest claim | coordinator | The coordinator starts `worker-reset@<slot>` on the host. The picker does not retry | 30 min | EXISTS, by another fact: see below |
 | closing | No pane; entries above 0; the claim is closed; no `Freed:` or `Stuck:` after it | picker | `ssh deploy@<host> sudo -n systemctl start` of `worker-snapshot-<slot>@<repo>-<N>`, `worker-reset@<slot>`, `worker-reset-keep@<slot>`, `container-idle-restart-<slot>`, in that order, then `Freed: <host>-<slot>`. A unit that refuses: `Stuck: <host>-<slot>` with `Unit: <unit>` | one pass; 33 min at worst | MISSING |
-| dead | No pane; entries above 0; the latest claim is not closed | picker at the timeout | `Timeout:` at 90 min for implement and fix, then closing. A dead review claim has no exit; the item gets a new review job but the slot stays here | 90 min; review none (MISSING, #1941) | MISSING |
+| dead | No pane; entries above 0; the latest claim is not closed | picker at the timeout | `Timeout:` at 90 min for any job (review and triage too, #2176), then closing | 90 min | MISSING |
 | free | None of the above: no pane, entries 0, machine `running`, the root pane holds an idle shell | picker | The picker comments `Slot: <host>-<slot>` and `Job: <kind>`, then runs `worker-start` in the pane. A failed launch leaves it free and counts as a claim with no result | 15 min beside a ready item | EXISTS: `factory_slots{state="free"}`, `factory_free_slots{kind}`, alerts `FactoryReadyUnclaimed`, `FactoryStateUnassigned` |
 
 | State | Event | Guard | Next | Owner | Bound |
@@ -262,7 +266,7 @@ stateDiagram-v2
 `Job: implement`, then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
 `fix`: the same with `Job: fix`. `triage`: the same with `Job: triage`. `host_off`: the host is off or the machine is
 not `running`. `host_read`: the host is read again. `close`: the claim's closing line. `timeout`: `Timeout: <slot>`
-at 90 min, implement and fix claims only. `pane_gone`: the pane is gone with no closing line. `pane_exited`: the
+at 90 min, implement and fix claims, and any claim whose pane is gone. `pane_gone`: the pane is gone with no closing line. `pane_exited`: the
 pane exited and the work dir is not empty. `free`: from exiting, the pane exited and the work dir is empty; from
 closing, `Freed: <host>-<slot>`. `stuck`: a unit refused, so `Stuck: <host>-<slot>` with `Unit: <unit>`; after the
 second the picker stops retrying. `reset`: the coordinator starts `worker-reset@<slot>`.

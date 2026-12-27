@@ -3,8 +3,10 @@ Caddy matches them: the admin API is a socket only caddy may write to; every ser
 route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; artex, auth and
 grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik, and artex and grafana 400 to a
 request target holding a raw # or no leading / before forward auth copies it to Authentik; grafana passes
-forward auth before its backend with the five X-Authentik-* fields; otlp admits the fleet alone; llm-gateway serves /v1
-only; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to loopback, nothing else.
+forward auth before its backend with the five X-Authentik-* fields; chat is native OIDC: the LAN alone, client-sent
+X-Authentik-* deleted, then its backend, with no forward auth or Authentik call; otlp admits the fleet alone;
+llm-gateway serves /v1 only; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to
+loopback, nothing else.
 On the real Caddyfile each of the review's planted breaks must be caught under its own label; a seeded host's facts
 (flake-modules/seeded-checks.nix) must show exactly the breaks planted. The facts come from the module as a JSON file."""
 
@@ -134,6 +136,16 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
         reached = [i for i, (h, _) in enumerate(steps) if authentik in dials(h)]
         if len(refused) != 1 or not reached or refused[0] > reached[0]:
             found.add("outpost-checks")
+    steps = list(flatten(route("chat").get("handle", [])))
+    proxied = [i for i, (h, _) in enumerate(steps) if backends["chat"] in dials(h)]
+    guard = [i for i, (h, m) in enumerate(steps) if h.get("handler") == "static_response" and h.get("status_code") == 403
+             and [set(n["remote_ip"]["ranges"]) for x in m for n in x.get("not", []) if "remote_ip" in n]
+             == [{P["lanCidr"]}]]
+    strip = [i for i, (h, m) in enumerate(steps) if h.get("handler") == "headers" and m == ()
+             and "X-Authentik-*" in h.get("request", {}).get("delete", [])]
+    if (len(proxied) != 1 or len(guard) != 1 or len(strip) != 1 or not guard[0] < strip[0] < proxied[0]
+            or any(is_forward_auth(h) or authentik in dials(h) for h, _ in steps)):
+        found.add("native-oidc")
     steps = list(flatten(route("otlp").get("handle", [])))
     ranges = [set(n["remote_ip"]["ranges"]) for h, m in steps
               if h.get("handler") == "static_response" and h.get("status_code") == 403
@@ -152,6 +164,7 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
 def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
     d, tls = P["domain"], next((line.strip() for line in text.splitlines() if line.strip().startswith("tls ")), "")
     site = f"http://:{P['metricsPort']} {{\n"
+    chat = f"chat.{d} {{\n"
     return [
         ("grafana-api-path-site", text + f"\n{'grafana.' + d}/api/* {{\n\t{tls}\n\treverse_proxy "
                                          f"{P['backends']['grafana']}\n}}\n", "routes"),
@@ -159,6 +172,10 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
          "routes"),
         ("llm-gateway-path-site", text + f"\nllm-gateway.{d}/admin/* {{\n\t{tls}\n\treverse_proxy "
                                          f"{P['backends']['llm-gateway']}\n}}\n", "routes"),
+        ("chat-forward-auth", text.replace(chat, chat + "\timport authentik\n", 1), "native-oidc"),
+        ("chat-from-anywhere", text.replace(f"@outside not remote_ip {P['lanCidr']}\n\t\trespond @outside 403\n\t\t"
+                                            "request_header", "request_header", 1), "native-oidc"),
+        ("chat-keeps-authentik-headers", text.replace("request_header -X-Authentik-*\n", "", 1), "native-oidc"),
         ("metrics-server-proxies-grafana", text.replace(site, site + f"\thandle /g/* {{\n\t\treverse_proxy "
                                                                      f"{P['backends']['grafana']}\n\t}}\n", 1),
          "metrics"),
@@ -178,8 +195,9 @@ def main(path: str) -> int:
     got = problems(P["caddyfile"], P)
     want = set(P["planted"])
     check(got == want, ("seeded, each planted break caught: " if want else "") + "the edge's Caddyfile: admin on its "
-          "socket, one host-scoped route per name, forward auth before grafana, otlp fleet-only, llm-gateway /v1 "
-          f"only, the metrics server metrics only (found {sorted(got)}, planted {sorted(want)})")
+          "socket, one host-scoped route per name, forward auth before grafana, chat native OIDC on the LAN, otlp "
+          "fleet-only, llm-gateway /v1 only, the metrics server metrics only "
+          f"(found {sorted(got)}, planted {sorted(want)})")
     if not want:
         with open(P["caddyfile"]) as f:
             text = f.read()
