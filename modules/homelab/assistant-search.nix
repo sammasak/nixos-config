@@ -25,6 +25,9 @@ let
 in
 {
   config = lib.mkIf config.homelab.assistant.enable {
+    sam.memory.expendable."assistant-search.slice" =
+      "the assistant's web search: stateless, so a kill fails one search and the unit restarts; the assistant keeps answering";
+
     services.searx = {
       enable = true;
       environmentFile = secret;
@@ -46,6 +49,8 @@ in
       };
     };
 
+    systemd.slices.assistant-search.sliceConfig.MemoryMax = "160M";
+
     systemd.services = {
       assistant-search-secret = {
         description = "SearXNG's secret key, random per boot, never in the store";
@@ -63,7 +68,12 @@ in
       };
       searx-init = after;
       searx = after // {
-        serviceConfig.MemoryMax = "160M";
+        serviceConfig = {
+          Slice = "assistant-search.slice";
+          OOMScoreAdjust = 500;
+          Restart = "on-failure";
+          RestartSec = 5;
+        };
       };
       assistant-search-port-firewall = {
         description = "Only root and the assistant user open SearXNG's port on loopback";

@@ -214,11 +214,14 @@ acerPkgs.testers.runNixOSTest {
         assert status == 403, f"assistant-search-vm: a non-admin user searched the web: {status} {text[:200]}"
         print("PASS: pending 401, user 403")
 
-    with subtest("SearXNG's memory peak stays under its cap"):
-        unit = {k: v for k, v in (l.split("=", 1) for l in machine.succeed(
-            "systemctl show searx.service -p MemoryPeak -p MemoryMax").strip().splitlines())}
-        peak, cap = int(unit["MemoryPeak"]), int(unit["MemoryMax"])
-        print(f"READING: searx.service MemoryPeak {peak} bytes ({peak // 1048576}M), MemoryMax {cap // 1048576}M")
+    with subtest("SearXNG runs in its own expendable slice, its memory peak under the slice's cap"):
+        unit = dict(l.split("=", 1) for l in machine.succeed(
+            "systemctl show searx.service -p MemoryPeak -p Slice -p OOMScoreAdjust").strip().splitlines())
+        cap = int(machine.succeed("systemctl show assistant-search.slice -p MemoryMax --value").strip())
+        peak = int(unit["MemoryPeak"])
+        print(f"READING: searx.service MemoryPeak {peak} bytes ({peak // 1048576}M), assistant-search.slice MemoryMax {cap // 1048576}M")
+        assert unit["Slice"] == "assistant-search.slice" and unit["OOMScoreAdjust"] == "500", (
+            f"assistant-search-vm: SearXNG is not in its expendable slice: {unit}")
         assert peak < cap, f"assistant-search-vm: SearXNG peaked at its cap: {peak} {cap}"
   '';
 }
