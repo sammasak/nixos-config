@@ -8,6 +8,9 @@ let
   script = ../scripts/test-authentik-blueprints-apply.py;
   seedName = "zz-seed.yaml";
   linkName = "zz-link.yaml";
+  openWebuiName = "open-webui.yaml";
+  openWebui = ../modules/homelab/authentik/blueprints/custom/open-webui.yaml;
+  openWebuiGateOpen = acer.sops.secrets ? "authentik/open_webui_oidc_client_secret";
 in
 {
   perSystem =
@@ -64,6 +67,24 @@ in
                 cat seeded.jsonl
                 exit 1
               }
+              mkdir -p "$TMPDIR/unlocked" "$TMPDIR/unlocked-runtime"
+              cp -r "$dir" "$TMPDIR/unlocked/blueprints"
+              chmod -R u+w "$TMPDIR/unlocked"
+              lock="$TMPDIR/unlocked/blueprints/custom/user-settings-lock.yaml"
+              sed -i '/can-change-/s/: false$/: true/' "$lock"
+              [ "$(grep -c 'can-change-.*: true$' "$lock")" = 2 ] || {
+                echo "authentik-blueprints-apply: the unlocked seed does not grant both changes" >&2
+                exit 1
+              }
+              if run unlocked-runtime "$TMPDIR/unlocked/blueprints" > unlocked.jsonl; then
+                cat unlocked.jsonl
+                echo "authentik-blueprints-apply: username and email changes allowed by the brand passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"user_settings_wrong": {"email": true, "name": true, "username": true}}' unlocked.jsonl || {
+                cat unlocked.jsonl
+                exit 1
+              }
               cp -r "$dir" "$TMPDIR/linked/blueprints"
               chmod -R u+w "$TMPDIR/linked"
               ln -s ${seed} "$TMPDIR/linked/blueprints/custom/${linkName}"
@@ -76,7 +97,40 @@ in
                 cat linked.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl
+              if [ -e "$dir/custom/${openWebuiName}" ]; then present=true; else present=false; fi
+              [ "$present" = ${lib.boolToString openWebuiGateOpen} ] || {
+                echo "authentik-blueprints-apply: custom/${openWebuiName} present=$present on acer, its secret gate open=${lib.boolToString openWebuiGateOpen}" >&2
+                exit 1
+              }
+              mkdir -p "$TMPDIR/owui" "$TMPDIR/owui-runtime" "$TMPDIR/unbound" "$TMPDIR/unbound-runtime"
+              cp -r "$dir" "$TMPDIR/owui/blueprints"
+              chmod -R u+w "$TMPDIR/owui"
+              cp ${openWebui} "$TMPDIR/owui/blueprints/custom/${openWebuiName}"
+              run owui-runtime "$TMPDIR/owui/blueprints" > owui.jsonl || {
+                cat owui.jsonl
+                exit 1
+              }
+              grep -Fx '{"open_webui_access": {"member": true, "outsider": false, "superuser": false}}' owui.jsonl || {
+                cat owui.jsonl
+                exit 1
+              }
+              cp -r "$dir" "$TMPDIR/unbound/blueprints"
+              chmod -R u+w "$TMPDIR/unbound"
+              sed '/model: authentik_policies.policybinding/,$d' ${openWebui} > "$TMPDIR/unbound/blueprints/custom/${openWebuiName}"
+              if [ "$(grep -c policybinding ${openWebui})" != 1 ] || grep -q policybinding "$TMPDIR/unbound/blueprints/custom/${openWebuiName}"; then
+                echo "authentik-blueprints-apply: the unbound seed still holds a policy binding" >&2
+                exit 1
+              fi
+              if run unbound-runtime "$TMPDIR/unbound/blueprints" > unbound.jsonl; then
+                cat owui.jsonl unbound.jsonl
+                echo "authentik-blueprints-apply: open-webui without its group binding passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"open_webui_access_wrong": {"member": true, "outsider": true, "superuser": true}}' unbound.jsonl || {
+                cat unbound.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl unbound.jsonl
               touch "$out"
             '';
       };

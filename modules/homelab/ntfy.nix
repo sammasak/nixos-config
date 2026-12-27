@@ -7,6 +7,12 @@ let
   publisher = "fleet-publisher";
   owner = "lukas";
   fleetTopics = import ./ntfy-topics.nix;
+  anonymousReads = [
+    "homelab-alerts"
+    "homelab-improvements"
+    "homelab-owner"
+    "homelab-urgent"
+  ];
 in
 {
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";
@@ -43,15 +49,12 @@ in
         base-url = "https://ntfy.${domain}";
         listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
-        # reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix); anyone writes all but fleetTopics
-        auth-default-access = "read-write";
+        auth-default-access = "deny-all";
         auth-access = [
           "${owner}:*:read-write"
         ]
-        ++ lib.concatMap (t: [
-          "everyone:${t}:read-only"
-          "${publisher}:${t}:read-write"
-        ]) fleetTopics;
+        ++ map (t: "${publisher}:${t}:write-only") fleetTopics
+        ++ map (t: "everyone:${t}:read-only") anonymousReads;
         # the edge's Caddy proxies ntfy.<domain> (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
         # journal-collector.nix's per-alert receipts need the trace "Received message" event, on one line

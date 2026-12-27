@@ -332,15 +332,15 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and black-pi timers hourly by day, acer's last at 19:50 so a slow run ends before the 21:00 quiet (#1876), msi, asus and black-pi hourly on msi's weekdays with each last run 4 h before power-off (#1926)"
+            "lenovo's acer and black-pi timers hourly by day, acer's last at 19:50 so a slow run ends before the 21:00 quiet (#1876), msi, asus and black-pi hourly with each last run 4 h before power-off (#1926), every day while msi and asus are on duty (#1195)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
                 OnCalendar = "*-*-* 08..19:50";
                 Persistent = false;
               }
-              && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:30"
-              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10"
-              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09..16:50"
+              && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "*-*-* 09..16:30"
+              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "*-*-* 09..16:10"
+              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:50"
             );
           assert expect
             "every deploy's failure pager pages once per failure streak: deploy-due --first-failure as its ExecCondition (#1876)"
@@ -464,6 +464,17 @@ in
           assert expect
             "off duty: deploy-black-pi requires nix-builder-window.service active right before it reaches msi-ms7758 (gate at ${toString gate}, msi at ${toString msi})"
             (gate != null && msi == gate + 1);
+          assert expect
+            "off duty: msi's and black-pi's timers keep msi's weekdays, asus, still on duty, runs every day, and a single HH:MM keeps its time on duty"
+            (
+              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10"
+              && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:30"
+              && real.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:50"
+              && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
+              &&
+                (onDutyAt "Mon-Fri 08:41" [ ]).systemd.timers.deploy-black-pi.timerConfig.OnCalendar
+                == "*-*-* 08:41"
+            );
           pkgs.writeText "deploy-units-seed-pi-off-duty" "ok";
         deploy-units-seed-msi-late =
           assert expect "seeded: msi at Mon-Fri 20:30 passes" (

@@ -11,25 +11,90 @@ let
 
   marked = {
     egress-proxy = [ "github-egress" ];
-    model-endpoint = [ "paddock-asus" ];
+    model-endpoint = [
+      "gateway-api"
+      "llm-gateway"
+      "paddock-asus"
+    ];
+    assessor = [
+      "artex"
+      "artex-metrics"
+      "artex-ui"
+    ];
+    get-writes = [ "ntfy" ];
   };
+
+  siteUpstreams = {
+    artex = [
+      "authentik"
+      "artex-ui"
+    ];
+    auth = [ "authentik" ];
+    grafana = [
+      "authentik"
+      "grafana"
+    ];
+    herman = [ ];
+    llm-gateway = [ "gateway-api" ];
+    ntfy = [ "ntfy" ];
+    otlp = [ "alloy-otlp" ];
+  };
+
+  waivable = [
+    "edge"
+    "edge-site"
+    "fixed-relay"
+    "served-beyond-listeners"
+  ];
+
+  known = fleet: name: fleet.listeners ? ${name} || elem name fleet.sites;
+
+  target =
+    fleet: name:
+    if elem name fleet.sites then
+      {
+        host = fleet.edge;
+        port = 443;
+        proto = "tcp";
+        scheme = "https";
+        dnsName = "${name}.${fleet.domain}";
+      }
+    else
+      let
+        l = fleet.listeners.${name};
+      in
+      {
+        inherit (l)
+          host
+          port
+          proto
+          dnsName
+          ;
+        scheme = lib.head (lib.splitString "://" l.url);
+      };
 
   classes =
     fleet: name: review:
     let
-      l = fleet.listeners.${name};
+      l = target fleet name;
+      site = elem name fleet.sites;
       caches = attrNames (filterAttrs (_: h: h.storeCacheKey != null) fleet.hosts);
     in
     attrNames (
       filterAttrs (_: hit: hit) (
         lib.mapAttrs (_: names: elem name names) marked
         // {
+          get-writes = elem name marked.get-writes || review.writesOnGet;
+          fixed-relay = site && siteUpstreams.${name} or [ ] != [ ];
+          unlisted-site = site && !(siteUpstreams ? ${name});
           store-cache = elem name (map (h: "store-cache-${h}") caches);
           edge = l.host == fleet.edge;
-          edge-site = elem name fleet.sites;
+          edge-site = site;
           served-beyond-listeners = lib.any (
             p: (p.port == null || p.port == l.port) && (p.host == null || p.host == l.host)
           ) fleet.public;
+          unserved-site =
+            site && !lib.any (p: p.host == l.host && p.port == l.port && p.proto == l.proto) fleet.public;
           not-tcp = l.proto != "tcp";
           zero-port = l.port == 0;
           inherit (review) forwards;
@@ -38,15 +103,32 @@ let
       )
     );
 
+  entryRefusals =
+    fleet: name: review:
+    let
+      hit = classes fleet name review;
+      site = elem name fleet.sites;
+      waived = lib.optionals site (lib.intersectLists waivable review.waives);
+    in
+    map (c: "${name} is never eligible: ${c}") (subtractLists waived hit)
+    ++ map (c: "${name} waives ${c}, which no entry may waive") (subtractLists waivable review.waives)
+    ++ map (c: "${name} waives ${c}, which only a sam.fleet.sites name may waive") (
+      lib.optionals (!site) (lib.intersectLists waivable review.waives)
+    )
+    ++ map (c: "${name} waives ${c}, which it is not refused for") (subtractLists hit waived)
+    ++ lib.optional (
+      lib.unique review.waives != review.waives
+    ) "${name} names a class in waives more than once";
+
   eligibleRefusals =
     fleet: eligible:
     lib.concatLists (
       lib.mapAttrsToList (
         name: review:
-        if fleet.listeners ? ${name} then
-          map (c: "${name} is never eligible: ${c}") (classes fleet name review)
+        if known fleet name then
+          entryRefusals fleet name review
         else
-          [ "${name} is not a sam.fleet.listeners name" ]
+          [ "${name} is not a sam.fleet.listeners name or a sam.fleet.sites one" ]
       ) eligible
     );
 
@@ -80,8 +162,8 @@ let
           )
           ++ map (
             n:
-            if !(fleet.listeners ? ${n}) then
-              "selection: ${n} is not a sam.fleet.listeners name"
+            if !known fleet n then
+              "selection: ${n} is not a sam.fleet.listeners name or a sam.fleet.sites one"
             else
               "selection: ${n} is not on the eligible list"
           ) (filter (n: !(eligible ? ${n})) (lib.unique names))
@@ -102,19 +184,18 @@ let
   tuple =
     fleet: name:
     let
-      l = fleet.listeners.${name};
+      l = target fleet name;
     in
     {
       listener = name;
-      scheme = lib.head (lib.splitString "://" l.url);
+      inherit (l) scheme port;
       name = l.dnsName;
       inherit (fleet.hosts.${l.host}) address;
-      inherit (l) port;
       protocol = l.proto;
     };
 in
 {
-  inherit refusals;
+  inherit refusals siteUpstreams;
 
   resolve =
     args@{ config, selection }:
