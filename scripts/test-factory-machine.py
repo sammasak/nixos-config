@@ -35,6 +35,7 @@ X_PATH, P_PATH = ROOT / "pkgs/factory-outcomes/factory_outcomes.py", ROOT / "pkg
 X_SRC, P_SRC = X_PATH.read_text(), P_PATH.read_text()
 X, P = source("factory_outcomes", X_PATH), source("factory_pick", P_PATH)
 T = fm.TABLE
+UNTIMED = ("untriaged", "unlinked")
 
 
 def kinds_of(pattern):
@@ -240,6 +241,11 @@ def exporter_problems(table, x, src):
         if want != n:
             bad.append(f"LIMITS[{s!r}, {size!r}] is {n}, the table says {want}")
     bad += [f"ITEM_STATES {s} is no work-item state" for s in x.ITEM_STATES if s not in limits]
+    bad += [f"the table's {s} limit {n} has no LIMITS entry" for s, n in limits.items()
+            if n is not None and s not in UNTIMED and (s, "") not in x.LIMITS]
+    bad += [f"UNTIMED {s} is in ITEM_STATES" for s in UNTIMED if s in x.ITEM_STATES]
+    bad += [f"the table's {s} {label} limit {n} has no LIMITS entry" for (s, label), n in sizes.items()
+            if (s, label) not in x.LIMITS]
     bad += [f"label {label} is no size label or class of the exporter" for _, _, label, _ in table.sizes
             if not label.startswith("size:") and label not in x.CLASSES]
     for m, names in (("work-item", x.STATES), ("slot", x.SLOT_STATES)):
@@ -415,6 +421,15 @@ check(exporter_problems(T, twenty, X_SRC) != [], "mutant: LIMITS ready 20 fails"
 check(exporter_problems(T, X, X_SRC.replace('"parked"', '"parkd"')) != [], "mutant: no parked string in the exporter fails")
 urgent = T._replace(sizes=(*T.sizes, ("work-item", "hold", "urgent", 60)))
 check(exporter_problems(urgent, X, X_SRC) != [], "mutant: a hold limit for label urgent, no class of the exporter, fails")
+question = T._replace(sizes=(*T.sizes, ("work-item", "hold", "question", 60)))
+check(exporter_problems(question, X, X_SRC) == ["the table's hold question limit 60 has no LIMITS entry"],
+      f"mutant: a table-only question hold limit fails for its own reason {exporter_problems(question, X, X_SRC)}")
+nofix = types.SimpleNamespace(**{**vars(X), "LIMITS": {k: v for k, v in X.LIMITS.items() if k != ("fix", "")}})
+check(exporter_problems(T, nofix, X_SRC) == ["the table's fix limit 60 has no LIMITS entry"],
+      f"mutant: a table-only fix limit fails for its own reason {exporter_problems(T, nofix, X_SRC)}")
+timed = types.SimpleNamespace(**{**vars(X), "ITEM_STATES": (*X.ITEM_STATES, "untriaged")})
+check("UNTIMED untriaged is in ITEM_STATES" in exporter_problems(T, timed, X_SRC),
+      f"mutant: an exported untriaged state left in UNTIMED fails {exporter_problems(T, timed, X_SRC)}")
 
 check(job_problems(P_SRC, T) == [], f"every picker job literal is an event of the table {job_problems(P_SRC, T)}")
 check(job_problems(mutant(P_SRC, 'return "review"', 'return "frobnicate"'), T) != [], "mutant: return frobnicate fails")
