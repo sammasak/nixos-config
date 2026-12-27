@@ -469,8 +469,8 @@ def assert_open_webui():
             HTTP_HOST="auth.sammasak.dev",
         )
         location = urlsplit(response.get("Location", ""))
-        error = parse_qs(location.query).get("error")
-        return [response.status_code, location.path, error]
+        query = parse_qs(location.query)
+        return [response.status_code, location.path, query.get("error"), "code" in query]
 
     granted = authorize()
     OAuth2Provider.objects.filter(pk=provider.pk).update(grant_types=[])
@@ -480,9 +480,8 @@ def assert_open_webui():
     )
     settings.TEST = False
     emit({"open_webui_authorize": granted, "open_webui_authorize_no_grant": refused})
-    assert granted[0] == 302 and granted[2] is None, granted
-    assert granted[1].startswith("/if/flow/"), granted
-    assert refused == [302, "/oauth/oidc/callback", ["invalid_request"]], refused
+    assert granted == [302, "/oauth/oidc/callback", None, True], granted
+    assert refused == [302, "/oauth/oidc/callback", ["invalid_request"], False], refused
 
 
 def assert_bindings():
