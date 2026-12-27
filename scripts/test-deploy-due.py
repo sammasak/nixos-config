@@ -964,7 +964,11 @@ def main():
               and text("lenovo.booted") is None,
               f"--live after the boot compares from the pre-boot sha, runs #11's check once and drops STATE/HOST.booted "
               f"({got}, {asked}, {err!r})")
+        top = text("lenovo.top")
         rc, err, rec, got = staged_record()
+        check(top is not None and top.split()[2] == OTHER and text("lenovo.top") == top,
+              f"--record after the boot keeps the .top of the staged deploy, its previous sha ({top!r}, "
+              f"{text('lenovo.top')!r})")
         check(rc == 0 and rec.endswith("mode=switch live=pass")
               and moved(got, err, "deployed", "live_pass", "live", f"lenovo@{HEAD}"),
               f"--record after the boot says live=pass and fires deployed live_pass alone, no second merged deployed "

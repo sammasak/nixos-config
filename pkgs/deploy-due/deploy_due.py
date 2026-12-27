@@ -70,7 +70,8 @@ deploy-due --repo URL --record HOST
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
     mode=switch, and live: fail, unknown or pass, the worst of the STATE/HOST.live entries for that rev, none
     without one. Before the sha, STATE/HOST.top gets "REV DRV PREV PREVDRV": DRV from STATE/HOST.drv when that names
-    this rev and a store .drv, else unknown, and PREV, PREVDRV the sha STATE/HOST.sha held and the drvPath the old
+    this rev and a store .drv, else unknown, and PREV, PREVDRV the sha STATE/HOST.sha held (kept as it is when that
+    was this rev already) and the drvPath the old
     STATE/HOST.top gave that sha, unknown when it gave none; STATE/HOST.drv goes with STATE/HOST.heavy.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
@@ -611,7 +612,8 @@ def record(a: argparse.Namespace) -> int:
     was = was if re.fullmatch(r"[0-9a-f]{40}", was) else "none"
     had = topf.read_text().split() if topf.exists() else []
     prev = had[1] if len(had) >= 2 and had[0] == was and re.fullmatch(r"/nix/store/[^ ]+\.drv", had[1]) else ""
-    write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'} {was} {prev or 'unknown'}")
+    if was != head:
+        write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'} {was} {prev or 'unknown'}")
     write(a.state, f"{a.record}.sha", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
