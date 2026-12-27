@@ -1,3 +1,4 @@
 python	69	#2163	the read-only reader of the live Authentik state a blueprint deploy overwrites (authentik-state-read.service), run before and after the #2179 deploy; retire when a blueprint deploy reads that state through Authentik's own API or a check reads it without a unit on acer
 python	+17	#2163	the outpost config values, the bindings' policy rows, the flow's authentication and the secret-match boolean, so one read shows everything #2179 resets
 python	+39	#2193	the live applications, their bindings, the access each active user gets through PolicyAccessView and the groups, so the #2238 pre-deploy read needs no sudo or owner
+python	+7	#2193	the per-row policy message count and the silenced policy logs, so an evaluation error never reads as a plain deny and no expression body reaches the journal

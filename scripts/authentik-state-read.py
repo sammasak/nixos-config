@@ -1,5 +1,6 @@
 import hmac
 import json
+import logging
 import os
 import sys
 from contextlib import redirect_stdout
@@ -257,6 +258,17 @@ def applications() -> dict[str, Any]:
     http._messages = CookieStorage(http)
     view = ReadOnlyAccess()
     view.request = http
+
+    def access(user: User) -> dict[str, Any]:
+        result = view.user_has_access(user)
+        return {
+            "username": user.username,
+            "is_superuser": user.is_superuser,
+            "type": user.type,
+            "allowed": result.passing,
+            "messages": len(result.messages),
+        }
+
     users = list(User.objects.filter(is_active=True).order_by("username"))
     rows = []
     unbound = []
@@ -278,26 +290,29 @@ def applications() -> dict[str, Any]:
         if not any(b["enabled"] for b in bindings):
             unbound.append(app.slug)
         view.application = app
+        logging.disable(logging.CRITICAL)
+        try:
+            rows_access = [access(u) for u in users]
+        finally:
+            logging.disable(logging.NOTSET)
         rows.append(
             {
                 "slug": app.slug,
                 "policy_engine_mode": app.policy_engine_mode,
                 "bindings": bindings,
-                "access": [
-                    {
-                        "username": u.username,
-                        "is_superuser": u.is_superuser,
-                        "type": u.type,
-                        "allowed": view.user_has_access(u).passing,
-                    }
-                    for u in users
-                ],
+                "access": rows_access,
             }
         )
     return {
         "default_app_access": AppAccessWithoutBindings.get(),
         "applications": rows,
         "unbound_applications": unbound,
+        "evaluations_with_messages": sorted(
+            [r["slug"], a["username"]]
+            for r in rows
+            for a in r["access"]
+            if a["messages"]
+        ),
     }
 
 

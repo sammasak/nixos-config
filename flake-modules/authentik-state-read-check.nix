@@ -8,7 +8,7 @@ let
   package = unit.serviceConfig.WorkingDirectory;
   tester = ../scripts/test-authentik-state-read.py;
   leak = ''"sub_mode": grafana.sub_mode,'';
-  emailLeak = ''"username": u.username,'';
+  emailLeak = ''"username": user.username,'';
 in
 {
   perSystem =
@@ -32,8 +32,8 @@ in
             sed 's/${leak}/${leak} "client_secret": grafana.client_secret,/' ${reader} > leaky.py
             grep -qF '"client_secret": grafana.client_secret' leaky.py
             grep -qF ${lib.escapeShellArg emailLeak} ${reader}
-            sed 's/${emailLeak}/${emailLeak} "email": u.email,/' ${reader} > emailing.py
-            grep -qF '"email": u.email' emailing.py
+            sed 's/${emailLeak}/${emailLeak} "email": user.email,/' ${reader} > emailing.py
+            grep -qF '"email": user.email' emailing.py
             ${python} -I ${tester} ${package} ${reader} "$TMPDIR/clean" \
               ${acer.services.postgresql.package}/bin ${lib.escapeShellArg unit.environment.PGOPTIONS} > clean.jsonl || { cat clean.jsonl; exit 1; }
             cat clean.jsonl
