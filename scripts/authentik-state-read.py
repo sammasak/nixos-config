@@ -99,6 +99,25 @@ def domain_gate() -> dict[str, Any] | None:
     )
 
 
+def proxy_providers() -> list[dict[str, Any]]:
+    from authentik.providers.proxy.models import ProxyProvider
+
+    rows = []
+    for p in ProxyProvider.objects.order_by("name"):
+        lines = p.skip_path_regex.splitlines()
+        rows.append(
+            {
+                "name": p.name,
+                "mode": p.mode,
+                "skip_path_regex": lines,
+                "unauthenticated_paths_empty": not any(x.strip() for x in lines),
+                "intercept_header_auth": p.intercept_header_auth,
+                "basic_auth_enabled": p.basic_auth_enabled,
+            }
+        )
+    return sorted(rows, key=lambda r: r["name"] != DOMAIN_GATE)
+
+
 def bound_policies(target: UUID) -> list[dict[str, Any]]:
     from authentik.policies.models import Policy, PolicyBinding
 
@@ -347,6 +366,7 @@ def read() -> dict[str, Any]:
         "blueprints": blueprints(),
         "grafana": grafana_provider(),
         "domain_gate": domain_gate(),
+        "proxy_providers": proxy_providers(),
         "authentication_flow": authentication_flow(),
         "stages": stages(),
         **applications(),
