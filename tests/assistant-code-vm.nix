@@ -68,6 +68,7 @@ acerPkgs.testers.runNixOSTest {
     {
       imports = [
         ../modules/core/fleet.nix
+        ../modules/core/memory-budget.nix
         ../modules/homelab/assistant.nix
         ../modules/homelab/assistant-code.nix
         seed
@@ -150,10 +151,13 @@ acerPkgs.testers.runNixOSTest {
 
       machine.start()
       machine.wait_for_unit("multi-user.target")
-      machine.wait_for_unit("assistant-jupyter.service")
       machine.wait_for_unit("assistant-code-vm-gateway.service")
       machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
-      machine.wait_until_succeeds(f"curl -sS -o /dev/null {JUPYTER.geturl()}/api/status", timeout=300)
+
+      with subtest("Jupyter starts on the first connection, and that connection is answered"):
+          machine.fail("systemctl is-active assistant-jupyter.service")
+          machine.succeed(f"curl -sS -m 180 -o /dev/null {JUPYTER.geturl()}/api/status")
+          machine.succeed("systemctl is-active assistant-jupyter.service")
 
       with subtest("the token is a root-only runtime file, and Jupyter refuses a request without it"):
           stat = machine.succeed("stat -c '%U %a' /run/assistant-code /run/assistant-code/jupyter.env").split()
@@ -223,11 +227,19 @@ acerPkgs.testers.runNixOSTest {
           inner = machine.succeed("ss -Htlnp | grep -c jupyter || true").strip()
           assert inner == "0", f"assistant-code-vm: Jupyter listens in the host's network namespace: {listen}"
 
-      with subtest("measured: memory and task peaks of the Jupyter unit"):
-          cg = "/sys/fs/cgroup/system.slice/assistant-jupyter.service"
+      with subtest("measured: memory and task peaks of the Jupyter slice, under its cap"):
+          cg = "/sys/fs/cgroup/assistant-jupyter.slice"
           memory = int(machine.succeed(f"cat {cg}/memory.peak"))
           tasks = machine.succeed(f"cat {cg}/pids.peak 2>/dev/null || echo unknown").strip()
-          limits = machine.succeed("systemctl show -p MemoryMax -p CPUQuotaPerSecUSec -p TasksMax assistant-jupyter.service")
-          print(f"assistant-code-vm: memory.peak {memory // 2**20} MiB, pids.peak {tasks}, limits {limits.split()}")
+          cap = int(machine.succeed("systemctl show -P MemoryMax assistant-jupyter.slice"))
+          limits = machine.succeed("systemctl show -p CPUQuotaPerSecUSec -p TasksMax -p OOMScoreAdjust assistant-jupyter.service")
+          print(f"assistant-code-vm: memory.peak {memory // 2**20} MiB of {cap // 2**20} MiB, pids.peak {tasks}, {limits.split()}")
+          assert memory < cap, f"assistant-code-vm: Jupyter reached its memory cap: {memory} of {cap}"
+
+      with subtest("without the proxy Jupyter stops, and the next run starts it again"):
+          machine.succeed("systemctl stop assistant-jupyter-proxy.service")
+          machine.wait_until_fails("systemctl is-active assistant-jupyter.service", timeout=60)
+          got = execute(owner, "print(6 * 7)")
+          assert got["stdout"] == "42", f"assistant-code-vm: the run after an idle stop failed: {got}"
     '';
 }

@@ -10,6 +10,7 @@ let
   inner = 8888;
   tokenDir = "/run/assistant-code";
   tokenFile = "${tokenDir}/jupyter.env";
+  slice = "assistant-jupyter.slice";
   coreutils = lib.getBin pkgs.coreutils;
   python = pkgs.python3.withPackages (ps: [
     ps.jupyter-server
@@ -57,12 +58,22 @@ let
       "~@privileged"
     ];
     UMask = "0077";
+    Slice = slice;
+    OOMScoreAdjust = 500;
   };
 in
 {
   config = lib.mkIf cfg.enable {
+    sam.memory.expendable.${slice} =
+      "the assistant's Jupyter engine: stateless, started on demand, so a kill fails one code run and the next starts it again; the assistant keeps answering";
+
     systemd = {
       tmpfiles.rules = [ "d ${tokenDir} 0700 root root -" ];
+
+      slices.assistant-jupyter.sliceConfig = {
+        MemoryMax = "640M";
+        MemorySwapMax = 0;
+      };
 
       sockets.assistant-jupyter-proxy = {
         description = "Open WebUI's loopback port to assistant-jupyter";
@@ -97,10 +108,11 @@ in
 
         assistant-jupyter = {
           description = "Jupyter server for Open WebUI's jupyter engine, in a network namespace of its own";
-          wantedBy = [ "multi-user.target" ];
+          unitConfig.StopWhenUnneeded = true;
           environment.HOME = "/tmp";
           serviceConfig = sandbox // {
             ExecStart = "${python}/bin/jupyter-server --JupyterApp.config_file=${jupyterConfig} --ServerApp.ip=127.0.0.1 --ServerApp.port=${toString inner} --ServerApp.port_retries=0 --ServerApp.open_browser=False --ServerApp.terminals_enabled=False --ServerApp.root_dir=/tmp";
+            ExecStartPost = "${lib.getExe pkgs.curl} --silent --output /dev/null --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:${toString inner}/api/status";
             EnvironmentFile = tokenFile;
             WorkingDirectory = "/tmp";
             TemporaryFileSystem = [
@@ -110,8 +122,6 @@ in
             InaccessiblePaths = [ "/nix/var" ];
             Restart = "on-failure";
             RestartSec = 5;
-            MemoryMax = "640M";
-            MemorySwapMax = 0;
             CPUQuota = "100%";
             TasksMax = 64;
           };
@@ -123,7 +133,7 @@ in
           after = [ "assistant-jupyter.service" ];
           unitConfig.JoinsNamespaceOf = "assistant-jupyter.service";
           serviceConfig = sandbox // {
-            ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString inner}";
+            ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=10min 127.0.0.1:${toString inner}";
             MemoryMax = "32M";
             TasksMax = 16;
           };
