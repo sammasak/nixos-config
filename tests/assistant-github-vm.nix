@@ -120,8 +120,8 @@ acerPkgs.testers.runNixOSTest {
       PORT = ${toString port}
       BASE = f"http://127.0.0.1:{PORT}"
       ORIGIN = "https://chat.sammasak.dev"
-      GH_PORT = ${toString gh.port}
-      MCP = f"http://127.0.0.1:{GH_PORT}${gh.path}"
+      MCP = "${gh.url}"
+      GH_PORT = int(MCP.split(":")[2].split("/")[0])
       FUNCTIONS = ${builtins.toJSON gh.functions}
       DUMMY = "${dummy}"
       WRITE = re.compile(r"(^|_)(create|update|merge|delete|push|add|write|edit|assign|submit|fork|remove|dismiss|lock|unlock|close|reopen|set|star|unstar|mark|run|rerun|cancel|resolve)(_|$)")

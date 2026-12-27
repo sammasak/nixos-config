@@ -8,7 +8,9 @@ let
   cfg = config.homelab.assistant;
   nft = lib.getExe pkgs.nftables;
   allowed = [ "root" ] ++ lib.optional config.services.caddy.enable config.services.caddy.user;
-  ports = map (s: toString s.port) (lib.attrValues cfg.toolServers);
+  ports = map (s: lib.head (builtins.match "http://127[.]0[.]0[.]1:([0-9]+).*" s.url)) (
+    lib.attrValues cfg.toolServers
+  );
   table = pkgs.writeText "assistant-port.nft" ''
     table inet assistant-port
     delete table inet assistant-port

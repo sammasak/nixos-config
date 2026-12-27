@@ -13,23 +13,6 @@ let
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
   secretPath = types.nullOr (types.strMatching "/.+");
-  servers = cfg.toolServers;
-  connection = id: s: {
-    type = "mcp";
-    url = "http://127.0.0.1:${toString s.port}${s.path}";
-    path = "";
-    auth_type = "none";
-    key = "";
-    forward_cookies = false;
-    config = {
-      enable = true;
-      function_name_filter_list = lib.concatStringsSep "," s.functions;
-    };
-    info = {
-      inherit id;
-      inherit (s) name description;
-    };
-  };
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
@@ -78,8 +61,8 @@ let
           file_context = true;
         };
       }
-      // lib.optionalAttrs (servers != { }) {
-        toolIds = map (id: "server:mcp:${id}") (lib.attrNames servers);
+      // lib.optionalAttrs (cfg.toolServers != { }) {
+        toolIds = lib.mapAttrsToList toolId cfg.toolServers;
       }
     );
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
@@ -98,7 +81,7 @@ let
     ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
-    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection servers);
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = "[]";
     ENABLE_TETHER = "False";
     ENABLE_SUBAGENTS = "False";
@@ -116,6 +99,28 @@ let
     AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
+  toolId = name: s: if s.type == "mcp" then "server:mcp:${name}" else "server:${name}";
+  connection =
+    name: s:
+    {
+      inherit (s) type url path;
+      auth_type = "none";
+      key = "";
+      config = {
+        enable = true;
+      }
+      // lib.optionalAttrs (s.functions != [ ]) {
+        function_name_filter_list = lib.concatStringsSep "," s.functions;
+      };
+      info = {
+        id = name;
+        inherit (s) name description;
+      };
+    }
+    // lib.optionalAttrs (s.spec != null) {
+      spec_type = "json";
+      inherit (s) spec;
+    };
   env = config.systemd.services.assistant.environment;
   forbidden =
     name:
@@ -148,34 +153,48 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Read-only MCP tool servers on loopback, keyed by Open WebUI's server id, one entry from each server's module: rendered sorted by key into TOOL_SERVER_CONNECTIONS (auth none, no access grants, so admin-only and checked per call), attached to every chat through DEFAULT_MODEL_METADATA's toolIds, admitted at their port only for root and the assistant user, and each server's memoryMax is taken out of assistant.service's cap.";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port, and its memoryMax comes out of assistant.service's cap.";
       type = types.attrsOf (
         types.submodule {
           options = {
+            type = mkOption {
+              type = types.enum [
+                "openapi"
+                "mcp"
+              ];
+              description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
+            };
+            url = mkOption {
+              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
+              description = "The server's base URL, on loopback.";
+            };
+            path = mkOption {
+              type = types.str;
+              default = "";
+              description = "The OpenAPI spec's path under url, when spec is null.";
+            };
+            spec = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "The OpenAPI spec as JSON, sent inline (spec_type json); null: fetched from url and path.";
+            };
             name = mkOption {
               type = types.str;
-              description = "The name Open WebUI shows for the server.";
+              description = "The name the admin menu shows.";
             };
             description = mkOption {
               type = types.str;
-              description = "What the server reads, shown in Open WebUI.";
-            };
-            port = mkOption {
-              type = types.port;
-              description = "The server's port on 127.0.0.1.";
-            };
-            path = mkOption {
-              type = types.strMatching "/.*";
-              default = "/mcp";
-              description = "The Streamable HTTP endpoint's path.";
+              default = "";
+              description = "The description the admin menu shows.";
             };
             functions = mkOption {
-              type = types.nonEmptyListOf (types.strMatching "[a-z_]+");
-              description = "The only tools sent to the model (function_name_filter_list).";
+              type = types.listOf (types.strMatching "[a-z_]+");
+              default = [ ];
+              description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
             };
             memoryMax = mkOption {
               type = types.ints.positive;
-              description = "The server unit's MemoryMax in MiB, taken out of assistant.service's cap so the host's memory budget does not move.";
+              description = "The MiB the server's units may use (its MemoryMax), taken out of assistant.service's cap so the host's memory budget does not move; the server's module sets its own cap from this.";
             };
           };
         }
@@ -226,7 +245,7 @@ in
         Restart = "on-failure";
         RestartSec = 5;
         MemoryMax = "${
-          toString (1920 - lib.foldl' (sum: s: sum + s.memoryMax) 0 (lib.attrValues servers))
+          toString (1920 - lib.foldl' (sum: s: sum + s.memoryMax) 0 (lib.attrValues cfg.toolServers))
         }M";
         ProtectSystem = "strict";
         ProtectHome = true;
