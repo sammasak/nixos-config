@@ -78,7 +78,7 @@ acerPkgs.testers.runNixOSTest {
         assert got == want, f"assistant-vm: retired path or wrong unit paths: {got}"
         assert not any(k.startswith("WEBUI_AUTH_TRUSTED_") or k.startswith("OLLAMA_") for k in env), env
         backup = show("assistant-backup.service", "StateDirectory", "User")
-        assert backup == {"StateDirectory": "assistant-backup", "User": "assistant"}, backup
+        assert backup == {"StateDirectory": "assistant-backup backup-metrics/assistant-backup", "User": "assistant"}, backup
 
 
     def snapshot():
