@@ -153,7 +153,7 @@ host the picker reads; running goes
 back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
 result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim; from mergeable, a later
-grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head.
+grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head, at the item's stage (**Stages.**).
 `rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
 prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
 `closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
@@ -161,6 +161,15 @@ prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR i
 red check or a failed proof. `prove`: the picker starts the proof and posts `Prove: <host> (head <sha>)`. `settled`:
 a reading on every scheduled host, or `Live: PASS (<sha>) none`. `released`: the hold's reason is gone and the
 coordinator relabels ready. `drop`: a `Drop: <reason>` line. `archived`: the item leaves the factory.
+
+**Stages.** From `stages` in pkgs/factory-machine/table.json (docs/adr/0104-staged-review.md). An item's stage is its one `stage:N` label; no label, two, or a PR's lower than its closing issue's reads as 4. A grade's stage is its `Stage: N` line, 4 without one. `nine_or_more` holds for a grade of 9 or more on the head whose `Stage:` is at least the item's stage; a grade below the item's stage is no verdict.
+
+| Stage | Name | The review's question |
+| --- | --- | --- |
+| 1 | working | Is it safe, and does it do its one thing? |
+| 2 | integration | Stage 1, and: does it keep its contracts with the services around it? |
+| 3 | quality | Stage 2, and: are the failure modes handled and the numbers real? |
+| 4 | maintainability | Everything: glue, structure, docs, tests. |
 
 **Assigned.** An item is assigned while a `worker_task_info` names its number: a slot's checkout on branch
 `pool/<repo>-<N>`. The exporter counts the rest per state as `factory_state_unassigned_items`, with the oldest one's
@@ -208,6 +217,9 @@ Where this differs from #1939, and from the code:
    has no taker, and the coordinator labels by hand.
 8. **Other repos.** A skills or herman item is completed at merge. Its pin PR in the deploy repo is a new item. Only
    `factory_pin_behind_seconds` (alert `FactoryPinBehind`, 3 days) ties the two.
+9. **Stage.** The exporter reads `stage:N` labels and `Stage: N` lines. A PR with no closing issue or more than one,
+   or with a label list not read whole, reads as 4; a comment's stage is its lowest whole `Stage: N` line. The picker
+   and prove-pr read neither yet, so to them every grade counts at every stage.
 
 ## B. Worker slot
 
