@@ -859,6 +859,11 @@ def main():
                                              DEPLOY_DUE_LIVE_TIMEOUT="1")
         check(rc == 0 and got["19"]["result"] == "fail" and "ran past 1 s" in err and time.monotonic() - started < 20,
               f"--live: a check running past the timeout is fail ({rc}, {got}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #14 from sammasak/pool/x-14"),
+                                             FAKE_LIVE=json.dumps({}))
+        check(rc == 0 and "14" not in got and [a for a in nixed if a[0] == "build"] == [],
+              f"--live: a PR naming no check on a host with no liveChecks gets no batch entry, nothing built "
+              f"({rc}, {got}, {nixed})")
         unknown_run = {"sha": HEAD, "check": "", "result": "unknown"}
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
         check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
