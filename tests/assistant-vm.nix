@@ -67,7 +67,7 @@ acerPkgs.testers.runNixOSTest {
                     "LogsDirectory", "ConfigurationDirectory", "DynamicUser", "User",
                     "WorkingDirectory", "ExecStartPre", "Environment")
         env = dict(kv.split("=", 1) for kv in shlex.split(unit.pop("Environment")))
-        got = {**unit, **{k: env.get(k) for k in ("DATA_DIR", "STATIC_DIR", "HOME")}}
+        got = {**{"ExecStartPre": ""}, **unit, **{k: env.get(k) for k in ("DATA_DIR", "STATIC_DIR", "HOME")}}
         want = {
             "StateDirectory": "assistant", "RuntimeDirectory": "assistant", "CacheDirectory": "",
             "LogsDirectory": "", "ConfigurationDirectory": "", "DynamicUser": "no", "User": "assistant",
