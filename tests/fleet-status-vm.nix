@@ -120,7 +120,7 @@ acerPkgs.testers.runNixOSTest {
           print("PASS: the same key from lenovo's own address is refused")
 
       with subtest("no pty and no forwarding"):
-          _, out = acer.execute(f"{SSH} -tt fleet-status-uptime@{LENOVO} 2>&1")
+          _, out = acer.execute(f"timeout 20 {SSH} -tt fleet-status-uptime@{LENOVO} 2>&1 </dev/null")
           assert "PTY allocation request failed" in out, f"fleet-status-vm: a pty was granted: {out}"
           status, out = acer.execute(f"timeout 20 {SSH} -W 127.0.0.1:22 fleet-status-uptime@{LENOVO} 2>&1 </dev/null")
           assert status != 0 and "prohibited" in out and "SSH-2.0" not in out, f"fleet-status-vm: a port was forwarded: {out}"
