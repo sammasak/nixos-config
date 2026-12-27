@@ -4,3 +4,4 @@ python	+11	#2147	a 9 or more on the head is fix while GitHub calls the PR CONFLI
 python	+12	#2250	the pool refs read page by page under refs/heads/ to --max-pages and compare asked 100 refs a query; retire with the #2091 row
 python	+17	#2144	the transitions settle observes, returned and fired through factory_machine.fire only after the state file is saved, with a seed table of the rows it can fire, the rows it cannot see left out, and the --transitions argument
 python	+17	#2281	the lowest whole Stage: N line of a grade, the stage:N label of a PR and its one closing issue read whole, a grade counted only at or above that stage, and factory_pr_stage; retire with the #2091 row
+python	+6	#2268	a merge owes a host only when a file can change its closure: a module or package one host alone imports (OWNED) owes that host; retire with the #2091 row

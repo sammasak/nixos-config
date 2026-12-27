@@ -1577,6 +1577,35 @@ def check_pins(fo, tmp):
           f" flake.lock ({none}, {got})")
 
 
+def check_reach(fo):
+    """reached() on the fleet's nodes (#2268): a devenv.lock-only merge owes no host; one under the picker's,
+    exporter's or deploy units' sources only lenovo, one in acer's edge, assistant or Authentik modules only acer;
+    those two together both; a monitoring module (every host imports it), an unknown path or a list not read whole
+    every host, and a hosts/<dir>/ file still only that dir."""
+    def owed(*paths, more=False):
+        files = {"pageInfo": {"hasNextPage": more}, "nodes": [{"path": p} for p in paths]}
+        return sorted(fo.reached({"files": files}, TARGETS))
+    every = sorted(TARGETS)
+    cases = {"devenv.lock only": (owed("devenv.lock", "devenv.nix", "devenv.yaml"), []),
+             "lenovo only": (owed("pkgs/factory-pick/factory_pick.py", "pkgs/factory-outcomes/package.nix",
+                                  "pkgs/factory-machine/table.json", "pkgs/deploy-due/deploy_due.py",
+                                  "modules/homelab/deploy-units.nix", "docs/factory-states.md"), ["lenovo"]),
+             "acer only": (owed("modules/homelab/edge.nix", "modules/homelab/assistant.nix",
+                                "modules/homelab/authentik/blueprint.yaml", "pkgs/authentik/package.nix"), ["acer-swift"]),
+             "lenovo and acer": (owed("pkgs/factory-pick/x.py", "modules/homelab/authentik.nix"), ["acer-swift", "lenovo"]),
+             "acer and a host dir": (owed("modules/homelab/edge.nix", "hosts/black-pi/default.nix"),
+                                     ["acer-swift", "black-pi"]),
+             "monitoring": (owed("modules/homelab/monitoring/default.nix"), every),
+             "lenovo and monitoring": (owed("pkgs/factory-pick/x.py", "modules/homelab/monitoring/x.nix"), every),
+             "unknown": (owed("modules/core/fleet.nix"), every),
+             "offhost authentik": (owed("modules/homelab/authentik-offhost.nix"), every),
+             "lookalike": (owed("modules/homelab/edge.nix.orig", "pkgs/factory-picker/x.py"), every),
+             "not read whole": (owed("pkgs/factory-pick/x.py", more=True), every),
+             "none read": (owed(), every)}
+    check(all(g == w for g, w in cases.values()), f"reached() owes each merge the hosts whose closure its files can "
+          f"change ({ {k: v for k, v in cases.items() if v[0] != v[1]} })")
+
+
 def check_hostless(fo, tmp):
     """emit() on scripts/fixtures/factory-outcomes/hostless-prs.json, recent nixos-config merges with no Live: line:
     one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
@@ -1988,6 +2017,7 @@ def main():
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)
+        check_reach(fo)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
         check_closure(fo, tmp, shas)
