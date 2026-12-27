@@ -384,7 +384,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             or (locked or {}).get((s["host"], s["slot"]))}
 
     def expired(c: Claim) -> bool:
-        return c.job in LIMITED and c.slot in named and named[c.slot]["host"] in hosts \
+        return (c.job in LIMITED or c.slot not in busy) and c.slot in named and named[c.slot]["host"] in hosts \
             and now - c.item.times.get(c.id, math.inf) > TIMEOUT
 
     def emptied(c: Claim) -> bool:
@@ -526,14 +526,15 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         on_head = [g for g, head, *_ in grades(it) if it.sha.startswith(head)]
         return "review" if not on_head else "mergeable" if on_head[-1] >= 9 else "fix"
 
-    def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
+    def release(it: Item, c: Claim, ctx: Step, reaped: bool = False,
+                task: tuple[str, str] | None = None) -> list[Step]:
         s = named.get(c.slot)
         h, entries = (hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))) if s else (None, None)
         if not (s and h and max((x for x in claims if x.slot == c.slot), key=lambda x: x.id) is c
                 and (reaped or c.slot not in busy) and h.machines.get(s["slot"]) == "running"
                 and entries is not None and not marked(it, c, ("Freed",)) and marked(it, c, ("Stuck",)) < 2):
             return []
-        name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
+        name, n = task or (it.repo.split("/")[1], str(linked.get(it.key, it).number))
         if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
             return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}", entries > 0, reaped,
                         marked(it, c, ("Stuck",)) > 0)
@@ -602,18 +603,25 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                           **({"edge": ["work-item", "fix", "timeout"]} if fixed else {})})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
-        reaped = False
+        reaped, task = False, None
         if s and h and c.slot in busy and last is c:
             on = h.runs.get(s["slot"], [])
             if len(on) != 1:
                 log(f"{c.slot}: {it.key} is closed, but {len(on)} panes run it, not reaped")
-            elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)]:
-                log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, not reaped")
+            elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)] and not (
+                    len(tail) == 2 and NAME.fullmatch(tail[0].partition("/")[2]) and ISSUE.fullmatch(tail[1])):
+                log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, no item, not reaped")
+            elif tail != [it.repo, str(linked.get(it.key, it).number)] and not marked(it, c, ("Unmatched",)) and (
+                    tail[0] not in {x.repo for x in items}
+                    or any(x.repo == tail[0] and str(x.number) == tail[1] for x in items)):
+                log(f"{c.slot}: {it.key} is closed, but its pane runs {tail[0]}#{tail[1]}, counted, reaped next tick")
+                steps.append({**ctx, "do": "comment", "body": f"Unmatched: {c.slot}\nPane: {tail[0]}#{tail[1]}"})
             else:
                 steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC,
                               "edge": ["slot", "working", "timeout" if timeout else "close"]})
                 reaped = True
-        freed = release(it, c, ctx, reaped)
+                task = (tail[0].partition("/")[2], tail[1])
+        freed = release(it, c, ctx, reaped, task)
         steps += freed
         if timeout and (freed or emptied(c)):
             steps += swap
@@ -731,12 +739,18 @@ def apply(step: dict[str, Any]) -> None:
     issue = f"repos/{repo}/issues/{number}"
     machine = ["herdr", "--machine", step.get("host", "")]
     if step["do"] == "reap":
-        run([*machine, "pane", "run", step["pane"], "/exit"])
-        end = time.monotonic() + step["wait"]
-        while session(machine, step["pane"]):
-            if time.monotonic() > end:
-                raise Failed(f"pane {step['pane']} still runs its session {step['wait']} s after /exit, freed later")
-            time.sleep(1)
+        try:
+            run([*machine, "pane", "run", step["pane"], "/exit"])
+            end = time.monotonic() + step["wait"]
+            while session(machine, step["pane"]):
+                if time.monotonic() > end:
+                    raise Failed(f"pane {step['pane']} still runs its session {step['wait']} s after /exit, "
+                                 "freed later")
+                time.sleep(1)
+        except Failed as e:
+            if '"pane_not_found"' not in str(e):
+                raise
+            log(f"pane {step['pane']} is gone, counted as exited")
     elif step["do"] in ("unit", "emptied"):
         ssh = ["ssh", f"deploy@{step['host']}"]
         try:

@@ -183,7 +183,12 @@ pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
 `implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
-build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
+repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
+(#2176): the first comments `Unmatched: <host>-<slot>` and `Pane: <repo>#<N>` on the claimed item, the next exits the
+pane and frees the slot with the snapshot of the pane's task `<repo>-<N>` before the reset, so the reset still refuses
+to discard anything the snapshot lacks. A pane whose session names no item is never reaped; one started by hand with `worker-start <repo> <N>` names one, so on a slot whose latest claim is closed it is reaped after two ticks, its task snapshot first, and an open
+claim is never counted. A `/exit` or process read that herdr answers `pane_not_found` counts as exited. Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.

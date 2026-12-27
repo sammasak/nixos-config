@@ -3,4 +3,5 @@ python	+84	#2101	the merge, behind --merge, of a PR graded 9 with Evidence and p
 python	+8	#2101	the Prove-retry: count per head and main, so a proof that found another one running on its host is started again on that main and a retried carry is proved in full (#2101)
 python	+20	#2111	the transition events: each picker-owned move prints one factory-transition line and counts in a textfile (#2111); retire with its base row
 python	+17	#2216	the --stamp textfile: the tick's seconds and the count of ticks past the deadline, carried from the last stamp, beside the time of success the unit's gawk wrote before; retire with the base row
+python	+8	#2176	the Unmatched: count and the second-tick reap of a slot whose pane runs another item than its closed claim, with the pane's task snapshot first, and a pane_not_found on /exit counted as exited (#2176)
 python	+22	#2143	the work-item state function and the edges on the unparsed, hold, fix timeout and prove steps, close() picking its outcome through the table guards, and the free that skips its slot edges after Stuck: or starts from dead with no reap (#2143); retire with its base row
