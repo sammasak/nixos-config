@@ -52,7 +52,10 @@ let
     || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
 in
 {
-  imports = [ ./sqlite-backup.nix ];
+  imports = [
+    ./sqlite-backup.nix
+    ./assistant-port.nix
+  ];
 
   options.homelab.assistant = {
     enable = lib.mkEnableOption "Open WebUI as assistant.service, on loopback only, with its own user, state and runtime directories";
