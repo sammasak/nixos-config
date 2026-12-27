@@ -58,12 +58,13 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|(?:.*/)?(?:\.claude|\.agents|\.codex|\.github|\.githooks|skills|agents|secrets)/.*"
                        r"|modules/programs/cli/(?:claude-code|codex|pi)/.*|modules/homelab/finding\.md"
                        r"|flake\.(?:nix|lock)|scripts/lint_ratchet\.py|scripts/glue-ratchet/.*"
-                       r"|(?:scripts/glue-ratchet/)?(?:pkgs/(?:factory-pick|factory-outcomes|nixpkgs-weekly-lane)/.*"
-                       r"|scripts/(?:test-factory-pick|prove-pr|test-prove-pr|gate_probe)\.py"
+                       r"|(?:scripts/glue-ratchet/)?(?:pkgs/(?:factory-pick|factory-outcomes|factory-machine"
+                       r"|nixpkgs-weekly-lane)/.*"
+                       r"|scripts/(?:test-factory-pick|test-factory-machine|prove-pr|test-prove-pr|gate_probe)\.py"
                        r"|pkgs/(?:exec-pool-push-filter|worker-start)/.*|modules/(?:workers|core)/.*|lib/users\.nix"
                        r"|devenv\.(?:nix|lock|yaml)|(?:.*/)?ssh_known_hosts"
                        r"|scripts/test-(?:exec-pool-push-filter|worker-start|workers-eval|worker-permissions)\.py"
-                       r"|flake-modules/(?:exec-pool-push-filter|worker-start)-check\.nix"
+                       r"|flake-modules/(?:exec-pool-push-filter|worker-start|factory-machine)-check\.nix"
                        r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")

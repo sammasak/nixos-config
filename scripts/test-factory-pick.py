@@ -1531,6 +1531,8 @@ PROTECTED_FILES = [
     "modules/programs/cli/pi/key.nix", "modules/homelab/finding.md", "pkgs/factory-pick/factory_pick.py",
     "pkgs/factory-pick/package.nix", "scripts/test-factory-pick.py", "scripts/prove-pr.py", "scripts/test-prove-pr.py",
     "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py", "modules/homelab/factory-pick.nix",
+    "pkgs/factory-machine/factory_machine.py", "pkgs/factory-machine/table.json", "scripts/test-factory-machine.py",
+    "flake-modules/factory-machine-check.nix", "scripts/glue-ratchet/pkgs/factory-machine/factory_machine.py.allow",
     "flake-modules/factory-pick-check.nix", "scripts/glue-ratchet/pkgs/factory-pick/factory_pick.py.allow",
     "scripts/glue-ratchet/scripts/prove-pr.py.allow", "scripts/glue-ratchet/scripts/test-factory-pick.py.allow",
     "skills/x/run.py", "pkgs/y/SKILL.md", ".agents/config.toml", "flake.nix", "flake.lock", "scripts/gate_probe.py",
