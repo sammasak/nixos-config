@@ -36,7 +36,13 @@ FREE_TEXT = {
     "app_launch_url": "https://canary-app-launch-5a6b7c.example/",
     "raise_message": "canary-raise-message-1f2e3d",
     "none_expression": "canary-none-expression-4c5b6a",
+    "gate_basic_user_attribute": "canary-gate-basic-user-attr-5e6f7a",
+    "gate_basic_password_attribute": "canary-gate-basic-password-attr-8b9c0d",
+    "skip_basic_user_attribute": "canary-skip-basic-user-attr-1e2f3a",
+    "skip_basic_password_attribute": "canary-skip-basic-password-attr-4b5c6d",
+    "skip_internal_host": "https://canary-skip-internal-host-7e8f9a.example",
 }
+SKIP_PATHS = "^/public/.*\n^/healthz$"
 FORBIDDEN = re.compile(r"secret|key|token|password|client_id", re.IGNORECASE)
 ALLOWED = {
     "client_id_matches_configured",
@@ -53,6 +59,7 @@ TOP = {
     "blueprints",
     "grafana",
     "domain_gate",
+    "proxy_providers",
     "authentication_flow",
     "stages",
     "default_app_access",
@@ -152,6 +159,34 @@ def seed():
         cookie_secret=COOKIE_SECRET,
         access_token_validity="hours=24",
         refresh_token_validity="days=30",
+        basic_auth_user_attribute=FREE_TEXT["gate_basic_user_attribute"],
+        basic_auth_password_attribute=FREE_TEXT["gate_basic_password_attribute"],
+    )
+    for name, value in (
+        ("seed-skip-blank", "\n"),
+        ("seed-skip-trailing", "^/a\n"),
+        ("seed-skip-middle", "^/a\n\n^/b"),
+    ):
+        ProxyProvider.objects.create(
+            name=name,
+            authorization_flow=authz,
+            invalidation_flow=inval,
+            external_host=f"https://{name}.example",
+            mode="proxy",
+            skip_path_regex=value,
+        )
+    ProxyProvider.objects.create(
+        name="seed-skip",
+        authorization_flow=authz,
+        invalidation_flow=inval,
+        external_host="https://skip.example",
+        internal_host=FREE_TEXT["skip_internal_host"],
+        mode="proxy",
+        skip_path_regex=SKIP_PATHS,
+        intercept_header_auth=False,
+        basic_auth_enabled=True,
+        basic_auth_user_attribute=FREE_TEXT["skip_basic_user_attribute"],
+        basic_auth_password_attribute=FREE_TEXT["skip_basic_password_attribute"],
     )
     outpost, _ = Outpost.objects.update_or_create(
         managed=MANAGED_OUTPOST,
@@ -509,6 +544,53 @@ def main():
                 state["embedded_outpost"]["authentik_host"] == "https://auth.example/"
             )
             assert state["domain_gate"]["mode"] == "forward_domain"
+            assert state["proxy_providers"] == [
+                {
+                    "name": "sammasak-domain-gate",
+                    "mode": "forward_domain",
+                    "skip_path_regex": [],
+                    "unauthenticated_paths_empty": True,
+                    "unauthenticated_paths_has_empty_line": False,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
+                },
+                {
+                    "name": "seed-skip",
+                    "mode": "proxy",
+                    "skip_path_regex": ["^/public/.*", "^/healthz$"],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": False,
+                    "intercept_header_auth": False,
+                    "basic_auth_enabled": True,
+                },
+                {
+                    "name": "seed-skip-blank",
+                    "mode": "proxy",
+                    "skip_path_regex": ["", ""],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": True,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
+                },
+                {
+                    "name": "seed-skip-middle",
+                    "mode": "proxy",
+                    "skip_path_regex": ["^/a", "", "^/b"],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": True,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
+                },
+                {
+                    "name": "seed-skip-trailing",
+                    "mode": "proxy",
+                    "skip_path_regex": ["^/a", ""],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": True,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
+                },
+            ], state["proxy_providers"]
             assert [b["stage"] for b in state["authentication_flow"]["bindings"]] == [
                 "seed-identification",
                 "seed-password",
