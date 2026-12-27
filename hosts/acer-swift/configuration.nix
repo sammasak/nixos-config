@@ -18,6 +18,7 @@ in
     ../../modules/hardware/video/intel.nix
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
+    ../../modules/homelab/assistant-secrets.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
@@ -32,6 +33,7 @@ in
   ];
 
   homelab = {
+    assistant.enable = true;
     journalCollector.enable = true;
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;

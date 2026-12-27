@@ -18,6 +18,7 @@ let
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     OFFLINE_MODE = "True";
     ENABLE_OLLAMA_API = "False";
