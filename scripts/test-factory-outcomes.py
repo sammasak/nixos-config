@@ -79,7 +79,7 @@ if "refs(" in query or "defaultBranchRef" in query:
              and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query))
     asked = re.findall(r"(r\d+): compare\(headRef: \"refs/heads/pool/([^\"]+)\"\) \{ aheadBy \}", query)
     fixture = json.loads(f.read_text()) if f.exists() else {}
-    if "refs(" in query and shape:
+    if "refs(" in query and shape and fixture:
         sys.stdout.write(json.dumps({"data": fixture["data"]}))
         sys.exit(0)
     if "refs(" not in query and asked and all(b in fixture.get("ahead", {}) for _, b in asked):
