@@ -139,7 +139,8 @@ class BackupMetricsTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_evaluated_unit_wiring_keeps_identity_state_and_nonblocking_hook(self):
-        expected = {"authentik-backup": ("postgres", None),
+        expected = {"assistant-backup": ("assistant", "assistant-backup"),
+                    "authentik-backup": ("postgres", None),
                     "authentik-offhost": ("root", None),
                     "llm-gateway-backup": ("llm-gateway", "llm-gateway-backup")}
         self.assertEqual(set(unit_spec["units"]), set(expected))

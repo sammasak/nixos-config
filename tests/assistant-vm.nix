@@ -335,5 +335,25 @@ acerPkgs.testers.runNixOSTest {
         stranger = signin("stranger")["token"]
         assert users()[PEOPLE["stranger"]["email"]][0] == "pending", users()
         guarded(owner, stranger, chat)
+
+    with subtest("without a session key the unit refuses to start and writes no key of its own"):
+        good = machine.succeed("cat /run/assistant-vm.env")
+        for env in ["OAUTH_CLIENT_SECRET=x\n", "WEBUI_SECRET_KEY=\nOAUTH_CLIENT_SECRET=x\n"]:
+            machine.succeed("systemctl stop assistant.service")
+            machine.succeed(f"printf %s {shlex.quote(env)} > /run/assistant-vm.env")
+            since = machine.succeed("date +%s").strip()
+            machine.succeed("systemctl start assistant.service")
+            machine.wait_until_succeeds(
+                f"journalctl -u assistant.service --since @{since} | grep -q 'WEBUI_SECRET_KEY is not set'"
+                " || test -e /var/lib/assistant/.webui_secret_key",
+                timeout=300,
+            )
+            keys = machine.succeed("find / -xdev -name .webui_secret_key").strip()
+            assert keys == "", f"assistant-vm: Open WebUI wrote its own session key: {keys}"
+            machine.fail(f"curl -fsS {BASE}/health")
+        machine.succeed("systemctl stop assistant.service")
+        machine.succeed(f"printf %s {shlex.quote(good)} > /run/assistant-vm.env")
+        machine.succeed("systemctl start assistant.service")
+        serving()
   '';
 }

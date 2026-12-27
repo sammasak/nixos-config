@@ -18,6 +18,7 @@ let
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     OFFLINE_MODE = "True";
     ENABLE_OLLAMA_API = "False";
@@ -124,7 +125,7 @@ in
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "2G";
+        MemoryMax = "1920M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

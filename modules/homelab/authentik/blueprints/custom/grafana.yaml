@@ -3,11 +3,29 @@ metadata:
   name: Grafana OIDC Provider
 entries:
   - model: authentik_core.group
+    id: grafana-viewers
+    state: present
+    identifiers:
+      name: grafana-viewers
+    attrs:
+      name: grafana-viewers
+
+  - model: authentik_core.group
+    id: grafana-admins
     state: present
     identifiers:
       name: grafana-admins
     attrs:
       name: grafana-admins
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: superusers
+    state: present
+    identifiers:
+      name: sammasak-superusers
+    attrs:
+      name: sammasak-superusers
+      expression: return request.user.is_superuser
 
   - model: authentik_providers_oauth2.oauth2provider
     id: grafana-provider
@@ -36,6 +54,7 @@ entries:
       refresh_token_validity: "days=30"
 
   - model: authentik_core.application
+    id: grafana-application
     state: present
     identifiers:
       slug: grafana
@@ -46,3 +65,39 @@ entries:
       policy_engine_mode: any
       open_in_new_tab: false
       launch_url: https://grafana.sammasak.dev
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf grafana-application
+      group: !KeyOf grafana-viewers
+    attrs:
+      order: 0
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf grafana-application
+      group: !KeyOf grafana-admins
+    attrs:
+      order: 10
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf grafana-application
+      policy: !KeyOf superusers
+    attrs:
+      order: 20
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
