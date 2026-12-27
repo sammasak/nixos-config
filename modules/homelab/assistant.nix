@@ -115,7 +115,7 @@ in
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "2G";
+        MemoryMax = "1920M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
