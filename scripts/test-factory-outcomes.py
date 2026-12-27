@@ -485,8 +485,8 @@ def check_branches(exe, tmp):
     """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR whose
     head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its tip and
     one not ahead do not; a repository
-    with none writes 0 and 0; one whose query fails writes neither and marks <repo>-branches failed; 100 refs with more
-    behind them are truncated."""
+    with none writes 0 and 0; one whose refs or compare query fails writes neither and marks <repo>-branches failed;
+    100 refs with more behind them are truncated."""
     fx = tmp / "branches-fx"
     fx.mkdir()
 
@@ -496,7 +496,8 @@ def check_branches(exe, tmp):
 
     def write(repo, refs, more=False):
         data = {"refs": {"pageInfo": {"hasNextPage": more}, "nodes": [n for n, _ in refs]}}
-        ahead = {n["name"]: a for n, a in refs if n["target"]["oid"] not in {p["headRefOid"] for p in n["associatedPullRequests"]["nodes"]}}
+        ahead = {n["name"]: a for n, a in refs
+                 if a is not None and n["target"]["oid"] not in {p["headRefOid"] for p in n["associatedPullRequests"]["nodes"]}}
         (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}, "ahead": ahead}))
 
     write("skills", [ref("skills-1", "2026-12-21T07:00:00Z", [], 2), ref("skills-2", "2026-12-21T11:00:00Z", [], 1),
@@ -504,9 +505,10 @@ def check_branches(exe, tmp):
                      ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
                      ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
     write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)], more=True)
+    write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
-    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config",
+    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config,paddock",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
@@ -517,11 +519,11 @@ def check_branches(exe, tmp):
             key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
             key(failed, source="skills-branches"): 0, key(truncated, source="skills-branches"): 0,
             key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
-            key(failed, source="nixos-config-branches"): 1}
+            key(failed, source="nixos-config-branches"): 1, key(failed, source="paddock-branches"): 1}
     check(r.returncode == 0 and got == want,
           f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
           f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
-          f"failed query writes no series and marks it failed ({got}, {r.stderr[-300:]})")
+          f"failed refs query and paddock's failed compare query write no series and mark it failed ({got}, {r.stderr[-300:]})")
 
 
 def check_state_file(fo, tmp):
