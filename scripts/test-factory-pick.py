@@ -407,6 +407,31 @@ def check_selection(tmp):
     check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#6", "triage")],
           f"every page of comments is read: a claim on the second page keeps the item in flight ({r.claims()}, {r.err[-300:]})")
 
+    world = {"issues": {"o/s": [issue(3, 1, "agent:pool-ready")], "o/r": [issue(7, 1, "agent:pool-ready"),
+                                                                            issue(9, 3, "agent:pool-ready", "hotfix")]}}
+    r = run(tmp, world, slots=[slot("dev1")], args=("--repo", "o/s", "--repo", "o/r"))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#9", "implement")],
+          f"a hotfix issue is implemented before older ready issues of every repo ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(9, 3, "hotfix")]},
+             "pulls": {"o/r": [pull(21, 2, ref="pool/r-20")]}}
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#9", "triage")],
+          f"a hotfix issue's triage goes before a PR's review ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(30, 2, "agent:pool-running", "hotfix")]},
+             "pulls": {"o/r": [pull(21, 2, ref="pool/r-20"), pull(22, 4, ref="pool/r-30")]}}
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#22", "review")],
+          f"a PR linked to a hotfix issue is reviewed before an older PR ({r.claims()}, {r.err[-300:]})")
+    world["issues"]["o/r"][1]["labels"] = [{"name": "agent:pool-running"}]
+    world["pulls"]["o/r"][1]["labels"] = [{"name": "hotfix"}]
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#22", "review")],
+          f"a PR labelled hotfix is reviewed before an older PR ({r.claims()}, {r.err[-300:]})")
+    world["pulls"]["o/r"][1]["labels"] = []
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#21", "review")],
+          f"without hotfix the older PR is reviewed first ({r.claims()}, {r.err[-300:]})")
+
 
 def check_stops(tmp):
     stops = ["agent:pool-hold", "agent:pool-parked", "epic", "question", "needs-owner", "blocked", "tracking",

@@ -21,9 +21,10 @@ grade's Evidence: line quoted. A 9/10 head GitHub calls conflicting gets, once, 
 fresh clone merges origin/main into the graded head and pushes it only when git merges clean and `git show
 --remerge-diff` is empty, then posts Main-merged: (else Main-merge-failed:, which hands it to a fix as before, as
 does no result in 20 min); the grade carries to that head when its parents are the graded head and a commit the
-compare API puts on main, and the merge comment names those facts. A slot whose guest has the heavy-work lock open
-(worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane, so it is not reset
-under its build (#2073). Dry run unless --apply."""
+compare API puts on main, and the merge comment names those facts. An item labelled hotfix, or linked to one, goes
+first in every queue: triage, implement, review, fix, prove and merge. A slot whose guest has the heavy-work lock
+open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane, so it is not
+reset under its build (#2073). Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ USER = "lukas"
 POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 MANUAL = "agent:no-auto-merge"
+HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
 PROVEN = {f"{AUTHOR}/herman", f"{AUTHOR}/nixos-config"}
@@ -701,7 +703,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if timeout:
                 bad.add(it.key)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
-                  key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
+                  key=lambda c: (not any(HOTFIX in x.labels for x in group(c[1])), not c[1].pr,
+                                 repos.index(c[1].repo), c[1].created, c[1].number))
     for _, it in (c for c in pool if c[0] == "ready"):
         log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, back to {READY}")
         groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY},
