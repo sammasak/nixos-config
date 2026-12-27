@@ -144,8 +144,9 @@ Voice input (#2297) runs in assistant.service, under its `MemoryMax`: the packag
 separate speech service would take its cap out of the same budget. The model is Systran/faster-whisper-small
 (multilingual, so English and Swedish; 484 MB `model.bin`), four files fetched by hash from Hugging Face at a pinned
 revision into one store path, which faster-whisper loads as a directory without asking the hub. It loads at the first
-transcription and stays. In `assistant-vm` (2 vCPUs) a 2.4 s English clip took 20 s cold, a second clip 16 s warm,
-and the unit's `MemoryPeak` was 1685 MiB, which counts the model file's page cache. `base` (145 MB) would be about
+transcription and stays. In `assistant-vm` (2 vCPUs) a 2.4 s English clip took 20 to 23 s cold, a second clip 16 to
+20 s warm; after both, the unit held 973 MiB of anonymous memory and 507 MiB of page cache (the model file, which the
+kernel reclaims before `MemoryMax` bites), with a `MemoryPeak` of 1685 MiB. `base` (145 MB) would be about
 three times faster and lighter, but much weaker in Swedish; it is a four-hash change here if `small` proves too slow on
 the phone. The microphone needs a secure context, which chat.sammasak.dev is; the edge's chat route sets no CSP,
 Permissions-Policy or body limit. The unit has no ffmpeg: faster-whisper decodes the browser's WebM or MP4 itself,
