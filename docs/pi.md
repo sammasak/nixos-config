@@ -101,6 +101,45 @@ Knowledge attached to a model is not used under native function calling: a Knowl
 model's `builtin_tools` capability on, or legacy function calling, or a tool server, and is pasted whole while the
 bypass is on.
 
+Every setting in Open WebUI's admin menu comes from `modules/homelab/assistant.nix` (#2297). With
+`ENABLE_PERSISTENT_CONFIG=False` and `ENABLE_OAUTH_PERSISTENT_CONFIG=False`, 0.14.3 reads each key of `config.py`'s
+`DEFAULT_CONFIG` from the environment and the package's own defaults, never from the database's `config` table
+(its `Config` model's `persistent_enabled_for`, `get` and `upsert`). An admin's save there lands in the process's memory
+only: it holds until the next restart of assistant.service, then the environment wins again. `assistant-vm` proves
+it: a Subagents save through the admin API writes no row and is gone after a restart, and rows written straight into
+the table for web search, image generation, subagents, Google Drive and code execution change nothing.
+
+| Admin section | State, and what pins it |
+|---------------|-------------------------|
+| General | On, from the sign-in pins: `WEBUI_URL`, `ENABLE_SIGNUP=False`, `DEFAULT_USER_ROLE=pending`, `ENABLE_API_KEYS=False`, `ENABLE_COMMUNITY_SHARING=False` |
+| Features | Memories, notes, canvas, artifacts, calendar, automations off (#2278's `ENABLE_*`); channels, teams and apps off by the package's defaults; Tether off (`ENABLE_TETHER=False`): it lets a user's own device serve models and tools through acer, which friends must not do |
+| System Model | Title generation on (package default); follow-up, tags, retrieval and search query generation off (`ENABLE_*_GENERATION=False`): one extra model call each |
+| Users, Groups | Database rows by design: Authentik sign-in creates each user, `OAUTH_ADMIN_ROLES=assistant-owners` with `ENABLE_OAUTH_ROLE_MANAGEMENT` sets the role at every sign-in |
+| Teams | Off, the package's `ENABLE_TEAMS` default |
+| Functions | Off (`ENABLE_FUNCTIONS=False`): a function is admin-written Python that runs inside assistant.service, and Open WebUI's plugin loader refuses to load one |
+| Authentication | Authentik OIDC only (`OAUTH_*`, `OPENID_*`); password, login form, LDAP, API keys and trusted headers off |
+| Connections | One OpenAI-compatible connection, the llm-gateway on loopback (`ENABLE_OPENAI_API`, `OPENAI_API_BASE_URL`, the key from `gatewayKeyFile`), whose assistant project admits self-hosted models only; Ollama off (`ENABLE_OLLAMA_API=False`) |
+| Models | Defaults for every model pinned (`DEFAULT_MODEL_METADATA`); a per-model override is a database row, see below |
+| Subagents | Off (`ENABLE_SUBAGENTS=False`): each subagent is more calls on the one self-hosted model |
+| Analytics | On, the package default: it reads the local chat database, no egress |
+| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`) with none connected (`TOOL_SERVER_CONNECTIONS=[]`; the read-only notes server of `docs/adr/0105-assistant-notes-and-calendar.md` becomes its first entry); machines none (`MACHINE_CONNECTIONS=[]`); Python tools off (`ENABLE_TOOLS=False`, as Functions) |
+| Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings bypassed (`BYPASS_EMBEDDING_AND_RETRIEVAL`), Knowledge not usable offline (ADR 0105); Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
+| Web Search | Off (`ENABLE_WEB_SEARCH=False`, `WEB_SEARCH_ENGINE=""`): every engine but SearXNG is a hosted API with a key; SearXNG is a NixOS module, but a new always-on service that queries public engines from acer does not fit acer's memory budget today |
+| Code Execution | On in the browser (`ENABLE_CODE_EXECUTION=True`, `CODE_EXECUTION_ENGINE=pyodide`): Pyodide and its wheels ship in the open-webui-frontend store path, so it runs on the phone at no server cost; unproven live. The code interpreter stays off (#2278) |
+| Interface | The package's defaults; banners and prompt suggestions saved here last until a restart |
+| Audio | Speech to text: the local Whisper engine (`AUDIO_STT_ENGINE=""`), which fails until a model is on disk: `OFFLINE_MODE` sets `HF_HUB_OFFLINE`, so the download is refused (the error of #2297); text to speech: the browser's own voices (`AUDIO_TTS_ENGINE=""`), nothing server side; realtime voice off (`AUDIO_REALTIME_ENABLED=False`: OpenAI's hosted API) |
+| Images & Videos | Off (`ENABLE_IMAGE_GENERATION`, `ENABLE_IMAGE_EDIT`, `ENABLE_IMAGE_PROMPT_GENERATION`, `ENABLE_VIDEO_GENERATION`): the engines are OpenAI and Gemini (hosted keys) or AUTOMATIC1111 and ComfyUI (a GPU acer lacks) |
+| Pipelines | Off: a pipelines server would be a second connection, and the only one is the gateway |
+| Database | Export and import, the package defaults; an imported config lands in memory only, as above |
+
+What can still drift, as rows outside the `config` table that persistent config does not cover: per-model overrides
+and custom models (the `model` table: a model's system prompt, parameters and capabilities beat
+`DEFAULT_MODEL_METADATA` for that model), prompts, skills, Knowledge, groups, and each user's own settings (the
+`user` row's `settings`, such as the speech engine a user picks in their own Settings). Tool and function rows can be
+created but never load while `ENABLE_TOOLS` and `ENABLE_FUNCTIONS` are off. `assistant-vm` runs on an empty database
+and cannot see acer's; a drift there shows in a live read, as the assistant user on acer:
+`sqlite3 /var/lib/assistant/data/webui.db 'SELECT id FROM model'`, empty while no model is overridden.
+
 Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
 and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is
 accepted and not a sign-out: the browser session is Open WebUI's own cookie (`BROWSER_SESSION_MAX_AGE`), and the row

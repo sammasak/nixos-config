@@ -118,6 +118,24 @@ acerPkgs.testers.runNixOSTest {
         "ui.enable_signup": "true",
         "ui.enable_login_form": "true",
         "auth.enable_api_keys": "true",
+        "web.search.enable": "true",
+        "image_generation.enable": "true",
+        "subagents.enable": "true",
+        "google_drive.enable": "true",
+        "code_execution.enable": "false",
+    }
+    DECLARED = {
+        "enable_web_search": False,
+        "enable_image_generation": False,
+        "enable_video_generation": False,
+        "enable_subagents": False,
+        "enable_google_drive_integration": False,
+        "enable_onedrive_integration": False,
+        "enable_tools": False,
+        "enable_functions": False,
+        "enable_tool_servers": True,
+        "enable_code_execution": True,
+        "tether": False,
     }
 
 
@@ -232,7 +250,7 @@ acerPkgs.testers.runNixOSTest {
 
     def api(method, path, token, body=None, bearer=False):
         auth = f"Authorization: Bearer {token}" if bearer else f"Cookie: token={token}"
-        data = f"-H 'Content-Type: application/json' -d '{json.dumps(body)}' " if body is not None else ""
+        data = f"-H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))} " if body is not None else ""
         out = machine.succeed(f"curl -s -w '\\n%{{http_code}}' -X {method} -H 'Origin: {ORIGIN}' -H '{auth}' {data}{BASE}{path}")
         text, _, status = out.rpartition("\n")
         return int(status), text
@@ -295,6 +313,36 @@ acerPkgs.testers.runNixOSTest {
         assert row == "completed|assistant-vm-attachment", f"assistant-vm: an attached text file is not kept as text without embeddings: {row} {out}"
 
 
+    def declared(owner):
+        status, text = api("GET", "/api/config", owner)
+        config = json.loads(text)
+        got = {n: config["features"].get(n) for n in DECLARED}
+        got["code"] = config["code"]["engine"]
+        got["audio"] = {k: config["audio"][k]["engine"] for k in ("stt", "tts")}
+        want = {**DECLARED, "code": "pyodide", "audio": {"stt": "", "tts": ""}}
+        assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
+
+
+    def admin_write(owner):
+        status, text = api("GET", "/api/v1/configs/subagents", owner)
+        form = json.loads(text)
+        assert status == 200 and form["ENABLE_SUBAGENTS"] is False, (status, text)
+        status, text = api("POST", "/api/v1/configs/subagents", owner, {**form, "ENABLE_SUBAGENTS": True})
+        assert status == 200 and json.loads(text)["ENABLE_SUBAGENTS"] is True, (status, text)
+        stored = machine.succeed(
+            f"runuser -u assistant -- sqlite3 {DB} \"SELECT count(*) FROM config WHERE key='subagents.enable'\""
+        ).strip()
+        assert stored == "0", "assistant-vm: an admin write reached the database"
+        machine.succeed("systemctl restart assistant.service")
+        serving()
+        owner = signin("owner")["token"]
+        status, text = api("GET", "/api/v1/configs/subagents", owner)
+        assert status == 200 and json.loads(text)["ENABLE_SUBAGENTS"] is False, (
+            f"assistant-vm: an admin write outlived a restart: {status} {text}")
+        declared(owner)
+        return owner
+
+
     machine.start()
     machine.wait_for_unit("multi-user.target")
 
@@ -307,6 +355,8 @@ acerPkgs.testers.runNixOSTest {
     with subtest("empty database: a non-owner signing in first gets no admin and no access, the owner gets admin"):
         owner, stranger = first_signins()
         prompt_cut(owner)
+        declared(owner)
+        owner = admin_write(owner)
         status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
         assert status == 200, (status, text)
         chat = json.loads(text)["id"]
@@ -340,6 +390,7 @@ acerPkgs.testers.runNixOSTest {
         effective_paths()
         serving()
         assert rows() == OVERRIDES, rows()
+        declared(signin("owner")["token"])
         assert machine.succeed("cat /var/lib/assistant/data/uploads/sentinel").strip() == "kept"
         after = snapshot()
         assert after == before, f"assistant-vm: a retired path changed:\n{before}\n{after}"
