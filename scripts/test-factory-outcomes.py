@@ -1263,15 +1263,19 @@ def check_hostless(fo, tmp):
 
 
 def check_markers(fo, tmp):
-    """emit(): a Live: FAIL or a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host makes
-    it live there, at the line's time, and a pass of its own Live-check in the host's .live record at the entry's time;
-    neither on another host, for another PR or as a fail does. The merge stays merged_not_live while it awaits a host."""
+    """emit(): a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host makes it live there, at
+    the line's time, and a pass of its own Live-check in the host's .live record at the entry's time; neither on another
+    host, for another PR or as a fail does. A Live: FAIL line and a .live fail are readings too: both sources merge by
+    time per host, the newest wins, and a host whose newest reading is a fail awaits live (failed_live) even when its
+    files owe it nothing or it is not scheduled, that host only (#2137). The merge stays merged_not_live while it awaits
+    a host."""
     targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
                "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True},
                "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}
     entry = lambda result, at=1797830000: {"sha": "abcdef1" + "0" * 33, "check": "x", "result": result, "at": at}
     got = {}
-    for name, body, checks in [
+    hostless = {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "docs/x.md"}]}
+    for name, body, checks, *files in [
             ("none", "", {}), ("fail", "Live: FAIL (abcdef1) acer-swift curl", {}),
             ("text-only", "Live: PASS (abcdef1) none text-only", {}), ("host", "Live: PASS (abcdef1) acer-swift curl", {}),
             ("quoted", "> Live: PASS (abcdef1) acer-swift curl", {}),
@@ -1285,9 +1289,26 @@ def check_markers(fo, tmp):
             ("pass-then-fail", [("10:00", "Live: PASS (abcdef1) acer-swift curl"), ("10:30", "Live: FAIL (abcdef1) acer-swift curl"),
                                 ("10:40", "Live: PASS (abcdef1) black-pi curl")], {}),
             ("fail-then-pass", [("10:00", "Live: PASS (abcdef1) acer-swift a"), ("10:30", "Live: FAIL (abcdef1) acer-swift b"),
-                                ("10:40", "Live: PASS (abcdef1) acer-swift c"), ("10:50", "Live: PASS (abcdef1) acer-swift d")], {})]:
+                                ("10:40", "Live: PASS (abcdef1) acer-swift c"), ("10:50", "Live: PASS (abcdef1) acer-swift d")], {}),
+            ("fail-alone", "Live: FAIL (abcdef1) acer-swift curl", {}, hostless),
+            ("record-fail-alone", "", {"black-pi": {"1": entry("fail", 1797847200)}}, hostless),
+            ("record-then-fail", "Live: FAIL (abcdef1) black-pi curl", {"black-pi": {"1": entry("pass", 1797846000)}}),
+            ("fail-then-record", [("10:00", "Live: FAIL (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("pass", 1797849600)}}),
+            ("record-fail-then-pass", [("10:30", "Live: PASS (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("fail", 1797847200)}}),
+            ("pass-then-record-fail", [("10:00", "Live: PASS (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("fail", 1797849000)}}),
+            ("same-time", [("10:00", "Live: PASS (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("fail", 1797847200)}}, hostless),
+            ("fail-other-pass", [("10:00", "Live: FAIL (abcdef1) acer-swift curl"), ("10:30", "Live: PASS (abcdef1) black-pi curl")],
+             {}, hostless),
+            ("fail-unscheduled", "Live: FAIL (abcdef1) lenovo curl", {}, hostless),
+            ("fail-pass-fail", [("10:00", "Live: FAIL (abcdef1) acer-swift a"), ("10:30", "Live: PASS (abcdef1) acer-swift b"),
+                                ("10:40", "Live: FAIL (abcdef1) acer-swift c")], {}, hostless),
+            ("fail-then-none", [("10:00", "Live: FAIL (abcdef1) acer-swift curl"), ("10:30", "Live: PASS (abcdef1) none text-only")], {})]:
         pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
-              "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
+              "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "", **({"files": files[0]} if files else {}),
               "comments": {"nodes": [{"body": t, "createdAt": f"2026-12-21T{at}:00Z"} for at, t in
                                      (body if isinstance(body, list) else [("10:00", body)] if body else [])]}}
         out = fo.Out()
@@ -1298,18 +1319,39 @@ def check_markers(fo, tmp):
         got[name] = (hosts("factory_pr_awaiting_live_timestamp_seconds"), hosts("factory_pr_verified_live_timestamp_seconds"),
                      st and st[0])
     a, b, at = "acer-swift@1797843600", "black-pi@1797843600", "@1797847200"
-    want = {"none": ([a, b], [], "merged_not_live"), "fail": ([], [], None), "text-only": ([], [], None),
+    want = {"none": ([a, b], [], "merged_not_live"), "fail": ([a, b], [], "merged_not_live"), "text-only": ([], [], None),
             "host": ([b], ["acer-swift" + at], "merged_not_live"), "quoted": ([a, b], [], "merged_not_live"),
             "both": ([], ["acer-swift" + at, "black-pi" + at], None),
             "record": ([a], ["black-pi@1797830000"], "merged_not_live"),
             "record-earlier": ([a], ["black-pi@1797829000"], "merged_not_live"),
             "record-fail": ([a, b], [], "merged_not_live"), "record-other": ([a, b], [], "merged_not_live"),
             "record-odd": ([a, b], [], "merged_not_live"),
-            "pass-then-fail": ([a], ["black-pi@1797849600"], "merged_not_live"), "fail-then-pass": ([b], ["acer-swift@1797849600"], "merged_not_live")}
-    check(got == want, f"a recent merge awaits live on each scheduled host without its own reading there; a FAIL or a "
-          f"`none` PASS settles it, a PASS line or a Live-check pass makes it live on that host only, the earlier of "
+            "pass-then-fail": ([a], ["black-pi@1797849600"], "merged_not_live"), "fail-then-pass": ([b], ["acer-swift@1797849600"], "merged_not_live"),
+            "fail-alone": ([a], [], "merged_not_live"), "record-fail-alone": ([b], [], "merged_not_live"),
+            "record-then-fail": ([a, b], [], "merged_not_live"),
+            "fail-then-record": ([b], ["acer-swift@1797849600"], "merged_not_live"),
+            "record-fail-then-pass": ([b], ["acer-swift@1797849000"], "merged_not_live"),
+            "pass-then-record-fail": ([a, b], [], "merged_not_live"), "same-time": ([a], [], "merged_not_live"),
+            "fail-other-pass": ([a], ["black-pi@1797849000"], "merged_not_live"),
+            "fail-unscheduled": (["lenovo@1797843600"], [], "merged_not_live"), "fail-pass-fail": ([a], [], "merged_not_live"),
+            "fail-then-none": ([a], [], "merged_not_live")}
+    check(got == want, f"a recent merge awaits live on each scheduled host without its own reading there; a `none` PASS "
+          f"settles it, a FAIL line or a .live fail newest on a host keeps it awaiting there and only there, owed, "
+          f"scheduled or not, the two sources merged by time, a fail winning a tie, a PASS line or a Live-check pass makes it live on that host only, the earlier of "
           f"the two its stamp; a quoted line, a fail, another PR's entry or an odd entry do not, nor a PASS a later FAIL on "
           f"that host overrides; the first PASS after it is the stamp ({got})")
+    pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+          "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
+          "comments": {"nodes": [{"body": "Live: FAIL (abcdef1) acer-swift curl", "createdAt": "2026-12-21T10:00:00Z"}]}}
+    kept = {}
+    for name, state, since in [("same", fo.State({}, set(), same={"nixos-config#1@acer-swift", "nixos-config#1@black-pi"}), 0.0),
+                               ("before-cut", fo.State({}, set()), fo.epoch("2026-12-21T09:30:00Z"))]:
+        out = fo.Out()
+        fo.emit(out, "nixos-config", pr, {}, tmp, state, fo.epoch("2026-12-21T00:00:00Z"), fo.Loop(targets, {}, since))
+        kept[name] = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
+    check(kept == {"same": ["acer-swift"], "before-cut": ["acer-swift"]}, f"a host whose newest reading is a FAIL awaits "
+          f"live even when its deploy kept the previous toplevel or the merge is before --await-since; the other host "
+          f"those exempt does not ({kept})")
 
 
 def check_loop(exe, fo, tmp, src, shas):
