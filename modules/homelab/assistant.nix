@@ -89,7 +89,6 @@ let
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
-    ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = "[]";
@@ -123,6 +122,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-tools.nix
   ];
 
   options.homelab.assistant = {

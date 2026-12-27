@@ -133,7 +133,7 @@ acerPkgs.testers.runNixOSTest {
         "enable_subagents": False,
         "enable_google_drive_integration": False,
         "enable_onedrive_integration": False,
-        "enable_tools": False,
+        "enable_tools": True,
         "enable_functions": False,
         "enable_tool_servers": True,
         "enable_code_execution": True,
