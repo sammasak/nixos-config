@@ -52,11 +52,12 @@ Assignment (nixos-config#2054), only when Prometheus was read: per repository re
 no worker_task_info names by repo and number (unassigned) and the age of the oldest; per job kind of --slots, the free
 slots taking it; and per --slots host with a deploy record its deployed sha, whatever Prometheus said.
 
-Pool branches (nixos-config#2091), per repository: the refs/heads/pool/ branches, the first 100, that hold commits its
-default branch lacks and are the head of no pull request (any state) at their tip commit, their count and the age of
-the oldest head commit; source <repo>-branches. Ahead is aheadBy of Ref.compare, the default branch as base and the
-branch as head, asked in one aliased query for the refs with no such pull request: GitHub fails a query asking compare
-inside the refs connection.
+Pool branches (nixos-config#2091), per repository: the refs/heads/pool/ branches, read page by page up to --max-pages
+under refPrefix refs/heads/ (under refs/heads/pool/ GitHub finds no pull request, nixos-config#2250),
+that hold commits its default branch lacks and are the head of no pull request (any state) at their tip commit, their
+count and the age of the oldest head commit; source <repo>-branches, truncated when the page cap stopped the read. Ahead
+is aheadBy of Ref.compare, the default branch as base and the branch as head, asked in aliased queries of up to 100
+refs each for the refs with no such pull request: GitHub fails a query asking compare inside the refs connection.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --await-since ISO8601 --prometheus URL --probes FILE --slots FILE
@@ -142,10 +143,10 @@ ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $sinc
     }
   }
 }"""
-BRANCHES = """query($owner: String!, $name: String!) {
+BRANCHES = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    refs(refPrefix: "refs/heads/pool/", first: 100) {
-      pageInfo { hasNextPage }
+    refs(refPrefix: "refs/heads/", query: "pool/", first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         name
         target { ... on Commit { oid committedDate } }
@@ -459,18 +460,29 @@ def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict
     return list(found.values()), truncated
 
 
-def unopened(owner: str, repo: str) -> tuple[list[float], bool]:
-    """The head commit times of the pool branches ahead of the default branch with no pull request; True when 100 refs
-    did not hold them all."""
-    refs = graphql(BRANCHES, owner, repo, None)["refs"]
-    tips = [n for n in refs["nodes"]
-            if n["target"]["oid"] not in {pr["headRefOid"] for pr in n["associatedPullRequests"]["nodes"]}]
-    ahead = graphql("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
-                    "defaultBranchRef { " + " ".join(
-                        f"r{i}: compare(headRef: {json.dumps('refs/heads/pool/' + n['name'])}) {{ aheadBy }}"
-                        for i, n in enumerate(tips)) + " } } }", owner, repo, None)["defaultBranchRef"] if tips else {}
-    heads = [epoch(n["target"]["committedDate"]) for i, n in enumerate(tips) if ahead[f"r{i}"]["aheadBy"] > 0]
-    return heads, refs["pageInfo"]["hasNextPage"]
+def unopened(owner: str, repo: str, max_pages: int) -> tuple[list[float], bool]:
+    """The head commit times of the pool branches ahead of the default branch with no pull request, the refs read page
+    by page; True when the page cap stopped short of the last page."""
+    nodes: list[dict[str, Any]] = []
+    after: str | None = None
+    truncated = True
+    for _ in range(max_pages):
+        refs = graphql(BRANCHES, owner, repo, after)["refs"]
+        nodes += refs["nodes"]
+        if not refs["pageInfo"]["hasNextPage"] or not refs["nodes"]:
+            truncated = False
+            break
+        after = refs["pageInfo"]["endCursor"]
+    tips = [n for n in nodes if n["name"].startswith("pool/")
+            and n["target"]["oid"] not in {pr["headRefOid"] for pr in n["associatedPullRequests"]["nodes"]}]
+    heads: list[float] = []
+    for batch in (tips[k:k + 100] for k in range(0, len(tips), 100)):
+        asked = " ".join(f"r{i}: compare(headRef: {json.dumps('refs/heads/' + n['name'])}) {{ aheadBy }}"
+                         for i, n in enumerate(batch))
+        ahead = graphql("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
+                        "defaultBranchRef { " + asked + " } } }", owner, repo, None)["defaultBranchRef"]
+        heads += [epoch(n["target"]["committedDate"]) for i, n in enumerate(batch) if ahead[f"r{i}"]["aheadBy"] > 0]
+    return heads, truncated
 
 
 def timeline(issue: dict[str, Any], start: float, now: float) -> Timeline:
@@ -1025,7 +1037,7 @@ def main(argv: list[str] | None = None) -> int:
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
     for repo in a.repos.split(","):
         try:
-            heads, capped = unopened(a.owner, repo)
+            heads, capped = unopened(a.owner, repo, a.max_pages)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
             print(f"factory-outcomes: {repo} branches: {e}", file=sys.stderr)
             out.add("factory_outcomes_source_failed", 1, source=f"{repo}-branches")
