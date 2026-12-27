@@ -126,9 +126,15 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
 }"""
 HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet/.+"
                       r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
-                      r"|comment-ban-baseline\.json|statix\.toml")
+                      r"|comment-ban-baseline\.json|statix\.toml|devenv\.(?:nix|lock|yaml)")
 WRAPPER = re.compile(r"flake\.(?:nix|lock)|flake-modules/deploy\.nix|pkgs/patches/deploy-rs[^/]*")
 REACH = re.compile(rf"hosts/([^/]+)/(?!ssh_known_hosts$).+|{HOSTLESS.pattern}")
+OWNED = ((re.compile(r"pkgs/(?:factory-pick|factory-outcomes|factory-machine|deploy-due)/.+"
+                     r"|modules/homelab/(?:factory-pick|factory-outcomes|deploy-units|nixpkgs-weekly-lane)\.nix"),
+          "lenovo-21CB001PMX"),
+         (re.compile(r"pkgs/authentik/.+|modules/homelab/authentik/.+"
+                     r"|modules/homelab/(?:edge|assistant|assistant-port|assistant-secrets|authentik)\.nix"),
+          "acer-swift"))
 POOL = "agent:pool-"
 STATES = ("ready", "running", "hold", "parked")
 POOLS = {f"{POOL}{s}" for s in STATES}
@@ -905,13 +911,19 @@ def write_atomic(path: pathlib.Path, text: str) -> None:
 
 def reached(pr: dict[str, Any], targets: dict[str, Any]) -> set[str]:
     """The targets a merge's files reach. Every one, unless the files were read whole (100 or fewer, one or more) and
-    each is a path no host's closure reads (HOSTLESS: docs, top-level Markdown, tests, fixtures, check modules, rule
-    tests, ratchet allow files) or lies under hosts/<dir>/: then the targets whose node is such a dir, none when
-    every file is hostless."""
+    each has a known owner (owns): then the targets whose node owns a file, none when every file is hostless."""
     files = pr.get("files") or {}
-    found = [REACH.fullmatch(n.get("path") or "") for n in files.get("nodes") or []]
-    narrow = (files.get("pageInfo") or {}).get("hasNextPage") is False and found and all(found)
-    return {h for h, t in targets.items() if not narrow or any(m and m[1] == t["node"] for m in found)}
+    owners = [owns(n.get("path") or "") for n in files.get("nodes") or []]
+    narrow = (files.get("pageInfo") or {}).get("hasNextPage") is False and owners and None not in owners
+    return {h for h, t in targets.items() if not narrow or any(t["node"] in o for o in owners if o is not None)}
+
+
+def owns(path: str) -> set[str] | None:
+    """The host nodes whose closure a merged file can change: none for a HOSTLESS path, the dir of hosts/<dir>/, the
+    one host that imports an OWNED module or package, None (every host) for anything else."""
+    if m := REACH.fullmatch(path):
+        return {m[1]} if m[1] else set()
+    return next(({node} for rx, node in OWNED if rx.fullmatch(path)), None)
 
 
 def wraps(pr: dict[str, Any]) -> bool:

@@ -297,7 +297,9 @@ And a slot with a `Stuck:` line and a busy guest shows as busy.
 
 One delivery is one merged PR on one scheduled host its files reach. Only the deploy repository is tracked, for
 merges after the exporter's `--await-since` (#2042's merge, #2073). A merged PR counts until a line settles it, on
-every scheduled host, or when each of its files is hostless or under `hosts/<dir>/` on the hosts of those dirs alone
+every scheduled host, or when each of its files is hostless, under `hosts/<dir>/` or `OWNED` (a module or package one
+host alone imports: the picker, exporter and deploy units on lenovo, edge, assistant and Authentik on acer, #2268) on
+those hosts alone
 (a `hosts/<dir>/ssh_known_hosts` reaches every host: each closure reads them all). It does not count on a host
 whose first deploy containing the merge kept the toplevel drvPath of the deploy just before it, both recorded in
 `/var/lib/deploy/<host>.top` by `deploy-due --record`, unless it may change the deploy wrapper (`flake.nix`,
