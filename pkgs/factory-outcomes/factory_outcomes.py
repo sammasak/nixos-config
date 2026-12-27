@@ -474,10 +474,10 @@ def unopened(owner: str, repo: str, max_pages: int) -> tuple[list[float], bool]:
             and n["target"]["oid"] not in {pr["headRefOid"] for pr in n["associatedPullRequests"]["nodes"]}]
     heads: list[float] = []
     for batch in (tips[k:k + 100] for k in range(0, len(tips), 100)):
+        asked = " ".join(f"r{i}: compare(headRef: {json.dumps('refs/heads/' + n['name'])}) {{ aheadBy }}"
+                         for i, n in enumerate(batch))
         ahead = graphql("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
-                        "defaultBranchRef { " + " ".join(f"r{i}: compare(headRef: {json.dumps('refs/heads/' + n['name'])})"
-                                                         " { aheadBy }" for i, n in enumerate(batch)) + " } } }",
-                        owner, repo, None)["defaultBranchRef"]
+                        "defaultBranchRef { " + asked + " } } }", owner, repo, None)["defaultBranchRef"]
         heads += [epoch(n["target"]["committedDate"]) for i, n in enumerate(batch) if ahead[f"r{i}"]["aheadBy"] > 0]
     return heads, truncated
 
