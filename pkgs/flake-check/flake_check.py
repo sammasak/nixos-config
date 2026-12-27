@@ -145,7 +145,7 @@ def expired(signum: int, frame: object) -> None:
 
 
 def take(lock: Lock | None) -> float:
-    """The seconds waited for the flock on lock, taken once and held until this process exits: 0.0 once held, or
+    """The seconds waited for the flock on lock, held until give_way or let_go lets it go: 0.0 while held, or
     without a lock; TimeoutError past its wait."""
     if not lock or HELD:
         return 0.0

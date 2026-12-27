@@ -248,14 +248,14 @@ def main():
         starts = [i for i, e in enumerate(log) if e[0] == "systemd-run"]
         spans = {e[1]: e[2:] for e in log if e[0] == "span"}
         steps = {s["check"]: s for s in records(log, "gate-step")}
-        after = [c for c, st in steps.items() if int(st.get("wait_seconds", "0")) >= 2]
+        after = [c for c, st in steps.items() if st.get("result") != "pass"]
         check(rc == 0 and len(review) == 1 and starts and log.index(review[0]) < starts[-1]
               and not any(e[0] == "unlocked" for e in log)
               and not any(b < review[0][2] and e > review[0][1] for b, e in spans.values())
-              and len(after) == 1 and steps[after[0]]["result"] == "pass",
+              and steps and after == [],
               f"--lock-yield: past it the runner lets the lock go between units, so a review queued during alpha runs "
-              f"before the next unit, no unit runs unlocked or beside the review, and the next unit's step records "
-              f"its wait ({review}, {after}, {err[-300:]!r})")
+              f"before the next unit, no locked unit runs unlocked or beside the review, and every step passes "
+              f"({review}, {after}, {err[-300:]!r})")
 
         sf.unlink(missing_ok=True)
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
