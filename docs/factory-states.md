@@ -1,7 +1,7 @@
 # Factory state machines
 
-Four machines describe the dark factory: a work item, a worker slot, a delivery, and an improvement to the factory
-itself. Nothing here is a new engine. A state is a fact you can read from GitHub or a host. No new state is stored.
+Five machines describe the dark factory: a work item, a worker slot, a delivery, an improvement to the factory
+itself, and a driver pane (part F). Nothing here is a new engine. A state is a fact you can read from GitHub or a host. No new state is stored.
 The one store that exists is the exporter's `deployed.json`: since-times, breach marks, dwell and breach counters.
 Losing it resets `factory_state_breaches_total` and dwell. The picker (`pkgs/factory-pick/factory_pick.py`) keeps
 nothing. The picker, the exporter (`pkgs/factory-outcomes/factory_outcomes.py`), the deploy timer
@@ -504,3 +504,73 @@ Not enforced. Each row is one future issue. The first three give the most enforc
 | 16 | A staged boot gets its live check | `deploy-due` runs the live checks of a staged deploy at the first run after the boot, when `.boot` is gone | s | deliveries left `unknown` for good goes to 0 |
 | 17 | The deployer is a delivery target | The exporter counts lenovo: a merged PR awaits live there until lenovo's running rev contains it and a reading passes | s | factory changes read live on lenovo |
 | 18 | An unlinked PR gets a review | Picker: an open PR by the owner account with no linked issue is a `review` job; fixture | xs | time a PR sits unlinked (105 min for #2004) |
+
+## F. Driver pane (a Herdr agent pane outside a slot)
+
+A driver pane is an agent pane that Herdr lists on lenovo, acer, msi or asus and that runs no slot's guest shell: a
+coordinator, reviewer or helper session. It is read from `herdr [--machine <h>] agent list` and `pane list` per host,
+and from the files in `~/rev/*-outbox/` outside `posted/`. No series reads it yet: the per-pane state, its seconds in
+state, the outbox count and the three alerts are #2098.
+
+```mermaid
+stateDiagram-v2
+  [*] --> working: opened
+  working --> waiting: lock_wait
+  working --> done_unposted: outbox_written
+  working --> idle: finished
+  working --> dialog: dialog_opened
+  working --> typed: typed
+  working --> gone: closed
+  waiting --> working: resumed
+  waiting --> typed: typed
+  waiting --> gone: closed
+  done_unposted --> idle: posted
+  done_unposted --> gone: closed
+  idle --> working: prompted
+  idle --> gone: closed
+  dialog --> working: answered
+  dialog --> gone: closed
+  typed --> working: ran
+  typed --> gone: closed
+  gone --> [*]: archived
+```
+
+| State | Fact that defines it | Owner | Exits (exact cause) | Limit | Measure |
+| --- | --- | --- | --- | --- | --- |
+| gone | `agent list` no longer names the pane | nobody | none | none | MISSING (#2098) |
+| typed | A `pane run` line sits in the pane's input behind a command that still runs | coordinator | The command ends and the line runs, or the coordinator closes the pane | 5 min | MISSING (#2098) |
+| dialog | The pane shows a dialog (a permission or trust prompt) and its agent waits on it | coordinator | The coordinator answers it | none | MISSING (#2098) |
+| idle | The agent is done and idle at its prompt, with no outbox file outside `posted/` | coordinator | The coordinator gives it a new prompt or closes it | 30 min | MISSING (#2098) |
+| done_unposted | The agent is done and its outbox under `~/rev/*-outbox/` holds a file outside `posted/` | coordinator | The coordinator posts the file and moves it to `posted/` | 15 min | MISSING (#2098) |
+| waiting | The agent waits on its own shell: a command it started, or the heavy-work lock | pane | The command returns or the lock is taken | none | MISSING (#2098) |
+| working | None of the above: the agent is working | pane | It finishes, writes an outbox file, opens a dialog or waits on its shell | none | MISSING (#2098) |
+
+| State | Event | Guard | Next | Owner | Bound |
+| --- | --- | --- | --- | --- | --- |
+| [*] | opened |  | working | coordinator |  |
+| working | lock_wait |  | waiting | pane |  |
+| working | outbox_written |  | done_unposted | pane |  |
+| working | finished |  | idle | pane |  |
+| working | dialog_opened |  | dialog | pane |  |
+| working | typed |  | typed | coordinator |  |
+| working | closed |  | gone | coordinator |  |
+| waiting | resumed |  | working | pane |  |
+| waiting | typed |  | typed | coordinator |  |
+| waiting | closed |  | gone | coordinator |  |
+| done_unposted | posted |  | idle | coordinator |  |
+| done_unposted | closed |  | gone | coordinator |  |
+| idle | prompted |  | working | coordinator |  |
+| idle | closed |  | gone | coordinator |  |
+| dialog | answered |  | working | coordinator |  |
+| dialog | closed |  | gone | coordinator |  |
+| typed | ran |  | working | pane |  |
+| typed | closed |  | gone | coordinator |  |
+| gone | archived |  | [*] | nobody |  |
+
+**Moves.** `opened`: Herdr starts an agent pane outside a slot. `lock_wait`: the agent runs a command in its own
+shell, or waits for the heavy-work lock. `resumed`: that command returned or the lock is taken. `outbox_written`: the
+agent wrote a file in its outbox outside `posted/`. `finished`: the agent is done and wrote no outbox file.
+`dialog_opened`: a dialog opened in the pane. `answered`: the coordinator answered the dialog. `typed`: a `pane run`
+line was typed while a command still runs. `ran`: the typed line runs. `posted`: the coordinator posted the outbox file
+and moved it to `posted/`. `prompted`: the coordinator gave an idle pane a new prompt. `closed`: the pane is gone from
+`agent list`, from any state. `archived`: the pane leaves the factory.

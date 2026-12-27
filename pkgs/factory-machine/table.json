@@ -34,7 +34,14 @@
   ["improvement", "delivered", "coordinator", 1440],
   ["improvement", "held", "coordinator", null],
   ["improvement", "released", "picker", null],
-  ["improvement", "filed", "coordinator", 1440]
+  ["improvement", "filed", "coordinator", 1440],
+  ["pane", "gone", "nobody", null],
+  ["pane", "typed", "coordinator", 5],
+  ["pane", "dialog", "coordinator", null],
+  ["pane", "idle", "coordinator", 30],
+  ["pane", "done_unposted", "coordinator", 15],
+  ["pane", "waiting", "pane", null],
+  ["pane", "working", "pane", null]
  ],
  "sizes": [
   ["work-item", "running", "size:xs", 45],
@@ -137,6 +144,25 @@
   ["improvement", "reverting", "reverted", "", "reverted", "coordinator", null],
   ["improvement", "kept", "archived", "", "[*]", "nobody", null],
   ["improvement", "reverted", "archived", "", "[*]", "nobody", null],
-  ["improvement", "dropped", "archived", "", "[*]", "nobody", null]
+  ["improvement", "dropped", "archived", "", "[*]", "nobody", null],
+  ["pane", "[*]", "opened", "", "working", "coordinator", null],
+  ["pane", "working", "lock_wait", "", "waiting", "pane", null],
+  ["pane", "working", "outbox_written", "", "done_unposted", "pane", null],
+  ["pane", "working", "finished", "", "idle", "pane", null],
+  ["pane", "working", "dialog_opened", "", "dialog", "pane", null],
+  ["pane", "working", "typed", "", "typed", "coordinator", null],
+  ["pane", "working", "closed", "", "gone", "coordinator", null],
+  ["pane", "waiting", "resumed", "", "working", "pane", null],
+  ["pane", "waiting", "typed", "", "typed", "coordinator", null],
+  ["pane", "waiting", "closed", "", "gone", "coordinator", null],
+  ["pane", "done_unposted", "posted", "", "idle", "coordinator", null],
+  ["pane", "done_unposted", "closed", "", "gone", "coordinator", null],
+  ["pane", "idle", "prompted", "", "working", "coordinator", null],
+  ["pane", "idle", "closed", "", "gone", "coordinator", null],
+  ["pane", "dialog", "answered", "", "working", "coordinator", null],
+  ["pane", "dialog", "closed", "", "gone", "coordinator", null],
+  ["pane", "typed", "ran", "", "working", "pane", null],
+  ["pane", "typed", "closed", "", "gone", "coordinator", null],
+  ["pane", "gone", "archived", "", "[*]", "nobody", null]
  ]
 }
