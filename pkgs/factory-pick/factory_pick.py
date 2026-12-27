@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -752,6 +753,25 @@ def pattern(regex: str) -> Any:
     return check
 
 
+def stamp(path: str, rc: int, seconds: float) -> None:
+    old: dict[str, float] = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = {name: float(value) for name, value in (line.split() for line in f)}
+    except (OSError, ValueError):
+        pass
+    late = old.get("factory_pick_ticks_past_deadline_total", 0) + (seconds > DEADLINE)
+    new = {**old, "factory_pick_tick_duration_seconds": round(seconds, 3),
+           "factory_pick_ticks_past_deadline_total": late,
+           "factory_pick_ticks_past_deadline_in_a_row": (old.get("factory_pick_ticks_past_deadline_in_a_row", 0) + 1)
+           * (seconds > DEADLINE)}
+    if rc == 0:
+        new["factory_pick_last_success_timestamp_seconds"] = round(time.time())
+    with open(f"{path}.tmp", "w", encoding="utf-8") as f:
+        f.write("".join(f"{name} {value}\n" for name, value in new.items()))
+    os.replace(f"{path}.tmp", path)
+
+
 def main() -> int:
     started = time.monotonic()
     p = argparse.ArgumentParser(description=__doc__)
@@ -766,6 +786,8 @@ def main() -> int:
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
                    help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
+    p.add_argument("--stamp", help="textfile for the tick's seconds, the counts of ticks past the deadline, in all "
+                                   "and in a row, and, on exit 0, the time of success")
     p.add_argument("--merge", action="store_true",
                    help="merge a PR graded and proved on the current main, and carry a proof to a new main (#2101)")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
@@ -833,6 +855,8 @@ def main() -> int:
                     machine, state, event, *holds = step["edge"]
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions)
+    if a.stamp:
+        stamp(a.stamp, rc, time.monotonic() - started)
     return rc
 
 
