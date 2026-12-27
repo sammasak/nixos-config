@@ -10,7 +10,7 @@ and #2238, `authentik-state-read` logging sanitized state) are the coordinator's
 
 | Item | Value | Source |
 |---|---|---|
-| Tree | VERSIONS_TREE | `modules/homelab/authentik.nix` asserts `version = "2026.5.6"`; evaluated on msi at main 85a8d335 |
+| Tree | `authentik` 2026.5.6, its Python package 2026.5.6, `authentik-outposts` ldap, proxy and radius 2026.5.6 (the embedded outpost is the server package's), PostgreSQL 16.16 | `modules/homelab/authentik.nix` asserts `version = "2026.5.6"`; evaluated on msi at main 85a8d335 |
 | nixpkgs | 2026.5.6 at the repo pin (23bf3288), on nixos-unstable (08188e72, 26 Dec) and on master; nixos-26.05 has 2025.12.6, nixos-25.11 2025.10.1; no second authentik attribute | `pkgs/by-name/au/authentik/package.nix` on each ref, fetched 27 Dec |
 | nixpkgs, pending | open PR NixOS/nixpkgs#580618 "authentik: 2026.5.6 -> 2026.8.5" | GitHub, 27 Dec |
 | Upstream releases | 2026.5.10 (10 Dec), 2026.8.7 (25 Nov), 2026.11.1 (17 Dec) are the latest patch of each series | goauthentik/authentik releases, 27 Dec |
@@ -68,7 +68,13 @@ The two sides are `from` and `to` in the check's `let`; both are acer-swift's pa
 restore plus migration within 2026.5.6. A bump PR keeps `from` on the old package (a temporary input pinned to the old
 nixpkgs rev is enough) and lets `to` follow acer, so the same check then migrates a 2026.5 dump with the new release.
 
-Result on msi: RESULT_LINE
+Result on msi, head 6ead2c64: rc 0 (1031 s wall, lock wait included). The clean restore printed
+`{"restore_differences": []}` and `{"restore_decisions_identical": true}` over 13 users, 3 applications and 4 login
+flow stage bindings, with both applies on the restored copy idempotent; `drop-membership` printed exactly the one
+expected difference and `future-migration` the refusal of `authentik_core.9999_from_a_newer_release`. The first run
+(611657fc) failed closed: Django records every migration a squashed one replaces, so the guard refused the dump's own
+history until it counted those names as known. A live database with rows from migrations long since dropped from
+disk would also be refused; then read the list before overriding anything.
 
 ## Live steps for a real upgrade (coordinator, per step)
 
