@@ -1522,6 +1522,8 @@ def check_transitions(tmp):
     for what, labels, body, pulls, item in [
             ("Done: PR with its linked PR", ["agent:pool-running"], f"Done: PR #21 (head {HEAD})",
              [pull(21, 2, body="Closes #20")], ("running", "review", "close")),
+            ("Done: PR with no linked PR", ["agent:pool-running"], f"Done: PR #21 (head {HEAD})", [],
+             ("running", "untriaged", "close")),
             ("Done: none", ["agent:pool-running"], "Done: none", [], ("running", "untriaged", "close")),
             ("Triage: ready", [], "Triage: ready", [], ("untriaged", "ready", "close")),
             ("Triage: blocked", [], "Triage: blocked", [], ("untriaged", "hold", "close")),
@@ -1535,6 +1537,13 @@ def check_transitions(tmp):
                                          ("slot", "exiting", "free", "free")],
               f"{what}: {item[0]} to {item[1]}, then the reap's working to exiting and Freed:'s exiting to free at 0 "
               f"entries ({edges(r)}, {r.err[-300:]})")
+    for job in ("review", "fix"):
+        r = tick({"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+                  "work": {"acer-swift/dev1": 0},
+                  "comments": {"o/r#21": [claim(5, "dev1", job), comment(6, "Done: acer-swift-dev1\nNext: hold")]}})
+        check(r.rc == 0 and post(21, HOLD) in r.ghwrites() and not edges(r, "work-item"),
+              f"a {job} claim closing with Next: hold labels the PR and prints no work-item line "
+              f"({r.ghwrites()}, {edges(r)}, {r.err[-300:]})")
     r = tick({"issues": {"o/r": [issue(20, 1)]}, "herdr": live, "work": {"acer-swift/dev1": 0},
               "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: blocked")]},
               "fail": {"gh": ["labels[]=blocked"]}})
@@ -1542,18 +1551,42 @@ def check_transitions(tmp):
           and not edges(r), f"Triage: blocked whose second label fails prints no line ({edges(r)}, {r.err[-300:]})")
     r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "herdr": live, "work": {"acer-swift/dev1": 3},
               "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(91))]}})
-    check(r.rc == 0 and edges(r) == [("slot", "working", "exiting", "timeout"), ("slot", "closing", "free", "free"),
+    check(r.rc == 0 and edges(r) == [("slot", "working", "exiting", "timeout"),
+                                     ("slot", "exiting", "closing", "pane_exited"), ("slot", "closing", "free", "free"),
                                      ("work-item", "running", "ready", "timeout")],
-          f"a timed-out claim on an emptied slot: working to exiting on timeout, closing to free above 0 entries, then "
+          f"a timed-out claim on an emptied slot: working to exiting on timeout, the snapshot's exiting to closing, "
+          f"closing to free above 0 entries, then "
           f"running to ready on timeout ({edges(r)}, {r.err[-300:]})")
+    fix = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+           "comments": {"o/r#21": [*reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})")),
+                                   claim(20, "dev1", "fix", at=ago(91))]},
+           "work": {"acer-swift/dev1": 3}, "herdr": live}
+    stop = {"issues": {"o/r": [issue(20, 1, "agent:pool-running", HOLD)]}, "herdr": live, "work": {"acer-swift/dev1": 3},
+            "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(91))]}}
+    for what, world in [("a fix claim on a PR", fix), ("an implement claim on a held issue", stop)]:
+        r = tick(world)
+        check(r.rc == 0 and "body=Timeout: acer-swift-dev1" in str(r.ghwrites()) and not edges(r, "work-item")
+              and edges(r, "slot")[:1] == [("slot", "working", "exiting", "timeout")],
+              f"{what} timed out: the slot lines and no work-item line ({edges(r)}, {r.ghwrites()}, {r.err[-300:]})")
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
     refused = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
                "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 0},
                "fail": {"ssh": ["start container-idle-restart-"]}}
     r = tick(refused)
-    check(r.rc == 0 and edges(r) == [("slot", "closing", "stuck", "stuck")]
+    check(r.rc == 0 and "body=Stuck: acer-swift-dev1" in str(r.ghwrites()) and edges(r) == []
+          and not counted(path).get(series("slot", "closing", "stuck", "stuck")),
+          f"a refused unit at 0 entries (the slot in exiting, no exiting stuck row) prints no line "
+          f"({edges(r)}, {r.err[-300:]})")
+    path.unlink(missing_ok=True)
+    r = tick({**refused, "work": {"acer-swift/dev1": 3}})
+    check(r.rc == 0 and edges(r) == [("slot", "exiting", "closing", "pane_exited"), ("slot", "closing", "stuck", "stuck")]
+          and counted(path).get(series("slot", "exiting", "pane_exited", "closing")) == 1
           and counted(path).get(series("slot", "closing", "stuck", "stuck")) == 1,
-          f"a refused unit prints closing to stuck once and no free ({edges(r)}, {r.err[-300:]})")
+          f"a refused last unit above 0 entries: the snapshot's exiting to closing, then closing to stuck once and no "
+          f"free ({edges(r)}, {r.err[-300:]})")
+    r = tick({**refused, "work": {"acer-swift/dev1": 3}, "fail": {"ssh": ["start worker-snapshot-"]}})
+    check(r.rc == 0 and "body=Stuck: acer-swift-dev1" in str(r.ghwrites()) and edges(r) == [],
+          f"a refused snapshot leaves the slot in exiting and prints no line ({edges(r)}, {r.err[-300:]})")
     r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "work": {"acer-swift/dev1": 0},
               "comments": {"o/r#20": [claim(5, "dev1", "implement")]}})
     check(r.rc == 0 and edges(r) == [("work-item", "running", "ready", "ready")],

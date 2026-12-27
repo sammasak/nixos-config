@@ -233,10 +233,13 @@ def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
     idle = f"container-idle-restart-{slot}.service"
     units = ((f"worker-snapshot-{slot}@{task}.service", 360), (f"worker-reset@{slot}.service", 660),
              (f"worker-reset-keep@{slot}.service", 60), (idle, 90))[0 if full else 3:]
-    return [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
-            {**ctx, "do": "emptied", "unit": idle},
-            {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}",
-             "edge": ["slot", "closing" if full else "exiting", "free"]}]
+    steps: list[Step] = [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
+                         {**ctx, "do": "emptied", "unit": idle}]
+    if full:
+        steps[0]["edge"] = ["slot", "exiting", "pane_exited"]
+        steps[1:] = [{**st, "stuck": True} for st in steps[1:]]
+    return [*steps, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}",
+                     "edge": ["slot", "closing" if full else "exiting", "free"]}]
 
 
 def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str | None:
@@ -663,7 +666,7 @@ def main() -> int:
                 except Failed as e:
                     log(f"{e}; {step['item']}'s {step.get('job', 'reap')} skipped")
                     rc = rc if isinstance(e, Stuck) else 1
-                    if isinstance(e, Stuck):
+                    if isinstance(e, Stuck) and step.get("stuck"):
                         factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
                                              by="picker", prom=a.transitions)
                     break

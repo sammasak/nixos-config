@@ -512,5 +512,9 @@ with tempfile.TemporaryDirectory() as tmp:
             r"^(factory_\w+\{.*\}) (\d+)$", prom.read_bytes().decode(errors="replace"), re.M) if len(m.group(2)) < 20}
         check(got.get(IMPLEMENT) == 5 and unmatched not in got and not any("not counted" in e for e in errs)
               and junk not in prom.read_bytes(), f"{what} is dropped and counting goes on ({got.get(IMPLEMENT)}, {errs})")
+    before = prom.stat().st_ino
+    fired(*args, prom=prom, **kw)
+    check(prom.stat().st_ino != before and counts(prom).get(IMPLEMENT) == 6,
+          f"a fire replaces the file with a new one, never rewrites it in place ({before}, {prom.stat().st_ino})")
 
 finish()
