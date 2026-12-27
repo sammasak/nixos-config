@@ -49,6 +49,10 @@ modules/workers/default.nix secrets/codex/api-key.yaml
 CLAUDE.md github/egress.yaml
 modules/workers/default.nix ../../secrets/github/egress.yaml
 modules/workers/default.nix secrets/github/egress.yaml
+# the public half of acer's assistant-machines key, pinned once assistant-machines-key.service generated it on acer (docs/adr/0108-assistant-machines.md)
+modules/homelab/open-terminal.nix ../../hosts/acer-swift/assistant-machines.pub
+modules/homelab/open-terminal.nix hosts/acer-swift/assistant-machines.pub
+docs/adr/0108-assistant-machines.md hosts/acer-swift/assistant-machines.pub
 # Open WebUI's OIDC client secret and session key, encrypted after its rule and gated consumers land (#2174)
 CLAUDE.md homelab/assistant.yaml
 modules/homelab/authentik.nix ../../secrets/homelab/assistant.yaml

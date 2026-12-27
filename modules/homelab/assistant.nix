@@ -98,7 +98,7 @@ let
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
-    MACHINE_CONNECTIONS = "[]";
+    MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
     ENABLE_TETHER = "False";
     ENABLE_SUBAGENTS = "False";
     ENABLE_WEB_SEARCH = "False";
