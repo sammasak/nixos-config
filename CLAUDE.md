@@ -77,7 +77,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/nix-signing-key.yaml` | Personal + lenovo | deploy-rs closure-signing private key (workers trust the public half) |
 | `homelab/wifi.yaml` | Personal + lenovo, acer-swift, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
-| `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
+| `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key, the Grafana OIDC pair and the Google sign-in client (`google_oauth_client_id`, `google_oauth_client_secret`, read by the `google` source blueprint; without both keys the blueprint is left out, docs/adr/0106-authentik-google-sign-in.md) |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
 | `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift | ACME DNS token (lenovo, and acer's Caddy) |
 | `homelab/tailscale.yaml` | Personal + lenovo | Tailscale authkey |

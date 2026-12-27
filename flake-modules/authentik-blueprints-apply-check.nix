@@ -13,6 +13,11 @@ let
   gateName = "domain-gate.yaml";
   gate = ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml;
   openWebuiGateOpen = acer.sops.secrets ? "authentik/open_webui_oidc_client_secret";
+  googleName = "google.yaml";
+  google = ../modules/homelab/authentik/blueprints/custom/google.yaml;
+  googleGateOpen =
+    acer.sops.secrets ? "authentik/google_oauth_client_id"
+    && acer.sops.secrets ? "authentik/google_oauth_client_secret";
 in
 {
   perSystem =
@@ -183,7 +188,60 @@ in
                 cat gateless.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl
+              if [ -e "$dir/custom/${googleName}" ]; then present=true; else present=false; fi
+              [ "$present" = ${lib.boolToString googleGateOpen} ] || {
+                echo "authentik-blueprints-apply: custom/${googleName} present=$present on acer, its secret gate open=${lib.boolToString googleGateOpen}" >&2
+                exit 1
+              }
+              if [ "$present" = true ]; then
+                grep -F '"google_source": ' tree.jsonl | jq -e '.google_source | .provider_type == "google" and .user_matching_mode == "identifier" and .identification_sources == ["google"] and .consumer_key == "isolated-google-client-id" and .consumer_secret == "isolated-google-client-secret"' > /dev/null &&
+                  grep -F '"google_new_user": ' tree.jsonl | jq -e '.google_new_user | .superuser == false and .groups == [] and .admitted_groups == [] and .access == [] and .flow == "google-source-enrollment"' > /dev/null &&
+                  grep -Fx '{"google_same_email": {"owner_connections": 0, "owner_unchanged": true, "signed_in_as": null, "twin_connections": [], "users_created": 0}}' tree.jsonl &&
+                  grep -F '"google_linked": ' tree.jsonl | jq -e '.google_linked | .linked_to == ["sammasak"] and .returning_as == "sammasak" and .other_identifier_as == null and .owner_unchanged' > /dev/null &&
+                  grep -Fx '{"google_new_user_settings": {"email": false, "name": true, "username": false}}' tree.jsonl || {
+                  cat tree.jsonl
+                  exit 1
+                }
+              else
+                grep -F '"google_absent": ' tree.jsonl || {
+                  cat tree.jsonl
+                  exit 1
+                }
+              fi
+              mkdir -p "$TMPDIR/nogoogle" "$TMPDIR/nogoogle-runtime" "$TMPDIR/emaillink" "$TMPDIR/emaillink-runtime" "$TMPDIR/admitted-runtime"
+              cp -r "$dir" "$TMPDIR/nogoogle/blueprints"
+              chmod -R u+w "$TMPDIR/nogoogle"
+              rm -f "$TMPDIR/nogoogle/blueprints/custom/${googleName}"
+              run nogoogle-runtime "$TMPDIR/nogoogle/blueprints" > nogoogle.jsonl || {
+                cat nogoogle.jsonl
+                exit 1
+              }
+              grep -F '"google_absent": ' nogoogle.jsonl | jq -e '.google_absent | .oauth_sources == [] and .identification_sources == [] and .password_sign_in.user == "fixture-password"' > /dev/null || {
+                cat nogoogle.jsonl
+                exit 1
+              }
+              cp -r "$dir" "$TMPDIR/emaillink/blueprints"
+              chmod -R u+w "$TMPDIR/emaillink"
+              cp ${google} "$TMPDIR/emaillink/blueprints/custom/${googleName}"
+              if run emaillink-runtime "$TMPDIR/emaillink/blueprints" --seed google-email-link > emaillink.jsonl; then
+                cat emaillink.jsonl
+                echo "authentik-blueprints-apply: a Google source matching users by email passed" >&2
+                exit 1
+              fi
+              grep -F '"google_same_email_wrong": ' emaillink.jsonl | jq -e '.google_same_email_wrong | .signed_in_as == "sammasak" and .twin_connections == ["sammasak"]' > /dev/null || {
+                cat emaillink.jsonl
+                exit 1
+              }
+              if run admitted-runtime "$TMPDIR/emaillink/blueprints" --seed google-admitted-group > admitted.jsonl; then
+                cat admitted.jsonl
+                echo "authentik-blueprints-apply: a Google enrolment into an admitted group passed" >&2
+                exit 1
+              fi
+              grep -F '"google_new_user_wrong": ' admitted.jsonl | jq -e '.google_new_user_wrong | .admitted_groups == ["grafana-viewers"] and (.access | index("grafana") != null)' > /dev/null || {
+                cat admitted.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl nogoogle.jsonl emaillink.jsonl admitted.jsonl
               touch "$out"
             '';
         authentik-restore-rehearsal =

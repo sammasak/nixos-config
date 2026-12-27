@@ -1,0 +1,140 @@
+version: 1
+metadata:
+  name: Google sign-in source
+entries:
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers:
+        name: Default - Authentication flow
+      required: false
+
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers:
+        name: Default - Source authentication flow
+      required: false
+
+  - model: authentik_sources_oauth.oauthsourcepropertymapping
+    id: google-username
+    state: present
+    identifiers:
+      name: google-username
+    attrs:
+      name: google-username
+      expression: 'return {"username": "google-" + str(info["id"])}'
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: google-enrollment-gate
+    state: present
+    identifiers:
+      name: google-enrollment-gate
+    attrs:
+      name: google-enrollment-gate
+      expression: |
+        info = context.get("oauth_userinfo") or {}
+        prompt = context.get("prompt_data") or {}
+        email = prompt.get("email") or ""
+        username = prompt.get("username") or ""
+        return bool(
+            ak_is_sso_flow
+            and info.get("verified_email") is True
+            and email
+            and info.get("id")
+            and username == "google-" + str(info["id"])
+            and ak_user_by(email__iexact=email) is None
+            and ak_user_by(username__iexact=username) is None
+        )
+
+  - model: authentik_flows.flow
+    id: google-enrollment
+    state: present
+    identifiers:
+      slug: google-source-enrollment
+    attrs:
+      name: google-source-enrollment
+      title: Welcome
+      designation: enrollment
+      authentication: require_unauthenticated
+      policy_engine_mode: all
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf google-enrollment
+      policy: !KeyOf google-enrollment-gate
+    attrs:
+      order: 0
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_stages_user_write.userwritestage
+    id: google-enrollment-write
+    state: present
+    identifiers:
+      name: google-source-enrollment-write
+    attrs:
+      user_creation_mode: always_create
+      create_users_as_inactive: false
+      create_users_group: null
+      user_type: external
+      user_path_template: goauthentik.io/sources/google
+
+  - model: authentik_stages_user_login.userloginstage
+    id: google-enrollment-login
+    state: present
+    identifiers:
+      name: google-source-enrollment-login
+    attrs:
+      session_duration: "seconds=0"
+      remember_me_offset: "seconds=0"
+
+  - model: authentik_flows.flowstagebinding
+    state: present
+    identifiers:
+      target: !KeyOf google-enrollment
+      stage: !KeyOf google-enrollment-write
+      order: 0
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: false
+
+  - model: authentik_flows.flowstagebinding
+    state: present
+    identifiers:
+      target: !KeyOf google-enrollment
+      stage: !KeyOf google-enrollment-login
+      order: 10
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: false
+
+  - model: authentik_sources_oauth.oauthsource
+    id: google-source
+    state: present
+    identifiers:
+      slug: google
+    attrs:
+      name: Google
+      slug: google
+      enabled: true
+      provider_type: google
+      consumer_key: !Env GOOGLE_OAUTH_CLIENT_ID
+      consumer_secret: !Env GOOGLE_OAUTH_CLIENT_SECRET
+      authentication_flow: !Find [authentik_flows.flow, [slug, default-source-authentication]]
+      enrollment_flow: !KeyOf google-enrollment
+      user_matching_mode: identifier
+      group_matching_mode: identifier
+      user_path_template: goauthentik.io/sources/google
+      policy_engine_mode: any
+      user_property_mappings:
+        - !KeyOf google-username
+
+  - model: authentik_stages_identification.identificationstage
+    state: present
+    identifiers:
+      name: default-authentication-identification
+    attrs:
+      sources:
+        - !KeyOf google-source

@@ -11,7 +11,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 EXPECTED_LOGIN = {
     "name": "default-authentication-login",
@@ -81,6 +81,27 @@ EXPECTED_ACCESS = {
     "sammasak-domain-gate": GRAFANA_ACCESS | {"artex-operator": True},
     "open-webui": DENIED | {"owner": True},
 }
+HOST = "auth.sammasak.dev"
+OWNER_EMAIL = "owner@example.invalid"
+GOOGLE_ID = "isolated-google-client-id"
+GOOGLE_SECRET = "isolated-google-client-secret"
+GOOGLE_CALLBACK = f"https://{HOST}/source/oauth/callback/google/"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+GOOGLE_PROFILE = "https://www.googleapis.com/oauth2/v1/userinfo"
+GOOGLE_STATIC = {
+    "https://accounts.google.com/.well-known/openid-configuration": {
+        "issuer": "https://accounts.google.com",
+        "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_endpoint": GOOGLE_TOKEN,
+        "userinfo_endpoint": "https://openidconnect.googleapis.com/v1/userinfo",
+        "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs",
+        "code_challenge_methods_supported": ["plain", "S256"],
+    },
+    "https://www.googleapis.com/oauth2/v3/certs": {"keys": []},
+}
+GOOGLE_HTTP = {"profile": None, "calls": set()}
+SEEDS_RESTORE = ("drop-membership", "future-migration")
+SEEDS_APPLY = ("no-owner", "google-email-link", "google-admitted-group")
 
 
 def emit(value):
@@ -97,12 +118,12 @@ def main():
     parser.add_argument("--restore-from", type=pathlib.Path)
     parser.add_argument(
         "--seed",
-        choices=("drop-membership", "future-migration", "no-owner"),
+        choices=SEEDS_RESTORE + SEEDS_APPLY,
         default=None,
     )
     args = parser.parse_args()
     assert not (args.dump_to and args.restore_from)
-    assert args.seed is None or (args.seed == "no-owner") != bool(args.restore_from)
+    assert args.seed is None or (args.seed in SEEDS_APPLY) != bool(args.restore_from)
     package = args.package.resolve()
     runtime = args.runtime.resolve()
     pg = args.postgres_bin.resolve()
@@ -135,6 +156,8 @@ def main():
             "GF_AUTH_GENERIC_OAUTH_CLIENT_ID": "isolated-client-id",
             "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET": "isolated-client-secret",
             "OPEN_WEBUI_OAUTH_CLIENT_SECRET": "isolated-open-webui-secret",
+            "GOOGLE_OAUTH_CLIENT_ID": GOOGLE_ID,
+            "GOOGLE_OAUTH_CLIENT_SECRET": GOOGLE_SECRET,
         }
     )
     os.chdir(package)
@@ -155,6 +178,10 @@ def main():
     assert not os.access("/run/secrets", os.R_OK)
     from django.core.management import call_command
     from django.db import connections
+    from unittest import mock
+    import requests
+
+    mock.patch.object(requests.Session, "request", fake_http).start()
 
     data = runtime / "data"
     socket = runtime / "socket"
@@ -256,7 +283,7 @@ def main():
             if args.seed == "drop-membership":
                 drop_membership()
             seed_users(args.seed)
-            run(blueprints, restored=bool(args.restore_from))
+            run(blueprints, restored=bool(args.restore_from), seed=args.seed)
             if args.dump_to:
                 dump(args.dump_to, pg, socket, log)
             if args.restore_from:
@@ -316,7 +343,10 @@ def snapshot():
     from authentik.policies.models import PolicyBinding
     from authentik.providers.oauth2.models import OAuth2Provider
     from authentik.providers.proxy.models import ProxyProvider
+    from authentik.sources.oauth.models import OAuthSource
+    from authentik.stages.identification.models import IdentificationStage
     from authentik.stages.user_login.models import UserLoginStage
+    from authentik.stages.user_write.models import UserWriteStage
 
     state = {}
     for model in (
@@ -327,6 +357,9 @@ def snapshot():
         Outpost,
         Group,
         PolicyBinding,
+        OAuthSource,
+        IdentificationStage,
+        UserWriteStage,
     ):
         rows = []
         for obj in model.objects.order_by("pk"):
@@ -558,7 +591,7 @@ def assert_bindings():
         raise SystemExit(1)
 
 
-def run(blueprints, restored=False):
+def run(blueprints, restored=False, seed=None):
     from authentik.blueprints.models import BlueprintInstance, BlueprintInstanceStatus
     from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
     from authentik.blueprints.v1.tasks import blueprints_find
@@ -640,6 +673,10 @@ def run(blueprints, restored=False):
     if "custom/open-webui.yaml" in expected_custom:
         assert_open_webui()
     assert_bindings()
+    if "custom/google.yaml" in expected_custom:
+        assert_google(seed)
+    else:
+        assert_no_google()
     emit(
         {
             "custom_applied": len(custom),
@@ -889,8 +926,6 @@ def assert_state():
 
 
 def assert_user_settings_lock():
-    from django.test import Client
-    from django.urls import reverse
     from authentik.blueprints.models import BlueprintInstance
     from authentik.brands.models import Brand
     from authentik.core.models import User
@@ -913,7 +948,21 @@ def assert_user_settings_lock():
         username="isolated-settings",
         defaults={"name": "Isolated", "email": "isolated@example.invalid"},
     )
+    changed = settings_changes(user)
+    emit({"user_settings_changed": changed})
+    if changed != {"name": True, "username": False, "email": False}:
+        emit({"user_settings_wrong": changed})
+        raise SystemExit(1)
+    brand = Brand.objects.get(domain="authentik-default", default=True)
+    observed = {k: brand.attributes.get(k) for k in LOCKED}
+    emit({"user_settings_brand": observed})
+    assert observed == LOCKED, observed
+
+
+def settings_changes(user):
     from django.conf import settings
+    from django.test import Client
+    from django.urls import reverse
 
     settings.TEST = True
     client = Client()
@@ -924,7 +973,7 @@ def assert_user_settings_lock():
     )
     attempts = {
         "name": "Renamed",
-        "username": "isolated-renamed",
+        "username": f"{user.username}-renamed",
         "email": "renamed@example.invalid",
     }
     changed = {}
@@ -943,14 +992,462 @@ def assert_user_settings_lock():
         changed[key] = getattr(user, key) == value
         emit({"user_settings_attempt": key, "errors": response.get("response_errors")})
     settings.TEST = False
-    emit({"user_settings_changed": changed})
-    if changed != {"name": True, "username": False, "email": False}:
-        emit({"user_settings_wrong": changed})
+    return changed
+
+
+def fake_http(session, method, url, *args, **kwargs):
+    import requests
+
+    method = method.upper()
+    GOOGLE_HTTP["calls"].add(f"{method} {url}")
+    if method == "GET" and url in GOOGLE_STATIC:
+        body = GOOGLE_STATIC[url]
+    elif method == "POST" and url == GOOGLE_TOKEN:
+        data = kwargs.get("data") or {}
+        sent = [data.get(k) for k in ("client_id", "client_secret", "redirect_uri")]
+        assert sent == [GOOGLE_ID, GOOGLE_SECRET, GOOGLE_CALLBACK], sent
+        body = {
+            "access_token": "isolated-access-token",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+        }
+    elif method == "GET" and url == GOOGLE_PROFILE and GOOGLE_HTTP["profile"]:
+        headers = kwargs.get("headers") or {}
+        assert headers.get("Authorization") == "Bearer isolated-access-token", headers
+        body = GOOGLE_HTTP["profile"]
+    else:
+        raise requests.ConnectionError(f"no network in this test: {method} {url}")
+    response = requests.Response()
+    response.status_code = 200
+    response.url = url
+    response.encoding = "utf-8"
+    response.headers["Content-Type"] = "application/json"
+    response._content = json.dumps(body).encode()
+    return response
+
+
+def signed_in(client):
+    response = client.get("/api/v3/core/users/me/", secure=True, HTTP_HOST=HOST)
+    if response.status_code != 200:
+        return None
+    return response.json()["user"]["username"]
+
+
+def execute(client, url, payload=None):
+    if payload is None:
+        response = client.get(url, secure=True, HTTP_HOST=HOST)
+    else:
+        response = client.post(
+            url,
+            json.dumps(payload),
+            content_type="application/json",
+            secure=True,
+            HTTP_HOST=HOST,
+        )
+    for _ in range(10):
+        if response.status_code != 302:
+            return response.json()
+        response = client.get(response["Location"], secure=True, HTTP_HOST=HOST)
+    raise AssertionError(f"the flow executor kept redirecting: {url}")
+
+
+def google_sign_in(client, profile):
+    from django.urls import reverse
+
+    GOOGLE_HTTP["profile"] = profile
+    start = client.get("/source/oauth/login/google/", secure=True, HTTP_HOST=HOST)
+    target = urlsplit(start.get("Location", ""))
+    query = parse_qs(target.query)
+    redirect = [
+        start.status_code,
+        f"{target.scheme}://{target.netloc}{target.path}",
+        query.get("client_id"),
+        query.get("redirect_uri"),
+        query.get("scope"),
+        query.get("response_type"),
+    ]
+    callback = client.get(
+        "/source/oauth/callback/google/",
+        {"code": "isolated-code", "state": query["state"][0]},
+        secure=True,
+        HTTP_HOST=HOST,
+    )
+    landed = urlsplit(callback.get("Location", ""))
+    flow = None
+    components = []
+    if landed.path.startswith("/if/flow/"):
+        flow = landed.path.split("/")[3]
+        url = reverse("authentik_api:flow-executor", kwargs={"flow_slug": flow})
+        challenge = execute(client, f"{url}?{urlencode({'query': landed.query})}")
+        components.append(challenge.get("component"))
+    GOOGLE_HTTP["profile"] = None
+    return {
+        "redirect": redirect,
+        "callback": [callback.status_code, landed.path, landed.fragment],
+        "flow": flow,
+        "components": components,
+        "user": signed_in(client),
+    }
+
+
+def app_access(user):
+    from django.test import RequestFactory
+    from authentik.core.models import Application
+    from authentik.policies.views import PolicyAccessView
+
+    request = RequestFactory().get("/", HTTP_HOST=HOST, secure=True)
+    access = {}
+    for application in Application.objects.order_by("slug"):
+        view = PolicyAccessView()
+        view.request = request
+        view.application = application
+        access[application.slug] = view.user_has_access(user).passing
+    return access
+
+
+def admitted_groups():
+    from authentik.core.models import Application, Group
+    from authentik.policies.models import PolicyBinding
+
+    bound = PolicyBinding.objects.filter(
+        enabled=True,
+        target__in=list(Application.objects.values_list("pbm_uuid", flat=True)),
+        group__isnull=False,
+    )
+    names = set(bound.values_list("group__name", flat=True))
+    return names | set(Group.objects.filter(is_superuser=True).values_list("name", flat=True))
+
+
+def owner_state():
+    from authentik.core.models import User
+
+    owner = User.objects.get(username=OWNER)
+    row = {
+        k: getattr(owner, k)
+        for k in ("username", "email", "name", "is_active", "type", "path", "attributes")
+    }
+    return json.loads(
+        json.dumps(
+            {
+                "row": row,
+                "superuser": owner.is_superuser,
+                "groups": sorted(owner.groups.values_list("name", flat=True)),
+                "access": app_access(owner),
+            },
+            default=str,
+            sort_keys=True,
+        )
+    )
+
+
+def password_sign_in():
+    from django.test import Client
+    from django.urls import reverse
+    from authentik.core.models import User
+
+    user = User.objects.create(username="fixture-password", email="fixture@example.invalid")
+    user.set_password("fixture-password-only")
+    user.save()
+    answers = {
+        "ak-stage-identification": {"uid_field": user.username},
+        "ak-stage-password": {"password": "fixture-password-only"},
+        "ak-stage-user-login": {"remember_me": False},
+    }
+    client = Client()
+    url = reverse(
+        "authentik_api:flow-executor", kwargs={"flow_slug": "default-authentication-flow"}
+    )
+    challenge = execute(client, url)
+    sources = [[s["name"], s["challenge"].get("to")] for s in challenge.get("sources", [])]
+    components = [challenge["component"]]
+    while challenge["component"] in answers and len(components) < 6:
+        component = challenge["component"]
+        challenge = execute(client, url, {"component": component, **answers[component]})
+        components.append(challenge["component"])
+    return {"sources": sources, "components": components, "user": signed_in(client)}
+
+
+def check(key, observed, expected):
+    emit({key: observed})
+    if observed != expected:
+        emit({f"{key}_wrong": observed, "expected": expected})
         raise SystemExit(1)
-    brand = Brand.objects.get(domain="authentik-default", default=True)
-    observed = {k: brand.attributes.get(k) for k in LOCKED}
-    emit({"user_settings_brand": observed})
-    assert observed == LOCKED, observed
+
+
+def assert_no_google():
+    from authentik.sources.oauth.models import OAuthSource
+    from authentik.stages.identification.models import IdentificationStage
+
+    stage = IdentificationStage.objects.get(name="default-authentication-identification")
+    check(
+        "google_absent",
+        {
+            "oauth_sources": sorted(OAuthSource.objects.values_list("slug", flat=True)),
+            "identification_sources": sorted(s.slug for s in stage.sources.all()),
+            "password_sign_in": password_sign_in(),
+        },
+        {
+            "oauth_sources": [],
+            "identification_sources": [],
+            "password_sign_in": {
+                "sources": [],
+                "components": [
+                    "ak-stage-identification",
+                    "ak-stage-password",
+                    "ak-stage-user-login",
+                    "xak-flow-redirect",
+                ],
+                "user": "fixture-password",
+            },
+        },
+    )
+
+
+def assert_google(seed):
+    from django.conf import settings
+    from django.test import Client
+    from authentik.core.models import Group, User
+    from authentik.sources.oauth.models import OAuthSource, UserOAuthSourceConnection
+    from authentik.stages.identification.models import IdentificationStage
+    from authentik.stages.user_write.models import UserWriteStage
+
+    source = OAuthSource.objects.get(slug="google")
+    stage = IdentificationStage.objects.get(name="default-authentication-identification")
+    write = UserWriteStage.objects.get(name="google-source-enrollment-write")
+    check(
+        "google_source",
+        {
+            "provider_type": source.provider_type,
+            "enabled": source.enabled,
+            "consumer_key": source.consumer_key,
+            "consumer_secret": source.consumer_secret,
+            "user_matching_mode": source.user_matching_mode,
+            "group_matching_mode": source.group_matching_mode,
+            "authentication_flow": source.authentication_flow.slug,
+            "enrollment_flow": source.enrollment_flow.slug,
+            "user_path": source.get_user_path(),
+            "user_mappings": sorted(m.name for m in source.user_property_mappings.all()),
+            "group_mappings": source.group_property_mappings.count(),
+            "source_bindings": source.bindings.count(),
+            "write_stage": [
+                write.user_creation_mode,
+                write.user_type,
+                write.create_users_group_id,
+                write.create_users_as_inactive,
+            ],
+            "identification_sources": sorted(s.slug for s in stage.sources.all()),
+            "identification_user_fields": sorted(stage.user_fields),
+        },
+        {
+            "provider_type": "google",
+            "enabled": True,
+            "consumer_key": GOOGLE_ID,
+            "consumer_secret": GOOGLE_SECRET,
+            "user_matching_mode": "identifier",
+            "group_matching_mode": "identifier",
+            "authentication_flow": "default-source-authentication",
+            "enrollment_flow": "google-source-enrollment",
+            "user_path": "goauthentik.io/sources/google",
+            "user_mappings": ["google-username"],
+            "group_mappings": 0,
+            "source_bindings": 0,
+            "write_stage": ["always_create", "external", None, False],
+            "identification_sources": ["google"],
+            "identification_user_fields": ["email", "username"],
+        },
+    )
+    if seed == "google-email-link":
+        OAuthSource.objects.filter(pk=source.pk).update(user_matching_mode="email_link")
+        emit({"seed_user_matching_mode": "email_link"})
+    if seed == "google-admitted-group":
+        UserWriteStage.objects.filter(pk=write.pk).update(
+            create_users_group=Group.objects.get(name="grafana-viewers")
+        )
+        emit({"seed_create_users_group": "grafana-viewers"})
+    User.objects.filter(username=OWNER).update(email=OWNER_EMAIL)
+    before = owner_state()
+    settings.TEST = True
+    check(
+        "password_sign_in",
+        password_sign_in(),
+        {
+            "sources": [["Google", "/source/oauth/login/google/"]],
+            "components": [
+                "ak-stage-identification",
+                "ak-stage-password",
+                "ak-stage-user-login",
+                "xak-flow-redirect",
+            ],
+            "user": "fixture-password",
+        },
+    )
+
+    def profile(n, **overrides):
+        return {
+            "id": f"10000000000000000000{n}",
+            "email": f"visitor{n}@example.invalid",
+            "verified_email": True,
+            "name": f"Visitor {n}",
+        } | overrides
+
+    def connected(identifier):
+        return sorted(
+            UserOAuthSourceConnection.objects.filter(
+                source=source, identifier=identifier
+            ).values_list("user__username", flat=True)
+        )
+
+    visitor = profile(1)
+    first = google_sign_in(Client(), visitor)
+    check(
+        "google_redirect",
+        first["redirect"],
+        [
+            302,
+            "https://accounts.google.com/o/oauth2/auth",
+            [GOOGLE_ID],
+            [GOOGLE_CALLBACK],
+            ["email profile"],
+            ["code"],
+        ],
+    )
+    created = User.objects.get(username="google-100000000000000000001")
+    groups = sorted(created.groups.values_list("name", flat=True))
+    check(
+        "google_new_user",
+        {
+            "signed_in_as": first["user"],
+            "flow": first["flow"],
+            "components": first["components"],
+            "superuser": created.is_superuser,
+            "type": str(created.type),
+            "path": created.path,
+            "email": created.email,
+            "groups": groups,
+            "admitted_groups": sorted(set(groups) & admitted_groups()),
+            "access": sorted(slug for slug, ok in app_access(created).items() if ok),
+            "connection": connected(visitor["id"]),
+        },
+        {
+            "signed_in_as": created.username,
+            "flow": "google-source-enrollment",
+            "components": ["xak-flow-redirect"],
+            "superuser": False,
+            "type": "external",
+            "path": "goauthentik.io/sources/google",
+            "email": visitor["email"],
+            "groups": [],
+            "admitted_groups": [],
+            "access": [],
+            "connection": [created.username],
+        },
+    )
+    check(
+        "google_new_user_settings",
+        settings_changes(created),
+        {"name": True, "username": False, "email": False},
+    )
+    settings.TEST = True
+    again = google_sign_in(Client(), visitor)
+    check(
+        "google_return",
+        {
+            "signed_in_as": again["user"],
+            "flow": again["flow"],
+            "google_users": User.objects.filter(username__startswith="google-").count(),
+        },
+        {
+            "signed_in_as": created.username,
+            "flow": "default-source-authentication",
+            "google_users": 1,
+        },
+    )
+    denied = {
+        "unverified": profile(3, verified_email=False),
+        "verified_as_text": profile(4, verified_email="true"),
+        "no_email": profile(5, email=""),
+        "owner_email_other_case": profile(6, email=OWNER_EMAIL.upper()),
+    }
+    outcomes = {}
+    for name, identity in denied.items():
+        attempt = google_sign_in(Client(), identity)
+        outcomes[name] = [
+            attempt["user"],
+            User.objects.filter(username=f"google-{identity['id']}").count(),
+            connected(identity["id"]),
+        ]
+    check("google_denied", outcomes, dict.fromkeys(denied, [None, 0, []]))
+    twin = profile(2, email=OWNER_EMAIL, name="Not the owner")
+    attempt = google_sign_in(Client(), twin)
+    check(
+        "google_same_email",
+        {
+            "signed_in_as": attempt["user"],
+            "users_created": User.objects.filter(username=f"google-{twin['id']}").count(),
+            "owner_unchanged": owner_state() == before,
+            "owner_connections": UserOAuthSourceConnection.objects.filter(
+                user__username=OWNER
+            ).count(),
+            "twin_connections": connected(twin["id"]),
+        },
+        {
+            "signed_in_as": None,
+            "users_created": 0,
+            "owner_unchanged": True,
+            "owner_connections": 0,
+            "twin_connections": [],
+        },
+    )
+    owner_client = Client()
+    owner_client.force_login(User.objects.get(username=OWNER))
+    listed = owner_client.get(
+        "/api/v3/sources/all/user_settings/", secure=True, HTTP_HOST=HOST
+    ).json()
+    link = google_sign_in(owner_client, twin)
+    taken = google_sign_in(owner_client, visitor)
+    returning = google_sign_in(Client(), twin)
+    stranger = google_sign_in(Client(), profile(7, email=OWNER_EMAIL))
+    check(
+        "google_linked",
+        {
+            "user_settings": [
+                [s["object_uid"], s["component"], s["configure_url"]] for s in listed
+            ],
+            "link_callback": link["callback"],
+            "linked_to": connected(twin["id"]),
+            "taken_identity": [taken["user"], connected(visitor["id"])],
+            "returning_as": returning["user"],
+            "returning_flow": returning["flow"],
+            "other_identifier_as": stranger["user"],
+            "other_identifier_connections": connected(profile(7)["id"]),
+            "owner_unchanged": owner_state() == before,
+        },
+        {
+            "user_settings": [
+                ["google", "ak-user-settings-source-oauth", "/source/oauth/login/google/"]
+            ],
+            "link_callback": [302, "/if/user/", "/settings;page-sources"],
+            "linked_to": [OWNER],
+            "taken_identity": [OWNER, ["google-100000000000000000001"]],
+            "returning_as": OWNER,
+            "returning_flow": "default-source-authentication",
+            "other_identifier_as": None,
+            "other_identifier_connections": [],
+            "owner_unchanged": True,
+        },
+    )
+    settings.TEST = False
+    hosts = {"accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com"}
+    google = [c for c in GOOGLE_HTTP["calls"] if urlsplit(c.split()[1]).netloc in hosts]
+    others = {urlsplit(c.split()[1]).netloc for c in GOOGLE_HTTP["calls"]} - hosts
+    emit({"network_refused_hosts": sorted(others)})
+    check(
+        "google_network",
+        sorted(google),
+        sorted(
+            [f"GET {u}" for u in GOOGLE_STATIC] + [f"POST {GOOGLE_TOKEN}", f"GET {GOOGLE_PROFILE}"]
+        ),
+    )
 
 
 if __name__ == "__main__":
