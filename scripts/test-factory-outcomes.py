@@ -42,6 +42,7 @@ Run: python3 scripts/test-factory-outcomes.py FACTORY_OUTCOMES PROMTOOL [LABELS]
 
 import ast
 import contextlib
+import dataclasses
 import errno
 import importlib.machinery
 import importlib.util
@@ -221,19 +222,25 @@ OLD_LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45
 OLD_STATES = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
 
 
-def variant(exe, name, old, new):
-    """The exporter loaded from a copy of its directory and the factory-machine module, NAME's OLD made NEW."""
+def edited(exe, name, old, new, into):
+    """A copy of the exporter's directory and the factory-machine module in INTO, NAME's OLD made NEW."""
     here = pathlib.Path(exe).resolve().parent
+    for f in (*here.glob("*.*"), *(here.parent / "factory-machine").glob("*.*")):
+        shutil.copyfile(f, into / f.name)
+    text = (into / name).read_text()
+    assert text.count(old) == 1, f"mutant anchor {old!r} is not unique in {name}"
+    (into / name).write_text(text.replace(old, new))
+    return str(into / "factory_outcomes.py")
+
+
+def variant(exe, name, old, new):
+    """The exporter loaded from edited()."""
     keep, path = {k: sys.modules[k] for k in ("factory_outcomes", "factory_machine")}, sys.path[:]
     with tempfile.TemporaryDirectory() as t:
-        for f in (*here.glob("*.*"), *(here.parent / "factory-machine").glob("*.*")):
-            shutil.copyfile(f, pathlib.Path(t) / f.name)
-        text = (pathlib.Path(t) / name).read_text()
-        assert text.count(old) == 1, f"mutant anchor {old!r} is not unique in {name}"
-        (pathlib.Path(t) / name).write_text(text.replace(old, new))
+        copy = edited(exe, name, old, new, pathlib.Path(t))
         del sys.modules["factory_machine"]
         try:
-            return load(str(pathlib.Path(t) / "factory_outcomes.py"))
+            return load(copy)
         finally:
             sys.modules.update(keep)
             sys.path[:] = path
@@ -256,8 +263,8 @@ def check_table(fo, exe):
 
 
 PICK = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-pick" / "factory_pick.py"
-WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade", ("review", "merged_not_live"): "merge",
-        ("fix", "review"): "head_pushed", ("mergeable", "fix"): "conflict", ("mergeable", "review"): "head_pushed",
+WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade",
+        ("fix", "review"): "head_pushed", ("mergeable", "fix"): "grade", ("mergeable", "review"): "head_pushed",
         ("mergeable", "merged_not_live"): "merge", ("hold", "ready"): "released"}
 RUNS = []
 
@@ -266,7 +273,7 @@ def observe(fo, kept, current, prom, read=("r",)):
     st = fo.State({}, set(), items={k: ("r", s, t) for k, (s, t) in kept.items()})
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        fo.settle(st, {k: fo.Item("r", s, t, None) for k, (s, t) in current.items()}, set(read), 2e9, prom)
+        fo.emit_fired(fo.settle(st, {k: fo.Item("r", s, t, None) for k, (s, t) in current.items()}, set(read), 2e9), prom)
     lines = [x for x in err.getvalue().splitlines() if x.startswith("factory-transition ")]
     return lines, series(prom.read_text()) if prom.exists() else {}
 
@@ -287,9 +294,10 @@ def kinds_problems(fo, tmp):
 
 
 def quiet_problems(fo, tmp):
-    bad = []
-    for name, kept, current in (("since-only", {"r#1": ("review", 1e9)}, {"r#1": ("review", 1.5e9)}),
-                                ("picker's", {"r#1": ("ready", 1e9)}, {"r#1": ("running", 1.5e9)}),
+    owned = [(f"{was}->{new}", {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}) for was, new in sorted(fo.SILENT)
+             if was != new and {was, new} <= set(fo.ITEM_STATES)]
+    bad = [] if len(owned) >= 7 else [f"owned pairs {owned}"]
+    for name, kept, current in (("since-only", {"r#1": ("review", 1e9)}, {"r#1": ("review", 1.5e9)}), *owned,
                                 ("first-seen", {}, {"r#1": ("review", 1.5e9)}),
                                 ("vanished", {"r#1": ("mergeable", 1e9)}, {}),
                                 ("unread", {"r#1": ("review", 1e9)}, {"r#1": ("fix", 1.5e9)})):
@@ -302,7 +310,7 @@ def quiet_problems(fo, tmp):
 
 def unmatched_problems(fo, tmp):
     bad = []
-    for was, new in (("review", "hold"), ("ready", "mergeable")):
+    for was, new in (("review", "hold"), ("ready", "mergeable"), ("review", "merged_not_live")):
         prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / f"unmatched-{was}-{new}.prom"
         lines, rows = observe(fo, {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}, prom)
         kind = f"{was}->{new}"
@@ -360,6 +368,10 @@ def check_transitions(fo, exe, tmp):
             ("since-only", quiet_problems, "new is not None and new.state != was",
              "new is not None and (new.state, new.since) != (was, since)"),
             ("picker's pair", quiet_problems, "not in SILENT", "not in set()"),
+            ("running review", quiet_problems, "SILENT = set(PAIRS) -", 'SILENT = {("running", "review")} ^ set(PAIRS) -'),
+            ("unseen", kinds_problems, '(("mergeable", "conflict"), ("review", "merge"))', '(("review", "merge"),)'),
+            ("unseen merge", unmatched_problems, '(("mergeable", "conflict"), ("review", "merge"))',
+             '(("mergeable", "conflict"),)'),
             ("unmatched", unmatched_problems, "PAIRS.count((r.state, r.next)) == 1", "PAIRS.count((r.state, r.next)) >= 1"),
             ("no row", unmatched_problems, "if r or (was, new.state) not in SILENT", "if r"),
             ("seed", count_problems, 'r._replace(owner="exporter") if', "r if")):
@@ -374,6 +386,18 @@ def check_transitions(fo, exe, tmp):
     check(rim(fo, fo.TABLE) == [] and rim(fo, extra) != [],
           f"no entry or exit row names a state the exporter keeps, so a first-seen or vanished item has none to fire, "
           f"and a mutant table with one fails ({rim(fo, fo.TABLE)}, {rim(fo, extra)})")
+    text = pathlib.Path(exe).resolve().read_text()
+    for name, prog in (("", text), ("mutant: ", text.replace('pr.get("isDraft"):',
+                                                         'pr.get("isDraft") or pr.get("mergeable") == "CONFLICTING":'))):
+        fn = next(n for n in ast.walk(ast.parse(prog)) if isinstance(n, ast.FunctionDef) and n.name == "pr_state")
+        reads = sorted(n.slice.value if isinstance(n, ast.Subscript) else n.args[0].value for n in ast.walk(fn)
+                       if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)
+                       or isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
+                       and n.args and isinstance(n.args[0], ast.Constant))
+        seen = "mergeable" not in reads and {f.name for f in dataclasses.fields(fo.Item)} == {"repo", "state", "since", "limit"}
+        check(seen == (not name) and prog != text * bool(name) and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
+              f"{name}UNSEEN holds mergeable conflict while pr_state reads no mergeable flag, and review merge while an "
+              f"Item carries no grade to tell prose_or_pin ({reads})")
     src = PICK.read_text()
     edges = picker_edges(src)
     swapped = src.replace('["work-item", "fix", "park"]', '["work-item", "fix", "head_pushed"]')
@@ -969,6 +993,22 @@ def check_run(exe, tmp, src, shas):
           and outs[1][2] == outs[0][2] and line in RUNS[-1] and line in RUNS[-2],
           f"through the CLI a kept hold item now ready fires released into --transitions, the run without it counts nothing "
           f"and both write the same textfile ({[o[0] for o in outs]}, {outs[0][2]}, {RUNS[-1][-300:]})")
+
+    early = edited(exe, "factory_outcomes.py", "    fired = settle(state, current, read, now.timestamp())\n",
+                   "    emit_fired(settle(state, current, read, now.timestamp()), a.transitions)\n    fired = []\n",
+                   pathlib.Path(tempfile.mkdtemp(dir=tmp)))
+    for name, prog in (("", exe), ("mutant: ", early)):
+        held, crashed = pathlib.Path(tempfile.mkdtemp(dir=tmp)), pathlib.Path(tempfile.mkdtemp(dir=tmp)) / "t.prom"
+        (held / "deployed.json").write_text(json.dumps({"deployed": {}, "items": {"skills#11": ["skills", "hold", 1797800000]}}))
+        got = []
+        for slots in ("missing", "missing", "missing", ""):
+            r = run(prog, tmp, deploy, clone, held, tmp / "out" / "crash.prom", "skills", "--transitions", str(crashed),
+                    *(("--slots", str(tmp / "no-such-slots.json")) if slots else ()))
+            got.append((r.returncode == 0, series(crashed.read_text()).get(moved("hold", "ready", "released"))
+                        if crashed.exists() else None))
+        check((got == [(False, None)] * 3 + [(True, 1)]) == (not name),
+              f"{name}three runs that die after settle (no --slots file) fire nothing and leave the state as it was, so "
+              f"the next good run counts released once ({got})")
 
     record("acer-swift", c3, 1797850000)
     record("lenovo", c4, 1797860000)

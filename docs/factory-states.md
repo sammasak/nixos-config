@@ -58,6 +58,7 @@ stateDiagram-v2
   fix --> fix: timeout
   fix --> hold: hold
   mergeable --> fix: conflict
+  mergeable --> fix: grade
   mergeable --> review: head_pushed
   mergeable --> mergeable: prove
   mergeable --> merged_not_live: merge if deploy_repo
@@ -123,6 +124,7 @@ fails a hand edit.
 | fix | timeout |  | fix | picker | 90m |
 | fix | hold |  | hold | picker | 3x |
 | mergeable | conflict |  | fix | coordinator |  |
+| mergeable | grade |  | fix | slot |  |
 | mergeable | head_pushed |  | review | coordinator |  |
 | mergeable | prove |  | mergeable | picker |  |
 | mergeable | merge | deploy_repo | merged_not_live | coordinator |  |
@@ -143,7 +145,8 @@ old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `S
 `timeout`: an implement or fix claim over 90 min old with no closing line, on a host the picker reads; running goes
 back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
-result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim. `nine_or_more`: 9 or 10 on the head.
+result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim; from mergeable, a later
+grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head.
 `rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
 prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
 `closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
