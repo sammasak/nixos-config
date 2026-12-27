@@ -4,11 +4,12 @@
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
 repository: its open and merge times, the first `Grade: N/10 (head <sha>)` verdict and its time (the last one in an
 issue comment or a submitted, undismissed PR review, in time order, naming one of the PR's commits, indented or
-relayed inline, never quoted, its stage the comment's last `Stage: N`, 4 without one or with one that is no stage of
-the factory-machine table, and a verdict only at or above the PR's stage: its one `stage:N` label, 4 with none, two or
-one lower than its closing issue's), the PR's stage, the rounds to reach 9 and whether it did, the newest verdict on an
-open PR's head while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not paused (ready
-to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
+relayed inline, never quoted, its stage the lowest whole unquoted `Stage: N` line of the comment, bold or not, 4
+without one or for one that is no stage of the factory-machine table, and a verdict only at or above the PR's stage:
+its one `stage:N` label when it has exactly one closing issue and is not lower than that issue's, else 4, and 4 when a
+label or issue list was not read whole), every PR's stage, the rounds to reach 9 and whether it did, the newest
+verdict on an open PR's head while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not
+paused (ready to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
 repository the merge time of a PR merged since --await-since that awaits live on a host and the time a host's deploy
 record first contained its merge commit (`git merge-base --is-ancestor` in a cached clone); a merge already in the
 record when the host is first seen is unknown, not stamped. For each other repository the deploy repository's main
@@ -92,7 +93,7 @@ from factory_machine import EDGE, TABLE, fire
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
-STAGE = re.compile(r"\bStage:[ \t]*([0-9]+)\b")
+STAGE = re.compile(r"[ \t]*\**Stage:\**[ \t]*([0-9]+)\**[ \t\r]*")
 STAGES = tuple(str(s.number) for s in TABLE.stages)
 TOP = int(STAGES[-1])
 LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+(\S+)", re.MULTILINE)
@@ -106,10 +107,12 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
       nodes {
         number state body createdAt updatedAt mergedAt closedAt headRefOid isDraft mergeable
         mergeCommit { oid }
-        labels(first: 20) { nodes { name } }
+        labels(first: 20) { totalCount nodes { name } }
         closingIssuesReferences(first: 1) {
+          totalCount
           nodes {
-            number createdAt labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } }
+            number createdAt labels(first: 20) { totalCount nodes { name } }
+            comments(last: 100) { nodes { body createdAt } }
           }
         }
         commits(last: 100) { nodes { commit { oid committedDate } } }
@@ -169,8 +172,8 @@ METRICS = {
     "factory_review_first_grade_timestamp_seconds": "Unix time of the comment or review holding the first verdict.",
     "factory_review_rounds": "Verdicts up to the first grade of 9 or more, or all while none reached 9.",
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
-    "factory_pr_stage": "The PR's review stage: its one stage:N label, else 4, and 4 when lower than its closing "
-    "issue's; a grade counts as a verdict only at a Stage: N at or above it.",
+    "factory_pr_stage": "The PR's review stage: its one stage:N label with one closing issue whose label is not "
+    "higher, else 4; a grade counts as a verdict only at a Stage: N at or above it.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --await-since and "
@@ -234,7 +237,7 @@ OBSERVED = {(r.state, r.next): r for r in ROWS if r.owner not in FOREIGN
 SILENT = set(PAIRS) - {(r.state, r.next) for r in ROWS if r.owner not in FOREIGN}
 SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in OBSERVED.values() else r for r in TABLE.rows))
 FLAT = 0.05
-MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Stage|Evidence):.*")
+MACHINE = re.compile(rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence):.*|Stage: (?:{'|'.join(STAGES)}))")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
 
 
@@ -317,7 +320,8 @@ def grades(comments: list[dict[str, Any]], commits: list[str]) -> list[Grade]:
                 if any(o.startswith(m.group(2).lower()) for o in oids)]
         if ours:
             found.append(Grade(int(ours[-1].group(1)), ours[-1].group(2).lower(), c.get("createdAt") or "",
-                               stage([m.group(1) for line in lines for m in STAGE.finditer(line)][-1:])))
+                               min((stage([m.group(1)]) for line in lines if (m := STAGE.fullmatch(line))),
+                                   default=TOP)))
     return found
 
 
@@ -325,15 +329,19 @@ def stage(named: list[str]) -> int:
     return int(named[0]) if len(named) == 1 and named[0] in STAGES else TOP
 
 
+def whole(conn: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+    nodes: list[dict[str, Any]] = (conn or {}).get("nodes") or []
+    return nodes if (conn or {}).get("totalCount") == len(nodes) else None
+
+
 def labelled(node: dict[str, Any]) -> int:
-    return stage([n["name"][6:] for n in (node.get("labels") or {}).get("nodes") or []
-                  if (n.get("name") or "").startswith("stage:")])
+    names = whole(node.get("labels"))
+    return TOP if names is None else stage([n["name"][6:] for n in names if (n.get("name") or "").startswith("stage:")])
 
 
 def pr_stage(pr: dict[str, Any]) -> int:
-    issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
-    own = labelled(pr)
-    return own if not issues or own >= labelled(issues[0]) else TOP
+    issues, own = whole(pr.get("closingIssuesReferences")), labelled(pr)
+    return own if issues is not None and len(issues) == 1 and own >= labelled(issues[0]) else TOP
 
 
 def review(verdicts: list[Grade]) -> Review | None:
@@ -923,11 +931,11 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
     at_stage = pr_stage(pr)
     verdicts = [g for g in grades(comments, commits) if g.stage >= at_stage]
+    out.add("factory_pr_stage", at_stage, **lab)
     r = review(verdicts)
     if r:
         out.add("factory_review_first_grade", r.first, **lab)
         out.add("factory_review_rounds", r.rounds, **lab)
-        out.add("factory_pr_stage", at_stage, **lab)
         out.add("factory_review_reached", 1 if r.reached else 0, **lab)
         if verdicts[0].at:
             out.add("factory_review_first_grade_timestamp_seconds", epoch(verdicts[0].at), **lab)

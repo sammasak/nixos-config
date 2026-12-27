@@ -211,8 +211,9 @@ Where this differs from #1939, and from the code:
    has no taker, and the coordinator labels by hand.
 8. **Other repos.** A skills or herman item is completed at merge. Its pin PR in the deploy repo is a new item. Only
    `factory_pin_behind_seconds` (alert `FactoryPinBehind`, 3 days) ties the two.
-9. **Stage.** The exporter reads `stage:N` labels and `Stage: N` lines. The picker and prove-pr read neither yet, so
-   to them every grade counts at every stage.
+9. **Stage.** The exporter reads `stage:N` labels and `Stage: N` lines. A PR with no closing issue or more than one,
+   or with a label list not read whole, reads as 4; a comment's stage is its lowest whole `Stage: N` line. The picker
+   and prove-pr read neither yet, so to them every grade counts at every stage.
 
 ## B. Worker slot
 
