@@ -305,6 +305,13 @@ whose first deploy containing the merge kept the toplevel drvPath of the deploy 
 `/var/lib/deploy/<host>.top` by `deploy-due --record`, unless it may change the deploy wrapper (`flake.nix`,
 `flake.lock`, `flake-modules/deploy.nix`, the deploy-rs patch); an unknown drvPath keeps it counted.
 
+Deploy batches (#2320): the exporter reads each `platform-deploy` journal record of a deploy (`result=ok`) as the
+batch `prev..sha`. A `live=pass` reading settles every merge that deploy holds on that host. A `live=fail`
+reading owes the merges in its span. A `mode=same` record settles its span. `factory_wip_batches{host}` counts the
+unread batches: each deployed range that holds a merge still awaiting live there, plus one for such merges that no
+deploy has brought yet. `factory_wip_batches_total` sums them as the rule 7 count. A failed journal read is a failed
+source (`deploy-journal`) and leaves both counts out.
+
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,
 and an improvement can read as delivered while the old picker still runs. MISSING.

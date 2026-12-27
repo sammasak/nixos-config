@@ -5,3 +5,4 @@ python	+12	#2250	the pool refs read page by page under refs/heads/ to --max-page
 python	+17	#2144	the transitions settle observes, returned and fired through factory_machine.fire only after the state file is saved, with a seed table of the rows it can fire, the rows it cannot see left out, and the --transitions argument
 python	+17	#2281	the lowest whole Stage: N line of a grade, the stage:N label of a PR and its one closing issue read whole, a grade counted only at or above that stage, and factory_pr_stage; retire with the #2091 row
 python	+6	#2268	a merge owes a host only when a file can change its closure: a module or package one host alone imports (OWNED) owes that host; retire with the #2091 row
+python	+53	#2320	the platform-deploy journal read as deploy batches, a live=pass clearing every merge its deploy holds, a live=fail or mode=same reading its prev..sha span, and the unread batches per host for rule 7 (factory_wip_batches); retire with the #2091 row
