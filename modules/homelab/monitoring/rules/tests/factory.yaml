@@ -887,3 +887,332 @@ tests:
       - eval_time: 15m
         alertname: FactoryBranchWithoutPr
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="fix",event="head_pushed",to="review"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryFixRoundsOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryFixRoundsOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 fix rounds pushed a head in 7 days, over 3 per item"
+              description: "In 7 days the work-item fix head_pushed row fired 10 times, over 3 times the items dispatched (work-item ready implement, at least 1): at least one went past its bound of 3 fix rounds. Find the item with the most fix rounds (the most Grade: comments on its PR), then park it or hold it with a comment naming why it loops."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="fix",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryfixroundsoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=fix"
+              next_action: "Coordinator: find the item with the most fix rounds, then park it or hold it with a comment naming why it loops."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="mergeable",event="head_pushed",to="review"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryMergeableReviewOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryMergeableReviewOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 mergeable PRs took a new head back to review in 7 days, over 3 per item"
+              description: "In 7 days the work-item mergeable head_pushed row fired 10 times, over 3 times the items dispatched (work-item ready implement, at least 1): at least one went past its bound of 3 pushes after a passing grade. Find the PR whose head moved most after a 9/10 grade, then merge it on its graded head or hold it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="mergeable",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergeablereviewoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=mergeable"
+              next_action: "Coordinator: find the PR whose head moved most after a passing grade, then merge it on its graded head or hold it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="mergeable",event="prove",to="mergeable"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryProofOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryProofOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 mergeable PRs were proved in 7 days, over 3 per item"
+              description: "In 7 days the work-item mergeable prove row fired 10 times, over 3 times the items dispatched (work-item ready implement, at least 1): at least one went past its bound of 3 proofs. Find the PR proved most often and read why its proof did not lead to a merge, then merge it or hold it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="mergeable",event="prove"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryproofoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=mergeable"
+              next_action: "Coordinator: find the PR proved most often, read why its proof did not lead to a merge, then merge it or hold it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="untriaged",event="close",to="ready"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryImplementOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryImplementOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 ready items were dispatched to implement in 7 days, over 3 per item"
+              description: "In 7 days the work-item ready implement row fired 10 times, over 3 times the items triaged to ready (work-item untriaged close to ready, at least 1): at least one went past its bound of 3 implement dispatches. Find the item dispatched most often (the most claims on its issue), then hold it with a comment naming why its runs do not finish."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="untriaged",event="close",to="ready"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryimplementoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=ready"
+              next_action: "Coordinator: find the item dispatched most often, then hold it with a comment naming why its runs do not finish."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="review",event="closed",to="untriaged"}'
+        values: '0x5 6x10 7x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryReviewClosedOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryReviewClosedOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "7 PRs in review were closed back to untriaged in 7 days, over 2 per item"
+              description: "In 7 days the work-item review closed row fired 7 times, over 2 times the items dispatched (work-item ready implement, at least 1): at least one went past its bound of 2 closed PRs. Find the issue with the most closed PRs, then rewrite its scope or hold it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="closed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreviewclosedoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review"
+              next_action: "Coordinator: find the issue with the most closed PRs, then rewrite its scope or hold it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="hold",event="released",to="ready"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryHoldReleasedOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryHoldReleasedOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 held items were released to ready in 7 days, over 3 per item"
+              description: "In 7 days the work-item hold released row fired 10 times, over 3 times the items dispatched (work-item ready implement, at least 1): at least one went past its bound of 3 releases. Find the item released from hold most often, then leave it on hold until the owner decides it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="hold",event="released"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryholdreleasedoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item"
+              next_action: "Coordinator: find the item released from hold most often, then leave it on hold until the owner decides it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="slot",from="free",event="host_off",to="off"}'
+        values: '0x5 2x10 3x20'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="busy"}'
+        values: '1x40'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactorySlotOffOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactorySlotOffOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "3 free slots went off with their host in a day, over 1 per slot"
+              description: "In a day the slot free host_off row fired 3 times, over 1 times the slots (factory_slots, at least 1): at least one went past its bound of 1 host_off per slot per day. Read the slot hosts' power windows and deploy journals for the host that goes off by day, then fix its window or its power."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="slot",from="free",event="host_off"}[1d])) / clamp_min(sum(factory_slots{job="node-exporter"}) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotoffoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the slot hosts' power windows and deploy journals for the host that goes off by day, then fix its window or its power."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="deployed",event="live_unknown",to="deployed"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="[*]",event="merge",to="merged"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryLiveUnknownOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryLiveUnknownOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 deployed deliveries read live as unknown in 7 days, over 3 per item"
+              description: "In 7 days the delivery deployed live_unknown row fired 10 times, over 3 times the deliveries merged (delivery [*] merge, at least 1): at least one went past its bound of 3 unknown live readings. Find the delivery whose live reading stays unknown, then fix its probe or read it live by hand."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="deployed",event="live_unknown"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryliveunknownoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: find the delivery whose live reading stays unknown, then fix its probe or read it live by hand."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="merged",event="canary_held",to="merged"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="[*]",event="merge",to="merged"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryCanaryHeldOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryCanaryHeldOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 merged deliveries were held at the canary in 7 days, over 3 per item"
+              description: "In 7 days the delivery merged canary_held row fired 10 times, over 3 times the deliveries merged (delivery [*] merge, at least 1): at least one went past its bound of 3 canary holds. Find the delivery the canary holds most often, then read the canary host's deploy journal and revert or fix it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="merged",event="canary_held"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorycanaryheldoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: find the delivery the canary holds most often, read the canary host's deploy journal, then revert or fix it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="deploy_failed",event="deployed",to="staged"}'
+        values: '0x5 3x10 4x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="deploy_failed",event="deployed",to="deployed"}'
+        values: '0x5 3x10 3x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="delivery",from="[*]",event="merge",to="merged"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryDeployRetryOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryDeployRetryOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "7 failed deploys were retried to deployed or staged in 7 days, over 2 per item"
+              description: "In 7 days the delivery deploy_failed deployed (to staged and to deployed) row fired 7 times, over 2 times the deliveries merged (delivery [*] merge, at least 1): at least one went past its bound of 2 deploy retries. Find the host whose deploy fails most often in its deploy unit's journal on lenovo, then fix the failure or revert the delivery."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="deploy_failed",event="deployed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorydeployretryoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the deploy unit's journal on lenovo for the host that keeps failing, then fix the failure or revert the delivery."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="improvement",from="held",event="released",to="released"}'
+        values: '0x5 9x10 10x20'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="improvement",from="[*]",event="filed",to="filed"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryImprovementHeldOverBound
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryImprovementHeldOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "10 held improvements were released in 7 days, over 3 per item"
+              description: "In 7 days the improvement held released row fired 10 times, over 3 times the improvements filed (improvement [*] filed, at least 1): at least one went past its bound of 3 releases. Find the improvement released from held most often, then drop it or leave it held until the owner decides it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="improvement",from="held",event="released"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="improvement",from="[*]",event="filed"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryimprovementheldoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: find the improvement released from held most often, then drop it or leave it held until the owner decides it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="unlinked",event="unlinked",to="unlinked"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryUnlinkedPr
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="unlinked",event="unlinked",to="unlinked"}'
+        values: '0x5 1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FactoryUnlinkedPr
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryUnlinkedPr
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "1 PR(s) were posted Unlinked: in the last hour"
+              description: "In the last hour the picker posted Unlinked: on 1 PR(s) (work-item unlinked unlinked, bound 1x: it fires once per PR): each names no issue it closes, so no item tracks it. Link each one (Refs #N or Closes #N in its body) or close it."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="unlinked",event="unlinked"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryunlinkedpr"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: link each PR the picker posted Unlinked: on with Refs #N of its issue, or close it."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="running",event="timeout",to="ready"}'
+        values: '0x40'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="slot",from="closing",event="stuck",to="stuck"}'
+        values: '0x40'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="fix",event="head_pushed",to="review"}'
+        values: '0x5 4x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryLoopAtBound
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="running",event="timeout",to="ready"}'
+        values: '0x40'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="slot",from="closing",event="stuck",to="stuck"}'
+        values: '0x5 1x40'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="review",event="grade",to="hold"}'
+        values: '0x5 0x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FactoryLoopAtBound
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryLoopAtBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, machine: slot, from: closing, event: stuck}
+            exp_annotations:
+              summary: "slot closing stuck reached its bound 1 time(s) in the last hour"
+              description: "In the last hour the slot closing stuck row fired 1 times: it is the exit a loop takes once it reaches its bound (a 90 min timeout, 3 fix rounds parked, 3 grade rounds spent, 3 holds, a closing slot stuck twice). Read the item or slot it moved and why its loop did not finish, then fix the cause before it is dispatched again."
+              query: 'sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="review",event="grade",to="hold"}'
+        values: '0x5 1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryLoopAtBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, machine: work-item, from: review, event: grade}
+            exp_annotations:
+              summary: "work-item review grade reached its bound 1 time(s) in the last hour"
+              description: "In the last hour the work-item review grade row fired 1 times: it is the exit a loop takes once it reaches its bound (a 90 min timeout, 3 fix rounds parked, 3 grade rounds spent, 3 holds, a closing slot stuck twice). Read the item or slot it moved and why its loop did not finish, then fix the cause before it is dispatched again."
+              query: 'sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
