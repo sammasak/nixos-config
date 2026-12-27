@@ -109,7 +109,6 @@ let
     AUDIO_STT_ENGINE = "";
     WHISPER_MODEL = "${whisper}";
     WHISPER_COMPUTE_TYPE = "int8";
-    AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
   env = config.systemd.services.assistant.environment;
@@ -117,7 +116,9 @@ let
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
+    || (
+      builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name && env.${name} != ""
+    );
 in
 {
   imports = [

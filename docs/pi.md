@@ -127,7 +127,7 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Web Search | Off (`ENABLE_WEB_SEARCH=False`, `WEB_SEARCH_ENGINE=""`): every engine but SearXNG is a hosted API with a key; SearXNG is a NixOS module, but a new always-on service that queries public engines from acer does not fit acer's memory budget today |
 | Code Execution | On in the browser (`ENABLE_CODE_EXECUTION=True`, `CODE_EXECUTION_ENGINE=pyodide`): Pyodide and its wheels ship in the open-webui-frontend store path, so it runs on the phone at no server cost; unproven live. The code interpreter stays off (#2278) |
 | Interface | The package's defaults; banners and prompt suggestions saved here last until a restart |
-| Audio | Speech to text in process: the local Whisper engine (`AUDIO_STT_ENGINE=""`) with faster-whisper from the package and `WHISPER_MODEL` set to a store path, Systran/faster-whisper-small at a pinned revision, fetched by hash (`WHISPER_COMPUTE_TYPE=int8`), so `HF_HUB_OFFLINE` stays on and nothing downloads; text to speech: the browser's own voices (`AUDIO_TTS_ENGINE=""`), nothing server side; realtime voice off (`AUDIO_REALTIME_ENABLED=False`: OpenAI's hosted API) |
+| Audio | Speech to text in process: the local Whisper engine (`AUDIO_STT_ENGINE=""`) with faster-whisper from the package and `WHISPER_MODEL` set to a store path, Systran/faster-whisper-small at a pinned revision, fetched by hash (`WHISPER_COMPUTE_TYPE=int8`), so `HF_HUB_OFFLINE` stays on and nothing downloads; text to speech on acer: the openai engine (`AUDIO_TTS_ENGINE=openai`) pointed at assistant-speech.service on loopback (`AUDIO_TTS_OPENAI_API_BASE_URL`, key pinned empty, `AUDIO_TTS_MODEL=piper`, `AUDIO_TTS_VOICE=en_US-ljspeech-medium`, `AUDIO_TTS_SPLIT_ON=punctuation`), piper with an English and a Swedish voice from the store (`modules/homelab/assistant-speech.nix`, below); nothing leaves the LAN; realtime voice off (`AUDIO_REALTIME_ENABLED=False`: OpenAI's hosted API) |
 | Images & Videos | Off (`ENABLE_IMAGE_GENERATION`, `ENABLE_IMAGE_EDIT`, `ENABLE_IMAGE_PROMPT_GENERATION`, `ENABLE_VIDEO_GENERATION`): the engines are OpenAI and Gemini (hosted keys) or AUTOMATIC1111 and ComfyUI (a GPU acer lacks) |
 | Pipelines | Off: a pipelines server would be a second connection, and the only one is the gateway |
 | Database | Export and import, the package defaults; an imported config lands in memory only, as above |
@@ -149,8 +149,24 @@ transcription and stays. In `assistant-vm` (2 vCPUs) a 2.4 s English clip took 2
 kernel reclaims before `MemoryMax` bites), with a `MemoryPeak` of 1685 MiB. `base` (145 MB) would be about
 three times faster and lighter, but much weaker in Swedish; it is a four-hash change here if `small` proves too slow on
 the phone. The microphone needs a secure context, which chat.sammasak.dev is; the edge's chat route sets no CSP,
-Permissions-Policy or body limit. The unit has no ffmpeg: faster-whisper decodes the browser's WebM or MP4 itself,
-and only a recording over Open WebUI's 20 MB limit (many minutes) would need ffmpeg to compress it, and fails.
+Permissions-Policy or body limit. The unit has ffmpeg-headless on its path since text to speech (below): Open WebUI now converts a
+recording whose codec it does not list (the browser's Opus WebM) to MP3 before faster-whisper reads it, and compresses
+one over its 20 MB limit instead of failing.
+
+Voice output (#2150) is assistant-speech.service, its own unit: nixpkgs packages no server that speaks OpenAI's
+`/v1/audio/speech` (local-ai is marked broken, wyoming-piper speaks the Wyoming protocol, piper's own `http_server`
+takes `{"text"}` at `/synthesize`), so `pkgs/assistant-speech/assistant_speech.py` is a typed 53-statement server over the piper library
+(nixpkgs' piper-tts without its training, alignment, Japanese and HTTP extras), counted by the glue ratchet. It
+answers `POST /v1/audio/speech` with WAV, which Open WebUI transcodes to MP3 with ffmpeg, and lists its voices and
+model for the admin and user Audio settings. The voices are rhasspy/piper-voices at a pinned revision, fetched by
+hash: `en_US-ljspeech-medium` (LJ Speech, public domain) and `sv_SE-nst-medium` (NST, CC0), both MIT as released.
+A user picks Swedish in their own Settings, Audio. The unit is DynamicUser, on 127.0.0.1 only, with egress denied
+(`IPAddressDeny=any` but localhost), in `assistant-speech.slice` (`MemoryMax` 640M), which acer's memory budget
+lists as expendable at `OOMScoreAdjust=500`: the counted caps left about 40 MiB, and a killed synthesis fails one
+spoken reply while the assistant keeps answering. The key Open WebUI sends is pinned empty, or it would send the
+gateway key (`AUDIO_TTS_OPENAI_API_KEY` falls back to `OPENAI_API_KEY`); `assistant.nix`'s provider key rule
+admits an empty value for that. A pending account and an anonymous call get 401 (`assistant-speech-vm`). Nothing leaves the LAN at
+run time; at build time the voices come from huggingface.co by hash, like the Whisper model.
 
 Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
 and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is
