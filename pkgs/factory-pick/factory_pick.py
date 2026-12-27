@@ -361,7 +361,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             or (locked or {}).get((s["host"], s["slot"]))}
 
     def expired(c: Claim) -> bool:
-        return c.job in LIMITED and c.slot in named and named[c.slot]["host"] in hosts \
+        return (c.job in LIMITED or c.slot not in busy) and c.slot in named and named[c.slot]["host"] in hosts \
             and now - c.item.times.get(c.id, math.inf) > TIMEOUT
 
     def emptied(c: Claim) -> bool:
@@ -567,8 +567,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             on = h.runs.get(s["slot"], [])
             if len(on) != 1:
                 log(f"{c.slot}: {it.key} is closed, but {len(on)} panes run it, not reaped")
-            elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)]:
-                log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, not reaped")
+            elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)] and not (
+                    len(tail) == 2 and tail[0] in {x.repo for x in items} and ISSUE.fullmatch(tail[1])
+                    and not any(x.repo == tail[0] and str(x.number) == tail[1] for x in items)):
+                log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, an open item or no item, not reaped")
             else:
                 steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC,
                               "edge": ["slot", "working", "timeout" if timeout else "close"]})

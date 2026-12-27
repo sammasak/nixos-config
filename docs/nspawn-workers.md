@@ -183,7 +183,8 @@ pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
 `implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
-build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
+repository that is no longer open (#2176). Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
