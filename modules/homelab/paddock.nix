@@ -212,10 +212,10 @@ in
             StateDirectory = "paddock";
             RuntimeDirectory = "paddock";
             WorkingDirectory = "/var/lib/paddock";
-            # 19.8 GiB experts and up to 2.5 GiB K/V page-locked, then reclaimable GGUF page cache; asus's RAM assertion budgets the rest
+            # 19.8 GiB experts and up to 2.5 GiB K/V page-locked, then reclaimable GGUF page cache; asus's RAM assertion budgets the rest; the kernel OOM-kills it last
             MemoryMax = "26G";
             MemorySwapMax = 0;
-            OOMScoreAdjust = 500;
+            OOMScoreAdjust = -900;
             CPUQuota = "800%";
             # the sandbox nixpkgs gives a CUDA service, which runs CUDA on this host
             CapabilityBoundingSet = [ "" ];
