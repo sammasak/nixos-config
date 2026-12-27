@@ -912,6 +912,23 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="exporter",machine="work-item",from="fix",event="head_pushed",to="review"}'
+        values: '0x5 4x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryFixRoundsOverBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "4 fix rounds pushed a head in 7 days, over 3 per item"
+              description: "In 7 days the work-item fix head_pushed row fired 4 times, over 3 times the items dispatched (work-item ready implement, at least 1): at least one went past its bound of 3 fix rounds. Find the item with the most fix rounds (the most Grade: comments on its PR), then park it or hold it with a comment naming why it loops."
+              query: 'sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="fix",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryfixroundsoverbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=fix"
+              next_action: "Coordinator: find the item with the most fix rounds, then park it or hold it with a comment naming why it loops."
+
+  - interval: 1m
+    input_series:
       - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="mergeable",event="head_pushed",to="review"}'
         values: '0x5 9x10 10x20'
       - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="implement",to="running"}'
@@ -1212,6 +1229,43 @@ tests:
             exp_annotations:
               summary: "work-item review grade reached its bound 1 time(s) in the last hour"
               description: "In the last hour the work-item review grade row fired 1 times: it is the exit a loop takes once it reaches its bound (a 90 min timeout, 3 fix rounds parked, 3 grade rounds spent, 3 holds, a closing slot stuck twice). Read the item or slot it moved and why its loop did not finish, then fix the cause before it is dispatched again."
+              query: 'sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="running",event="timeout",to="ready"}'
+        values: '0x5 1x40'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="fix",event="park",to="hold"}'
+        values: '0x5 1x40'
+      - series: 'factory_transition_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",by="picker",machine="work-item",from="ready",event="hold",to="hold"}'
+        values: '0x5 1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryLoopAtBound
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, machine: work-item, from: running, event: timeout}
+            exp_annotations:
+              summary: "work-item running timeout reached its bound 1 time(s) in the last hour"
+              description: "In the last hour the work-item running timeout row fired 1 times: it is the exit a loop takes once it reaches its bound (a 90 min timeout, 3 fix rounds parked, 3 grade rounds spent, 3 holds, a closing slot stuck twice). Read the item or slot it moved and why its loop did not finish, then fix the cause before it is dispatched again."
+              query: 'sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, machine: work-item, from: fix, event: park}
+            exp_annotations:
+              summary: "work-item fix park reached its bound 1 time(s) in the last hour"
+              description: "In the last hour the work-item fix park row fired 1 times: it is the exit a loop takes once it reaches its bound (a 90 min timeout, 3 fix rounds parked, 3 grade rounds spent, 3 holds, a closing slot stuck twice). Read the item or slot it moved and why its loop did not finish, then fix the cause before it is dispatched again."
+              query: 'sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, machine: work-item, from: ready, event: hold}
+            exp_annotations:
+              summary: "work-item ready hold reached its bound 1 time(s) in the last hour"
+              description: "In the last hour the work-item ready hold row fired 1 times: it is the exit a loop takes once it reaches its bound (a 90 min timeout, 3 fix rounds parked, 3 grade rounds spent, 3 holds, a closing slot stuck twice). Read the item or slot it moved and why its loop did not finish, then fix the cause before it is dispatched again."
               query: 'sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"

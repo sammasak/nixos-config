@@ -386,8 +386,9 @@ check(property_problems(T._replace(states=(*T.states, fm.State("work-item", "lim
 unbounded = cycle_problems(T)
 print(f"cycles with no bound: {len(unbounded)}", *unbounded, sep="\n  ")
 check(unbounded == [], f"every elementary cycle of each machine has a row with a bound {unbounded}")
-check(len(cycles(T, "work-item")) > 10 and ["mergeable"] in cycles(T, "work-item"),
-      "the cycle walk finds the work-item cycles, self-loops included")
+check({m: len(cycles(T, m)) for m in fm.MACHINES} == {"work-item": 22, "slot": 6, "delivery": 2, "improvement": 1}
+      and ["mergeable"] in cycles(T, "work-item") and ["closing", "free", "working", "exiting"] in cycles(T, "slot"),
+      "the cycle walk finds each cycle once, self-loops and the four-hop slot cycle included")
 for m, s, e in (("work-item", "fix", "head_pushed"), ("work-item", "mergeable", "prove"),
                 ("slot", "free", "host_off"), ("improvement", "held", "released")):
     loose = T._replace(rows=tuple(r._replace(bound=None) if r[:3] == (m, s, e) else r for r in T.rows))
