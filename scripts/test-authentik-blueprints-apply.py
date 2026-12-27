@@ -49,6 +49,8 @@ EXPECTED_CUSTOM = [
     "custom/user-settings-lock.yaml",
 ]
 SEEDED_DROP = "artex-operator"
+OWNER = "sammasak"
+COORDINATOR = "claude-coordinator"
 LOCKED = {
     "goauthentik.io/user/can-change-email": False,
     "goauthentik.io/user/can-change-username": False,
@@ -63,6 +65,8 @@ DENIED = dict.fromkeys(
         "friend",
         "stranger",
         "internal",
+        "owner",
+        "coordinator",
     ),
     False,
 )
@@ -74,7 +78,7 @@ GRAFANA_ACCESS = DENIED | {
 EXPECTED_ACCESS = {
     "grafana": GRAFANA_ACCESS,
     "sammasak-domain-gate": GRAFANA_ACCESS | {"artex-operator": True},
-    "open-webui": DENIED,
+    "open-webui": DENIED | {"owner": True},
 }
 
 
@@ -91,11 +95,13 @@ def main():
     parser.add_argument("--dump-to", type=pathlib.Path)
     parser.add_argument("--restore-from", type=pathlib.Path)
     parser.add_argument(
-        "--seed", choices=("drop-membership", "future-migration"), default=None
+        "--seed",
+        choices=("drop-membership", "future-migration", "no-owner"),
+        default=None,
     )
     args = parser.parse_args()
     assert not (args.dump_to and args.restore_from)
-    assert args.seed is None or args.restore_from
+    assert args.seed is None or (args.seed == "no-owner") != bool(args.restore_from)
     package = args.package.resolve()
     runtime = args.runtime.resolve()
     pg = args.postgres_bin.resolve()
@@ -248,6 +254,7 @@ def main():
                 post_startup.send(sender=sender)
             if args.seed == "drop-membership":
                 drop_membership()
+            seed_users(args.seed)
             run(blueprints, restored=bool(args.restore_from))
             if args.dump_to:
                 dump(args.dump_to, pg, socket, log)
@@ -335,6 +342,7 @@ def snapshot():
 def assert_open_webui():
     from django.test import RequestFactory
     from django.urls import reverse
+    from authentik.blueprints.models import BlueprintInstance
     from authentik.core.models import Application, Group, User
     from authentik.policies.views import PolicyAccessView
     from authentik.providers.oauth2.models import OAuth2Provider
@@ -401,14 +409,15 @@ def assert_open_webui():
         "discovery": "/application/o/open-webui/.well-known/openid-configuration",
         "policy_engine_mode": "any",
     }, observed
+    expect_owners("assistant_owners")
     owners = Group.objects.get(name="assistant-owners")
-    assert not owners.users.exists(), list(
-        owners.users.values_list("username", flat=True)
-    )
     superusers = Group.objects.create(name="isolated-superusers", is_superuser=True)
-    users = {}
+    users = {
+        "owner": User.objects.get(username=OWNER),
+        "coordinator": User.objects.get(username=COORDINATOR),
+    }
     for name, group in (
-        ("member", owners),
+        ("hand-added", owners),
         ("outsider", None),
         ("superuser", superusers),
     ):
@@ -417,12 +426,23 @@ def assert_open_webui():
             user.groups.add(group)
         users[name] = user
     assert users["superuser"].is_superuser and not users["outsider"].is_superuser
+    assert not users["owner"].is_superuser and not users["coordinator"].is_superuser
+    assert owners_members() == sorted([OWNER, "isolated-hand-added"])
+    valid, logs = apply(BlueprintInstance.objects.get(path="custom/open-webui.yaml"))
+    assert valid, logs
+    expect_owners("assistant_owners_after_reapply")
     view = PolicyAccessView()
     view.request = request
     view.application = application
     access = {name: view.user_has_access(user).passing for name, user in users.items()}
     emit({"open_webui_access": access})
-    if access != {"member": True, "outsider": False, "superuser": False}:
+    if access != {
+        "owner": True,
+        "coordinator": False,
+        "hand-added": False,
+        "outsider": False,
+        "superuser": False,
+    }:
         emit({"open_webui_access_wrong": access})
         raise SystemExit(1)
     assert bindings == [["assistant-owners", None, None, True, False]], bindings
@@ -474,8 +494,11 @@ def assert_bindings():
         "stranger": (None, UserTypes.EXTERNAL),
         "internal": (None, UserTypes.INTERNAL),
     }
-    assert set(personas) == set(DENIED), personas
-    users = {}
+    assert set(personas) | {"owner", "coordinator"} == set(DENIED), personas
+    users = {
+        "owner": User.objects.get(username=OWNER),
+        "coordinator": User.objects.get(username=COORDINATOR),
+    }
     for name, (group, kind) in personas.items():
         user = User.objects.create(username=f"isolated-persona-{name}", type=kind)
         if group:
@@ -566,6 +589,7 @@ def run(blueprints, restored=False):
         if failures:
             for path, logs in sorted(failures.items()):
                 emit({"invalid": path, "pass": attempt, "logs": logs})
+            emit({"assistant_owners": owners_members()})
             emit({"failed": sorted(failures)})
             raise SystemExit(1)
         states.append(snapshot())
@@ -613,6 +637,30 @@ def refuse_downgrade(seed):
     emit({"migrations_unknown_to_this_release": unknown})
     if unknown:
         emit({"downgrade_refused": unknown})
+        raise SystemExit(1)
+
+
+def seed_users(seed):
+    from authentik.core.models import User, UserTypes
+
+    names = [COORDINATOR] if seed == "no-owner" else [OWNER, COORDINATOR]
+    for name in names:
+        User.objects.get_or_create(username=name, defaults={"type": UserTypes.INTERNAL})
+    emit({"seed_users": names})
+
+
+def owners_members():
+    from authentik.core.models import Group
+
+    group = Group.objects.filter(name="assistant-owners").first()
+    return group and sorted(group.users.values_list("username", flat=True))
+
+
+def expect_owners(key):
+    members = owners_members()
+    emit({key: members})
+    if members != [OWNER]:
+        emit({"assistant_owners_wrong": members})
         raise SystemExit(1)
 
 

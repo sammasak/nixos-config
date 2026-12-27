@@ -30,6 +30,8 @@ let
       };
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
+      assistantPort = acer.homelab.assistant.port;
+      inherit (acer.sam.fleet) lanCidr;
       artexUi =
         let
           l = acer.sam.fleet.listeners.artex-ui;

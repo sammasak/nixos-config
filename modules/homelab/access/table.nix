@@ -242,7 +242,7 @@
     };
 
     chat = {
-      status = "inactive";
+      status = "active";
       authentication = "authentik-oidc";
       anonymous = false;
       groups = [ "assistant-owners" ];
@@ -253,7 +253,7 @@
         "authentik"
         "open-webui"
       ];
-      pending = [ "#2171" ];
+      pending = [ "#2200" ];
       launcher = {
         eligible = true;
         name = "Chat";
