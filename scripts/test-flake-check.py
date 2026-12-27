@@ -246,7 +246,7 @@ def main():
         log = settled(t, log)
         review = [e for e in log if e[0] == "review"]
         starts = [i for i, e in enumerate(log) if e[0] == "systemd-run"]
-        spans = {e[1]: e[2:] for e in log if e[0] == "span"}
+        spans = {e[1]: e[2:] for e in log if e[0] == "span" and not e[1].startswith("check-present-")}
         steps = {s["check"]: s for s in records(log, "gate-step")}
         after = [c for c, st in steps.items() if st.get("result") != "pass"]
         check(rc == 0 and len(review) == 1 and starts and log.index(review[0]) < starts[-1]
