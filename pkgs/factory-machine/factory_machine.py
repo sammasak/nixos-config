@@ -12,15 +12,20 @@ from typing import Any, NamedTuple
 
 COLUMNS = ("machine", "state", "event", "guard", "next", "owner", "bound")
 STATE_COLUMNS = ("machine", "state", "owner", "limit")
-KEYS = {"columns", "state_columns", "states", "sizes", "aliases", "rows"}
+KEYS = {"columns", "state_columns", "states", "stages", "sizes", "aliases", "rows"}
 MACHINES = {"work-item": "A", "slot": "B", "delivery": "C", "improvement": "D"}
 OWNERS = {"picker", "slot", "coordinator", "timer", "nobody"}
 EDGE = "[*]"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")
 SIZE = re.compile(r"size:[a-z]+")
-LISTS = ("states", "sizes", "aliases", "rows")
+LISTS = ("states", "stages", "sizes", "aliases", "rows")
 EVENTS = ("| State | Event | Guard | Next | Owner | Bound |", "| --- | --- | --- | --- | --- | --- |")
+STAGED = ("**Stages.** From `stages` in pkgs/factory-machine/table.json (docs/adr/0104-staged-review.md). An "
+          "item's stage is its one `stage:N` label; no label, two, or a PR's lower than its closing issue's reads "
+          "as 4. A grade's stage is its `Stage: N` line, 4 without one. `nine_or_more` holds for a grade of 9 or more "
+          "on the head whose `Stage:` is at least the item's stage; a grade below the item's stage is no verdict.\n\n"
+          "| Stage | Name | The review's question |\n| --- | --- | --- |\n")
 
 
 class Bad(ValueError):
@@ -52,11 +57,18 @@ class Effect(NamedTuple):
     next: str
 
 
+class Stage(NamedTuple):
+    number: int
+    name: str
+    question: str
+
+
 class Table(NamedTuple):
     states: tuple[State, ...]
     rows: tuple[Row, ...]
     sizes: tuple[tuple[str, str, str, int], ...]
     aliases: tuple[tuple[str, str, str], ...]
+    stages: tuple[Stage, ...]
 
 
 def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -158,7 +170,12 @@ def load(source: str) -> Table:
         if any(x[:2] == (m, alias) for x in aliases):
             raise Bad(f"duplicate alias {cell!r}")
         aliases.append((m, alias, s))
-    return Table(tuple(states), tuple(rows), tuple(sizes), tuple(aliases))
+    stages = tuple(Stage(n, text(name, "stage name"), text(q, "stage question"))
+                   for n, name, q in (cells(c, 3, "stage") for c in data["stages"]))
+    if [s.number for s in stages] != [1, 2, 3, 4] or not all(type(s.number) is int and NAME.fullmatch(s.name)
+                                                               for s in stages):
+        raise Bad(f"stages {data['stages']!r} are not 1 to 4 in order, each with a name")
+    return Table(tuple(states), tuple(rows), tuple(sizes), tuple(aliases), stages)
 
 
 TABLE = load((Path(__file__).resolve().parent / "table.json").read_text())
@@ -230,8 +247,11 @@ def render(doc: str, table: Table = TABLE) -> str:
         events = "".join(f"| {r.state} | {r.event} | {r.guard} | {r.next} | {r.owner} | {r.bound or ''} |\n"
                          for r in rows)
         section = found.group(0)
-        blocks = ((r"^```mermaid\n.*?^```$", re.M | re.S, f"```mermaid\nstateDiagram-v2\n{chart}```"),
-                  (r"^\| State \| Event \|.*\n\|.*\n(?:\|.*\n)*", re.M, "\n".join(EVENTS) + "\n" + events))
+        blocks = [(r"^```mermaid\n.*?^```$", re.M | re.S, f"```mermaid\nstateDiagram-v2\n{chart}```"),
+                  (r"^\| State \| Event \|.*\n\|.*\n(?:\|.*\n)*", re.M, "\n".join(EVENTS) + "\n" + events)]
+        if machine == "work-item":
+            blocks.append((r"^\*\*Stages\.\*\* (?s:.*?)^\| Stage \| Name \|.*\n\|.*\n(?:\|.*\n)*", re.M,
+                           STAGED + "".join(f"| {s.number} | {s.name} | {s.question} |\n" for s in table.stages)))
         for pattern, flags, block in blocks:
             at = re.search(pattern, section, flags)
             if not at:

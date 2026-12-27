@@ -36,6 +36,12 @@
   ["improvement", "released", "picker", null],
   ["improvement", "filed", "coordinator", 1440]
  ],
+ "stages": [
+  [1, "working", "Is it safe, and does it do its one thing?"],
+  [2, "integration", "Stage 1, and: does it keep its contracts with the services around it?"],
+  [3, "quality", "Stage 2, and: are the failure modes handled and the numbers real?"],
+  [4, "maintainability", "Everything: glue, structure, docs, tests."]
+ ],
  "sizes": [
   ["work-item", "running", "size:xs", 45],
   ["work-item", "running", "size:s", 75],

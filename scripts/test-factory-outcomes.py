@@ -183,7 +183,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_issue_rework_rounds", "factory_triage_relabels", "factory_pin_behind_seconds",
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
-                "factory_repo_paused", "factory_slot_host_deployed_info"}
+                "factory_repo_paused", "factory_slot_host_deployed_info", "factory_pr_stage"}
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
@@ -683,6 +683,73 @@ def check_states(fo, exe):
     numbers = sorted({p for n, p, _ in rows if n in ("factory_pr_tokens", "factory_pr_cost_usd")})
     check(whole and unknown == {"40": 1, "41": 1, "42": 0} and numbers == ["42"],
           f"two PRs sharing a Session: export unknown and no number, a PR with its own session unchanged ({rows})")
+
+
+def check_stages(fo, exe):
+    """ADR 0104 (#2281): a grade's stage is its comment's last unquoted `Stage: N`, 4 without one or with one that is no
+    stage of the table; a PR's stage is its one `stage:N` label, 4 with none, two or one that is no stage, and 4 when
+    lower than its closing issue's; a grade below the PR's stage is no verdict, so it makes the PR neither mergeable
+    nor fix nor ready and counts no round. factory_pr_stage carries the stage on factory_review_rounds' labels, and a
+    Stage: line beside the machine lines keeps a merge unattended."""
+    head, at = "b" * 40, "2026-12-21T11:00:00Z"
+    nine, five = f"Grade: 9/10 (head {head})\nEvidence: ran it", f"Grade: 5/10 (head {head})\nEvidence: ran it"
+
+    def pr(n, comments, labels=(), issue=None):
+        return {"number": n, "state": "OPEN", "createdAt": "2026-12-21T10:00:00Z", "isDraft": False, "body": "",
+                "mergeable": "MERGEABLE", "headRefOid": head,
+                "commits": {"nodes": [{"commit": {"oid": head, "committedDate": "2026-12-21T10:30:00Z"}}]},
+                "labels": {"nodes": [{"name": x} for x in labels]},
+                "closingIssuesReferences": {"nodes": [] if issue is None else [
+                    {"number": 9, "labels": {"nodes": [{"name": x} for x in issue]}}]},
+                "comments": {"nodes": [{"body": b, "createdAt": at} for b in comments]}, "reviews": {"nodes": []}}
+
+    def seen(mod, p):
+        out = mod.Out()
+        st = mod.emit(out, "r", p, None, pathlib.Path("."), mod.State({}, set()), 0.0, mod.Loop({}, {}), held=False)
+        stage = [float(x.rsplit(" ", 1)[1]) for x in out.rows.get("factory_pr_stage", [])]
+        return st and st[0], stage, bool(out.rows.get("factory_pr_ready_timestamp_seconds"))
+
+    cases = {"no label, no Stage line": (pr(1, [nine]), ("mergeable", [4.0], True)),
+             "stage:1 with a Stage: 1 nine": (pr(2, [nine + "\nStage: 1"], ["stage:1"]), ("mergeable", [1.0], True)),
+             "stage:1 with a Stage: 1 five": (pr(3, [five + "\nStage: 1"], ["stage:1"]), ("fix", [1.0], False)),
+             "no label with a Stage: 1 nine": (pr(4, [nine + "\nStage: 1"]), ("review", [], False)),
+             "no label with a Stage: 1 five": (pr(5, [five + "\nStage: 1"]), ("review", [], False)),
+             "stage:1 and stage:2": (pr(6, [nine + "\nStage: 2"], ["stage:1", "stage:2"]), ("review", [], False)),
+             "stage:5 alone": (pr(7, [nine + "\nStage: 1"], ["stage:5"]), ("review", [], False)),
+             "stage:1 under an issue's stage:2": (pr(8, [nine + "\nStage: 2"], ["stage:1"], ["stage:2"]),
+                                                  ("review", [], False)),
+             "stage:1 under an unlabelled issue": (pr(9, [nine + "\nStage: 1"], ["stage:1"], []), ("review", [], False)),
+             "stage:2 over an issue's stage:1": (pr(10, [nine + "\nStage: 2"], ["stage:2"], ["stage:1"]),
+                                                 ("mergeable", [2.0], True)),
+             "a quoted Stage: 1 on a stage 4 nine": (pr(11, [nine + "\n> Stage: 1"]), ("mergeable", [4.0], True)),
+             "a Stage: 1 nine then a stage 4 nine": (pr(12, [nine + "\nStage: 1", f"**Grade: 9/10 (head {head})**"],
+                                                        ["stage:3"]), ("mergeable", [3.0], True))}
+    got = {k: seen(fo, p) for k, (p, _) in cases.items()}
+    want = {k: w for k, (_, w) in cases.items()}
+    check(got == want, f"a grade counts only at or above the PR's stage, read from one label and its issue's "
+          f"({ {k: (got[k], want[k]) for k in got if got[k] != want[k]} })")
+    out = fo.Out()
+    fo.emit(out, "r", cases["stage:1 with a Stage: 1 nine"][0], None, pathlib.Path("."), fo.State({}, set()), 0.0,
+            fo.Loop({}, {}))
+    rows = {r.split("{")[0]: r.rsplit(" ", 1) for r in out.text().splitlines() if r.startswith("factory_")}
+    check(rows["factory_pr_stage"] == [rows["factory_review_rounds"][0].replace("review_rounds", "pr_stage"), "1"]
+          and "# TYPE factory_pr_stage gauge" in out.text(),
+          f"factory_pr_stage is a gauge with the stage as its value on factory_review_rounds' labels ({rows})")
+    body = [{"body": b, "createdAt": at} for b in ("Stage: 2\n" + nine, nine + "\nStage: 7", nine, nine + "\n> Stage: 1",
+                                                   "Stage: 1\n" + nine + "\n  **Stage: 3**", nine + "\nStage: 01")]
+    got = [g.stage for g in fo.grades(body, [head])]
+    check(got == [2, 4, 4, 4, 3, 4], f"a grade's stage: its comment's last unquoted Stage: N, 4 without one, for a "
+          f"Stage: 7, a quoted one or 01 ({got})")
+    merged = {"mergedAt": "2026-12-21T12:00:00Z", "closingIssuesReferences": {"nodes": [{"number": 9, "comments": {
+        "nodes": [{"body": "Slot: acer-swift-dev1\nJob: implement", "createdAt": "2026-12-21T10:00:00Z"},
+                  {"body": nine + "\nStage: 1", "createdAt": at}]}}]}}
+    check(fo.unattended(merged), "a Stage: line beside Grade: and Evidence: keeps a merge unattended")
+    loose = variant(exe, "factory_outcomes.py", " if g.stage >= at_stage]", "]")
+    got = seen(loose, cases["no label with a Stage: 1 nine"][0])
+    check(got[0] == "mergeable", f"mutant: counting a grade below the PR's stage makes a stage 1 nine mergeable ({got})")
+    two = variant(exe, "factory_outcomes.py", "if len(named) == 1 and named[0]", "if named and named[0]")
+    got = seen(two, cases["stage:1 and stage:2"][0])
+    check(got[0] == "mergeable", f"mutant: reading the first of two stage labels counts a stage 2 nine ({got})")
 
 
 def check_assignment(fo):
@@ -1833,6 +1900,7 @@ def main():
     fo = load(exe)
     check_parsers(fo)
     check_states(fo, exe)
+    check_stages(fo, exe)
     check_assignment(fo)
     check_table(fo, exe)
     listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
