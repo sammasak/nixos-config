@@ -110,19 +110,29 @@ So the pages are static, from `modules/homelab/access/launcher.nix`: one `<group
 cards exactly `cards` of the table for that group on any of its networks, no script, no asset, no personal text,
 and a CSP meta tag. The renderer refuses a card whose host is not one of `sam.fleet.sites` and a path outside
 `/[A-Za-z0-9._~/-]*`, so a table value cannot send a card off its own host or break out of the `href` attribute.
-`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves, per page: each card the
-group may open appears exactly once as `href="https://<site>.<domain><table path>"`, with the sign-out link once.
-Once those exact links and the page's four static meta tags are removed, the page has no other `href`, `src`,
-`srcset`, `action`, `formaction`, `http-equiv`, `content`, `data`, `style` or `on*` attribute in any quoting, no
-`<meta>`, `<base>`, `<script>`, `<img>`, `<iframe>`, `<form>`, `<object>` or `<embed>`, no `//`, and no entity other
-than the five `escapeXML` emits. With those entities decoded and the allowed cards' labels removed, no denied site's key
-or label appears as a substring in any case. The removal of allowed labels means a denied key that is part of an allowed
-label is not reported. Its seeds include:
+`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves, per page, by allow-list:
+
+- **Links:** each card the group may open appears exactly once as `href="https://<site>.<domain><table path>"`, and
+  the sign-out link appears exactly once.
+- **Meta tags:** the charset, viewport, CSP and referrer meta tags each appear exactly once, with their exact content.
+- **Tags:** with those links and meta tags removed, every remaining tag is one of the renderer's own: doctype,
+  `html lang="en"`, `head`, `title`, `style`, `body`, `main`, `h1`, `ul`, `li`, `a` with no attribute left,
+  `strong`, `span`, `p` and `footer`. So no other attribute, element or comment survives.
+- **Style:** there is one style element, with no `url(`, `@`, `//`, `%` or backslash.
+- **Text:** the text has no `<`, `>`, `:`, `//`, `%` or backslash, and the page has no entity beyond the five
+  `escapeXML` emits.
+- **Denied names:** once those entities are decoded and the allowed cards' labels removed, no denied site's key or
+  label appears as a substring in any case. The check also fails if an allowed label contains a denied key or label,
+  so removing the allowed labels cannot hide one.
+
+Its seeds include:
 
 - a leaked card, a leaked label, a hidden element and a comment naming a denied key;
 - visible `ARTEX-admin` text, and a label split by a numeric entity;
+- an SVG `set` animating an href to Grafana, and the CSP meta tag deleted;
 - a meta refresh, a single-quoted href, a userinfo link, every card sent to `/admin/`, and a second sign-out link;
 - a script, an off-site asset, a missing page, a grant and a revoke;
+- an allowed label naming a denied app;
 - hostile name and description text;
 - table paths, hosts and a domain the renderer must refuse.
 
