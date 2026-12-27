@@ -1442,6 +1442,7 @@ def check_deadline(tmp):
     four = read()
     check(r.rc == 0 and four["factory_pick_ticks_past_deadline_total"] == 0 and four["factory_pick_ticks_past_deadline_in_a_row"] == 0,
           f"an unreadable stamp restarts both counts at 0, a counter reset to Prometheus ({r.rc}, {st.read_text()!r}, {r.err[-300:]})")
+    st.unlink()
 
 
 def check_waits(tmp, path):
