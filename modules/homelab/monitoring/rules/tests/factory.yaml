@@ -454,31 +454,39 @@ tests:
               description: 'The nixos-config item in ready furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.5 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=ready&var-repo=nixos-config"
+              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: running}
             exp_annotations:
               summary: 'nixos-config has an item in running at 2.2 times its limit'
               description: 'The nixos-config item in running furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.2 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=running&var-repo=nixos-config"
+              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: review}
             exp_annotations:
               summary: 'herman has an item in review at 2.1 times its limit'
               description: 'The herman item in review furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.1 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=herman"
+              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: fix}
             exp_annotations:
               summary: 'nixos-config has an item in fix at 3.0 times its limit'
               description: 'The nixos-config item in fix furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 3.0 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=fix&var-repo=nixos-config"
+              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: mergeable}
             exp_annotations:
               summary: 'skills has an item in mergeable at 2.4 times its limit'
               description: 'The skills item in mergeable furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.4 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
-              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=nixos-config"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=mergeable&var-repo=skills"
               next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: merged_not_live}
             exp_annotations:
@@ -486,13 +494,15 @@ tests:
               description: 'The skills item in merged_not_live furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.3 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=merged_not_live&var-repo=skills"
+              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: hold}
             exp_annotations:
               summary: 'nixos-config has an item in hold at 2.1 times its limit'
               description: 'The nixos-config item in hold furthest past its limit (LIMITS in pkgs/factory-outcomes: ready 15 min, running 75 min or by size, review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, needs-owner 24 h, epic and tracking none) has waited 2.1 times it, over twice for 15 min. The runbook names the action for each state.'
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
-              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=merged_not_live&var-repo=skills"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=hold&var-repo=nixos-config"
               next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
 
   - interval: 10m
