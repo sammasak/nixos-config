@@ -524,7 +524,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if it.key not in linked:
             return "unlinked"
         on_head = [g for g, head, *_ in grades(it) if it.sha.startswith(head)]
-        return "review" if not on_head else "mergeable" if on_head[-1] >= 9 else "fix"
+        return ("mergeable" if on_head[-1] >= 9 else "fix") if on_head else "review"
 
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False,
                 task: tuple[str, str] | None = None) -> list[Step]:
