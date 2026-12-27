@@ -85,7 +85,7 @@ acerPkgs.testers.runNixOSTest {
       LENOVO = "192.168.10.154"
       MSI = "${nodes.acer.sam.fleet.hosts.msi-ms7758.address}"
       URL = "http://127.0.0.1:${toString nodes.acer.homelab.assistant.fleet.port}/hooks"
-      SSH = ("ssh -F none -i /etc/ssh/ssh_host_ed25519_key -o BatchMode=yes -o IdentitiesOnly=yes "
+      SSH = ("timeout 20 ssh -F none -i /etc/ssh/ssh_host_ed25519_key -o BatchMode=yes -o IdentitiesOnly=yes "
              "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null "
              "-o GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts -o ConnectTimeout=5")
 
@@ -108,24 +108,24 @@ acerPkgs.testers.runNixOSTest {
       with subtest("the client's command line never runs on the target"):
           outs = []
           for cmd in ("touch /tmp/pwned", "uptime; touch /tmp/pwned", "$(touch /tmp/pwned)", "`touch /tmp/pwned` && id"):
-              outs.append(acer.execute(f"{SSH} fleet-status-uptime@{LENOVO} {shlex.quote(cmd)} 2>&1")[1])
+              outs.append(acer.execute(f"{SSH} fleet-status-uptime@{LENOVO} {shlex.quote(cmd)} 2>&1 </dev/null")[1])
           status, _ = lenovo.execute("test -e /tmp/pwned")
           assert status != 0, f"fleet-status-vm: a command outside the allow-list ran: {outs}"
           assert all("load average" in o and "uid=" not in o for o in outs), outs
           print("PASS: four command lines with shell metacharacters each ran the fixed uptime and nothing else")
 
       with subtest("the key logs in only from the caller's address"):
-          status, out = lenovo.execute(f"{SSH} fleet-status-uptime@{LENOVO} 2>&1")
+          status, out = lenovo.execute(f"{SSH} fleet-status-uptime@{LENOVO} uptime 2>&1 </dev/null")
           assert status != 0 and "load average" not in out, f"fleet-status-vm: a source other than the caller logged in: {out}"
           print("PASS: the same key from lenovo's own address is refused")
 
       with subtest("no pty and no forwarding"):
-          _, out = acer.execute(f"timeout 20 {SSH} -tt fleet-status-uptime@{LENOVO} 2>&1 </dev/null")
+          _, out = acer.execute(f"{SSH} -tt fleet-status-uptime@{LENOVO} 2>&1 </dev/null")
           assert "PTY allocation request failed" in out, f"fleet-status-vm: a pty was granted: {out}"
-          status, out = acer.execute(f"timeout 20 {SSH} -W 127.0.0.1:22 fleet-status-uptime@{LENOVO} 2>&1 </dev/null")
+          status, out = acer.execute(f"{SSH} -W 127.0.0.1:22 fleet-status-uptime@{LENOVO} 2>&1 </dev/null")
           assert status != 0 and "prohibited" in out and "SSH-2.0" not in out, f"fleet-status-vm: a port was forwarded: {out}"
           status, out = acer.execute(
-              f"timeout 20 {SSH} -N -o ExitOnForwardFailure=yes -R 2222:127.0.0.1:22 fleet-status-uptime@{LENOVO} 2>&1"
+              f"{SSH} -N -o ExitOnForwardFailure=yes -R 2222:127.0.0.1:22 fleet-status-uptime@{LENOVO} 2>&1 </dev/null"
           )
           assert status == 255 and "forwarding failed" in out, f"fleet-status-vm: a remote forward was opened: {status} {out}"
           print("PASS: pty, -W and -R are each refused")
