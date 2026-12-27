@@ -464,7 +464,7 @@ def assert_open_webui():
         users[name] = user
     assert users["superuser"].is_superuser and not users["outsider"].is_superuser
     assert not users["owner"].is_superuser and not users["coordinator"].is_superuser
-    assert owners_members() == sorted([OWNER, "isolated-hand-added"])
+    assert owners_members() == sorted([OWNER, COORDINATOR, "isolated-hand-added"])
     valid, logs = apply(BlueprintInstance.objects.get(path="custom/open-webui.yaml"))
     assert valid, logs
     expect_owners("assistant_owners_after_reapply")
@@ -475,7 +475,7 @@ def assert_open_webui():
     emit({"open_webui_access": access})
     if access != {
         "owner": True,
-        "coordinator": False,
+        "coordinator": True,
         "hand-added": False,
         "outsider": False,
         "superuser": False,
@@ -733,7 +733,7 @@ def owners_members():
 def expect_owners(key):
     members = owners_members()
     emit({key: members})
-    if members != [OWNER]:
+    if members != [COORDINATOR, OWNER]:
         emit({"assistant_owners_wrong": members})
         raise SystemExit(1)
 
