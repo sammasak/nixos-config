@@ -22,6 +22,12 @@ flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task T
     deferred count (a same-toplevel claim on it is deferred too); then the gate-step and gate records (mode=scheduled)
     and STATE/state.json in pkgs/daily-deploy's schema, both written as NAME when run as root. A red gate exits 0:
     state.json and the records carry it, so the service fails only when the host could not run the gate.
+flake-check present --attr ATTR
+    inside check-present-<name>, run unlocked before check-<name> under --lock: exit 0 printing ATTR's output paths
+    when a dry run would build and fetch nothing (`nix build --dry-run --json`) and every output is in the store; the
+    runner then lets the lock go if held, takes that as the check's pass, recorded lock=skipped, and runs no
+    check-<name> (nixos-config#2267: a cache hit waits behind no build); exit 4 otherwise, a failed evaluation
+    included, and check-<name> runs under the lock as before.
 flake-check host --tree DIR --host NAME --system S [--builders FILE]
     one host, inside its unit; with --builders, deferred (exit 3) when FILE is absent and its toplevel would build."""
 
@@ -51,7 +57,9 @@ UNIT_PROPERTIES = (
 UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
 BUILDS = re.compile(r"derivations? will be built")
+WORK = re.compile(r"will be (built|fetched)")
 DEFERRED = 3
+NEEDS_LOCK = 4
 LOCK_WAIT = 21600
 LOCK_TIMEOUT = -signal.SIGALRM
 Lock = tuple[str, int]
@@ -157,11 +165,16 @@ def give_way(after: int) -> None:
     take() queues for it again."""
     if not HELD or time.monotonic() - HELD_SINCE[0] < after:
         return
-    fd = HELD.pop()
-    fcntl.flock(fd, fcntl.LOCK_UN)
-    os.close(fd)
+    let_go()
     say(f"held the lock {after} s or more: letting waiters run before the next unit")
     time.sleep(YIELD_GAP)
+
+
+def let_go() -> None:
+    if HELD:
+        fd = HELD.pop()
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
@@ -238,7 +251,17 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     for unit in units:
         give_way(lock_yield)
         t = time.monotonic()
-        out, waited = systemd_run(unit, user, tree, True, lock)
+        got = None
+        if lock and unit.step == "nixos-flake-check":
+            probe = Unit(unit_name("present-", unit.check), unit.step, unit.check,
+                         [str(me), "present", "--attr", f".#checks.{system}.{unit.check}"])
+            got, _ = systemd_run(probe, user, tree, True, None)
+        skipped = got is not None and got.returncode == 0
+        if got is not None and skipped:
+            let_go()
+            out, waited = got, 0.0
+        else:
+            out, waited = systemd_run(unit, user, tree, True, lock)
         print(out.stdout, end="", flush=True)
         ok = out.returncode == 0
         later = out.returncode == DEFERRED and unit.step == "flake-check-host"
@@ -246,7 +269,8 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
                seconds=str(round(time.monotonic() - t - waited)),
                result="pass" if ok else "deferred" if later else "lock-timeout" if out.returncode == LOCK_TIMEOUT
-               else "fail", head=head, wait_seconds=str(round(waited + (queued.pop() if queued else 0))))
+               else "fail", head=head, wait_seconds=str(round(waited + (queued.pop() if queued else 0))),
+               **({"lock": "skipped"} if skipped else {}))
         if later:
             deferred.append(unit.check)
         elif not ok:
@@ -295,6 +319,21 @@ def prepare(repo: str, state_dir: pathlib.Path, head: str) -> int:
     return 0
 
 
+def present(attr: str) -> int:
+    """Exit 0 printing attr's output paths when `nix build --dry-run --json` would build and fetch nothing and each
+    output is in the store; else NEEDS_LOCK, a failed evaluation included, so the unit runs under the lock."""
+    dry = subprocess.run(["nix", "build", "--dry-run", "--json", "--no-link", attr], check=False, capture_output=True,
+                         text=True)
+    try:
+        outs = [p for d in json.loads(dry.stdout) for p in d["outputs"].values()] if dry.returncode == 0 else []
+    except (ValueError, TypeError, KeyError, AttributeError):
+        outs = []
+    if WORK.search(dry.stderr) or not outs or not all(isinstance(p, str) and pathlib.Path(p).exists() for p in outs):
+        return NEEDS_LOCK
+    print("\n".join(outs))
+    return 0
+
+
 def host(tree: pathlib.Path, name: str, system: str, builders: str | None) -> int:
     attr = f"{tree}#nixosConfigurations.{name}"
     of = subprocess.run(["nix", "eval", "--raw", f"{attr}.pkgs.stdenv.hostPlatform.system"], check=False,
@@ -337,6 +376,8 @@ def main(argv: list[str]) -> int:
             s.add_argument("--builders")
         if cmd == "prepare":
             s.add_argument("--head", required=True)
+    pr = sub.add_parser("present")
+    pr.add_argument("--attr", required=True)
     h = sub.add_parser("host")
     h.add_argument("--tree", type=pathlib.Path, required=True)
     h.add_argument("--host", required=True)
@@ -350,6 +391,8 @@ def main(argv: list[str]) -> int:
         return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders, lock, a.lock_yield)
     if a.cmd == "prepare":
         return prepare(a.repo, a.state, a.head)
+    if a.cmd == "present":
+        return present(a.attr)
     return host(a.tree, a.host, a.system, a.builders)
 
 
