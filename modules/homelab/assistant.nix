@@ -53,6 +53,16 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
+    DEFAULT_MODEL_METADATA = builtins.toJSON { capabilities.builtin_tools = false; };
+    ENABLE_FOLLOW_UP_GENERATION = "False";
+    ENABLE_TAGS_GENERATION = "False";
+    ENABLE_MEMORIES = "False";
+    ENABLE_NOTES = "False";
+    ENABLE_CANVAS = "False";
+    ENABLE_ARTIFACTS = "False";
+    ENABLE_CALENDAR = "False";
+    ENABLE_AUTOMATIONS = "False";
+    ENABLE_CODE_INTERPRETER = "False";
   };
   env = config.systemd.services.assistant.environment;
   forbidden =

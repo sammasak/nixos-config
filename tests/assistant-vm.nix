@@ -270,6 +270,20 @@ acerPkgs.testers.runNixOSTest {
         assert signin("friend")["token"] is None
 
 
+    def prompt_cut(owner):
+        status, text = api("GET", "/api/config", owner)
+        features = json.loads(text)["features"]
+        names = ["enable_follow_up_generation", "enable_tags_generation", "enable_memories", "enable_notes",
+                 "enable_canvas", "enable_artifacts", "enable_calendar", "enable_automations", "enable_code_interpreter"]
+        got = {n: features.get(n) for n in names + ["enable_title_generation"]}
+        assert status == 200 and got == {**dict.fromkeys(names, False), "enable_title_generation": True}, (
+            f"assistant-vm: a chat feature that adds prompt tokens or requests is on: {got}")
+        status, text = api("GET", "/api/v1/configs/models/defaults", owner)
+        metadata = json.loads(text).get("DEFAULT_MODEL_METADATA")
+        assert status == 200 and metadata == {"capabilities": {"builtin_tools": False}}, (
+            f"assistant-vm: built-in tools are not off by default: {status} {text}")
+
+
     machine.start()
     machine.wait_for_unit("multi-user.target")
 
@@ -281,6 +295,7 @@ acerPkgs.testers.runNixOSTest {
 
     with subtest("empty database: a non-owner signing in first gets no admin and no access, the owner gets admin"):
         owner, stranger = first_signins()
+        prompt_cut(owner)
         status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
         assert status == 200, (status, text)
         chat = json.loads(text)["id"]

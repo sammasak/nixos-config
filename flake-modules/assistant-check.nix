@@ -19,6 +19,20 @@ let
         }).config.assertions
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
+  promptCut = {
+    DEFAULT_MODEL_METADATA = ''{"capabilities":{"builtin_tools":false}}'';
+    ENABLE_FOLLOW_UP_GENERATION = "False";
+    ENABLE_TAGS_GENERATION = "False";
+    ENABLE_MEMORIES = "False";
+    ENABLE_NOTES = "False";
+    ENABLE_CANVAS = "False";
+    ENABLE_ARTIFACTS = "False";
+    ENABLE_CALENDAR = "False";
+    ENABLE_AUTOMATIONS = "False";
+    ENABLE_CODE_INTERPRETER = "False";
+  };
+  pinnedMessage =
+    name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   test =
     seed:
     import ../tests/assistant-vm.nix {
@@ -53,6 +67,17 @@ in
             )
             "assistant-password-assertion: the bootstrap password assertion does not fire exactly when password sign-in or the login form is on";
           pkgs.writeText "assistant-password-assertion" "ok";
+        assistant-prompt-assertion =
+          assert lib.assertMsg
+            (lib.all (
+              n:
+              acer.config.systemd.services.assistant.environment.${n} or null == promptCut.${n}
+              && pinnedMessage n (failed {
+                ${n} = "True";
+              })
+            ) (lib.attrNames promptCut))
+            "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups and tags out of a chat";
+          pkgs.writeText "assistant-prompt-assertion" "ok";
         assistant-vm-password-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-password-seed";
           drv =
