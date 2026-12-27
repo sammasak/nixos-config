@@ -36,6 +36,8 @@ entries:
       name: grafana
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
       invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
+      grant_types:
+        - authorization_code
       client_type: confidential
       client_id: !Env GF_AUTH_GENERIC_OAUTH_CLIENT_ID
       client_secret: !Env GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
