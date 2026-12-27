@@ -72,6 +72,12 @@ deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
     one deploy record result=fail (reason: that result, seconds, the sha of STATE/HOST.rev, "unknown" without one), so
     a failed or rolled-back deploy shows on the dashboards; always exit 0.
+Each delivery move is one factory-transition line (pkgs/factory-machine's fire, by=timer, item=HOST@REV) on stderr and
+through `platform-record transition`: --healthy's skip is merged skipped, a held --canary merged canary_held (HOST from
+its deploy-HOST.service cgroup, unknown outside one), --record merged deployed (guard mode_boot when staged) and, for a
+live deploy with live checks, deployed live_pass, live_fail or live_unknown, --record-failure merged failed, and
+--pending's removal of STATE/HOST.boot staged rebooted (REV from STATE/HOST.sha). A retry after a failed deploy is
+counted from merged too. A record the journal refuses changes no exit.
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
     before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` first-parent subjects
     from the deployed rev in `gh api` compare from STATE/HOST.sha to STATE/HOST.rev (nothing without an earlier sha or
@@ -90,6 +96,8 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -101,6 +109,8 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
+
+import factory_machine
 
 LOCK = "/run/work-locks/heavy-work.lock"
 AGENTS = {"claude", "pi", ".claude-wrapped", ".pi-wrapped"}
@@ -115,10 +125,36 @@ MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
+CGROUP = pathlib.Path(os.environ.get("DEPLOY_DUE_CGROUP", "/proc/self/cgroup"))
 
 
 def say(text: str) -> None:
     print(f"deploy-due: {text}", file=sys.stderr, flush=True)
+
+
+def rev_in(path: pathlib.Path) -> str:
+    try:
+        rev = path.read_text().strip()
+    except OSError:
+        return "unknown"
+    return rev if re.fullmatch(r"[0-9a-f]{40}", rev) else "unknown"
+
+
+def own_host() -> str:
+    try:
+        unit = re.search(r"/deploy-([^/\s]+)\.service$", CGROUP.read_text(), re.MULTILINE)
+    except OSError:
+        unit = None
+    return unit[1] if unit else "unknown"
+
+
+def moved(host: str, rev: str, state: str, event: str, *holds: str) -> None:
+    line = io.StringIO()
+    with contextlib.redirect_stderr(line):
+        factory_machine.fire("delivery", state, event, holds, item=f"{host}@{rev}", by="timer")
+    sys.stderr.write(line.getvalue())
+    sys.stderr.flush()
+    subprocess.run(["platform-record", "transition", *line.getvalue().split()[1:]], check=False)
 
 
 def main_head(repo: str) -> str | None:
@@ -180,7 +216,10 @@ def pending(a: argparse.Namespace) -> int:
         say(f"could not read {a.target}'s booted and next-boot kernel and systemd ({links}): not rebooting")
         return 1
     if links[:2] == links[2:]:
-        (a.state / f"{a.pending}.boot").unlink(missing_ok=True)
+        bootf = a.state / f"{a.pending}.boot"
+        if bootf.exists():
+            bootf.unlink(missing_ok=True)
+            moved(a.pending, rev_in(a.state / f"{a.pending}.sha"), "staged", "rebooted")
         say(f"{a.target} booted its next-boot kernel and systemd: no reboot pending")
         return 1
     return 0
@@ -373,6 +412,7 @@ def healthy(a: argparse.Namespace) -> int:
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
                     f"sha={sha}"], check=False)
+    moved(host, rev_in(revf), "merged", "skipped")
     return 1
 
 
@@ -516,11 +556,10 @@ def record(a: argparse.Namespace) -> int:
         return 1
     heavyf = a.state / f"{a.record}.heavy"
     heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
+    boot, checked = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
-                          f"heavy_builds={heavy}",
-                          f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}",
-                          f"live={worst(a.state, a.record, head)}"],
+                          f"heavy_builds={heavy}", f"mode={'boot' if boot else 'switch'}", f"live={checked}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
@@ -538,6 +577,9 @@ def record(a: argparse.Namespace) -> int:
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
     drvf.unlink(missing_ok=True)
+    moved(a.record, head, "merged", "deployed", *(["mode_boot"] if boot else []))
+    if not boot and checked != "none":
+        moved(a.record, head, "deployed", f"live_{checked}")
     return 0
 
 
@@ -550,6 +592,7 @@ def record_failure(a: argparse.Namespace) -> int:
     say(f"deploy-{host}.service ended with {result}: recording result=fail for {sha}")
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=fail", f"reason={result}",
                     f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}"], check=False)
+    moved(host, rev_in(revf), "merged", "failed")
     return 0
 
 
@@ -610,6 +653,8 @@ def main(argv: list[str]) -> int:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
         if failed:
             say(f"{a.canary} is failed: not due until its next good deploy")
+            host = own_host()
+            moved(host, rev_in(a.state / f"{host}.rev"), "merged", "canary_held")
         return 1 if failed else 0
     if not a.repo:
         p.error("--repo is required with HOST, --head or --record")
