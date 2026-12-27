@@ -31,13 +31,13 @@ in
               nativeBuildInputs = [ pkgs.ruff ];
             }
             ''
-              set -o pipefail
               ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../scripts/test-open-webui-package.py}
               export HOME="$TMPDIR/home" DATA_DIR="$TMPDIR/data" PYTHONDONTWRITEBYTECODE=1
               export WEBUI_SECRET_KEY=open-webui-package-check STATIC_DIR="$TMPDIR/static"
               export FRONTEND_BUILD_DIR=${pkg.frontend}/share/open-webui
               mkdir -p "$HOME" "$DATA_DIR"
-              ${env}/bin/python3 -I ${../scripts/test-open-webui-package.py} ${pkg} ${pkg.frontend} | tee "$out"
+              ${env}/bin/python3 -I ${../scripts/test-open-webui-package.py} ${pkg} ${pkg.frontend}
+              touch $out
             '';
       };
     };

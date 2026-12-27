@@ -9,14 +9,22 @@ let
     (host.extendModules {
       modules = [
         {
-          homelab.llmGateway.asus.enable = lib.mkForce false;
-          homelab.llmGateway.piLane.enable = lib.mkForce false;
+          homelab.llmGateway = {
+            asus.enable = lib.mkForce false;
+            piLane.enable = lib.mkForce false;
+            assistant.enable = lib.mkForce false;
+          };
         }
       ];
     }).config;
   withoutLane =
     (host.extendModules {
-      modules = [ { homelab.llmGateway.piLane.enable = lib.mkForce false; } ];
+      modules = [
+        {
+          homelab.llmGateway.piLane.enable = lib.mkForce false;
+          homelab.llmGateway.assistant.enable = lib.mkForce false;
+        }
+      ];
     }).config;
   base = builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway.toml);
   address = acer.sam.fleet.hosts.asus-b460m.address;
