@@ -1,5 +1,8 @@
 """Apply the blueprint directory Authentik is given to a private fresh database: the packaged blueprints as the worker's
-discovery instantiates them, then each custom one twice, with the models it touches unchanged by the second pass."""
+discovery instantiates them, then each custom one twice, with the models it touches unchanged by the second pass.
+--dump-to also writes a pg_dump and the per-app access, brand flow and login stage decisions; --restore-from
+pg_restores that dump into a fresh cluster, refuses migrations this release does not know, migrates, applies twice
+and fails on any decision that differs."""
 
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
@@ -45,9 +48,33 @@ EXPECTED_CUSTOM = [
     "custom/login-persistence.yaml",
     "custom/user-settings-lock.yaml",
 ]
+SEEDED_DROP = "artex-operator"
 LOCKED = {
     "goauthentik.io/user/can-change-email": False,
     "goauthentik.io/user/can-change-username": False,
+}
+DENIED = dict.fromkeys(
+    (
+        "superuser",
+        "grafana-viewer",
+        "grafana-admin",
+        "artex-operator",
+        "home-owner",
+        "friend",
+        "stranger",
+        "internal",
+    ),
+    False,
+)
+GRAFANA_ACCESS = DENIED | {
+    "superuser": True,
+    "grafana-viewer": True,
+    "grafana-admin": True,
+}
+EXPECTED_ACCESS = {
+    "grafana": GRAFANA_ACCESS,
+    "sammasak-domain-gate": GRAFANA_ACCESS | {"artex-operator": True},
+    "open-webui": DENIED,
 }
 
 
@@ -61,7 +88,14 @@ def main():
     parser.add_argument("runtime", type=pathlib.Path)
     parser.add_argument("postgres_bin", type=pathlib.Path)
     parser.add_argument("blueprints", type=pathlib.Path)
+    parser.add_argument("--dump-to", type=pathlib.Path)
+    parser.add_argument("--restore-from", type=pathlib.Path)
+    parser.add_argument(
+        "--seed", choices=("drop-membership", "future-migration"), default=None
+    )
     args = parser.parse_args()
+    assert not (args.dump_to and args.restore_from)
+    assert args.seed is None or args.restore_from
     package = args.package.resolve()
     runtime = args.runtime.resolve()
     pg = args.postgres_bin.resolve()
@@ -88,6 +122,8 @@ def main():
             "AUTHENTIK_ERROR_REPORTING__ENABLED": "false",
             "AUTHENTIK_DISABLE_STARTUP_ANALYTICS": "true",
             "AUTHENTIK_DISABLE_UPDATE_CHECK": "true",
+            "AUTHENTIK_EMAIL__HOST": "127.0.0.1",
+            "AUTHENTIK_EMAIL__PORT": "9",
             "AUTHENTIK_BLUEPRINTS_DIR": str(blueprints),
             "GF_AUTH_GENERIC_OAUTH_CLIENT_ID": "isolated-client-id",
             "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET": "isolated-client-secret",
@@ -156,6 +192,25 @@ def main():
                 stderr=log,
                 check=True,
             )
+            if args.restore_from:
+                subprocess.run(
+                    [
+                        str(pg / "pg_restore"),
+                        "-h",
+                        str(socket),
+                        "-U",
+                        "fixture",
+                        "-d",
+                        "fixture",
+                        "--exit-on-error",
+                        str(args.restore_from / "authentik.dump"),
+                    ],
+                    stdout=log,
+                    stderr=log,
+                    check=True,
+                )
+                emit({"restored": "authentik.dump"})
+                refuse_downgrade(args.seed)
             import psycopg
             from lifecycle.system_migrations.install_id import (
                 Migration as InstallIdMigration,
@@ -165,7 +220,9 @@ def main():
                 host=str(socket), dbname="fixture", user="fixture", autocommit=True
             ) as bootstrap_connection:
                 with bootstrap_connection.cursor() as cursor:
-                    InstallIdMigration(cursor, bootstrap_connection).run()
+                    install_id = InstallIdMigration(cursor, bootstrap_connection)
+                    if install_id.needs_migration():
+                        install_id.run()
             settings.TEST = True
             with redirect_stdout(log), redirect_stderr(log):
                 call_command(
@@ -189,7 +246,14 @@ def main():
                 pre_startup.send(sender=sender)
                 startup.send(sender=sender)
                 post_startup.send(sender=sender)
-            run(blueprints)
+            if args.seed == "drop-membership":
+                drop_membership()
+            run(blueprints, restored=bool(args.restore_from))
+            if args.dump_to:
+                dump(args.dump_to, pg, socket, log)
+            if args.restore_from:
+                compare(args.restore_from)
+                assert_state()
         except Exception as exc:
             log.flush()
             emit({"blueprints_apply": "error", "type": type(exc).__name__})
@@ -364,7 +428,78 @@ def assert_open_webui():
     assert bindings == [["assistant-owners", None, None, True, False]], bindings
 
 
-def run(blueprints):
+def assert_bindings():
+    from django.test import RequestFactory
+    from authentik.core.apps import AppAccessWithoutBindings
+    from authentik.core.models import Application, Group, User, UserTypes
+    from authentik.policies.models import PolicyBinding
+    from authentik.policies.views import PolicyAccessView
+
+    applications = list(Application.objects.order_by("slug"))
+    unbound = [
+        a.slug
+        for a in applications
+        if not PolicyBinding.objects.filter(target=a, enabled=True).exists()
+    ]
+    emit(
+        {
+            "default_app_access": AppAccessWithoutBindings.get(),
+            "unbound_applications": unbound,
+        }
+    )
+    if unbound:
+        raise SystemExit(1)
+    superusers, _ = Group.objects.get_or_create(
+        name="isolated-superusers", defaults={"is_superuser": True}
+    )
+    personas = {
+        "superuser": (superusers, UserTypes.INTERNAL),
+        "grafana-viewer": (
+            Group.objects.get(name="grafana-viewers"),
+            UserTypes.INTERNAL,
+        ),
+        "grafana-admin": (Group.objects.get(name="grafana-admins"), UserTypes.INTERNAL),
+        "artex-operator": (
+            Group.objects.get(name="artex-operators"),
+            UserTypes.INTERNAL,
+        ),
+        "home-owner": (
+            Group.objects.get_or_create(name="home-owners")[0],
+            UserTypes.INTERNAL,
+        ),
+        "friend": (
+            Group.objects.get_or_create(name="home-friends")[0],
+            UserTypes.EXTERNAL,
+        ),
+        "stranger": (None, UserTypes.EXTERNAL),
+        "internal": (None, UserTypes.INTERNAL),
+    }
+    assert set(personas) == set(DENIED), personas
+    users = {}
+    for name, (group, kind) in personas.items():
+        user = User.objects.create(username=f"isolated-persona-{name}", type=kind)
+        if group:
+            user.groups.add(group)
+        users[name] = user
+    assert users["superuser"].is_superuser
+    assert not any(users[n].is_superuser for n in personas if n != "superuser")
+    request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    access = {}
+    for application in applications:
+        view = PolicyAccessView()
+        view.request = request
+        view.application = application
+        access[application.slug] = {
+            name: view.user_has_access(user).passing for name, user in users.items()
+        }
+    emit({"application_access": access})
+    expected = {slug: EXPECTED_ACCESS.get(slug) for slug in access}
+    if access != expected:
+        emit({"application_access_wrong": access, "expected": expected})
+        raise SystemExit(1)
+
+
+def run(blueprints, restored=False):
     from authentik.blueprints.models import BlueprintInstance, BlueprintInstanceStatus
     from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
     from authentik.blueprints.v1.tasks import blueprints_find
@@ -438,9 +573,13 @@ def run(blueprints):
     if changed:
         emit({"not_idempotent": changed, "first": states[0], "second": states[1]})
         raise SystemExit(1)
+    emit({"idempotent": True, "custom_applied": len(custom)})
+    if restored:
+        return
     assert_state()
     if "custom/open-webui.yaml" in expected_custom:
         assert_open_webui()
+    assert_bindings()
     emit(
         {
             "custom_applied": len(custom),
@@ -449,6 +588,169 @@ def run(blueprints):
             "rows": {k: len(v) for k, v in states[1].items()},
         }
     )
+
+
+def refuse_downgrade(seed):
+    from django.db import connections
+    from django.db.migrations.loader import MigrationLoader
+
+    connection = connections["default"]
+    if seed == "future-migration":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO django_migrations (app, name, applied)"
+                " VALUES ('authentik_core', '9999_from_a_newer_release', now())"
+            )
+    loader = MigrationLoader(connection, ignore_no_migrations=True)
+    known = set(loader.disk_migrations) | {
+        tuple(r) for m in loader.disk_migrations.values() for r in m.replaces
+    }
+    unknown = sorted(
+        f"{app}.{name}"
+        for app, name in loader.applied_migrations
+        if app in loader.migrated_apps and (app, name) not in known
+    )
+    emit({"migrations_unknown_to_this_release": unknown})
+    if unknown:
+        emit({"downgrade_refused": unknown})
+        raise SystemExit(1)
+
+
+def drop_membership():
+    from authentik.core.models import User
+
+    user = User.objects.get(username=f"isolated-persona-{SEEDED_DROP}")
+    groups = sorted(user.groups.values_list("name", flat=True))
+    emit({"seed_dropped_membership": groups})
+    user.groups.clear()
+
+
+def decisions():
+    from django.db.models import Count
+    from django.test import RequestFactory
+    from authentik.brands.models import Brand
+    from authentik.core.apps import AppAccessWithoutBindings
+    from authentik.core.models import Application, User
+    from authentik.flows.models import FlowStageBinding
+    from authentik.policies.views import PolicyAccessView
+    from authentik.stages.user_login.models import UserLoginStage
+
+    users = list(
+        User.objects.filter(username__startswith="isolated-").order_by("username")
+    )
+    request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    access = {}
+    for application in Application.objects.order_by("slug"):
+        view = PolicyAccessView()
+        view.request = request
+        view.application = application
+        access[application.slug] = {
+            u.username: view.user_has_access(u).passing for u in users
+        }
+    brand = Brand.objects.get(domain="authentik-default", default=True)
+    flows = {
+        field: getattr(getattr(brand, field), "slug", None)
+        for field in (
+            "flow_authentication",
+            "flow_invalidation",
+            "flow_recovery",
+            "flow_unenrollment",
+            "flow_user_settings",
+            "flow_device_code",
+        )
+    }
+    login_flow = flows["flow_authentication"]
+    stages = list(
+        FlowStageBinding.objects.filter(target__slug=login_flow)
+        .annotate(policy_bindings=Count("bindings"))
+        .order_by("order", "stage__name")
+        .values(
+            "stage__name",
+            "order",
+            "evaluate_on_plan",
+            "re_evaluate_policies",
+            "invalid_response_action",
+            "policy_engine_mode",
+            "policy_bindings",
+        )
+    )
+    login = list(UserLoginStage.objects.order_by("name").values(*EXPECTED_LOGIN))
+    return json.loads(
+        json.dumps(
+            {
+                "default_app_access": AppAccessWithoutBindings.get(),
+                "application_access": access,
+                "brand_flows": flows,
+                "login_flow_stages": stages,
+                "login_stages": login,
+            },
+            default=str,
+            sort_keys=True,
+        )
+    )
+
+
+def dump(target, pg, socket, log):
+    from authentik.core.models import Group, User
+
+    owner, _ = User.objects.get_or_create(username="isolated-owner")
+    owner.groups.add(
+        Group.objects.get(name="grafana-admins"),
+        Group.objects.get(name="isolated-superusers"),
+    )
+    before = decisions()
+    for slug in ("grafana", "sammasak-domain-gate"):
+        assert before["application_access"][slug]["isolated-owner"], before
+    assert before["login_flow_stages"], before
+    assert not any(
+        d["isolated-persona-internal"] for d in before["application_access"].values()
+    ), before
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "decisions.json").write_text(json.dumps(before, sort_keys=True))
+    subprocess.run(
+        [
+            str(pg / "pg_dump"),
+            "-h",
+            str(socket),
+            "-U",
+            "fixture",
+            "-Fc",
+            "-f",
+            str(target / "authentik.dump"),
+            "fixture",
+        ],
+        stdout=log,
+        stderr=log,
+        check=True,
+    )
+    emit(
+        {
+            "dumped": "authentik.dump",
+            "users": len(next(iter(before["application_access"].values()))),
+            "applications": sorted(before["application_access"]),
+            "login_flow_stages": len(before["login_flow_stages"]),
+        }
+    )
+
+
+def compare(source):
+    before = json.loads((source / "decisions.json").read_text())
+    after = decisions()
+    differences = []
+    slugs = set(before["application_access"]) | set(after["application_access"])
+    for slug in sorted(slugs):
+        was = before["application_access"].get(slug, {})
+        now = after["application_access"].get(slug, {})
+        for user in sorted(set(was) | set(now)):
+            if was.get(user) != now.get(user):
+                differences.append(["access", slug, user, was.get(user), now.get(user)])
+    for key in sorted(set(before) - {"application_access"}):
+        if before[key] != after.get(key):
+            differences.append([key, before[key], after.get(key)])
+    emit({"restore_differences": differences})
+    if differences:
+        raise SystemExit(1)
+    emit({"restore_decisions_identical": True})
 
 
 def assert_state():
@@ -517,8 +819,9 @@ def assert_user_settings_lock():
     Tenant.objects.update(
         default_user_change_email=True, default_user_change_username=True
     )
-    user = User.objects.create(
-        username="isolated-settings", name="Isolated", email="isolated@example.invalid"
+    user, _ = User.objects.get_or_create(
+        username="isolated-settings",
+        defaults={"name": "Isolated", "email": "isolated@example.invalid"},
     )
     from django.conf import settings
 

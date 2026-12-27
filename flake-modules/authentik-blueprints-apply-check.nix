@@ -10,6 +10,8 @@ let
   linkName = "zz-link.yaml";
   openWebuiName = "open-webui.yaml";
   openWebui = ../modules/homelab/authentik/blueprints/custom/open-webui.yaml;
+  gateName = "domain-gate.yaml";
+  gate = ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml;
   openWebuiGateOpen = acer.sops.secrets ? "authentik/open_webui_oidc_client_secret";
 in
 {
@@ -51,6 +53,10 @@ in
               }
               dir=$(jq -er .blueprints_dir ${authentikConfig})
               run tree "$dir" > tree.jsonl || {
+                cat tree.jsonl
+                exit 1
+              }
+              grep -Fx '{"default_app_access": true, "unbound_applications": []}' tree.jsonl || {
                 cat tree.jsonl
                 exit 1
               }
@@ -130,7 +136,87 @@ in
                 cat unbound.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl unbound.jsonl
+              mkdir -p "$TMPDIR/gateless" "$TMPDIR/gateless-runtime"
+              cp -r "$dir" "$TMPDIR/gateless/blueprints"
+              chmod -R u+w "$TMPDIR/gateless"
+              sed '/model: authentik_policies.policybinding/,$d' ${gate} > "$TMPDIR/gateless/blueprints/custom/${gateName}"
+              if [ "$(grep -c policybinding ${gate})" != 4 ] || grep -q policybinding "$TMPDIR/gateless/blueprints/custom/${gateName}"; then
+                echo "authentik-blueprints-apply: the gateless seed still holds a policy binding" >&2
+                exit 1
+              fi
+              if run gateless-runtime "$TMPDIR/gateless/blueprints" > gateless.jsonl; then
+                cat gateless.jsonl
+                echo "authentik-blueprints-apply: the domain gate without its bindings passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"default_app_access": true, "unbound_applications": ["sammasak-domain-gate"]}' gateless.jsonl || {
+                cat gateless.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl unbound.jsonl gateless.jsonl
+              touch "$out"
+            '';
+        authentik-restore-rehearsal =
+          let
+            from = {
+              inherit package python;
+            };
+            to = {
+              inherit package python;
+            };
+          in
+          pkgs.runCommand "authentik-restore-rehearsal"
+            {
+              nativeBuildInputs = [
+                pkgs.ruff
+                pkgs.jq
+              ];
+            }
+            ''
+              export HOME="$TMPDIR/home" PYTHONDONTWRITEBYTECODE=1 AUTHENTIK_LOG_LEVEL=warning
+              mkdir -p "$HOME" "$TMPDIR/source-runtime"
+              ruff check --isolated --no-cache --select E4,E7,E9,F,B ${script}
+              dir=$(jq -er .blueprints_dir ${authentikConfig})
+              pgbin=${acer.services.postgresql.package}/bin
+              ${from.python} -I ${script} ${from.package} "$TMPDIR/source-runtime" "$pgbin" "$dir" \
+                --dump-to "$TMPDIR/backup" > source.jsonl || {
+                cat source.jsonl
+                exit 1
+              }
+              restore() {
+                mkdir -p "$TMPDIR/$1-runtime"
+                ${to.python} -I ${script} ${to.package} "$TMPDIR/$1-runtime" "$pgbin" "$dir" \
+                  --restore-from "$TMPDIR/backup" "''${@:2}" > "$1.jsonl"
+              }
+              restore restored || {
+                cat source.jsonl restored.jsonl
+                exit 1
+              }
+              grep -Fx '{"restore_differences": []}' restored.jsonl &&
+                grep -Fx '{"restore_decisions_identical": true}' restored.jsonl &&
+                [ "$(grep -c '"idempotent": true' restored.jsonl)" = 1 ] || {
+                cat restored.jsonl
+                exit 1
+              }
+              if restore dropped --seed drop-membership; then
+                cat dropped.jsonl
+                echo "authentik-restore-rehearsal: a restore that lost the ARTEX operator's group passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"restore_differences": [["access", "sammasak-domain-gate", "isolated-persona-artex-operator", true, false]]}' dropped.jsonl || {
+                cat dropped.jsonl
+                exit 1
+              }
+              if restore future --seed future-migration; then
+                cat future.jsonl
+                echo "authentik-restore-rehearsal: a dump migrated past this release was not refused" >&2
+                exit 1
+              fi
+              grep -Fx '{"downgrade_refused": ["authentik_core.9999_from_a_newer_release"]}' future.jsonl || {
+                cat future.jsonl
+                exit 1
+              }
+              cat source.jsonl restored.jsonl dropped.jsonl future.jsonl
               touch "$out"
             '';
       };

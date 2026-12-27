@@ -19,6 +19,24 @@ TOKEN = "canary-api-token-key-6a5b4c"
 PASSWORD = "canary-akadmin-password-3c2b1a"
 EXPRESSION = "return 'canary-policy-expression-5e4d3c' != ''"
 OUTPOST_TOKEN = "canary-outpost-token-key-2b1a0f"
+APP_EXPRESSION = (
+    "return request.user.is_superuser or 'canary-app-expression-8d7c6b' == ''"
+)
+EMAIL = "canary-friend-email-4f3e2d@example.invalid"
+SENTINEL = "canary-"
+FREE_TEXT = {
+    "user_name": "canary-friend-name-1a2b3c",
+    "user_attributes": "canary-friend-attribute-4d5e6f",
+    "user_path": "canary-friend-path-7a8b9c",
+    "group_attributes": "canary-group-attribute-0d1e2f",
+    "app_name": "canary-app-name-3a4b5c",
+    "app_group": "canary-app-group-6d7e8f",
+    "app_description": "canary-app-description-9a0b1c",
+    "app_publisher": "canary-app-publisher-2d3e4f",
+    "app_launch_url": "https://canary-app-launch-5a6b7c.example/",
+    "raise_message": "canary-raise-message-1f2e3d",
+    "none_expression": "canary-none-expression-4c5b6a",
+}
 FORBIDDEN = re.compile(r"secret|key|token|password|client_id", re.IGNORECASE)
 ALLOWED = {
     "client_id_matches_configured",
@@ -37,6 +55,11 @@ TOP = {
     "domain_gate",
     "authentication_flow",
     "stages",
+    "default_app_access",
+    "applications",
+    "unbound_applications",
+    "evaluations_with_messages",
+    "groups",
     "setup",
     "akadmin",
     "counts",
@@ -68,7 +91,7 @@ def fail(**problem):
 def seed():
     from authentik.blueprints.models import BlueprintInstance
     from authentik.brands.models import Brand
-    from authentik.core.models import Group, Token, User
+    from authentik.core.models import Application, Group, Token, User
     from authentik.crypto.builder import CertificateBuilder
     from authentik.flows.models import Flow, FlowStageBinding
     from authentik.outposts.apps import MANAGED_OUTPOST
@@ -198,6 +221,74 @@ def seed():
         identifier="seed-canary", key=TOKEN, user=admin, intent="api", expiring=False
     )
     Group.objects.create(name="seed-group")
+    root = Group.objects.create(name="seed-root", is_superuser=True)
+    admins = Group.objects.create(name="seed-admins")
+    admins.parents.add(root)
+    viewers = Group.objects.create(
+        name="seed-viewers", attributes={"note": FREE_TEXT["group_attributes"]}
+    )
+    people = {}
+    for name, kind, group, active in (
+        ("seed-owner", "internal", admins, True),
+        ("seed-viewer", "internal", viewers, True),
+        ("seed-friend", "external", None, True),
+        ("seed-gone", "internal", viewers, False),
+    ):
+        person = User.objects.create(
+            username=name,
+            name=name,
+            type=kind,
+            is_active=active,
+            email=EMAIL if name == "seed-friend" else "",
+        )
+        if name == "seed-friend":
+            person.name = FREE_TEXT["user_name"]
+            person.attributes = {"note": FREE_TEXT["user_attributes"]}
+            person.path = FREE_TEXT["user_path"]
+            person.save()
+        if group:
+            person.groups.add(group)
+        people[name] = person
+    superusers = ExpressionPolicy.objects.create(
+        name="seed-superusers", expression=APP_EXPRESSION
+    )
+    grafana_app = Application.objects.create(
+        name="grafana", slug="grafana", provider=grafana
+    )
+    PolicyBinding.objects.create(target=grafana_app, group=viewers, order=0)
+    PolicyBinding.objects.create(target=grafana_app, policy=superusers, order=10)
+    gate_app = Application.objects.create(
+        name="gate", slug="sammasak-domain-gate", provider=gate
+    )
+    PolicyBinding.objects.create(
+        target=gate_app, user=people["seed-friend"], order=0, negate=True
+    )
+    PolicyBinding.objects.create(target=gate_app, group=viewers, order=5, enabled=False)
+    Application.objects.create(
+        name=FREE_TEXT["app_name"],
+        slug="seed-open",
+        group=FREE_TEXT["app_group"],
+        meta_description=FREE_TEXT["app_description"],
+        meta_publisher=FREE_TEXT["app_publisher"],
+        meta_launch_url=FREE_TEXT["app_launch_url"],
+    )
+    broken = Application.objects.create(name="broken", slug="seed-broken")
+    PolicyBinding.objects.create(
+        target=broken,
+        policy=ExpressionPolicy.objects.create(
+            name="seed-raises",
+            expression=f"raise ValueError('{FREE_TEXT['raise_message']}')",
+        ),
+        order=0,
+    )
+    PolicyBinding.objects.create(
+        target=broken,
+        policy=ExpressionPolicy.objects.create(
+            name="seed-returns-none",
+            expression=f"x = '{FREE_TEXT['none_expression']}'\nreturn None",
+        ),
+        order=10,
+    )
     secrets = {
         "grafana_client_id": CLIENT_ID,
         "grafana_client_secret": CLIENT_SECRET,
@@ -210,6 +301,9 @@ def seed():
         "signing_key": signing.key_data,
         "policy_expression": "canary-policy-expression-5e4d3c",
         "outpost_token": OUTPOST_TOKEN,
+        "app_expression": "canary-app-expression-8d7c6b",
+        "user_email": EMAIL,
+        **FREE_TEXT,
     }
     for i, value in enumerate(Token.objects.values_list("key", flat=True)):
         secrets[f"token_{i}"] = value
@@ -251,6 +345,8 @@ def check(reader, package, env, secrets, client_id, client_secret):
     for name, value in secrets.items():
         if value and value in seen:
             fail(leak=name)
+    if SENTINEL in seen:
+        fail(leak="unnamed_sentinel")
     if result.returncode != 0:
         fail(
             reader="failed", returncode=result.returncode, stderr=result.stderr[-4000:]
@@ -437,6 +533,89 @@ def main():
             }
             assert isinstance(state["setup"], bool)
             assert state["counts"]["users"] >= 1 and state["counts"]["groups"] >= 1
+            apps = {a["slug"]: a for a in state["applications"]}
+            assert sorted(apps) == [
+                "grafana",
+                "sammasak-domain-gate",
+                "seed-broken",
+                "seed-open",
+            ]
+            assert state["unbound_applications"] == ["seed-open"]
+            broken = {a["username"]: a for a in apps["seed-broken"]["access"]}
+            assert broken["seed-owner"]["allowed"] is False, broken
+            assert broken["seed-owner"]["messages"] >= 1, broken
+            assert ["seed-broken", "seed-owner"] in state["evaluations_with_messages"]
+            assert not [
+                e for e in state["evaluations_with_messages"] if e[0] != "seed-broken"
+            ], state["evaluations_with_messages"]
+            friend_grafana = next(
+                a for a in apps["grafana"]["access"] if a["username"] == "seed-friend"
+            )
+            assert friend_grafana["allowed"] is False
+            assert friend_grafana["messages"] == 0
+            assert state["default_app_access"] is True
+            assert apps["grafana"]["policy_engine_mode"] == "any"
+            assert apps["grafana"]["bindings"] == [
+                {
+                    "order": 0,
+                    "enabled": True,
+                    "negate": False,
+                    "target": "group",
+                    "name": "seed-viewers",
+                },
+                {
+                    "order": 10,
+                    "enabled": True,
+                    "negate": False,
+                    "target": "policy",
+                    "name": "seed-superusers",
+                    "policy_type": "ExpressionPolicy",
+                },
+            ], apps["grafana"]["bindings"]
+            assert apps["sammasak-domain-gate"]["bindings"] == [
+                {
+                    "order": 0,
+                    "enabled": True,
+                    "negate": True,
+                    "target": "user",
+                    "name": "seed-friend",
+                },
+                {
+                    "order": 5,
+                    "enabled": False,
+                    "negate": False,
+                    "target": "group",
+                    "name": "seed-viewers",
+                },
+            ], apps["sammasak-domain-gate"]["bindings"]
+
+            def admitted(slug):
+                return {
+                    a["username"]: [a["is_superuser"], a["type"], a["allowed"]]
+                    for a in apps[slug]["access"]
+                    if a["username"].startswith("seed-")
+                }
+
+            assert admitted("grafana") == {
+                "seed-friend": [False, "external", False],
+                "seed-owner": [True, "internal", True],
+                "seed-viewer": [False, "internal", True],
+            }, admitted("grafana")
+            assert admitted("sammasak-domain-gate") == {
+                "seed-friend": [False, "external", False],
+                "seed-owner": [True, "internal", True],
+                "seed-viewer": [False, "internal", True],
+            }, admitted("sammasak-domain-gate")
+            assert all(a["allowed"] for a in apps["seed-open"]["access"])
+            groups = {g["name"]: g for g in state["groups"]}
+            assert groups["seed-admins"] == {
+                "name": "seed-admins",
+                "is_superuser": False,
+                "parents": ["seed-root"],
+                "members": ["seed-owner"],
+            }, groups["seed-admins"]
+            assert groups["seed-root"]["is_superuser"] is True
+            assert groups["seed-viewers"]["members"] == ["seed-gone", "seed-viewer"]
             print(json.dumps({"matching": "passed", "state": state}), flush=True)
             other = check(
                 args.reader,

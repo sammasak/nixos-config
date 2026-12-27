@@ -89,6 +89,8 @@ in
       MemoryMax = "128M";
       MemorySwapMax = 0;
       Nice = 10;
+      CPUWeight = 800;
+      IOWeight = 800;
       ProtectSystem = "strict";
       ProtectHome = "read-only";
       PrivateTmp = true;

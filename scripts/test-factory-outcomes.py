@@ -19,7 +19,8 @@ or more over 15 min, else stuck; a ready time needs GitHub's MERGEABLE and a rep
 Assignment (#2054): an item but a hold is unassigned while no worker_task_info names it, through the CLI too; the
 free slots per job kind and each slot host's deployed sha; a refusing Prometheus leaves the first two out, never 0.
 Pool branches (#2091): a refs/heads/pool/ branch ahead of main with no PR counts with its age, one with a PR or not
-ahead does not, and a failed query leaves the series out and marks <repo>-branches failed.
+ahead does not, the refs query asks no compare (GitHub fails one there) and one aliased query asks it for the refs with
+no PR at their tip, and a failed query leaves the series out and marks <repo>-branches failed.
 One deadline, 220 s after the run begins or --deadline-seconds N, bounds every git and gh call to the smaller of its own
 cap and the time left and starts none once it is gone, so a slow gh, fetch or clone is a failed source (a slow
 merge-base check unknown containment) in a run that still writes its textfile in time, and a run that finishes in time
@@ -67,21 +68,26 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
 FAKE_GH = r'''
-import os, pathlib, re, sys
+import json, os, pathlib, re, sys
 args = sys.argv[1:]
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
     f = pathlib.Path(os.environ["FIXTURE_DIR"], name + "-branches.json")
-    shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "head=main" in args
+    shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "compare(" not in query
              and re.search(r"associatedPullRequests\(first: 20\) \{ nodes \{ headRefOid \} \}", query)
-             and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query)
-             and re.search(r"compare\(headRef: \$head\) \{ behindBy \}", query))
-    if not f.exists() or ("refs(" in query and not shape):
-        print(f"gh: no branches fixture for {args}", file=sys.stderr)
-        sys.exit(1)
-    sys.stdout.write(f.read_text())
-    sys.exit(0)
+             and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query))
+    asked = re.findall(r"(r\d+): compare\(headRef: \"refs/heads/pool/([^\"]+)\"\) \{ aheadBy \}", query)
+    fixture = json.loads(f.read_text()) if f.exists() else {}
+    if "refs(" in query and shape and fixture:
+        sys.stdout.write(json.dumps({"data": fixture["data"]}))
+        sys.exit(0)
+    if "refs(" not in query and asked and all(b in fixture.get("ahead", {}) for _, b in asked):
+        sys.stdout.write(json.dumps({"data": {"repository": {"defaultBranchRef": {
+            a: {"aheadBy": fixture["ahead"][b]} for a, b in asked}}}}))
+        sys.exit(0)
+    print(f"gh: Something went wrong while executing your query (no branches fixture for {args})", file=sys.stderr)
+    sys.exit(1)
 review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", query)
 if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
     print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
@@ -479,27 +485,30 @@ def check_branches(exe, tmp):
     """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR whose
     head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its tip and
     one not ahead do not; a repository
-    with none writes 0 and 0; one whose query fails writes neither and marks <repo>-branches failed; 100 refs with more
-    behind them are truncated."""
+    with none writes 0 and 0; one whose refs or compare query fails writes neither and marks <repo>-branches failed;
+    100 refs with more behind them are truncated."""
     fx = tmp / "branches-fx"
     fx.mkdir()
 
-    def ref(name, at, prs, behind):
+    def ref(name, at, prs, ahead):
         return {"name": name, "target": {"oid": f"{name}-tip", "committedDate": at},
-                "associatedPullRequests": {"nodes": [{"headRefOid": h} for h in prs]}, "compare": {"behindBy": behind}}
+                "associatedPullRequests": {"nodes": [{"headRefOid": h} for h in prs]}}, ahead
 
-    def write(repo, nodes, more=False):
-        data = {"defaultBranchRef": {"name": "main"}, "refs": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}
-        (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}}))
+    def write(repo, refs, more=False):
+        data = {"refs": {"pageInfo": {"hasNextPage": more}, "nodes": [n for n, _ in refs]}}
+        ahead = {n["name"]: a for n, a in refs
+                 if a is not None and n["target"]["oid"] not in {p["headRefOid"] for p in n["associatedPullRequests"]["nodes"]}}
+        (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}, "ahead": ahead}))
 
-    write("skills", [ref("pool/skills-1", "2026-12-21T07:00:00Z", [], 2), ref("pool/skills-2", "2026-12-21T11:00:00Z", [], 1),
-                     ref("pool/skills-3", "2026-12-20T12:00:00Z", ["old", "pool/skills-3-tip"], 3),
-                     ref("pool/skills-4", "2026-12-19T12:00:00Z", [], 0),
-                     ref("pool/skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
-    write("herman", [ref("pool/herman-5", "2026-12-19T12:00:00Z", ["pool/herman-5-tip"], 1)], more=True)
+    write("skills", [ref("skills-1", "2026-12-21T07:00:00Z", [], 2), ref("skills-2", "2026-12-21T11:00:00Z", [], 1),
+                     ref("skills-3", "2026-12-20T12:00:00Z", ["old", "skills-3-tip"], 3),
+                     ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
+                     ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
+    write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)], more=True)
+    write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
-    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config",
+    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config,paddock",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
@@ -510,11 +519,11 @@ def check_branches(exe, tmp):
             key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
             key(failed, source="skills-branches"): 0, key(truncated, source="skills-branches"): 0,
             key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
-            key(failed, source="nixos-config-branches"): 1}
+            key(failed, source="nixos-config-branches"): 1, key(failed, source="paddock-branches"): 1}
     check(r.returncode == 0 and got == want,
           f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
           f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
-          f"failed query writes no series and marks it failed ({got}, {r.stderr[-300:]})")
+          f"failed refs query and paddock's failed compare query write no series and mark it failed ({got}, {r.stderr[-300:]})")
 
 
 def check_state_file(fo, tmp):

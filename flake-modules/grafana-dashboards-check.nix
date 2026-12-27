@@ -54,10 +54,11 @@ let
   node = msi-ms7758.config.services.prometheus.exporters.node;
   exec = discard msi-ms7758.config.systemd.services.prometheus-node-exporter.serviceConfig.ExecStart;
   acer = acer-swift.config;
-  # the stamp modules/homelab/factory-pick.nix's ExecStartPost writes into lenovo's herdr-metrics textfile directory
-  pickStamp = lib.head (
-    builtins.match ''.*print "([a-z_]+)".*'' (
-      discard (lib.head lenovo.config.systemd.user.services.factory-pick.serviceConfig.ExecStartPost)
+  pickStamp = lib.unique (
+    lib.concatLists (
+      lib.filter lib.isList (
+        builtins.split ''"(factory_pick_[a-z_]+)"'' (builtins.readFile ../pkgs/factory-pick/factory_pick.py)
+      )
     )
   );
   # the static claude_auto_compact_window_info file modules/homelab/shunt-metrics.nix links in, with acer's guests
@@ -1003,7 +1004,7 @@ in
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
                 node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=fork.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
-                node-exporter=${pkgs.writeText "factory-pick.prom" "${pickStamp}\n"}
+                node-exporter=${pkgs.writeText "factory-pick.prom" (lib.concatLines pickStamp)}
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter}/nvidia.prom \

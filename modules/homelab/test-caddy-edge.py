@@ -1,6 +1,7 @@
 """acer's Caddy edge (modules/homelab/edge.nix), as `caddy adapt` reads the rendered Caddyfile, routes taken in order as
 Caddy matches them: the admin API is a socket only caddy may write to; every served name is matched by exactly one
-route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; grafana passes
+route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; artex, auth and
+grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik; grafana passes
 forward auth before its backend with the five X-Authentik-* fields; otlp admits the fleet alone; llm-gateway serves /v1
 only; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to loopback, nothing else.
 On the real Caddyfile each of the review's planted breaks must be caught under its own label; a seeded host's facts
@@ -15,6 +16,7 @@ from typing import Any
 
 OWNER = "modules/homelab/test-caddy-edge.py"
 HEADERS = {"X-Authentik-Username", "X-Authentik-Groups", "X-Authentik-Email", "X-Authentik-Name", "X-Authentik-Uid"}
+CHECKS = {"path": ["/outpost.goauthentik.io/auth/*"]}
 METRICS_PATHS = {("/metrics",), ("/authentik/server/metrics",), ("/authentik/worker/metrics",)}
 failed = 0
 
@@ -114,6 +116,13 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
                     or {k for c in copies for k in c.get("set", {})} != HEADERS
                     or outpost != [({"path": ["/outpost.goauthentik.io/*"]},)]):
                 found.add("forward-auth")
+    for name in ("artex", "auth", "grafana"):
+        steps = list(flatten(route(name).get("handle", [])))
+        refused = [i for i, (h, m) in enumerate(steps)
+                   if (h.get("handler"), h.get("status_code")) == ("static_response", 404) and m == (CHECKS,)]
+        reached = [i for i, (h, _) in enumerate(steps) if authentik in dials(h) and not is_forward_auth(h)]
+        if len(refused) != 1 or not reached or refused[0] > reached[0]:
+            found.add("outpost-checks")
     steps = list(flatten(route("otlp").get("handle", [])))
     ranges = [set(n["remote_ip"]["ranges"]) for h, m in steps
               if h.get("handler") == "static_response" and h.get("status_code") == 403
@@ -146,6 +155,8 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
         ("metrics-server-proxies-the-authentik-api", text.replace(f"reverse_proxy {P['authentikMetrics']['server']}\n",
                                                                   f"reverse_proxy {P['backends']['auth']}\n", 1),
          "metrics"),
+        ("outpost-checks-reach-authentik", text.replace("respond /outpost.goauthentik.io/auth/* 404\n", "", 1),
+         "outpost-checks"),
     ]
 
 
