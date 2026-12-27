@@ -110,31 +110,27 @@ So the pages are static, from `modules/homelab/access/launcher.nix`: one `<group
 cards exactly `cards` of the table for that group on any of its networks, no script, no asset, no personal text,
 and a CSP meta tag. The renderer refuses a card whose host is not one of `sam.fleet.sites` and a path outside
 `/[A-Za-z0-9._~/-]*`, so a table value cannot send a card off its own host or break out of the `href` attribute.
-`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves, per page, by allow-list:
+`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) pins every page to a fixed
+skeleton plus table cards.
 
-- **Links:** each card the group may open appears exactly once as `href="https://<site>.<domain><table path>"`, and
-  the sign-out link appears exactly once.
-- **Meta tags:** the charset, viewport, CSP and referrer meta tags each appear exactly once, with their exact content.
-- **Tags:** with those links and meta tags removed, every remaining tag is one of the renderer's own: doctype,
-  `html lang="en"`, `head`, `title`, `style`, `body`, `main`, `h1`, `ul`, `li`, `a` with no attribute left,
-  `strong`, `span`, `p` and `footer`. So no other attribute, element or comment survives.
-- **Style:** there is one style element, with no `url(`, `@`, `//`, `%` or backslash.
-- **Text:** the text has no `<`, `>`, `:`, `//`, `%` or backslash, and the page has no entity beyond the five
-  `escapeXML` emits.
-- **Denied names:** once those entities are decoded and the allowed cards' labels removed, no denied site's key or
-  label appears as a substring in any case. The check also fails if an allowed label contains a denied key or label,
-  so removing the allowed labels cannot hide one.
+- **Cards:** the check builds each card the group may open from the table: exact URL
+  `https://<site>.<domain><table path>`, and the escaped name and description. Each must appear exactly once, and no
+  card of a denied app may appear.
+- **Skeleton:** once those cards are removed, the page must equal, byte for byte, the skeleton written out in the
+  check: doctype, head with the four meta tags (charset, viewport, CSP, referrer), the exact style, title, heading,
+  the empty-catalog line or an empty list, the sign-out link and its text, and closing tags. Any other byte fails.
+  So any wording or style change to the page needs the skeleton changed in the same PR.
+- **Card text:** each allowed card's name and description may not contain a denied site's key or label, in any case.
+- **Renderer rules:** the renderer refuses table hosts, paths and domains outside its rules.
 
 Its seeds include:
 
-- a leaked card, a leaked label, a hidden element and a comment naming a denied key;
-- visible `ARTEX-admin` text, and a label split by a numeric entity;
-- an SVG `set` animating an href to Grafana, and the CSP meta tag deleted;
-- a meta refresh, a single-quoted href, a userinfo link, every card sent to `/admin/`, and a second sign-out link;
-- a script, an off-site asset, a missing page, a grant and a revoke;
-- an allowed label naming a denied app;
+- injected labels, keys, comments, hidden elements, entities, a name split by an empty tag;
+- CSS `content`, an SVG `set` link, a meta refresh, a deleted CSP, single-quoted and userinfo links;
+- a second sign-out link, a script and an off-site asset;
+- a denied card, cards sent to `/admin/`, a grant, a revoke, an allowed label naming a denied app;
 - hostile name and description text;
-- table paths, hosts and a domain the renderer must refuse.
+- the renderer's refusals.
 
 Open questions, answered for the edge PR:
 
