@@ -19,6 +19,7 @@ in
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
     ../../modules/homelab/assistant-secrets.nix
+    ../../modules/homelab/assistant-search.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix

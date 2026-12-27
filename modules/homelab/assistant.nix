@@ -96,8 +96,6 @@ let
     MACHINE_CONNECTIONS = "[]";
     ENABLE_TETHER = "False";
     ENABLE_SUBAGENTS = "False";
-    ENABLE_WEB_SEARCH = "False";
-    WEB_SEARCH_ENGINE = "";
     ENABLE_SEARCH_QUERY_GENERATION = "False";
     ENABLE_IMAGE_GENERATION = "False";
     ENABLE_IMAGE_EDIT = "False";
@@ -186,7 +184,7 @@ in
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "1920M";
+        MemoryMax = "1760M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
