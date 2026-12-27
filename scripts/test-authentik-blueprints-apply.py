@@ -445,6 +445,7 @@ def assert_user_settings_lock():
             url,
             json.dumps({"component": "ak-stage-prompt", **data}),
             content_type="application/json",
+            follow=True,
         ).json()
         user.refresh_from_db()
         changed[key] = getattr(user, key) == value
