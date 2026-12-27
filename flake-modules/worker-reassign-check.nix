@@ -8,6 +8,7 @@ let
   resetSc = services."worker-reset@dev1".serviceConfig;
   idle = services."container-idle-restart-dev1";
   wipe = lib.toList idle.serviceConfig.ExecStartPre;
+  keepFirst = lib.head (lib.toList outer.serviceConfig.ExecStartPre);
   checker = services."worker-reset-checker@dev1".serviceConfig.ExecStart;
   checkerArgv = lib.splitString " " checker;
   gateArgv = lib.splitString " " (lib.elemAt (lib.toList tarSc.ExecStart) 1);
@@ -17,6 +18,7 @@ let
     ++ lib.toList tarSc.ExecStopPost
     ++ wipe
     ++ [
+      keepFirst
       outer.unitConfig.AssertPathExists
       checker
     ];
@@ -66,8 +68,11 @@ in
                 "${workers.stateDir}/snapshots/dev1.lock"
               ]
               && lib.elem "--frozen" gateArgv
+              &&
+                keepFirst
+                == "-${lib.getExe resetter} --keep ${workers.stateDir}/snapshots/dev1.tar.zst ${workers.stateDir}/snapshots/kept ${workers.stateDir}/snapshots/dev1.lock"
               && lib.hasSuffix "/bin/systemctl freeze container@dev1.service" (
-                lib.head (lib.toList outer.serviceConfig.ExecStartPre)
+                lib.last (lib.toList outer.serviceConfig.ExecStartPre)
               )
               && lib.hasSuffix "/bin/systemctl freeze container@dev1.service" (
                 lib.head (lib.toList resetSc.ExecStartPre)
@@ -107,6 +112,7 @@ in
               snapshot() {
                 local id=''${1:-t1}
                 test -e ${argv outer.unitConfig.AssertPathExists} || return 1
+              ${shellLine keepFirst}
                 freeze
                 set -f
                 ( cd $src
@@ -136,7 +142,7 @@ in
               }
               fresh() {
                 rm -rf $state $TMPDIR/remote.git $TMPDIR/dst $TMPDIR/moved
-                mkdir -p $state/snapshots $src/.cache/nix
+                mkdir -p $state/snapshots/kept $src/.cache/nix
                 touch $state/snapshots/dev1.lock $state/snapshots/dev1.discarded
                 thaw
                 task t1
@@ -229,14 +235,18 @@ in
                 || fail "the reset did not record t1's snapshot as the only copy of a discarded task"
               task t2
               git init -q -b main $src/work/t2/repo
+              kept=$state/snapshots/kept/dev1-$(sha256sum < $snap | cut -d' ' -f1).tar.zst
+              touch $kept
               snapshot t2 && fail "the snapshot of t2 replaced the slot's only copy of the discarded t1"
               cmp -s $snap $TMPDIR/t1.tar.zst || fail "a refused snapshot of t2 changed the slot's snapshot"
-              mv $snap $TMPDIR/moved
-              snapshot t2 || fail "the snapshot of t2 failed once t1's snapshot was moved off the slot"
+              rm $kept
+              snapshot t2 || fail "the snapshot of t2 failed once its keep could move t1's snapshot off the slot"
               other=work/t2
               tar --zstd -tf $snap | grep -x "$other/repo/.git/HEAD" > /dev/null || fail "the slot's snapshot does not hold t2's checkout"
-              cmp -s $TMPDIR/moved $TMPDIR/t1.tar.zst || fail "the moved snapshot is not t1's"
-              echo "PASS: reassign order: t1's reset records its snapshot in dev1.discarded, the snapshot of t2's checkout refuses and keeps t1's snapshot until it is moved off the slot, then snapshots t2"
+              cmp -s $kept $TMPDIR/t1.tar.zst || fail "the snapshot of t2 did not first keep t1's snapshot in kept/"
+              snapshot t2 || fail "a second snapshot of t2 failed"
+              [ "$(ls $state/snapshots/kept)" = "$(basename $kept)" ] || fail "a snapshot kept an archive no reset discarded"
+              echo "PASS: reassign order: t1's reset records its snapshot in dev1.discarded; the snapshot of t2's checkout first keeps that archive in kept/, refusing and keeping it on the slot while the keep cannot, then snapshots t2; a snapshot keeps no archive a reset did not discard"
               fresh
               mkdir -p $src/.config/fish/conf.d $src/.cache/prek $src/.claude/projects/-home-lukas-work-t1-repo/memory $src/.local/state/claude-hooks
               for f in .claude/CLAUDE.md .config/fish/conf.d/x.fish .gitconfig.local .cache/prek/hook .claude/projects/-home-lukas-work-t1-repo/memory/MEMORY.md; do echo steer > $src/$f; done

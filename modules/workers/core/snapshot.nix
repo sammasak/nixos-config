@@ -35,11 +35,14 @@ let
       )
     }/${container name}/cgroup.events";
   snapshot = name: {
-    description = "Snapshot of task %i in worker slot ${name}, the slot frozen while worker-snapshot-tar-${name}@%i reads it";
+    description = "Snapshot of task %i in worker slot ${name}, the slot frozen while worker-snapshot-tar-${name}@%i reads it, after an archive of a task a reset discarded is kept in ${kept}";
     unitConfig.AssertPathExists = task name;
     serviceConfig = {
       Type = "oneshot";
-      ExecStartPre = "${systemctl} freeze ${container name}";
+      ExecStartPre = [
+        "-${resetter} --keep ${snapshots}/${name}.tar.zst ${kept} ${lock name}"
+        "${systemctl} freeze ${container name}"
+      ];
       ExecStart = lib.concatStringsSep " " [
         "${pkgs.python3}/bin/python3 -I ${../../../scripts/worker-snapshot.py}"
         systemctl

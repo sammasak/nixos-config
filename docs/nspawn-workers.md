@@ -266,7 +266,7 @@ build in an environment spikes to 4 to 5G.
 | Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Resume a moved task | in the destination guest, after the move: the fish recipe below |
 | Reset for a new task | after a fresh snapshot, `systemctl start worker-reset@<slot>`: empties `~/work` only when the snapshot holds it all, and `container-idle-restart-<slot>` then empties a claude slot's home outside `~/work`, `~/.cache/nix`, the transcripts and the hook log; a clean unit can be a refusal (exit 3), so read `~/work` or the checker's `discarded` lines |
-| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, move the snapshot off the slot, then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset, keep and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
+| Reassign a slot | `worker-snapshot-<slot>@<old id>`, `worker-reset@<slot>`, `worker-reset-keep@<slot>` (or the next snapshot, which runs the same keep first), then the next issue's checkout at `~/work/<repo>-<N>/repo`; `checks.x86_64-linux.worker-reassign` runs this order on acer's dev1 units; the picker's Free step runs snapshot, reset, keep and idle-restart itself; worker-start refuses a slot whose `~/work` holds any other entry |
 
 `worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, runs the
 sandboxed `worker-snapshot-tar-<slot>@<id>` (internal: started directly, its gate refuses an unfrozen guest), which tars
@@ -301,7 +301,9 @@ thaw waits for the same lock. So a reset's thaw that won the lock first never yi
 reset that stopped partway never yields one of its remnant, and a snapshot never replaces the only copy of a task a
 reset discarded, even when its id comes back to the slot. After a reset, `worker-reset-keep@<slot>` (the picker's step
 after it) renames the slot's archive to `snapshots/kept/<slot>-<sha256>.tar.zst` on the same filesystem, so the next
-`worker-snapshot-<slot>@<id>` runs. It takes the slot's lock without waiting and renames only when
+`worker-snapshot-<slot>@<id>` runs; that snapshot also runs the same `worker-reset --keep` (unsandboxed, as root, its
+refusal ignored) before its freeze, so a reset started by hand without the keep never blocks every later snapshot of
+the slot (#2176), and the gate still refuses while the keep cannot move the archive. It takes the slot's lock without waiting and renames only when
 `snapshots/<slot>.discarded` lists that archive's sha256 and holds no other token, and no kept file of that name
 exists, and neither the archive nor `kept/` is a symlink; any other state exits 1, fails the unit and moves nothing. It runs as root with only `CAP_DAC_READ_SEARCH`
 (to read the checker's 0600 record), in an empty root holding the store and the snapshots dir, the record and lock

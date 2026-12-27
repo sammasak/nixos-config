@@ -46,15 +46,19 @@ in
               )
             );
           assert expect
-            "the unsandboxed worker-snapshot-<slot>@ freezes the slot's container, runs the tar unit through scripts/worker-snapshot.py, and in ExecStopPost stops the tar unit (a stopped or timed-out snapshot never finishes after the thaw) and then thaws under the slot's lock, so its thaw never lands inside a reset's check; the sandboxed tar unit only drops a failed run's own .part, named per task (worker-snapshot-vm proves the freeze and the locked thaw)"
+            "the unsandboxed worker-snapshot-<slot>@ first runs worker-reset --keep on the slot's archive, kept/ and lock, its refusal ignored, so an archive of a task a reset discarded moves to kept/ instead of blocking every later snapshot (#2176), then freezes the slot's container, runs the tar unit through scripts/worker-snapshot.py, and in ExecStopPost stops the tar unit (a stopped or timed-out snapshot never finishes after the thaw) and then thaws under the slot's lock, so its thaw never lands inside a reset's check; the sandboxed tar unit only drops a failed run's own .part, named per task (worker-snapshot-vm proves the freeze and the locked thaw)"
             (
               every (
                 s:
                 let
                   run = builtins.unsafeDiscardStringContext "worker-snapshot.py ${acer.systemd.package}/bin/systemctl ${s} %i acer-swift ${snapshots}/${s}.tar.zst /run/node-exporter-textfile";
                 in
-                lib.toList (oc s).ExecStartPre
-                == [ "${acer.systemd.package}/bin/systemctl freeze container@${s}.service" ]
+                lib.toList (oc s).ExecStartPre == [
+                  "-${
+                    lib.getExe (pkgs.callPackage ../pkgs/worker-reset/package.nix { })
+                  } --keep ${snapshots}/${s}.tar.zst ${snapshots}/kept ${snapshots}/${s}.lock"
+                  "${acer.systemd.package}/bin/systemctl freeze container@${s}.service"
+                ]
                 &&
                   lib.toList (oc s).ExecStopPost == [
                     "-${acer.systemd.package}/bin/systemctl stop worker-snapshot-tar-${s}@%i.service"
