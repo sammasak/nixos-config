@@ -104,8 +104,12 @@ let
     ntfy = at edge.sam.fleet.ntfy;
   };
   served =
-    rendered:
-    rendered.settings == { }
+    system:
+    let
+      rendered = system.config.services.caddy;
+    in
+    system.options.services.caddy.configFile.highestPrio == (lib.mkOptionDefault null).priority
+    && rendered.settings == { }
     && lib.all (name: rendered.virtualHosts.${name}.hostName == name) (
       lib.attrNames rendered.virtualHosts
     )
@@ -118,13 +122,7 @@ let
       && vhost.serverAliases == [ ]
       && !lib.hasInfix "output net" vhost.logFormat
     ) sites;
-  renamed =
-    hostName:
-    (acer-swift.extendModules {
-      modules = [
-        { services.caddy.virtualHosts."herman.${edge.sam.fleet.domain}".hostName = hostName; }
-      ];
-    }).config;
+  planted = module: acer-swift.extendModules { modules = [ module ]; };
   listed = name: lib.sort lib.lessThan (map (u: upstream.${u}) scope.siteUpstreams.${name});
   times = word: text: lib.length (lib.splitString word text) - 1;
   linesOf = text: map lib.trim (lib.splitString "\n" text);
@@ -431,12 +429,24 @@ in
             ]
           );
           assert expect "a site of the edge's Caddy dials other upstreams than lib/artex-scope.nix lists" (
-            served caddy
+            served acer-swift
           );
-          assert expect "a site served under another site's name, or a second name, passes" (
-            lib.all (hostName: !served (renamed hostName).services.caddy) [
-              "llm-gateway.${edge.sam.fleet.domain}"
-              "herman.${edge.sam.fleet.domain} paddock.${edge.sam.fleet.domain}"
+          assert expect "a site served under another name, a second name or a Caddyfile of its own passes" (
+            lib.all (module: !served (planted module)) [
+              {
+                services.caddy.virtualHosts."herman.${edge.sam.fleet.domain}".hostName =
+                  "llm-gateway.${edge.sam.fleet.domain}";
+              }
+              {
+                services.caddy.virtualHosts."herman.${edge.sam.fleet.domain}".hostName =
+                  "herman.${edge.sam.fleet.domain} paddock.${edge.sam.fleet.domain}";
+              }
+              (
+                { pkgs, ... }:
+                {
+                  services.caddy.configFile = pkgs.writeText "Caddyfile" "herman.${edge.sam.fleet.domain} {\n  reverse_proxy ${at listeners.paddock-asus}\n}\n";
+                }
+              )
             ]
           );
           assert expect "the edge's Caddy serves a name beside its sites, the unserved names and its metrics"
