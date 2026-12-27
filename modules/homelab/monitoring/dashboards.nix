@@ -75,6 +75,8 @@ in
         "factory-limits.json" = import ./dashboards/factory-limits.nix { inherit lib; };
         "factory-map.json" = import ./dashboards/factory-map.nix { inherit lib; };
         "factory-work-item.json" = import ./dashboards/factory-work-item.nix { inherit lib; };
+        "home.json" = import ./dashboards/home.nix { inherit lib; };
+        "project.json" = import ./dashboards/project.nix { inherit lib; } { };
       }
     )
   );

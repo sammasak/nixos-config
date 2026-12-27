@@ -15,7 +15,8 @@ A host whose fleet entry sets `alwaysOnUntilOwnerSays` (modules/core/fleet.nix: 
 on around the clock, until the owner says otherwise; msi and asus from 2026-12-21, while the owner travels) has
 poweroff off by default and gets no warning: the owner's word, recorded in the fleet fact, is the second reason. It
 stays `sleeps = true`, and the alerts never expect it off, so an outage is NodeChronicNotReady, not HostExpectedOff;
-its builder window, deploys and weekly lane keep its power window. Removing the marker restores the scheduled poweroff.
+its builder window and weekly lane keep its power window, and its deploys keep that window's hours but run every day.
+Removing the marker restores the scheduled poweroff and the window's days for its deploys.
 
 ## Consequence
 

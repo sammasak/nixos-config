@@ -81,6 +81,19 @@ let
       )
     ) ([ h ] ++ hc.needs);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
+  onDuty = n: (fleet.hosts.${fleetName n}.alwaysOnUntilOwnerSays or null) != null;
+  everyDay =
+    h: hc:
+    let
+      nodes = lib.filter windowed ([ h ] ++ hc.needs);
+    in
+    days hc.calendar != null && nodes != [ ] && lib.all onDuty nodes;
+  onCalendar =
+    h: hc:
+    if everyDay h hc then
+      "*-*-* ${lib.removePrefix "${days hc.calendar} " hc.calendar}"
+    else
+      hc.calendar;
 in
 {
   options.homelab.deployUnits = {
@@ -93,13 +106,13 @@ in
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
             calendar = lib.mkOption {
               type = lib.types.str;
-              description = "The deploy timer's OnCalendar.";
+              description = "The deploy timer's OnCalendar; its days become every day while the host and every windowed node it needs are on duty.";
             };
             needs = lib.mkOption {
               type = lib.types.listOf lib.types.str;
@@ -257,7 +270,7 @@ in
         lib.nameValuePair "deploy-${h}" {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = hc.calendar;
+            OnCalendar = onCalendar h hc;
             Persistent = false;
           };
         }
