@@ -1304,7 +1304,8 @@ def check_free(tmp):
               f"{what} starts no unit and is logged ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
     busy = {**world, "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
     merged = {**world, "issues": {"o/r": [issue(20, 1, state="closed"), issue(30, 2, "agent:pool-ready")]},
-              "pulls": {"o/r": [{**pull(21, 2, body="Closes #20"), "state": "closed"}]}}
+              "pulls": {"o/r": [{**pull(21, 2, body="Closes #20"), "state": "closed"}]},
+              "comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}
     ticks = [run(tmp, busy, slots=[slot("dev1")], args=APPLY), run(tmp, merged, slots=[slot("dev1")], args=APPLY)]
     freed = [w for r in ticks for w in r.ghwrites() if "Freed" in w[-1]]
     check(ticks[0].rc == 0 and ticks[0].herdrwrites() == [EXIT] and [u for r in ticks for u in r.units()] == FREE
@@ -1313,9 +1314,45 @@ def check_free(tmp):
           f"PR's merge before the next tick orphans no slot (#1890) ({[(r.rc, r.mutations()) for r in ticks]}, "
           f"{ticks[0].err[-300:]})")
     r = run(tmp, {**busy, "stays": True}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 1 and r.herdrwrites() == [EXIT] and not r.units() and "after /exit" in r.err,
-          f"a pane still in its session after /exit starts no unit, is logged and freed on a later pass "
-          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and not r.units() and "after /exit" in r.err,
+          f"a pane still in its session after /exit starts no unit, is logged and freed on a later pass, and the tick "
+          f"exits 0 (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    review = [claim(5, "dev1", "review"), comment(6, "Grade: 9/10 (head " + HEAD + ")\nEvidence: x\n\n-- acer-swift-dev1"),
+              comment(7, "Done: acer-swift-dev1\nNext: none")]
+    left = {"issues": {"o/r": [issue(30, 2, "agent:pool-ready")]},
+            "pulls": {"o/r": [{**pull(21, 2, ref="pool/r-20", body="Closes #20"), "state": "closed"}]},
+            "comments": {"o/r#21": review}, "work": {"acer-swift/dev1": 1}}
+    r = run(tmp, left, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on(21)] and not r.claims()
+          and "its last claim on closed o/r#21" in r.err,
+          f"a leftover work dir, no pane, no open claim, the slot's last claim a review on a merged PR (msi dev1, "
+          f"27 Dec): snapshot of the linked task r-20, reset, keep, idle-restart, then Freed: on the PR, no job this "
+          f"tick (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    closed = {"issues": {"o/r": [issue(20, 1, state="closed"), issue(30, 2, "agent:pool-ready")]},
+              "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 2}}
+    r = run(tmp, closed, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a leftover work dir whose slot's last claim is on a closed issue: the full chain for its task r-20, then "
+          f"Freed: (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, closed, slots=[slot("dev1")])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
+          and not r.mutations(), f"the dry run of a leftover work dir prints the chain and starts nothing ({r.plan}, "
+                                 f"{r.mutations()})")
+    for what, override in [
+            ("its last claim already freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
+            ("its last claim stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"),
+                                                                   comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
+            ("no closed claim of the slot", {"comments": {}}),
+            ("the heavy-work lock open", {"locked": {"acer-swift/dev1": 1}}),
+            ("a pane running", {"herdr": {"acer-swift": herdr(dev1="w1:p1")}}),
+            ("an open claim on the slot", {"issues": {"o/r": [issue(20, 1, state="closed"), issue(30, 2)]},
+                                           "comments": {"o/r#20": done, "o/r#30": [claim(9, "dev1", "triage")]}}),
+            ("an empty work dir", {"work": {"acer-swift/dev1": 0}})]:
+        r = run(tmp, {**closed, **override}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not [u for u in r.units() if "worker-snapshot-" in u[-1] or "worker-reset" in u[-1]]
+              and "Freed: acer-swift-dev1" not in str([w for w in r.ghwrites() if "/20/" in w[1]]),
+              f"a leftover work dir with {what}: no snapshot or reset, no Freed: on #20 ({r.rc}, {r.mutations()}, "
+              f"{r.err[-300:]})")
 
 
 def ago(minutes):

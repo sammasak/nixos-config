@@ -237,6 +237,34 @@ def read(repo: str) -> list[Item]:
     return items
 
 
+def read_ended(repo: str, sids: set[str]) -> list[Item]:
+    raw = parse(["gh", "api", f"repos/{repo}/issues?state=closed&sort=updated&direction=desc&per_page=30"])
+    out, left = [], set(sids)
+    if not isinstance(raw, list):
+        raise Failed(f"gh api repos/{repo}/issues?state=closed: not a list")
+    try:
+        for r in (r for r in raw if isinstance(r, dict) and author(r) == AUTHOR):
+            if not left:
+                break
+            mine = [c for c in gh_list(f"repos/{repo}/issues/{r['number']}/comments?per_page=100")
+                    if author(c) == AUTHOR]
+            on = {m.group(1) for c in mine if (m := CLAIM.fullmatch(str(c.get("body") or "")))} & left
+            if not on:
+                continue
+            left -= on
+            pr = "pull_request" in r
+            ref = str(parse(["gh", "api", f"repos/{repo}/pulls/{r['number']}"])["head"]["ref"]) if pr else ""
+            it = Item(repo, int(r["number"]), str(r["created_at"]), {str(lb["name"]) for lb in r["labels"]}, pr, ref,
+                      "", str(r.get("body") or ""))
+            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
+            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
+                        for c in mine}
+            out.append(it)
+    except (KeyError, TypeError, ValueError) as e:
+        raise Failed(f"{repo}: a closed item or comment without its fields ({e})") from e
+    return out
+
+
 def read_host(host: str, slots: list[str]) -> Host:
     out = Host()
     try:
@@ -368,7 +396,7 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
          work: dict[tuple[str, str], float] | None, repos: list[str], now: float,
          prove: tuple[str, ...] = (), locked: dict[tuple[str, str], float] | None = None,
-         counted: float = -math.inf, merging: bool = False) -> list[list[Step]]:
+         counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -652,6 +680,28 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                  "edge": ["work-item", "unlinked", "unlinked"]}]
                for it in items if it.pr and it.key not in linked and not it.labels & STOP
                and not any(b.startswith("Unlinked:") for _, b in it.comments)]
+    for s in slots:
+        sid, h, entries = f"{s['host']}-{s['slot']}", hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))
+        if h is None or sid in busy or not entries or h.machines.get(s["slot"]) != "running" \
+                or any(c.slot == sid for c in claims):
+            continue
+        last = max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
+                    if (m := CLAIM.fullmatch(b)) and m.group(1) == sid), key=lambda c: c.id, default=None)
+        if last is None:
+            log(f"{sid}: {entries:g} entries in its work dir, no open claim and no closed one to free it by")
+            continue
+        name = last.item.repo.split("/")[1]
+        ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", last.item.ref)
+        n = ref.group(1) if ref else (next(iter(LINK.findall(last.item.body)), "") if last.item.pr
+                                      else str(last.item.number))
+        if marked(last.item, last, ("Freed",)) or marked(last.item, last, ("Stuck",)) >= 2 \
+                or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
+            log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {last.item.key} is freed, "
+                f"stuck twice or names no plain task, not freed")
+            continue
+        log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {last.item.key}: freed (#2298)")
+        groups.append(free({"slot": sid, "job": "free", "item": last.item.key, "host": s["host"]}, s["slot"],
+                           f"{name}-{n}", True))
     taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
         c.slot for c in claims if marked(c.item, c, ("Stuck",)) and not marked(c.item, c, ("Freed",))
         and c is max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)}
@@ -731,8 +781,8 @@ def apply(step: dict[str, Any]) -> None:
             end = time.monotonic() + step["wait"]
             while session(machine, step["pane"]):
                 if time.monotonic() > end:
-                    raise Failed(f"pane {step['pane']} still runs its session {step['wait']} s after /exit, "
-                                 "freed later")
+                    raise Waits(f"pane {step['pane']} still runs its session {step['wait']} s after /exit, "
+                                "freed later")
                 time.sleep(1)
         except Failed as e:
             if '"pane_not_found"' not in str(e):
@@ -883,8 +933,18 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, locked, rc = None, None, 1
+    claimed = {m.group(1) for it in items for _, b in it.comments if (m := CLAIM.fullmatch(b))}
+    left = {sid for s in slots if (h := hosts.get(s["host"])) and not h.runs.get(s["slot"])
+            and (work or {}).get((s["host"], s["slot"])) and not (locked or {}).get((s["host"], s["slot"]))
+            and (sid := f"{s['host']}-{s['slot']}") not in claimed}
+    ended: list[Item] = []
+    for repo in a.repo if left else []:
+        try:
+            ended += read_ended(repo, left)
+        except Failed as e:
+            log(f"{e}; its closed items skipped this tick")
     groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
-                  counted[1] if counted else -math.inf, a.merge)
+                  counted[1] if counted else -math.inf, a.merge, ended)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")

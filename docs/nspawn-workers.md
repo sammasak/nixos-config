@@ -170,7 +170,12 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
   `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
   reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,
-  #2176); a slot being freed takes no new job in that pass (#1933). Host, slot, repository and N
+  #2176); a slot being freed takes no new job in that pass (#1933). A slot with entries in `~/work`, no pane, the
+  heavy-work lock closed and no claim on an open item takes the same full chain through its last claim on one of each
+  repository's 30 most recently updated closed items (read only while such a slot exists): the task of that item, or
+  for a PR of its `pool/<repo>-<N>` branch or first `Closes #N`, and `Freed:` or `Stuck:` on that item; a last claim
+  already freed or stuck twice, or none found, is logged and left (#2298). A reap whose pane still runs its session 30 s
+  after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
   line, and the pass goes on to the other slots and still exits 0 (#1879); a `Freed:` after the claim ends the freeing for that claim. One `Stuck:` is retried once on the next pass, with
