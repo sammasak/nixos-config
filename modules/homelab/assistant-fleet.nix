@@ -15,7 +15,8 @@ let
   id = p: "${p.host}-${p.check}";
   each = f: lib.listToAttrs (map (p: lib.nameValuePair "fleet-status-${id p}" (f p)) pairs);
   sandbox = {
-    Slice = "system-fleetstatus.slice";
+    Slice = "assistant-fleet.slice";
+    OOMScoreAdjust = 500;
     ProtectSystem = "strict";
     ProtectHome = true;
     PrivateTmp = true;
@@ -76,13 +77,15 @@ in
   };
 
   config = {
+    sam.memory.expendable."assistant-fleet.slice" =
+      "the assistant's fleet status tool: stateless, so a kill fails one status read and the next call starts afresh; the assistant keeps answering";
+
     homelab.assistant.toolServers.fleet = {
       type = "openapi";
       url = "http://127.0.0.1:${toString cfg.port}/hooks";
       spec = builtins.toJSON spec;
       name = "Fleet status";
       description = "Read-only status of the owner's always-on hosts.";
-      memoryMax = 96;
     };
 
     services.webhook = {
@@ -120,7 +123,7 @@ in
     };
 
     systemd = {
-      slices.system-fleetstatus.sliceConfig.MemoryMax = "${toString config.homelab.assistant.toolServers.fleet.memoryMax}M";
+      slices.assistant-fleet.sliceConfig.MemoryMax = "96M";
       services = {
         webhook.after = [ "assistant-port-firewall.service" ];
         webhook.serviceConfig = sandbox // {

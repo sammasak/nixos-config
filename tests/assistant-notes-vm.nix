@@ -51,6 +51,7 @@ acerPkgs.testers.runNixOSTest {
         ../modules/core/fleet.nix
         ../modules/homelab/assistant.nix
         (import ../modules/homelab/assistant-notes.nix { })
+        ../modules/core/memory-budget.nix
         seed
       ];
       virtualisation = {
@@ -171,8 +172,8 @@ acerPkgs.testers.runNixOSTest {
       machine.wait_for_open_port(NOTES_PORT)
 
       with subtest("acceptance 3: dynamic user, loopback egress only, port for root and assistant only"):
-          unit = show("assistant-notes.service", "DynamicUser", "IPAddressDeny", "IPAddressAllow")
-          assert unit == {"DynamicUser": "yes", "IPAddressDeny": "0.0.0.0/0 ::/0", "IPAddressAllow": "127.0.0.0/8 ::1/128"}, (
+          unit = show("assistant-notes.service", "DynamicUser", "IPAddressDeny", "IPAddressAllow", "Slice", "OOMScoreAdjust")
+          assert unit == {"DynamicUser": "yes", "IPAddressDeny": "0.0.0.0/0 ::/0", "IPAddressAllow": "127.0.0.0/8 ::1/128", "Slice": "assistant-notes.slice", "OOMScoreAdjust": "500"}, (
               f"assistant-notes-vm: the unit's sandbox differs: {unit}")
           listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{NOTES_PORT}'").strip().splitlines()]
           assert listen == [f"127.0.0.1:{NOTES_PORT}"], f"assistant-notes-vm: not on loopback only: {listen}"
@@ -213,7 +214,7 @@ acerPkgs.testers.runNixOSTest {
           assert status == 200 and "server:mcp:notes" in [t["id"] for t in json.loads(text)], f"assistant-notes-vm: the owner has no notes tool: {status} {text}"
           status, text = chat(owner)
           assert status == 200 and json.loads(text)["choices"][0]["message"]["content"] == "assistant-github-vm-reply", (status, text)
-          print("assistant-notes-vm: memory", show("assistant-notes.service", "MemoryMax", "MemoryPeak"), show("assistant.service", "MemoryMax", "MemoryPeak"))
+          print("MEASURED: assistant-notes-vm memory", show("assistant-notes.slice", "MemoryMax", "MemoryPeak"), show("assistant-notes.service", "OOMScoreAdjust"), show("assistant.service", "MemoryMax", "MemoryPeak"))
           machine.succeed("systemctl stop assistant-notes.service")
           since = machine.succeed("date +%s").strip()
           status, text = chat(owner)

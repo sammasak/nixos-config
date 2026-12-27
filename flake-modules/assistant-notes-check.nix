@@ -70,8 +70,12 @@ in
                   "server:mcp:notes"
                 ]
               && map (b: b.id) (builtins.fromJSON (env acer.config).WEBUI_BANNERS) == [ "night" ]
-              && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1696M"
-              && unit.MemoryMax == "128M"
+              && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1920M"
+              && acer.config.sam.memory.expendable ? "assistant-notes.slice"
+              && acer.config.systemd.slices.assistant-notes.sliceConfig.MemoryMax == "128M"
+              && unit.Slice == "assistant-notes.slice"
+              && unit.OOMScoreAdjust == 500
+              && !unit ? MemoryMax
               && unit.DynamicUser
               && unit.IPAddressDeny == "any"
               && unit.IPAddressAllow == "localhost"
@@ -84,9 +88,9 @@ in
                   "github"
                   "notes"
                 ]
-              && both.systemd.services.assistant.serviceConfig.MemoryMax == "1568M"
+              && both.systemd.services.assistant.serviceConfig.MemoryMax == "1920M"
             )
-            "assistant-notes-eval: acer does not declare exactly the read-only, admin-only notes connection of ADR 0105 slice 1, its sandboxed unit, the night banner and the memory taken from the assistant, or the GitHub server does not stack beside it";
+            "assistant-notes-eval: acer does not declare exactly the read-only, admin-only notes connection of ADR 0105 slice 1, its sandboxed unit, the night banner and its own expendable slice beside the assistant's untouched 1920M, or the GitHub server does not stack beside it";
           pkgs.writeText "assistant-notes-eval" "ok";
         assistant-notes-eval-seed =
           assert lib.assertMsg (

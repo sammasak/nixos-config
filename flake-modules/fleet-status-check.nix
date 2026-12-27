@@ -7,20 +7,21 @@ let
       inherit seed;
       acerPkgs = acer.pkgs;
     };
-  seeded = name: key: message: {
+  seeded = name: user: key: message: {
     inherit name;
     drv =
       (test (
         { config, ... }:
         {
           assertions = lib.mkForce [ ];
-          users.users.fleet-status-uptime.openssh.authorizedKeys.keys = lib.mkForce [
-            (key config.homelab.fleetStatus.checks.uptime)
+          users.users.${user}.openssh.authorizedKeys.keys = lib.mkForce [
+            (key config.homelab.fleetStatus.checks)
           ];
         }
       )).config.rawTestDerivation;
     expectedBuilderLogEntries = [ message ];
   };
+  from = ''from="${acer.config.sam.fleet.hosts.acer-swift.address}"'';
   snakeoil = (import "${acer.pkgs.path}/nixos/tests/ssh-keys.nix" acer.pkgs).snakeOilEd25519PublicKey;
   wiring = lib.mapAttrsToList (
     _: c:
@@ -42,14 +43,19 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         fleet-status-vm = test { };
         fleet-status-vm-command-seed = pkgs.testers.testBuildFailure' (
-          seeded "fleet-status-vm-command-seed" (
-            _: ''restrict,from="${acer.config.sam.fleet.hosts.acer-swift.address}" ${snakeoil}''
+          seeded "fleet-status-vm-command-seed" "fleet-status-uptime" (
+            _: "restrict,${from} ${snakeoil}"
           ) "fleet-status-vm: a command outside the allow-list ran"
         );
         fleet-status-vm-from-seed = pkgs.testers.testBuildFailure' (
-          seeded "fleet-status-vm-from-seed" (
-            uptime: ''restrict,command="${uptime}" ${snakeoil}''
+          seeded "fleet-status-vm-from-seed" "fleet-status-uptime" (
+            checks: ''restrict,command="${checks.uptime}" ${snakeoil}''
           ) "fleet-status-vm: a source other than the caller logged in"
+        );
+        fleet-status-vm-passthrough-seed = pkgs.testers.testBuildFailure' (
+          seeded "fleet-status-vm-passthrough-seed" "fleet-status-failed" (
+            checks: ''restrict,${from},command="${checks.failed} $SSH_ORIGINAL_COMMAND" ${snakeoil}''
+          ) "fleet-status-vm: a check passed the client's command line on"
         );
         fleet-status-wiring =
           assert lib.assertMsg (lib.all (w: w.reached == w.awake) wiring)

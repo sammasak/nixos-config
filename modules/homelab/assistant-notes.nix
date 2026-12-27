@@ -56,8 +56,12 @@ in
         "search_files"
         "read_text_file"
       ];
-      memoryMax = 128;
     };
+
+    sam.memory.expendable."assistant-notes.slice" =
+      "the assistant's notes tool: stateless and read-only, so a kill fails one notes read and the unit restarts; the assistant keeps answering";
+
+    systemd.slices.assistant-notes.sliceConfig.MemoryMax = "128M";
 
     systemd.services.assistant-notes = {
       description = "mcp-server-filesystem, read-only, over the assistant's notes on loopback";
@@ -73,7 +77,8 @@ in
         DynamicUser = true;
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "${toString cfg.toolServers.notes.memoryMax}M";
+        Slice = "assistant-notes.slice";
+        OOMScoreAdjust = 500;
         IPAddressDeny = "any";
         IPAddressAllow = "localhost";
         UMask = "0077";
