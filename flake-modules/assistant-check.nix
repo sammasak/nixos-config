@@ -16,9 +16,10 @@ in
         assistant-vm = test { };
         assistant-vm-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-seed";
-          drv = test {
-            systemd.services.assistant.serviceConfig.StateDirectory = lib.mkForce "open-webui";
-          };
+          drv =
+            (test {
+              systemd.services.assistant.serviceConfig.StateDirectory = lib.mkForce "open-webui";
+            }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: retired path or wrong unit paths" ];
         };
       };
