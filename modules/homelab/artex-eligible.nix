@@ -1,5 +1,29 @@
 {
   homelab.artex.eligible = {
+    grafana = {
+      methods = [
+        "GET"
+        "HEAD"
+        "OPTIONS"
+        "POST"
+        "PUT"
+        "PATCH"
+        "DELETE"
+      ];
+      routes = "Without an Authentik session no path reaches Grafana. /outpost.goauthentik.io/auth/* is a 404 from Caddy (the authentik snippet of modules/homelab/edge.nix). Any other /outpost.goauthentik.io/* goes to Authentik's embedded outpost: start and sign_out answer 302, callback 400 without a signed state, ping 204, static/* its files, anything else 404 (authentik 2026.5.6, internal/outpost/proxyv2/application). Every other path, on any method, is Caddy's forward auth to the outpost, which answers 302 to the authorize endpoint on the auth site; only a request with a valid session is proxied to the grafana listener on black-pi.";
+      authentication = "Authentik forward auth at the edge, ahead of the backend: the grafana block is import authentik then reverse_proxy (modules/homelab/edge.nix), on the proxy provider sammasak-domain-gate in forward_domain mode with the domain as cookie domain (modules/homelab/authentik/blueprints/custom/domain-gate.yaml); Grafana then signs the user in by OIDC. The block has no source rule. A GET with no credential is not signed in.";
+      forwards = false;
+      callsOut = false;
+      writesOnGet = false;
+      worstCaseGet = "With no session, one row in Authentik's own proxy session table on the edge, holding no user and no claims and expiring after 1801 seconds (the provider's 30 minute token validity), swept by Authentik's worker every five minutes; one cookie set for the domain; one 302; and a log line and metric observations in Caddy and Authentik. That is the cost of /, of any other path, and of /outpost.goauthentik.io/start or sign_out; callback, ping and static/* write nothing. No event, mail or call beyond Authentik's own database follows, no other user's session is touched, and Grafana is not reached. Nothing at the edge limits the rate, so a run's rows are bounded by its own request total (ADR 0100, Fetch).";
+      waives = [
+        "edge"
+        "edge-site"
+        "fixed-relay"
+        "served-beyond-listeners"
+      ];
+      reviewedIn = "sammasak/nixos-config#2041";
+    };
     herman = {
       methods = [
         "GET"
