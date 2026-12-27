@@ -8,13 +8,17 @@ let
   cfg = config.homelab.assistant;
   nft = lib.getExe pkgs.nftables;
   allowed = [ "root" ] ++ lib.optional config.services.caddy.enable config.services.caddy.user;
+  ports = map (s: toString s.port) (lib.attrValues cfg.toolServers);
   table = pkgs.writeText "assistant-port.nft" ''
     table inet assistant-port
     delete table inet assistant-port
     table inet assistant-port {
       chain output {
         type filter hook output priority filter; policy accept;
-        ip daddr 127.0.0.1 tcp dport ${toString cfg.port} meta skuid != { ${lib.concatStringsSep ", " allowed} } reject with tcp reset
+        ip daddr 127.0.0.1 tcp dport ${toString cfg.port} meta skuid != { ${lib.concatStringsSep ", " allowed} } reject with tcp reset${
+          lib.optionalString (ports != [ ])
+            "\n    ip daddr 127.0.0.1 tcp dport { ${lib.concatStringsSep ", " ports} } meta skuid != { root, assistant } reject with tcp reset"
+        }
       }
     }
   '';

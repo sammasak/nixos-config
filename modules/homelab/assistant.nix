@@ -13,6 +13,23 @@ let
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
   secretPath = types.nullOr (types.strMatching "/.+");
+  servers = cfg.toolServers;
+  connection = id: s: {
+    type = "mcp";
+    url = "http://127.0.0.1:${toString s.port}${s.path}";
+    path = "";
+    auth_type = "none";
+    key = "";
+    forward_cookies = false;
+    config = {
+      enable = true;
+      function_name_filter_list = lib.concatStringsSep "," s.functions;
+    };
+    info = {
+      inherit id;
+      inherit (s) name description;
+    };
+  };
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
@@ -54,12 +71,17 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON {
-      capabilities = {
-        builtin_tools = false;
-        file_context = true;
-      };
-    };
+    DEFAULT_MODEL_METADATA = builtins.toJSON (
+      {
+        capabilities = {
+          builtin_tools = false;
+          file_context = true;
+        };
+      }
+      // lib.optionalAttrs (servers != { }) {
+        toolIds = map (id: "server:mcp:${id}") (lib.attrNames servers);
+      }
+    );
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
@@ -76,7 +98,7 @@ let
     ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
-    TOOL_SERVER_CONNECTIONS = "[]";
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection servers);
     MACHINE_CONNECTIONS = "[]";
     ENABLE_TETHER = "False";
     ENABLE_SUBAGENTS = "False";
@@ -124,6 +146,41 @@ in
       default = null;
       description = "An environment file outside the store, read by systemd, with OPENAI_API_KEY set to the llm-gateway's assistant project key; without it no model answers.";
     };
+    toolServers = mkOption {
+      default = { };
+      description = "Read-only MCP tool servers on loopback, keyed by Open WebUI's server id, one entry from each server's module: rendered sorted by key into TOOL_SERVER_CONNECTIONS (auth none, no access grants, so admin-only and checked per call), attached to every chat through DEFAULT_MODEL_METADATA's toolIds, admitted at their port only for root and the assistant user, and each server's memoryMax is taken out of assistant.service's cap.";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            name = mkOption {
+              type = types.str;
+              description = "The name Open WebUI shows for the server.";
+            };
+            description = mkOption {
+              type = types.str;
+              description = "What the server reads, shown in Open WebUI.";
+            };
+            port = mkOption {
+              type = types.port;
+              description = "The server's port on 127.0.0.1.";
+            };
+            path = mkOption {
+              type = types.strMatching "/.*";
+              default = "/mcp";
+              description = "The Streamable HTTP endpoint's path.";
+            };
+            functions = mkOption {
+              type = types.nonEmptyListOf (types.strMatching "[a-z_]+");
+              description = "The only tools sent to the model (function_name_filter_list).";
+            };
+            memoryMax = mkOption {
+              type = types.ints.positive;
+              description = "The server unit's MemoryMax in MiB, taken out of assistant.service's cap so the host's memory budget does not move.";
+            };
+          };
+        }
+      );
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -168,7 +225,9 @@ in
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "1920M";
+        MemoryMax = "${
+          toString (1920 - lib.foldl' (sum: s: sum + s.memoryMax) 0 (lib.attrValues servers))
+        }M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

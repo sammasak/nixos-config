@@ -92,6 +92,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
 | `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
 | `github/egress.yaml` | Personal + acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090), its only source: the owner creates the file, and a slot host fails its evaluation without it |
+| `github/assistant-read.yaml` | Personal + acer-swift | the owner's fine-grained read-only GitHub token (Contents, Issues, Pull requests, Metadata) for the assistant's GitHub tool server (`modules/homelab/assistant-github.nix`), rendered into a root-only mcp-proxy config the unit loads as a credential; the owner creates it with `just rotate-secret github-assistant`, and without it acer declares no GitHub server |
 | `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
 No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
@@ -99,7 +100,8 @@ fails any recipient that is not the personal key, a fleet host key or naked-pi's
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+Wi-Fi PSK) and the assistant's read-only GitHub token (`github-assistant`, whose first run creates its file with
+`sops encrypt` under its creation rule) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
 (`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
 `sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
 with no cable drops off the LAN from the router change until it reads the new PSK.

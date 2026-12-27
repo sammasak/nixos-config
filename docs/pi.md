@@ -122,7 +122,7 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Models | Defaults for every model pinned (`DEFAULT_MODEL_METADATA`); a per-model override is a database row, see below |
 | Subagents | Off (`ENABLE_SUBAGENTS=False`): each subagent is more calls on the one self-hosted model |
 | Analytics | On, the package default: it reads the local chat database, no egress |
-| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`) with none connected (`TOOL_SERVER_CONNECTIONS=[]`; the read-only notes server of `docs/adr/0105-assistant-notes-and-calendar.md` becomes its first entry); machines none (`MACHINE_CONNECTIONS=[]`); Python tools off (`ENABLE_TOOLS=False`, as Functions) |
+| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`); each connection is a `homelab.assistant.toolServers` entry its server's module adds, rendered into `TOOL_SERVER_CONNECTIONS` (MCP over Streamable HTTP on loopback, auth none, no access grants: admin-only) and attached to every chat by `DEFAULT_MODEL_METADATA`'s `toolIds`; `[]` while no server is declared. GitHub (`modules/homelab/assistant-github.nix`) is declared only once the owner's token file exists, below; the notes server of `docs/adr/0105-assistant-notes-and-calendar.md` is next; machines none (`MACHINE_CONNECTIONS=[]`); Python tools off (`ENABLE_TOOLS=False`, as Functions) |
 | Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings bypassed (`BYPASS_EMBEDDING_AND_RETRIEVAL`), Knowledge not usable offline (ADR 0105); Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
 | Web Search | Off (`ENABLE_WEB_SEARCH=False`, `WEB_SEARCH_ENGINE=""`): every engine but SearXNG is a hosted API with a key; SearXNG is a NixOS module, but a new always-on service that queries public engines from acer does not fit acer's memory budget today |
 | Code Execution | On in the browser (`ENABLE_CODE_EXECUTION=True`, `CODE_EXECUTION_ENGINE=pyodide`): Pyodide and its wheels ship in the open-webui-frontend store path, so it runs on the phone at no server cost; unproven live. The code interpreter stays off (#2278) |
@@ -131,6 +131,25 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Images & Videos | Off (`ENABLE_IMAGE_GENERATION`, `ENABLE_IMAGE_EDIT`, `ENABLE_IMAGE_PROMPT_GENERATION`, `ENABLE_VIDEO_GENERATION`): the engines are OpenAI and Gemini (hosted keys) or AUTOMATIC1111 and ComfyUI (a GPU acer lacks) |
 | Pipelines | Off: a pipelines server would be a second connection, and the only one is the gateway |
 | Database | Export and import, the package defaults; an imported config lands in memory only, as above |
+
+GitHub, read-only (#2305): nixpkgs' `github-mcp-server` 1.14.0 runs as `github-mcp-server stdio --read-only
+--lockdown-mode --toolsets=issues,pull_requests,repos` under nixpkgs' `mcp-proxy` 0.13.0, which serves it on
+127.0.0.1:8096 at `/servers/github/mcp`. Its HTTP mode takes the GitHub token from each request's `Authorization`
+header, so Open WebUI would have to hold it; in stdio mode the server reads `GITHUB_PERSONAL_ACCESS_TOKEN`, and
+mcp-proxy's named server config gives that variable to the child alone. That config is a root-only sops template from
+secrets/github/assistant-read.yaml, loaded as the unit's credential (`LoadCredential`), never in the store, in a unit
+environment or readable by the assistant user. The unit is a `DynamicUser` with `IPAddressDeny` on the private, LAN,
+tailnet and link-local ranges and `IPAddressAllow` for loopback and the LAN resolver only: the address filter cannot
+name api.github.com, so public addresses stay open, and the binary's only host is api.github.com. Only root and the
+assistant user open its port (`modules/homelab/assistant-port.nix`). Of its 22 read-only tools five reach the model
+(`get_file_contents`, `issue_read`, `list_issues`, `list_pull_requests`, `pull_request_read`; about 2400 tokens of
+schema per request). Its 128M cap comes out of assistant.service's 1920M, so acer's budget sum does not move. Until
+the owner runs `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret github-assistant'` and the file is committed
+and deployed, acer declares no server, connection, port or secret. A stopped server or a dead token costs only the
+tools: the chat logs `Failed to connect to MCP server 'github'` or the call returns an error, and the reply comes.
+Issue and pull request text is untrusted input to the model (lockdown mode hides public items by authors without push
+access, a filter, not a boundary): with read-only tools only, the worst an injected instruction can do is disclose
+what the tools read inside the owner's own chat. Re-examine this before any write-capable tool is connected.
 
 What can still drift, as rows outside the `config` table that persistent config does not cover: per-model overrides
 and custom models (the `model` table: a model's system prompt, parameters and capabilities beat
