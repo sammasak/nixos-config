@@ -42,7 +42,7 @@ groups:
           query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
-          next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+          next_action: "Coordinator: take the runbook's step for the alert's state."
       - alert: FactoryPinBehind
         expr: factory_pin_behind_seconds{job="node-exporter"} > 3 * 86400
         labels:

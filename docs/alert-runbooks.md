@@ -180,24 +180,29 @@ for the PR; then take the reading and post the `Live:` line.
 ## FactoryStateOverLimit
 
 Fires: for 15 min, `factory_state_limit_ratio` (pkgs/factory-outcomes on lenovo) says an item of herman, nixos-config
-or skills has spent over twice its state's limit in `LIMITS` there: ready 15 min, running 75 min (xs 45, m 120),
-review 45 min, fix 60 min, mergeable 30 min, merged_not_live 90 min, hold 7 days, a `needs-owner` hold 24 h. An
+or skills has spent over twice its state's limit in `LIMITS` there, which test-factory-machine.py holds equal to the
+`states` and `sizes` limits of pkgs/factory-machine/table.json (the owner and limit by each state below). An
 `epic` or `tracking` hold has no limit and never fires. One alert per repo and state, not per item, to
 homelab-improvements and not to the owner. Other repositories are left out: paddock holds a review item days old
 that would fire for ever.
 First, by `state`:
-- ready: no slot took it. Read FactoryReadyUnclaimed and `factory_slots`; a stop label or rule 7's limit holds it.
-- running: the claim is past the picker's 90 min `Timeout:`, so the picker cannot read its slot's host (off, or out
-  of its power window). Read the slot, then post `Timeout: <slot>` and relabel it ready, or wait for the window.
-- review: `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head, and a reviewer on a free slot.
-- fix: the PR's newest grade on its head is under 9 and no fix landed. Read the newest graded review; start a fix job,
-  or hold it when the fix needs the owner.
-- mergeable: merge it on its green narrow check under rule 2 (FactoryPrReadyToMerge), or say on the PR why not.
-- merged_not_live: the FactoryNotLiveOnHost runbook above.
-- hold: read its reason. For `needs-owner`, decide it (relabel or `Drop:`), or record the rule 3 gate with the exact
-  command and leave the label. A recorded gate keeps the repo's hold alert firing to homelab-improvements until the
-  owner acts, and it hides any other hold of that repo past its limit: read `factory_state_items{state="hold"}` too.
-  Any other hold: clear the reason and relabel it ready, or close it with `Drop:`.
+- ready (picker, 15 min): no slot took it. Read FactoryReadyUnclaimed and `factory_slots`; a stop label or rule 7's
+  limit holds it.
+- running (slot, 75 min; size:xs 45, size:s 75, size:m 120): the claim is past the picker's 90 min `Timeout:`, so the
+  picker cannot read its slot's host (off, or out of its power window). Read the slot, then post `Timeout: <slot>` and
+  relabel it ready, or wait for the window.
+- review (picker, 45 min): `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head, and a reviewer on a
+  free slot.
+- fix (slot, 60 min): the PR's newest grade on its head is under 9 and no fix landed. Read the newest graded review;
+  start a fix job, or hold it when the fix needs the owner.
+- mergeable (coordinator, 30 min): merge it on its green narrow check under rule 2 (FactoryPrReadyToMerge), or say on
+  the PR why not.
+- merged_not_live (timer, 90 min): the FactoryNotLiveOnHost runbook above.
+- hold (coordinator, 7 days; needs-owner 24 h): read its reason. For `needs-owner`, decide it (relabel or `Drop:`), or
+  record the rule 3 gate with the exact command and leave the label. A recorded gate keeps the repo's hold alert firing
+  to homelab-improvements until the owner acts, and it hides any other hold of that repo past its limit: read
+  `factory_state_items{state="hold"}` too. Any other hold: clear the reason and relabel it ready, or close it with
+  `Drop:`.
 
 ## FactoryPinBehind
 

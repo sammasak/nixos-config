@@ -455,7 +455,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=ready&var-repo=nixos-config"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: running}
             exp_annotations:
               summary: 'nixos-config has an item in running at 2.2 times its limit'
@@ -463,7 +463,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=running&var-repo=nixos-config"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: review}
             exp_annotations:
               summary: 'herman has an item in review at 2.1 times its limit'
@@ -471,7 +471,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=herman"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: fix}
             exp_annotations:
               summary: 'nixos-config has an item in fix at 3.0 times its limit'
@@ -479,7 +479,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=fix&var-repo=nixos-config"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: mergeable}
             exp_annotations:
               summary: 'skills has an item in mergeable at 2.4 times its limit'
@@ -487,7 +487,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=mergeable&var-repo=skills"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: merged_not_live}
             exp_annotations:
               summary: 'skills has an item in merged_not_live at 2.3 times its limit'
@@ -495,7 +495,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=merged_not_live&var-repo=skills"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
           - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: hold}
             exp_annotations:
               summary: 'nixos-config has an item in hold at 2.1 times its limit'
@@ -503,7 +503,7 @@ tests:
               query: 'factory_state_limit_ratio{job="node-exporter",repo=~"herman|nixos-config|skills"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=hold&var-repo=nixos-config"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              next_action: "Coordinator: take the runbook's step for the alert's state."
 
   - interval: 10m
     input_series:
