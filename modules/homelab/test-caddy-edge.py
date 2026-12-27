@@ -5,7 +5,8 @@ grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Aut
 request target holding a raw # or no leading / before forward auth copies it to Authentik; grafana passes
 forward auth before its backend with the five X-Authentik-* fields; chat is native OIDC: the LAN alone, client-sent
 X-Authentik-* deleted, then its backend, with no forward auth or Authentik call; otlp admits the fleet alone;
-llm-gateway serves /v1 only; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to
+llm-gateway serves /v1 only; the apex is the LAN alone, then forward auth, then the map's files from its Nix build and
+no other backend, while any other name under the wildcard is 404; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to
 loopback, nothing else.
 On the real Caddyfile each of the review's planted breaks must be caught under its own label; a seeded host's facts
 (flake-modules/seeded-checks.nix) must show exactly the breaks planted. The facts come from the module as a JSON file."""
@@ -96,9 +97,21 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
     fallback = by_host.get(wildcard, [None])[0]
     answer = [(h.get("handler"), h.get("status_code")) for h, _ in flatten((fallback or {}).get("handle", []))
               if h.get("handler") != "subroute"]
-    if (by_host.get(domain, [None])[0] is not fallback or answer != [("static_response", 404)]
+    apex = by_host.get(domain, [None])[0]
+    if (apex is None or apex is fallback or answer != [("static_response", 404)]
             or not order or order[-1] is not fallback):
         found.add("routes")
+    steps = list(flatten((apex or {}).get("handle", [])))
+    guard = [i for i, (h, m) in enumerate(steps) if (h.get("handler"), h.get("status_code")) == ("static_response", 403)
+             and [set(n["remote_ip"]["ranges"]) for x in m for n in x.get("not", []) if "remote_ip" in n]
+             == [{P["lanCidr"]}]]
+    auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
+    served = [i for i, (h, _) in enumerate(steps) if h.get("handler") == "file_server"]
+    roots = [h.get("root") for h, _ in steps if h.get("handler") == "vars" and "root" in h]
+    proxied = {d for h, _ in steps for d in dials(h)}
+    if (len(guard) != 1 or len(auth) != 1 or len(served) != 1 or not guard[0] < auth[0] < served[0]
+            or roots != [P["apexRoot"]] or proxied != {authentik}):
+        found.add("apex")
 
     def route(name: str) -> dict[str, Any]:
         return by_host.get(f"{name}.{domain}", [{}])[0]
@@ -185,6 +198,9 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
          "metrics"),
         ("outpost-checks-reach-authentik", text.replace("respond /outpost.goauthentik.io/auth/* 404\n", "", 1),
          "outpost-checks"),
+        ("apex-without-forward-auth", text.replace(f"{d} {{\n\t{tls}\n\troute {{\n\t\t@outside not remote_ip {P['lanCidr']}\n\t\trespond @outside 403\n\t\timport authentik\n",
+                                                   f"{d} {{\n\t{tls}\n\troute {{\n\t\t@outside not remote_ip {P['lanCidr']}\n\t\trespond @outside 403\n", 1),
+         "apex"),
         ("raw-fragment-reaches-authentik", text.replace("respond @fragment 400\n", "", 1), "outpost-checks"),
     ]
 
@@ -196,7 +212,7 @@ def main(path: str) -> int:
     want = set(P["planted"])
     check(got == want, ("seeded, each planted break caught: " if want else "") + "the edge's Caddyfile: admin on its "
           "socket, one host-scoped route per name, forward auth before grafana, chat native OIDC on the LAN, otlp "
-          "fleet-only, llm-gateway /v1 only, the metrics server metrics only "
+          "fleet-only, llm-gateway /v1 only, the apex map on the LAN behind forward auth, the metrics server metrics only "
           f"(found {sorted(got)}, planted {sorted(want)})")
     if not want:
         with open(P["caddyfile"]) as f:
