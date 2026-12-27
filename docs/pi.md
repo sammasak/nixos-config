@@ -114,7 +114,7 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | General | On, from the sign-in pins: `WEBUI_URL`, `ENABLE_SIGNUP=False`, `DEFAULT_USER_ROLE=pending`, `ENABLE_API_KEYS=False`, `ENABLE_COMMUNITY_SHARING=False` |
 | Features | Memories, notes, canvas, artifacts, calendar, automations off (#2278's `ENABLE_*`); channels, teams and apps off by the package's defaults; Tether off (`ENABLE_TETHER=False`): it lets a user's own device serve models and tools through acer, which friends must not do |
 | System Model | Title generation on (package default); follow-up, tags, retrieval and search query generation off (`ENABLE_*_GENERATION=False`): one extra model call each |
-| Users, Groups | Database rows by design: Authentik sign-in creates each user, `OAUTH_ADMIN_ROLES=assistant-owners` with `ENABLE_OAUTH_ROLE_MANAGEMENT` sets the role at every sign-in |
+| Users, Groups | Database rows by design: Authentik sign-in creates each user, `OAUTH_ADMIN_ROLES=assistant-owners` with `ENABLE_OAUTH_ROLE_MANAGEMENT` sets the role at every sign-in. The group is the owner and the coordinator's operator login `claude-coordinator`, both from the blueprint (#2150) |
 | Teams | Off, the package's `ENABLE_TEAMS` default |
 | Functions | Off (`ENABLE_FUNCTIONS=False`): a function is admin-written Python that runs inside assistant.service, and Open WebUI's plugin loader refuses to load one |
 | Authentication | Authentik OIDC only (`OAUTH_*`, `OPENID_*`); password, login form, LDAP, API keys and trusted headers off |
