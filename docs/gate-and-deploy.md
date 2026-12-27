@@ -72,9 +72,10 @@ label, a ready mark or a merge is not on that site and needs a host with a login
 ## The deploy units
 
 lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
-(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer hourly 08:50 to 19:50, so a slow
-last run ends before the 21:00 quiet, msi, asus and black-pi hourly Mon-Fri 09:10, 09:50 and 09:30 to 16:10, 16:50 and 16:30, each last run's 2 h bound at least two hours before
-power-off; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those three timers keep their hours and run every day, weekends included). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
+(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: every 15 min by day, so
+each run takes main as it is, every PR merged since the last good deploy in one batch (#2320); acer 08:00 to 19:45, so a slow
+last run ends before the 21:00 quiet, msi, asus and black-pi Mon-Fri 09:10, 09:05 and 09:02 to 16:55, 16:50 and 16:47, each last run's 2 h bound at least two hours before
+power-off; nights run no deploy; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those three timers keep their hours and run every day, weekends included). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
 magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 2 h), behind
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
@@ -88,7 +89,7 @@ per failure streak (`homelab.failurePages`; its pager's condition `deploy-due --
 pager has run since the last good deploy's `<host>.sha`, so an hourly acer failing all day pages once, #1876) and is
 not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo, the deployer, has the same unit
-without a timer, run only by `just deploy lenovo`, which deploys main over loopback and writes its deploy record
+with its timer from `homelab.deployUnits.deployerCalendar` (every 15 min, 08:07 to 19:52, after acer's, its canary), also run by `just deploy lenovo`, which deploys main over loopback and writes its deploy record
 (a `just switch` writes none, so HostBehindMain reads lenovo from its last `just deploy`); no switch restarts a
 running deploy unit (`restartIfChanged = false`). `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
