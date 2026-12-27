@@ -212,7 +212,9 @@ let
         in
         ''
           memory_reserved=${toString unit.MemoryMin}
-          pool_memory=${toString config.systemd.slices.${slice}.sliceConfig.MemoryMax}
+          ${lib.optionalString (unit ? MemoryMax) "memory_max=${toString unit.MemoryMax}\n"}pool_memory=${
+            toString config.systemd.slices.${slice}.sliceConfig.MemoryMax
+          }
           pool_swap=${toString config.systemd.slices.${slice}.sliceConfig.MemorySwapMax}
           cpu_weight=${toString unit.CPUWeight}
           nix_max_jobs=${toString config.nix.settings.max-jobs}
@@ -295,6 +297,11 @@ let
         type = size;
         default = "2G";
         description = "MemoryMin: never reclaimed for a neighbour, and what the pool must fit. Above it an instance uses whatever the pool has idle.";
+      };
+      memory.max = mkOption {
+        type = types.nullOr size;
+        default = null;
+        description = "MemoryMax, with swap capped at a quarter of it: the instance's largest process is killed inside it at this size, before the pool's ceiling is reached and the kernel picks a victim in any instance. At most pool.memory less the other instances' memory.reserved. null: only the pool's ceiling.";
       };
     };
   };
@@ -477,6 +484,16 @@ in
             assertion = reservedMem <= cfg.pool.memory;
             message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
           }
+        ]
+        ++ map (w: {
+          assertion =
+            w.memory.reserved <= w.memory.max
+            && w.memory.max + reservedMem - w.memory.reserved <= cfg.pool.memory;
+          message = "${p}.instances.${w.name}.memory.max ${showSize w.memory.max} is below its memory.reserved ${showSize w.memory.reserved}, or with the other instances' memory.reserved (${
+            showSize (reservedMem - w.memory.reserved)
+          }) exceeds pool.memory ${showSize cfg.pool.memory}: at its cap it would take a neighbour's reserve, and the kernel would kill in any instance.";
+        }) (lib.filter (w: w.memory.max != null) instances)
+        ++ [
           {
             assertion = lib.allUnique (map (w: w.index) instances);
             message = "${p}.instances: two names hash to one address (10.233.<index>); rename one.";
@@ -574,6 +591,10 @@ in
               MemoryLow = w.memory.reserved;
               MemoryMin = w.memory.reserved;
               CPUWeight = 200;
+            }
+            // lib.optionalAttrs (w.memory.max != null) {
+              MemoryMax = w.memory.max;
+              MemorySwapMax = w.memory.max / 4;
             };
           })
           (lib.nameValuePair "container-idle-restart-${w.name}" (

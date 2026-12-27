@@ -50,9 +50,10 @@ no worker_task_info names by repo and number (unassigned) and the age of the old
 slots taking it; and per --slots host with a deploy record its deployed sha, whatever Prometheus said.
 
 Pool branches (nixos-config#2091), per repository: the refs/heads/pool/ branches, the first 100, that hold commits its
-default branch lacks (behindBy of Ref.compare, the branch as base and the default branch as head) and are the head
-of no pull request (any state) at their tip commit, their count and the age of the oldest head commit; source
-<repo>-branches.
+default branch lacks and are the head of no pull request (any state) at their tip commit, their count and the age of
+the oldest head commit; source <repo>-branches. Ahead is aheadBy of Ref.compare, the default branch as base and the
+branch as head, asked in one aliased query for the refs with no such pull request: GitHub fails a query asking compare
+inside the refs connection.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
        --deploy-repo REPO --live-since ISO8601 --await-since ISO8601 --prometheus URL --probes FILE --slots FILE
@@ -134,10 +135,7 @@ ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $sinc
     }
   }
 }"""
-DEFAULT_BRANCH = """query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { defaultBranchRef { name } }
-}"""
-BRANCHES = """query($owner: String!, $name: String!, $head: String!) {
+BRANCHES = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     refs(refPrefix: "refs/heads/pool/", first: 100) {
       pageInfo { hasNextPage }
@@ -145,7 +143,6 @@ BRANCHES = """query($owner: String!, $name: String!, $head: String!) {
         name
         target { ... on Commit { oid committedDate } }
         associatedPullRequests(first: 20) { nodes { headRefOid } }
-        compare(headRef: $head) { behindBy }
       }
     }
   }
@@ -456,10 +453,14 @@ def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict
 def unopened(owner: str, repo: str) -> tuple[list[float], bool]:
     """The head commit times of the pool branches ahead of the default branch with no pull request; True when 100 refs
     did not hold them all."""
-    head = graphql(DEFAULT_BRANCH, owner, repo, None)["defaultBranchRef"]["name"]
-    refs = graphql(BRANCHES, owner, repo, None, f"head={head}")["refs"]
-    heads = [epoch(n["target"]["committedDate"]) for n in refs["nodes"] if n["compare"]["behindBy"] > 0
-             and n["target"]["oid"] not in {pr["headRefOid"] for pr in n["associatedPullRequests"]["nodes"]}]
+    refs = graphql(BRANCHES, owner, repo, None)["refs"]
+    tips = [n for n in refs["nodes"]
+            if n["target"]["oid"] not in {pr["headRefOid"] for pr in n["associatedPullRequests"]["nodes"]}]
+    ahead = graphql("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
+                    "defaultBranchRef { " + " ".join(
+                        f"r{i}: compare(headRef: {json.dumps('refs/heads/pool/' + n['name'])}) {{ aheadBy }}"
+                        for i, n in enumerate(tips)) + " } } }", owner, repo, None)["defaultBranchRef"] if tips else {}
+    heads = [epoch(n["target"]["committedDate"]) for i, n in enumerate(tips) if ahead[f"r{i}"]["aheadBy"] > 0]
     return heads, refs["pageInfo"]["hasNextPage"]
 
 

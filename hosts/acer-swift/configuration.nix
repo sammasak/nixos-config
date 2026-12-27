@@ -37,8 +37,11 @@ in
     shuntMetrics.enable = true;
     # the always-on heavy host: msi and asus are off at night
     flakeCheck.enable = true;
-    llmGateway.asus.enable = true;
-    llmGateway.piLane.enable = true;
+    llmGateway = {
+      asus.enable = true;
+      assistant.enable = true;
+      piLane.enable = true;
+    };
     nixpkgsWeekly.pull.enable = true;
   };
 
@@ -96,12 +99,17 @@ in
       "gateway"
     ];
     pool.memory = "9G";
-    instances = lib.genAttrs pis (_: {
-      headlessAgents = [ "pi" ];
-      egress.github = { inherit (config.sam.workers) repos; };
-      memory.reserved = "512M";
-      shell = true;
-    });
+    instances =
+      lib.genAttrs pis (_: {
+        headlessAgents = [ "pi" ];
+        egress.github = { inherit (config.sam.workers) repos; };
+        memory.reserved = "512M";
+        memory.max = "2560M";
+        shell = true;
+      })
+      // lib.genAttrs (map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots)) (_: {
+        memory.max = "4G";
+      });
   };
 
   # Headless shell mode remains the default for the always-on worker. The GUI
