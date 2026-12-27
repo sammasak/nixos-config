@@ -64,14 +64,20 @@ in
       ram = "15672M";
       caps = {
         "user.slice" = {
-          max = "7424M";
-          swapMax = "1856M";
+          max = "9G";
+          swapMax = "2G";
         };
         "system-nixwork.slice" = {
           max = "6G";
           swapMax = "1536M";
         };
         "heavy.slice".high = "10G";
+      };
+      transient = {
+        "authentik-migrate.service" =
+          "Authentik's migrations: a oneshot that runs before authentik and authentik-worker start, never beside them";
+        "authentik-state-read.service" =
+          "a read-only dump of Authentik's state into the journal, started only by hand and done in seconds, never part of the steady state";
       };
       expendable = {
         "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";
