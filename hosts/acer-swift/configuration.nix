@@ -33,7 +33,10 @@ in
   ];
 
   homelab = {
-    assistant.enable = true;
+    assistant = {
+      enable = true;
+      notes.enable = true;
+    };
     journalCollector.enable = true;
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;

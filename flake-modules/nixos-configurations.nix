@@ -56,6 +56,35 @@ let
     (import ../modules/workers inputs.skills)
     (import ../modules/programs/cli/claude-code/hooks-generation.nix inputs.skills)
     (import ../modules/homelab/monitoring/nixpkgs-lock.nix inputs.nixpkgs.lastModified)
+    (import ../modules/homelab/assistant-notes.nix (
+      {
+        nixos-config = {
+          src = ../.;
+          top =
+            rel:
+            lib.elem rel [
+              "README.md"
+              "vision.md"
+              "goals.md"
+            ];
+        };
+      }
+      //
+        lib.genAttrs
+          [
+            "llm-gateway"
+            "factum"
+            "herman"
+            "pi-harness"
+            "nix-audit"
+            "skills"
+            "devenv-platform"
+          ]
+          (n: {
+            src = inputs.${n}.outPath;
+            top = rel: !lib.hasInfix "/" rel;
+          })
+    ))
     (os: {
       nixpkgs.overlays = [
         config.flake.overlays.default

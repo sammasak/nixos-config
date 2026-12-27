@@ -122,15 +122,24 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Models | Defaults for every model pinned (`DEFAULT_MODEL_METADATA`); a per-model override is a database row, see below |
 | Subagents | Off (`ENABLE_SUBAGENTS=False`): each subagent is more calls on the one self-hosted model |
 | Analytics | On, the package default: it reads the local chat database, no egress |
-| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`); each connection is a `homelab.assistant.toolServers` entry its server's module adds, rendered into `TOOL_SERVER_CONNECTIONS` (MCP over Streamable HTTP on loopback, auth none, no access grants: admin-only) and attached to every chat by `DEFAULT_MODEL_METADATA`'s `toolIds`; `[]` while no server is declared. GitHub (`modules/homelab/assistant-github.nix`) is declared only once the owner's token file exists, below; the notes server of `docs/adr/0105-assistant-notes-and-calendar.md` is next; machines none (`MACHINE_CONNECTIONS=[]`); Python tools off (`ENABLE_TOOLS=False`, as Functions) |
+| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`); each connection is a `homelab.assistant.toolServers` entry its server's module adds, rendered into `TOOL_SERVER_CONNECTIONS` (MCP over Streamable HTTP on loopback, auth none, no access grants: admin-only) and attached to every chat by `DEFAULT_MODEL_METADATA`'s `toolIds`; `[]` while no server is declared. GitHub (`modules/homelab/assistant-github.nix`) is declared only once the owner's token file exists, below; Notes (`modules/homelab/assistant-notes.nix`, slice 1 of `docs/adr/0105-assistant-notes-and-calendar.md`) is on, below; machines none (`MACHINE_CONNECTIONS=[]`); Python tools off (`ENABLE_TOOLS=False`, as Functions) |
 | Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings bypassed (`BYPASS_EMBEDDING_AND_RETRIEVAL`), Knowledge not usable offline (ADR 0105); Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
 | Web Search | Off (`ENABLE_WEB_SEARCH=False`, `WEB_SEARCH_ENGINE=""`): every engine but SearXNG is a hosted API with a key; SearXNG is a NixOS module, but a new always-on service that queries public engines from acer does not fit acer's memory budget today |
 | Code Execution | On in the browser (`ENABLE_CODE_EXECUTION=True`, `CODE_EXECUTION_ENGINE=pyodide`): Pyodide and its wheels ship in the open-webui-frontend store path, so it runs on the phone at no server cost; unproven live. The code interpreter stays off (#2278) |
-| Interface | The package's defaults; banners and prompt suggestions saved here last until a restart |
+| Interface | The package's defaults, plus one pinned banner (`WEBUI_BANNERS`, ADR 0105): the model's host powers off at night, taken from asus's `power` entry in `modules/core/fleet.nix`; banners and prompt suggestions saved here last until a restart |
 | Audio | Speech to text: the local Whisper engine (`AUDIO_STT_ENGINE=""`), which fails until a model is on disk: `OFFLINE_MODE` sets `HF_HUB_OFFLINE`, so the download is refused (the error of #2297); text to speech: the browser's own voices (`AUDIO_TTS_ENGINE=""`), nothing server side; realtime voice off (`AUDIO_REALTIME_ENABLED=False`: OpenAI's hosted API) |
 | Images & Videos | Off (`ENABLE_IMAGE_GENERATION`, `ENABLE_IMAGE_EDIT`, `ENABLE_IMAGE_PROMPT_GENERATION`, `ENABLE_VIDEO_GENERATION`): the engines are OpenAI and Gemini (hosted keys) or AUTOMATIC1111 and ComfyUI (a GPU acer lacks) |
 | Pipelines | Off: a pipelines server would be a second connection, and the only one is the gateway |
 | Database | Export and import, the package defaults; an imported config lands in memory only, as above |
+
+Notes, read-only (ADR 0105 slice 1): nixpkgs' `mcp-server-filesystem` 2.6.0 runs as `mcp-server-filesystem
+--transport streamable-http --read-only <dir>` on 127.0.0.1:8097 (`/mcp`), a `DynamicUser` with `IPAddressDeny=any`
+and `IPAddressAllow=localhost`, no state directory, 128M out of assistant.service's cap (1792M with notes alone, 1664M
+with GitHub too). `<dir>` is built at each deploy: one directory per source with the Markdown under `docs/` and the
+top-level `.md` files of llm-gateway, factum, herman, pi-harness, nix-audit, skills and devenv-platform (their pinned
+revisions), and nixos-config's `docs/` plus README.md, vision.md and goals.md. Forks (paddock, paddock-serve) and ARTEX
+are left out. Three tools reach the model (`list_directory`, `search_files`, `read_text_file`); `search_files`
+matches names, not content. Private input docs enter acer's store, readable by any local account.
 
 GitHub, read-only (#2305): nixpkgs' `github-mcp-server` 1.14.0 runs as `github-mcp-server stdio --read-only
 --lockdown-mode --toolsets=issues,pull_requests,repos` under nixpkgs' `mcp-proxy` 0.13.0, which serves it on

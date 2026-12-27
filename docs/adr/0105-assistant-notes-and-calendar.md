@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (27 December 2026), nixos-config#2279, epic #2150. Design only: nothing here is built. Slice 1 needs no
+Proposed (27 December 2026), nixos-config#2279, epic #2150. Slice 1 is built by `modules/homelab/assistant-notes.nix` and checked by `flake-modules/assistant-notes-check.nix` (acceptance 3, 4, 5 and 7 offline; 1, 2 and 6 live); slice 2 is design only. Slice 1 needs no
 credential and can be built after this merges; slice 2 is built only after the owner has done the steps below.
 Source read: the installed Open WebUI 0.14.3 on acer (module names below are inside its `open_webui` package) and the
 pinned nixpkgs (rev 23bf328, its narHash matches flake.lock).

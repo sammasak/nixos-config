@@ -12,6 +12,7 @@ let
   runtime = "/run/assistant";
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
+  model = config.sam.fleet.hosts.asus-b460m.power;
   secretPath = types.nullOr (types.strMatching "/.+");
   servers = cfg.toolServers;
   connection = id: s: {
@@ -35,6 +36,16 @@ let
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_BANNERS = builtins.toJSON [
+      {
+        id = "night";
+        type = "info";
+        title = "Night";
+        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+        dismissible = true;
+        timestamp = 0;
+      }
+    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     ENABLE_OAUTH_PERSISTENT_CONFIG = "False";

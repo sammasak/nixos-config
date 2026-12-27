@@ -1,0 +1,103 @@
+{ config, lib, ... }:
+let
+  acer = config.flake.nixosConfigurations.acer-swift;
+  with' = extra: (acer.extendModules { modules = [ extra ]; }).config;
+  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  env = c: c.systemd.services.assistant.environment;
+  connections = c: builtins.fromJSON (env c).TOOL_SERVER_CONNECTIONS;
+  unit = acer.config.systemd.services.assistant-notes.serviceConfig;
+  both = with' { homelab.assistant.github.configFile = "/run/assistant-github-check.json"; };
+  granted = builtins.tryEval (
+    builtins.deepSeq
+      (env (with' {
+        homelab.assistant.toolServers.notes.access_grants = [
+          {
+            principal_type = "user";
+            principal_id = "*";
+            permission = "read";
+          }
+        ];
+      })).TOOL_SERVER_CONNECTIONS
+      true
+  );
+  cookies = builtins.tryEval (
+    builtins.deepSeq
+      (env (with' {
+        homelab.assistant.toolServers.notes.forward_cookies = true;
+      })).TOOL_SERVER_CONNECTIONS
+      true
+  );
+  test =
+    seed:
+    import ../tests/assistant-notes-vm.nix {
+      inherit seed;
+      acerPkgs = acer.pkgs;
+      notes = acer.config.homelab.assistant.notes.directory;
+    };
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        assistant-notes-eval =
+          assert lib.assertMsg
+            (
+              failed acer.config == [ ]
+              &&
+                connections acer.config == [
+                  {
+                    type = "mcp";
+                    url = "http://127.0.0.1:8097/mcp";
+                    path = "";
+                    auth_type = "none";
+                    key = "";
+                    forward_cookies = false;
+                    config = {
+                      enable = true;
+                      function_name_filter_list = "list_directory,search_files,read_text_file";
+                    };
+                    info = {
+                      id = "notes";
+                      name = "Notes";
+                      inherit (acer.config.homelab.assistant.toolServers.notes) description;
+                    };
+                  }
+                ]
+              && (builtins.fromJSON (env acer.config).DEFAULT_MODEL_METADATA).toolIds == [ "server:mcp:notes" ]
+              && map (b: b.id) (builtins.fromJSON (env acer.config).WEBUI_BANNERS) == [ "night" ]
+              && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1792M"
+              && unit.MemoryMax == "128M"
+              && unit.DynamicUser
+              && unit.IPAddressDeny == "any"
+              && unit.IPAddressAllow == "localhost"
+              && !unit ? StateDirectory
+              && lib.hasInfix "--transport streamable-http --read-only /nix/store/" unit.ExecStart
+              && failed both == [ ]
+              &&
+                map (c: c.info.id) (connections both) == [
+                  "github"
+                  "notes"
+                ]
+              && both.systemd.services.assistant.serviceConfig.MemoryMax == "1664M"
+            )
+            "assistant-notes-eval: acer does not declare exactly the read-only, admin-only notes connection of ADR 0105 slice 1, its sandboxed unit, the night banner and the memory taken from the assistant, or the GitHub server does not stack beside it";
+          pkgs.writeText "assistant-notes-eval" "ok";
+        assistant-notes-eval-seed =
+          assert lib.assertMsg (
+            !granted.success && !cookies.success
+          ) "assistant-notes-eval-seed: a tool server connection accepts access grants or forwarded cookies";
+          pkgs.writeText "assistant-notes-eval-seed" "ok";
+        assistant-notes-vm = test { };
+        assistant-notes-vm-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-notes-vm-seed";
+          drv =
+            (test {
+              systemd.services.assistant-notes.serviceConfig.ExecStart =
+                lib.mkForce "${lib.getExe acer.pkgs.mcp-server-filesystem} --transport streamable-http ${acer.config.homelab.assistant.notes.directory}";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [ "assistant-notes-vm: a write tool is served" ];
+        };
+      };
+    };
+}
