@@ -137,13 +137,10 @@ in
           name = "assistant-vm-knowledge-seed";
           drv =
             (test {
-              assertions = lib.mkForce [ ];
-              systemd.services.assistant.environment.EMBEDDING_MODEL =
-                lib.mkForce "sentence-transformers/all-MiniLM-L6-v2";
+              services.llama-cpp.settings.model = lib.mkForce "/var/empty/multilingual-e5-small.gguf";
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [
-            "assistant-vm: knowledge retrieval failed offline"
-            "outgoing traffic has been disabled"
+            "assistant-vm: knowledge retrieval failed offline: the embedding server"
           ];
         };
         assistant-vm-whisper-seed = pkgs.testers.testBuildFailure' {

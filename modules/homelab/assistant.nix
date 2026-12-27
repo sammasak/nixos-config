@@ -116,7 +116,9 @@ let
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
+    || (
+      builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name && env.${name} != ""
+    );
 in
 {
   imports = [

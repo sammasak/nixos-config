@@ -5,34 +5,23 @@
   ...
 }:
 let
-  model = pkgs.linkFarm "all-MiniLM-L6-v2" (
-    lib.mapAttrsToList
-      (name: hash: {
-        inherit name;
-        path = pkgs.fetchurl {
-          url = "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/${name}";
-          inherit hash;
-        };
-      })
-      {
-        "modules.json" = "sha256-hOQMjgBsmx1sEi4Cy6mwJFgSC1+wyHt0bEHgIHz2Qs8=";
-        "config_sentence_transformers.json" = "sha256-Bhyp05Zh1sbW3luif3mhzVdw6iR/jUZBKmikmNxayfM=";
-        "sentence_bert_config.json" = "sha256-/BmT/eCpXCTsbAIlOdQc9uL3yXIeVBXW+2iXRyqc1Lc=";
-        "config.json" = "sha256-lT+cDUY0hrEKaHHML9WfIjsscBhPSYFefvvKtdiQi0E=";
-        "model.safetensors" = "sha256-U6pRFy0ULInZASzOFa5NbMDKaJWJURQ3nKy0+rEo2ds=";
-        "tokenizer.json" = "sha256-vlDDYo8r9bteOn8XsfdGEbJWGjon7qsF5aow9BFXIDc=";
-        "tokenizer_config.json" = "sha256-rLknaegZWqvSm3shN6nm1uJcR2pPFapDVcIzQmxhV2s=";
-        "special_tokens_map.json" = "sha256-MD30WgNgnk6tBLw9wVNtCrGbU1jbaFtvPaEj0F7CAOM=";
-        "vocab.txt" = "sha256-B+ztN1zsFE0nyQAkHz4zlHjeyVj5L928VR8pXJkgOKM=";
-        "1_Pooling/config.json" = "sha256-S+RQ3eOwJzu5eHY3z70o/gSnumq502rEjpKxHjUP/CM=";
-      }
-  );
+  inherit (lib) mkOption types;
+  cfg = config.homelab.assistant;
+  inherit (cfg.embeddings) port;
+  name = "multilingual-e5-small";
+  gguf = pkgs.fetchurl {
+    url = "https://huggingface.co/janusz-bit/multilingual-e5-small-gguf/resolve/57c0a8f1481a66ca991375e4f87311c9e4bd0cc5/multilingual-e5-small-q8_0.gguf";
+    hash = "sha256-OpjdiJ7hUtkjmRxg3y+tIeOfdEGl7jAqCgUNUTeZO2A=";
+  };
   pinned = {
     BYPASS_EMBEDDING_AND_RETRIEVAL = "False";
     VECTOR_DB = "chroma";
-    EMBEDDING_ENGINE = "";
-    EMBEDDING_MODEL = "${model}";
-    EMBEDDING_MODEL_TRUST_REMOTE_CODE = "False";
+    EMBEDDING_ENGINE = "openai";
+    EMBEDDING_MODEL = name;
+    EMBEDDING_OPENAI_API_BASE_URL = "http://127.0.0.1:${toString port}/v1";
+    EMBEDDING_OPENAI_API_KEY = "";
+    EMBEDDING_QUERY_PREFIX = "query: ";
+    EMBEDDING_CONTENT_PREFIX = "passage: ";
     RERANKING_MODEL = "";
     ENABLE_HYBRID_SEARCH = "False";
     RETRIEVAL_FULL_CONTEXT = "False";
@@ -40,15 +29,61 @@ let
   env = config.systemd.services.assistant.environment;
 in
 {
-  config = lib.mkIf config.homelab.assistant.enable {
-    systemd.services.assistant.environment = pinned;
+  options.homelab.assistant.embeddings.port = mkOption {
+    type = types.port;
+    default = 8116;
+    readOnly = true;
+    description = "The loopback port of llama-cpp.service, llama-server in embedding mode behind Open WebUI's openai embedding engine.";
+  };
+
+  config = lib.mkIf cfg.enable {
+    sam.memory.expendable."assistant-embeddings.slice" =
+      "the assistant's embeddings: stateless, so a kill fails one upload or query and the unit restarts; chats keep answering";
+
+    services.llama-cpp = {
+      enable = true;
+      settings = {
+        host = "127.0.0.1";
+        inherit port;
+        model = "${gguf}";
+        alias = name;
+        embedding = true;
+        pooling = "mean";
+        ctx-size = 512;
+        batch-size = 512;
+        ubatch-size = 512;
+        parallel = 1;
+        no-webui = true;
+      };
+    };
+
+    systemd = {
+      slices.assistant-embeddings.sliceConfig.MemoryMax = "384M";
+      services = {
+        assistant.environment = pinned;
+        llama-cpp = {
+          description = lib.mkForce "llama.cpp embeddings for the assistant, OpenAI's embeddings API on loopback";
+          before = [ "assistant.service" ];
+          serviceConfig = {
+            Slice = "assistant-embeddings.slice";
+            OOMScoreAdjust = 500;
+            RestartSec = lib.mkForce 5;
+            PrivateDevices = lib.mkForce true;
+            DevicePolicy = "closed";
+            IPAddressAllow = "localhost";
+            IPAddressDeny = "any";
+            UMask = "0077";
+          };
+        };
+      };
+    };
 
     assertions = [
       {
         assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
         message = "modules/homelab/assistant-knowledge.nix: assistant.service's environment overrides a pinned retrieval setting: ${
           toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
-        }; the embedding model is the store path, so HF_HUB_OFFLINE stays on and nothing downloads.";
+        }; embeddings come from llama-cpp.service on loopback, with no key.";
       }
     ];
   };

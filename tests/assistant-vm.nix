@@ -61,6 +61,7 @@ acerPkgs.testers.runNixOSTest {
   nodes.machine = {
     imports = [
       ../modules/core/fleet.nix
+      ../modules/core/memory-budget.nix
       ../modules/homelab/assistant.nix
       ../modules/homelab/assistant-knowledge.nix
       seed
@@ -109,6 +110,7 @@ acerPkgs.testers.runNixOSTest {
     import time
 
     PORT = ${toString port}
+    EMBED = 8116
     BASE = f"http://127.0.0.1:{PORT}"
     RETIRED = ${builtins.toJSON retired}
     DB = "/var/lib/assistant/data/webui.db"
@@ -326,27 +328,37 @@ acerPkgs.testers.runNixOSTest {
         assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
 
 
+    def cgroup(path, name):
+        return dict(line.split(" ", 1) for line in machine.succeed(f"cat /sys/fs/cgroup/{path}/{name}").splitlines())
+
+
     def memory_reading(label):
-        peak = int(show("assistant.service", "MemoryPeak")["MemoryPeak"])
-        cap = int(show("assistant.service", "MemoryMax")["MemoryMax"])
-        stat = dict(line.split(" ", 1) for line in machine.succeed(
-            "cat /sys/fs/cgroup/system.slice/assistant.service/memory.stat").splitlines())
-        events = dict(line.split(" ", 1) for line in machine.succeed(
-            "cat /sys/fs/cgroup/system.slice/assistant.service/memory.events").splitlines())
-        mib = {k: int(stat[k]) >> 20 for k in ("anon", "file")}
-        print(f"assistant-vm: {label}: MemoryPeak {peak >> 20} MiB of {cap >> 20} MiB, now {mib} MiB, oom_kill {events['oom_kill']}")
-        assert events["oom_kill"].strip() == "0" and peak < cap, f"assistant-vm: {label} hit MemoryMax: {peak} {events}"
+        for unit, capped in (("assistant.service", "assistant.service"), ("llama-cpp.service", "assistant-embeddings.slice")):
+            path = show(unit, "ControlGroup")["ControlGroup"].lstrip("/")
+            peak = int(show(unit, "MemoryPeak")["MemoryPeak"])
+            cap = int(show(capped, "MemoryMax")["MemoryMax"])
+            stat = cgroup(path, "memory.stat")
+            events = cgroup(path, "memory.events")
+            mib = {k: int(stat[k]) >> 20 for k in ("anon", "file")}
+            print(f"assistant-vm: {label}: {unit} MemoryPeak {peak >> 20} MiB of {cap >> 20} MiB ({capped}), now {mib} MiB, oom_kill {events['oom_kill']}")
+            assert events["oom_kill"].strip() == "0" and peak < cap, f"assistant-vm: {label}: {unit} hit MemoryMax: {peak} {events}"
 
 
     def knowledge(owner, stranger, name):
         failed = "assistant-vm: knowledge retrieval failed offline"
+        try:
+            machine.wait_until_succeeds(f"curl -fsS http://127.0.0.1:{EMBED}/health", timeout=180)
+        except Exception as e:
+            raise AssertionError(f"{failed}: the embedding server on {EMBED} is not healthy: {e}")
+        listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{EMBED}'").strip().splitlines()]
+        assert listen == [f"127.0.0.1:{EMBED}"], f"assistant-vm: the embedding server is not on loopback only: {listen}"
         status, text = api("POST", "/api/v1/knowledge/create", owner, {"name": name, "description": "assistant-vm"})
         assert status == 200, f"{failed}: create {status} {text}"
         kb = json.loads(text)["id"]
         paragraphs = [
             "The spare key to the garden shed hangs on a brass hook behind the blue door in the hallway. " * 6,
             "Sourdough needs a ripe starter, flour, water and salt, folded every half hour and baked hot. " * 6,
-            "The bicycle chain was oiled in March and the tyres take four and a half bar of pressure. " * 6,
+            "Cykelkedjan oljades i mars, och däcken ska pumpas till fyra och en halv bar innan långa turer. " * 6,
         ]
         machine.succeed(f"printf %s {shlex.quote((chr(10) * 2).join(paragraphs))} > /tmp/{name}.txt")
         start = time.monotonic()
@@ -360,13 +372,15 @@ acerPkgs.testers.runNixOSTest {
         status, text = api("POST", f"/api/v1/knowledge/{kb}/file/add", owner, {"file_id": file_id})
         assert status == 200, f"{failed}: add {status} {text}"
         embedded = time.monotonic() - start
-        status, text = api("POST", "/api/v1/retrieval/query/collection", owner,
-                           {"collection_names": [kb], "query": "Where does the spare key hang?", "k": 1})
-        result = json.loads(text) if text.startswith("{") else {"detail": text}
-        top = (result.get("documents") or [[""]])[0]
-        print(f"assistant-vm: knowledge {name}: embedded in {embedded:.1f} s, top {top} {result.get('distances')}")
-        assert status == 200 and len(top) == 1 and "spare key" in top[0] and "Sourdough" not in top[0], (
-            f"{failed}: {status} {text}")
+        for query, want, other in (("Var hänger reservnyckeln till förrådet?", "spare key", "Sourdough"),
+                                   ("What pressure do the bicycle tyres need?", "Cykelkedjan", "spare key")):
+            status, text = api("POST", "/api/v1/retrieval/query/collection", owner,
+                               {"collection_names": [kb], "query": query, "k": 1})
+            result = json.loads(text) if text.startswith("{") else {"detail": text}
+            top = (result.get("documents") or [[""]])[0]
+            print(f"assistant-vm: knowledge {name}: embedded in {embedded:.1f} s, {query!r} -> {top} {result.get('distances')}")
+            assert status == 200 and len(top) == 1 and want in top[0] and other not in top[0], (
+                f"{failed}: {query!r} did not retrieve {want!r}: {status} {text}")
         for method, path, body in (("GET", "/api/v1/knowledge/", None), ("GET", f"/api/v1/knowledge/{kb}", None),
                                    ("POST", "/api/v1/retrieval/query/collection",
                                     {"collection_names": [kb], "query": "spare key"})):

@@ -95,7 +95,7 @@ notes, canvas, artifacts, calendar, automations and the code interpreter are off
 for one model brings back only the always-on ones. With built-in tools off, a file attached to a browser chat
 reaches the model only through the capability `file_context`, which is on (without it 0.14.3 drops the file
 silently). Embeddings and retrieval are on (`modules/homelab/assistant-knowledge.nix`): the embedding model is a store
-path, so `HF_HUB_OFFLINE` stays on. An upload's text is extracted on acer (plain text, PDF through pypdf) and embedded;
+path served on loopback, so nothing downloads. An upload's text is extracted on acer (plain text, PDF through pypdf) and embedded;
 a file of up to 50000 characters still goes into the prompt whole (the package's `FULL_TEXT_THRESHOLD`), a larger one
 or a Knowledge collection by its best chunks (`RETRIEVAL_FULL_CONTEXT=False`). Retrieval query generation is off: the
 user's message is the query. Knowledge attached to a model is not used under native function calling: a Knowledge
@@ -124,7 +124,7 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Subagents | Off (`ENABLE_SUBAGENTS=False`): each subagent is more calls on the one self-hosted model |
 | Analytics | On, the package default: it reads the local chat database, no egress |
 | Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`) with none connected (`TOOL_SERVER_CONNECTIONS=[]`; the read-only notes server of `docs/adr/0105-assistant-notes-and-calendar.md` becomes its first entry); machines none (`MACHINE_CONNECTIONS=[]`); Python tools off (`ENABLE_TOOLS=False`, as Functions) |
-| Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings in process (`EMBEDDING_ENGINE=""`, sentence-transformers from the package) with `EMBEDDING_MODEL` set to a store path, sentence-transformers/all-MiniLM-L6-v2 at a pinned revision, fetched by hash, vectors in Chroma under `/var/lib/assistant/data/vector_db` (`VECTOR_DB=chroma`); no reranker and no hybrid search (`RERANKING_MODEL=""`, `ENABLE_HYBRID_SEARCH=False`); nothing leaves acer; Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
+| Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings from llama-cpp.service on loopback (`EMBEDDING_ENGINE=openai`, `EMBEDDING_OPENAI_API_BASE_URL` on port 8116, `EMBEDDING_OPENAI_API_KEY` empty) with intfloat/multilingual-e5-small as a Q8_0 GGUF fetched by hash (`EMBEDDING_QUERY_PREFIX="query: "`, `EMBEDDING_CONTENT_PREFIX="passage: "`, as e5 expects), vectors in Chroma under `/var/lib/assistant/data/vector_db` (`VECTOR_DB=chroma`); no reranker and no hybrid search (`RERANKING_MODEL=""`, `ENABLE_HYBRID_SEARCH=False`); nothing leaves acer; Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
 | Web Search | Off (`ENABLE_WEB_SEARCH=False`, `WEB_SEARCH_ENGINE=""`): every engine but SearXNG is a hosted API with a key; SearXNG is a NixOS module, but a new always-on service that queries public engines from acer does not fit acer's memory budget today |
 | Code Execution | On in the browser (`ENABLE_CODE_EXECUTION=True`, `CODE_EXECUTION_ENGINE=pyodide`): Pyodide and its wheels ship in the open-webui-frontend store path, so it runs on the phone at no server cost; unproven live. The code interpreter stays off (#2278) |
 | Interface | The package's defaults; banners and prompt suggestions saved here last until a restart |
@@ -153,20 +153,25 @@ the phone. The microphone needs a secure context, which chat.sammasak.dev is; th
 Permissions-Policy or body limit. The unit has no ffmpeg: faster-whisper decodes the browser's WebM or MP4 itself,
 and only a recording over Open WebUI's 20 MB limit (many minutes) would need ffmpeg to compress it, and fails.
 
-Knowledge (#2150) embeds in assistant.service too, under the same `MemoryMax`: 0.14.3 already imports
-sentence-transformers and torch at every start (it tried, and failed offline, to load its default model), so the
-model's weights are the only new cost. The model is the package's default, sentence-transformers/all-MiniLM-L6-v2
-(Apache-2.0, 22.7M parameters, 91 MB on disk, ten files, the pooling config included, fetched by hash at a pinned
-revision into one store path, which `get_model_path` returns unchanged as an existing directory). It is English-trained:
-Swedish text retrieves poorly. The multilingual ones that handle Swedish (paraphrase-multilingual-MiniLM-L12-v2,
-multilingual-e5-small, both about 470 MB) are larger, not smaller, and would need their own unit and cap, an
-OpenAI-compatible embeddings server on loopback (`EMBEDDING_ENGINE=openai`). A reranker is off: the smallest,
-cross-encoder/ms-marco-MiniLM-L-6-v2, would add about 90 MB in process and a second pass per query, and is English
-only. Chroma's vectors are not in the nightly backup: after a restore, the admin's Knowledge reindex rebuilds them
-from the uploads. `assistant-vm` creates a Knowledge collection as the owner, uploads one three-paragraph document,
-queries it with no network and gets the paragraph that answers back (a pending user gets 401), once after boot and
-once after voice, and fails if the unit's `MemoryPeak` reaches `MemoryMax` or the cgroup saw an OOM kill;
-`assistant-vm-knowledge-seed` sets the package's default model name instead of the store path and must fail.
+Knowledge (#2150) embeds outside assistant.service: the owner writes Swedish, and every embedding model that handles
+it is about 470 MB of fp32 weights, which on top of voice's 1685 MiB `MemoryPeak` does not fit the assistant's
+1920M `MemoryMax`. The model is intfloat/multilingual-e5-small (MIT, 118M parameters, 94 languages, Swedish among
+them), as a Q8_0 GGUF (132 MB on disk) from janusz-bit/multilingual-e5-small-gguf at a pinned revision, fetched by
+hash. intfloat publishes no GGUF, so it was checked against intfloat's own `model.safetensors` at revision 614241f6:
+its 124 F32 tensors are byte-identical, its 73 Q8_0 tensors dequantize to the official values within Q8_0 rounding
+(300 sampled blocks each, worst error 0.0041), and its vocabulary and scores match `tokenizer.json` but for the mask
+token. The upstream `services.llama-cpp` module runs `llama-server --embedding --pooling mean` with it on
+127.0.0.1:8116 (DynamicUser, `IPAddressDeny=any` but localhost, no devices), in `assistant-embeddings.slice` with its
+own `MemoryMax` of 384M, expendable (`sam.memory.expendable`, `OOMScoreAdjust=500`): it holds no state, so a kill
+fails one upload or query and the unit restarts. Open WebUI sends it no key (`EMBEDDING_OPENAI_API_KEY=""`; the
+provider-key assertion admits an empty value). A reranker is off: the smallest multilingual one,
+BAAI/bge-reranker-v2-m3, is 568M parameters (about 2.3 GB) and a second pass per query. Chroma's vectors are not in
+the nightly backup: after a restore, the admin's Knowledge reindex rebuilds them from the uploads. `assistant-vm`
+creates a Knowledge collection as the owner, uploads one document of two English paragraphs and one Swedish, and with
+no network asks in Swedish for the English spare-key paragraph and in English for the Swedish bicycle one, k=1 each
+(a pending user gets 401), once after boot and once after voice; it prints both units' `MemoryPeak` and fails if
+either reaches its cap or saw an OOM kill. `assistant-vm-knowledge-seed` points llama-server at a missing model file
+and must fail.
 
 Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
 and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is
