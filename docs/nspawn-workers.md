@@ -163,8 +163,10 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
-  skips the wipe with `ConditionResult=no` and `Result=exec-condition`, which, as its `~/work` condition passed, means
-  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, #2176), then
+  skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
+  `InactiveExitTimestampMonotonic` not older than its `ConditionTimestampMonotonic`), its `~/work` condition passed, so
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, for up to 90 min
+  after the claim's last comment, then Stuck:, #2176), then
   comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
   `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
   reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,

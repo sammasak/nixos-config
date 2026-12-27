@@ -1125,7 +1125,9 @@ def start(unit, host="acer-swift"):
 
 FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.service"),
         start("worker-reset-keep@dev1.service"), start("container-idle-restart-dev1.service"),
-        ["deploy@acer-swift", "systemctl", "show", "-p", "ConditionResult,Result", "container-idle-restart-dev1.service"]]
+        ["deploy@acer-swift", "systemctl", "show", "-p",
+         "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic",
+         "container-idle-restart-dev1.service"]]
 IDLE = FREE[3:]
 
 
@@ -1222,7 +1224,7 @@ def check_free(tmp):
     check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [stuck] and not r.claims(),
           f"a failed idle-restart refuses the retry too: a second Stuck:, no Freed:, no job (#2008) "
           f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
-    skipped = "ConditionResult=no\nResult=exec-condition"
+    skipped = "ConditionResult=no\nResult=exec-condition\nConditionTimestampMonotonic=10\nInactiveExitTimestampMonotonic=11"
     for what, w in [("an empty work dir", empty), ("an empty work dir, stuck once", once),
                     ("an empty work dir and the heavy-work lock open", {**once, "locked": {"acer-swift/dev1": 1}})]:
         r = run(tmp, {**w, "emptied": skipped}, slots=[slot("dev1")], args=APPLY)
@@ -1231,6 +1233,15 @@ def check_free(tmp):
               f"{what}, the idle-restart skipped by its ExecCondition (a session or unit left in the guest, ~/work "
               f"empty): no Stuck:, no Freed:, no job, retried next tick (#2176) ({r.rc}, {r.mutations()}, "
               f"{r.err[-300:]})")
+    stale = "ConditionResult=no\nResult=exec-condition\nConditionTimestampMonotonic=12\nInactiveExitTimestampMonotonic=11"
+    late = {**empty, "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(200)),
+                                             comment(6, "Done: acer-swift-dev1\nNext: review", at=ago(91))]}}
+    for what, w, e in [("a stale exec-condition pair, the last start older than the last condition check (a later skip "
+                        "by the ~/work condition)", empty, stale),
+                       ("a fresh skip 91 min after the claim's last comment, past the bound", late, skipped)]:
+        r = run(tmp, {**w, "emptied": e}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [stuck] and not r.claims(),
+              f"{what}: Stuck:, not a wait (#2176) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     for what, w in [("closed", once), ("timed out", {**empty, "comments": {"o/r#20": [
             claim(5, "dev1", "implement", at=ago(120)), comment(6, "Timeout: acer-swift-dev1", at=ago(30)),
             comment(8, stuck[2][5:], at=ago(25))]}})]:
