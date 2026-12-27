@@ -226,6 +226,98 @@ def accounts() -> dict[str, Any]:
     }
 
 
+def binding_target(pb: Any) -> dict[str, Any]:
+    from authentik.policies.models import Policy
+
+    if pb.policy_id:
+        policy = Policy.objects.get_subclass(pk=pb.policy_id)
+        return {
+            "target": "policy",
+            "name": policy.name,
+            "policy_type": type(policy).__name__,
+        }
+    if pb.group_id:
+        return {"target": "group", "name": pb.group.name}
+    return {"target": "user", "name": pb.user.username}
+
+
+def applications() -> dict[str, Any]:
+    from django.contrib.messages.storage.cookie import CookieStorage
+    from django.test import RequestFactory
+
+    from authentik.core.apps import AppAccessWithoutBindings
+    from authentik.core.models import Application, User
+    from authentik.policies.models import PolicyBinding
+    from authentik.policies.types import PolicyRequest
+    from authentik.policies.views import PolicyAccessView
+
+    class ReadOnlyAccess(PolicyAccessView):
+        def modify_policy_request(self, request: PolicyRequest) -> PolicyRequest:
+            request.debug = True
+            return request
+
+    http = RequestFactory().get("/", secure=True)
+    http._messages = CookieStorage(http)
+    view = ReadOnlyAccess()
+    view.request = http
+    users = list(User.objects.filter(is_active=True).order_by("username"))
+    rows = []
+    unbound = []
+    for app in Application.objects.order_by("slug"):
+        bindings = []
+        for pb in (
+            PolicyBinding.objects.filter(target=app.pk)
+            .select_related("group", "user")
+            .order_by("order")
+        ):
+            bindings.append(
+                {
+                    "order": pb.order,
+                    "enabled": pb.enabled,
+                    "negate": pb.negate,
+                    **binding_target(pb),
+                }
+            )
+        if not any(b["enabled"] for b in bindings):
+            unbound.append(app.slug)
+        view.application = app
+        rows.append(
+            {
+                "slug": app.slug,
+                "policy_engine_mode": app.policy_engine_mode,
+                "bindings": bindings,
+                "access": [
+                    {
+                        "username": u.username,
+                        "is_superuser": u.is_superuser,
+                        "type": u.type,
+                        "allowed": view.user_has_access(u).passing,
+                    }
+                    for u in users
+                ],
+            }
+        )
+    return {
+        "default_app_access": AppAccessWithoutBindings.get(),
+        "applications": rows,
+        "unbound_applications": unbound,
+    }
+
+
+def groups() -> list[dict[str, Any]]:
+    from authentik.core.models import Group
+
+    return [
+        {
+            "name": g.name,
+            "is_superuser": g.is_superuser,
+            "parents": sorted(p.name for p in g.parents.all()),
+            "members": sorted(u.username for u in g.users.all()),
+        }
+        for g in Group.objects.order_by("name").prefetch_related("parents", "users")
+    ]
+
+
 def read() -> dict[str, Any]:
     from django.db import connection
 
@@ -245,6 +337,8 @@ def read() -> dict[str, Any]:
         "domain_gate": domain_gate(),
         "authentication_flow": authentication_flow(),
         "stages": stages(),
+        **applications(),
+        "groups": groups(),
         **accounts(),
     }
 
