@@ -215,11 +215,23 @@ prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The li
 
 ## FactoryPickStale
 
-Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's ExecStartPost stamps it
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's `--stamp` writes it
 after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
 It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
+
+## FactoryPickPastDeadline
+
+Fires: `factory_pick_ticks_past_deadline_in_a_row` on lenovo is 2 or more, so two ticks in a row ran over the
+picker's 150 s deadline. `--stamp` adds 1 to the stamp's last value on a late tick and writes 0 on a tick inside the
+deadline, so a gap between ticks (a tick over 5 min skips the timer's next elapse) does not reset it;
+`factory_pick_ticks_past_deadline_total` counts every late tick and `factory_pick_tick_duration_seconds` holds the last
+tick's length. On 26 Dec a pane's test and mutation runs on lenovo did this to every tick for 15 min (#2216).
+First: `node_load1` and `systemd-cgtop` on lenovo; move the pane's builds and tests to msi or acer. The unit's
+CPUWeight is 8 times herdr.service's, so with load low read the tick's journal for a slow `gh` or `herdr --machine`
+call, and `memory.pressure` of user.slice.
+It goes to homelab-improvements, not the owner page.
 
 ## FactoryOutcomesIncomplete
 

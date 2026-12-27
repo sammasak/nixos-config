@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import os
 import re
 import sys
 from collections.abc import Collection
@@ -171,6 +172,52 @@ def step(machine: str, state: str, event: str, holds: Collection[str] = (),
                 r.guard == "" or any(r.guard == h for h in held)):
             return r.next, (Effect("transition", machine, state, event, r.next),)
     return state, (Effect("unmatched", machine, state, event, state),)
+
+
+VALUE = r'"(?:[^"\\\n]|\\.)*"'
+SERIES = re.compile(rf"(factory_transition_total\{{by={VALUE},event={VALUE},from={VALUE},machine={VALUE},to={VALUE}\}}"
+                    rf"|factory_unmatched_total\{{by={VALUE},kind={VALUE},machine={VALUE}\}}) ([0-9]{{1,19}})")
+HEADERS = {"factory_transition_total": "Factory transitions by machine, from and to state, event and deciding program",
+           "factory_unmatched_total": "Factory events that fit no row of the transition table, by machine and program"}
+
+
+def series(name: str, labels: dict[str, str]) -> str:
+    quoted = (f'{k}="' + v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+              for k, v in sorted(labels.items()))
+    return f"{name}{{{','.join(quoted)}}}"
+
+
+def fire(machine: str, state: str, event: str, holds: Collection[str] = (), *, item: str, slot: str = "",
+         by: str, prom: Path | None = None, table: Table = TABLE) -> str:
+    nxt, (effect,) = step(machine, state, event, holds, table)
+    at = f" slot={slot}" if slot else ""
+    print(f"factory-transition machine={machine} from={state} to={nxt} event={event} item={item}{at} by={by} "
+          f"result={effect.kind}", file=sys.stderr)
+    if prom is None:
+        return nxt
+    try:
+        try:
+            old = prom.read_bytes().decode(errors="replace")
+        except FileNotFoundError:
+            old = ""
+        counts = {m.group(1): int(m.group(2)) for line in old.splitlines() if (m := SERIES.fullmatch(line))}
+        moved = {"by": by, "event": event, "from": state, "machine": machine, "to": nxt}
+        for r in table.rows:
+            if r.owner == by:
+                counts.setdefault(series("factory_transition_total", {
+                    **moved, "event": r.event, "from": r.state, "machine": r.machine, "to": r.next}), 0)
+        key = series("factory_transition_total", moved) if effect.kind == "transition" else series(
+            "factory_unmatched_total", {"by": by, "kind": event, "machine": machine})
+        counts[key] = counts.get(key, 0) + 1
+        out = "".join(f"# HELP {name} {text}\n# TYPE {name} counter\n" + "".join(
+            f"{k} {v}\n" for k, v in sorted(counts.items()) if k.startswith(name + "{"))
+            for name, text in HEADERS.items())
+        tmp = prom.with_name(prom.name + ".tmp")
+        tmp.write_text(out)
+        os.replace(tmp, prom)
+    except (OSError, ValueError) as e:
+        print(f"factory-transition: {prom}: {e}, not counted", file=sys.stderr)
+    return nxt
 
 
 def render(doc: str, table: Table = TABLE) -> str:
