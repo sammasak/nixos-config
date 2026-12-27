@@ -123,6 +123,9 @@ else:
     elif rest[:2] == ["workspace", "create"]:
         print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "tab": {"tab_id": "w9:t1"},
                                      "root_pane": {"pane_id": "w9:p1"}}}))
+    elif rest[:2] == ["pane", "run"] and rest[2] in world.get("gone", []):
+        print(json.dumps({"error": {"code": "pane_not_found", "message": f"pane {rest[2]} not found"}}, separators=(",", ":")), file=sys.stderr)
+        sys.exit(1)
     elif rest[:2] == ["pane", "run"]:
         print(json.dumps({"result": {"type": "ok"}}))
     else:
@@ -900,16 +903,63 @@ def check_close(tmp):
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [post(20, "agent:pool-ready")] and not r.herdrwrites(),
           f"a closed claim that is not the slot's latest applies its labels but reaps nothing ({r.mutations()}, {r.err[-200:]})")
-    for what, tail in [("another repository's", ("o/s", "20")), ("another issue's", ("o/r", "7")), ("a hand-started", ())]:
-        world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
-                 "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]},
-                 "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]
+    for what, tail in [("another repository's", ("o/s", "20")), ("an open issue's", ("o/r", "7"))]:
+        world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(7, 1, "epic")]},
+                 "comments": {"o/r#20": done}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}, "work": {"acer-swift/dev1": 1}}
         world["herdr"]["acer-swift"]["procs"]["w1:p1"] = proc("dev1", tail=tail)
         r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
-        check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running")] and not r.herdrwrites()
-              and "not reaped" in r.err,
-              f"a closed claim whose slot pane runs {what} session {tail} applies its labels but reaps nothing "
+        mark = f"Unmatched: acer-swift-dev1\nPane: {tail[0]}#{tail[1]}"
+        check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running"),
+                                             ("POST", "repos/o/r/issues/20/comments", f"body={mark}")]
+              and not r.herdrwrites() and not r.units() and "counted, reaped next tick" in r.err,
+              f"tick 1: a closed claim whose slot pane runs {what} session {tail} applies its labels and counts the "
+              f"mismatch with Unmatched:, no reap, no reset ({r.mutations()}, {r.err[-200:]})")
+        world["issues"]["o/r"][0] = issue(20, 1)
+        world["comments"]["o/r#20"] = [*done, comment(7, mark)]
+        task = f"{tail[0].partition('/')[2]}-{tail[1]}"
+        for gone in ([], ["w1:p1"]):
+            r = run(tmp, {**world, "gone": gone}, slots=[slot("dev1")], args=APPLY)
+            check(r.rc == 0 and r.ghwrites() == [freed_on()] and r.herdrwrites() == [EXIT]
+                  and r.units() == [start(f"worker-snapshot-dev1@{task}.service"), *FREE[1:]],
+                  f"tick 2{' with the pane already gone (pane_not_found)' if gone else ''}: the {what} mismatch is "
+                  f"reaped, the pane's task {task} snapshot before the reset, then freed ({r.mutations()}, "
+                  f"{r.err[-300:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(7, 1, "epic")]},
+             "comments": {"o/r#20": [*done, comment(7, "Unmatched: acer-swift-dev1\nPane: o/r#7")]},
+             "herdr": {"acer-swift": herdr(dev1="w1:p1")}, "work": {"acer-swift/dev1": 1}}
+    world["herdr"]["acer-swift"]["procs"]["w1:p1"] = proc("dev1", tail=())
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running")] and not r.herdrwrites() and not r.units()
+          and "no item, not reaped" in r.err,
+          f"a closed claim whose slot pane runs a hand-started session with no item is never reaped ({r.mutations()}, "
+          f"{r.err[-200:]})")
+    for what, tail, extra in [("the claim's own issue", ("o/r", "20"), []), ("another open issue", ("o/r", "7"), []),
+                              ("another open issue, already marked", ("o/r", "7"),
+                               [comment(7, "Unmatched: acer-swift-dev1\nPane: o/r#7")])]:
+        world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(7, 1, "epic")]},
+                 "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(89)), *extra]},
+                 "herdr": {"acer-swift": herdr(dev1="w1:p1")}, "work": {"acer-swift/dev1": 1}}
+        world["herdr"]["acer-swift"]["procs"]["w1:p1"] = proc("dev1", tail=tail)
+        r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.mutations(),
+              f"active work: an open implement claim 89 min old whose pane runs {what} is never counted or reaped "
               f"({r.mutations()}, {r.err[-200:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+             "comments": {"o/r#20": done}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}, "work": {"acer-swift/dev1": 1}}
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running"), freed_on()] and r.herdrwrites() == [EXIT]
+          and r.units() == FREE and "Unmatched" not in str(r.ghwrites()),
+          f"a fresh Done: whose pane runs the claim's own issue is reaped in the same tick, never counted as a mismatch "
+          f"({r.mutations()}, {r.err[-200:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]},
+             "comments": {"o/r#20": done}, "herdr": {"acer-swift": herdr(dev1="w1:p1")}, "work": {"acer-swift/dev1": 1}}
+    world["herdr"]["acer-swift"]["procs"]["w1:p1"] = proc("dev1", tail=("o/r", "7"))
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running"), freed_on()] and r.herdrwrites() == [EXIT]
+          and r.units() == [start("worker-snapshot-dev1@r-7.service"), *FREE[1:]] and "not reaped" not in r.err,
+          f"a closed claim whose slot pane runs a closed issue's session (#2176) is reaped in one tick, the pane's task "
+          f"r-7 snapshot first, then freed ({r.mutations()}, {r.err[-200:]})")
 
 
 def fenced(skills):
@@ -1108,8 +1158,9 @@ def check_free(tmp):
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
             ("a process in the guest holds or waits for the heavy-work lock", {"locked": {"acer-swift/dev1": 1}}),
             ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
-            ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
-                **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
+            ("the pane is alive and runs another open issue", {"herdr": {"acer-swift": {
+                **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}},
+                "issues": {"o/r": [*world["issues"]["o/r"], issue(99, 3, "epic")]}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
@@ -1263,7 +1314,19 @@ def check_timeout(tmp):
           and r.herdrwrites() == [EXIT] and r.units() == FREE,
           f"a fix claim 91 min old: Timeout: and the reap and free of task r-20, no label ({r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {**pr, "comments": {"o/r#21": [claim(20, "dev1", "review", at=ago(200))]}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and not r.mutations(), f"a review claim has no time limit ({r.mutations()}, {r.err[-200:]})")
+    check(r.rc == 0 and not r.mutations(), f"a review claim with a live pane has no time limit ({r.mutations()}, "
+                                           f"{r.err[-200:]})")
+    for job, n in [("review", 21), ("triage", 20)]:
+        left = {**pr, "herdr": {"acer-swift": herdr()}, "comments": {f"o/r#{n}": [claim(20, "dev1", job, at=ago(91))]}}
+        r = run(tmp, left, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.ghwrites() == [("POST", f"repos/o/r/issues/{n}/comments", "body=Timeout: acer-swift-dev1"),
+                                             ("POST", f"repos/o/r/issues/{n}/comments", "body=Freed: acer-swift-dev1")]
+              and not r.herdrwrites() and r.units() == FREE and "no job until" not in r.err,
+              f"a {job} claim 91 min old whose pane is gone, its work dir full (#2176): Timeout:, then the snapshot "
+              f"of task r-20 and the free, no reap ({r.mutations()}, {r.err[-300:]})")
+        r = run(tmp, {**left, "comments": {f"o/r#{n}": [claim(20, "dev1", job, at=ago(89))]}}, slots=[slot("dev1")],
+                args=APPLY)
+        check(r.rc == 0 and not r.mutations(), f"the same {job} claim at 89 min waits ({r.mutations()}, {r.err[-200:]})")
     dead = [claim(1, "dev1", "implement", at=ago(400)), comment(2, "Timeout: acer-swift-dev1", at=ago(309)),
             claim(3, "dev1", "implement", at=ago(300)), comment(4, "Timeout: acer-swift-dev1", at=ago(209)),
             claim(5, "dev1", "implement", at=ago(91))]
