@@ -87,6 +87,27 @@ WebUI's picker shows the Paddock model's name), so it reaches the self-hosted Pa
 the project only with `homelab.llmGateway.assistant.enable` (default off, and it requires
 `homelab.llmGateway.asus.enable`); its key is the `assistant` entry in the same secret, and acer enables it.
 
+Open WebUI's side (`modules/homelab/assistant.nix`, #2278) keeps a first chat small. Built-in tools are off for every
+model (`DEFAULT_MODEL_METADATA`, capability `builtin_tools`): on 0.14.3 they put 27 tool schemas into each
+browser chat, and the owner's first one-line question carried 10967 input tokens. Follow-up and tag generation are
+off (one extra model call each per answer); title generation stays (one call of about 300 tokens per new chat). Memories,
+notes, canvas, artifacts, calendar, automations and the code interpreter are off too, so turning built-in tools back on
+for one model brings back only the always-on ones. With built-in tools off, a file attached to a browser chat
+reaches the model only through the capability `file_context`, which is on (without it 0.14.3 drops the file
+silently). The embedding model cannot load here (`OFFLINE_MODE`, nothing cached), so `BYPASS_EMBEDDING_AND_RETRIEVAL`
+is on: an upload's text is extracted on acer (plain text, PDF through pypdf) and goes into the prompt whole, so a
+large file costs its full length in tokens; retrieval query generation is off, as its queries would go unused.
+Knowledge attached to a model is not used under native function calling: a Knowledge collection (#2279) needs that
+model's `builtin_tools` capability on, or legacy function calling, or a tool server, and is pasted whole while the
+bypass is on.
+
+Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
+and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is
+accepted and not a sign-out: the browser session is Open WebUI's own cookie (`BROWSER_SESSION_MAX_AGE`), and the row
+serves only forwarding the user's token to tools and backends, which nothing here uses, and the `id_token_hint` of the
+Authentik redirect at sign-out (single sign-out is #2205). A refresh token would store a 30 day credential and call
+Authentik's token endpoint on every chat request.
+
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
 alone, so no host decrypts it at activation. The Pi-only entries

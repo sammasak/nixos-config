@@ -91,21 +91,46 @@ Open questions:
 
 ## Revisited 2026-12-27: internal-type friends, and the pages built (#2199)
 
-Making friends internal so the native library becomes their launcher stays ruled out. What the type gates on 2026.5.6
-(source read on msi, not a fixture run): `/if/user/` and `/if/admin/` are both `BrandDefaultRedirectView` (Authentik's
-core URL table), so an internal friend gets the admin interface shell as well as the library, with only RBAC on the API
-behind it; the session-end page offers internal users the overview link; enterprise views admit internal users only.
-Nothing else branches on it, so the type buys a friend the two interfaces and the settings pages behind them
-(`modules/homelab/authentik/blueprints/custom/user-settings-lock.yaml` locks username and email, the name stays editable), and the tenant's default avatars are
-`gravatar,initials`, a third-party request from the library page. It costs the one attribute that tells a friend from
-an owner apart from group membership: the access table's classes declare it (`effectiveGroups`) and the Google
-source's planned controls require external, though no Authentik binding checks it today.
+Making friends internal so the native library becomes their launcher stays ruled out, on one ground. User type is
+the only marker besides group membership that separates a friend from an owner: the access table's classes declare it
+(`effectiveGroups`), the Google source's planned controls require external, and the epic plan's challenge 1 says not
+to make friends internal for the library. No Authentik binding checks it today. Kept external, a friend gets no
+library at all (2026.5.6 source read on msi): `/if/user/` and `/if/admin/` send external users only to the brand's
+default application, which opens one app and is no launcher.
+
+Two grounds first given for this (#2249) do not hold, and are withdrawn:
+
+- `/if/admin/` would serve an internal friend only the admin shell: the web interface turns away a user who is
+  neither superuser nor holds `access_admin_interface`, and the API behind it is permission-gated.
+- The library's gravatar request is natively avoidable: the tenant's `avatars` setting (default `gravatar,initials`)
+  takes `initials`. Follow-up: the repo never sets it, so owners using the library today already send an email hash
+  to gravatar.com.
 
 So the pages are static, from `modules/homelab/access/launcher.nix`: one `<group>/index.html` per declared group,
 cards exactly `cards` of the table for that group on any of its networks, no script, no asset, no personal text,
-and a CSP meta tag. `checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves the link
-set per group against the table and seeds a leaked card, a leaked label, a script, an off-site asset, a missing page,
-a grant, a revoke and a hostile description.
+and a CSP meta tag. The renderer refuses a card whose host is not one of `sam.fleet.sites` and a path outside
+`/[A-Za-z0-9._~/-]*`, so a table value cannot send a card off its own host or break out of the `href` attribute.
+`checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) pins every page to a fixed
+skeleton plus table cards.
+
+- **Cards:** the check builds each card the group may open from the table: exact URL
+  `https://<site>.<domain><table path>`, and the escaped name and description. Each must appear exactly once, and no
+  card of a denied app may appear.
+- **Skeleton:** once those cards are removed, the page must equal, byte for byte, the skeleton written out in the
+  check: doctype, head with the four meta tags (charset, viewport, CSP, referrer), the exact style, title, heading,
+  the empty-catalog line or an empty list, the sign-out link and its text, and closing tags. Any other byte fails.
+  So any wording or style change to the page needs the skeleton changed in the same PR.
+- **Card text:** each allowed card's name and description may not contain a denied site's key or label, in any case.
+- **Renderer rules:** the renderer refuses table hosts, paths and domains outside its rules.
+
+Its seeds include:
+
+- injected labels, keys, comments, hidden elements, entities, a name split by an empty tag;
+- CSS `content`, an SVG `set` link, a meta refresh, a deleted CSP, single-quoted and userinfo links;
+- a second sign-out link, a script and an off-site asset;
+- a denied card, cards sent to `/admin/`, a grant, a revoke, an allowed label naming a denied app;
+- hostile name and description text;
+- the renderer's refusals.
 
 Open questions, answered for the edge PR:
 
