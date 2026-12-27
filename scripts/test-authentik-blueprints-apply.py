@@ -86,6 +86,7 @@ def main():
             "AUTHENTIK_BLUEPRINTS_DIR": str(blueprints),
             "GF_AUTH_GENERIC_OAUTH_CLIENT_ID": "isolated-client-id",
             "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET": "isolated-client-secret",
+            "OPEN_WEBUI_OAUTH_CLIENT_SECRET": "isolated-open-webui-secret",
         }
     )
     os.chdir(package)
@@ -262,6 +263,102 @@ def snapshot():
     return state
 
 
+def assert_open_webui():
+    from django.test import RequestFactory
+    from django.urls import reverse
+    from authentik.core.models import Application, Group, User
+    from authentik.policies.views import PolicyAccessView
+    from authentik.providers.oauth2.models import OAuth2Provider
+    from authentik.providers.oauth2.views.jwks import JWKSView
+    from authentik.providers.oauth2.views.provider import ProviderInfoView
+
+    provider = OAuth2Provider.objects.get(name="open-webui")
+    application = Application.objects.get(slug="open-webui")
+    mappings = list(provider.property_mappings.all())
+    request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    info = ProviderInfoView()
+    info.request = request
+    discovery = info.get_info(provider)
+    jwk = (
+        JWKSView.get_jwk_for_key(provider.signing_key, "sig")
+        if provider.signing_key
+        else {}
+    )
+    observed = {
+        "signing_key": getattr(provider.signing_key, "name", None),
+        "id_token_alg": discovery["id_token_signing_alg_values_supported"],
+        "jwk": [jwk.get("kty"), jwk.get("alg"), jwk.get("use"), bool(jwk.get("kid"))],
+        "jwks_uri": discovery["jwks_uri"],
+        "discovery_issuer": discovery["issuer"],
+        "client_type": provider.client_type,
+        "client_id": provider.client_id,
+        "client_secret": provider.client_secret,
+        "scopes": sorted(m.scopemapping.scope_name for m in mappings),
+        "redirect_uris": [
+            [str(u.matching_mode), u.url, str(u.redirect_uri_type)]
+            for u in provider.redirect_uris
+        ],
+        "sub_mode": provider.sub_mode,
+        "issuer": provider.get_issuer(request),
+        "application_provider": application.provider_id == provider.pk,
+        "discovery": reverse(
+            "authentik_providers_oauth2:provider-info",
+            kwargs={"application_slug": application.slug},
+        ),
+        "policy_engine_mode": application.policy_engine_mode,
+    }
+    bindings = [
+        [b.group.name if b.group else None, b.user_id, b.policy_id, b.enabled, b.negate]
+        for b in application.bindings.all()
+    ]
+    emit({"open_webui": observed, "open_webui_bindings": bindings})
+    assert len(mappings) == 3 and None not in mappings, observed
+    assert observed == {
+        "signing_key": "authentik Self-signed Certificate",
+        "id_token_alg": ["RS256"],
+        "jwk": ["RSA", "RS256", "sig", True],
+        "jwks_uri": "https://auth.sammasak.dev/application/o/open-webui/jwks/",
+        "discovery_issuer": "https://auth.sammasak.dev/application/o/open-webui/",
+        "client_type": "confidential",
+        "client_id": "open-webui",
+        "client_secret": "isolated-open-webui-secret",
+        "scopes": ["email", "openid", "profile"],
+        "redirect_uris": [
+            ["strict", "https://chat.sammasak.dev/oauth/oidc/callback", "authorization"]
+        ],
+        "sub_mode": "user_uuid",
+        "issuer": "https://auth.sammasak.dev/application/o/open-webui/",
+        "application_provider": True,
+        "discovery": "/application/o/open-webui/.well-known/openid-configuration",
+        "policy_engine_mode": "any",
+    }, observed
+    owners = Group.objects.get(name="assistant-owners")
+    assert not owners.users.exists(), list(
+        owners.users.values_list("username", flat=True)
+    )
+    superusers = Group.objects.create(name="isolated-superusers", is_superuser=True)
+    users = {}
+    for name, group in (
+        ("member", owners),
+        ("outsider", None),
+        ("superuser", superusers),
+    ):
+        user = User.objects.create(username=f"isolated-{name}")
+        if group:
+            user.groups.add(group)
+        users[name] = user
+    assert users["superuser"].is_superuser and not users["outsider"].is_superuser
+    view = PolicyAccessView()
+    view.request = request
+    view.application = application
+    access = {name: view.user_has_access(user).passing for name, user in users.items()}
+    emit({"open_webui_access": access})
+    if access != {"member": True, "outsider": False, "superuser": False}:
+        emit({"open_webui_access_wrong": access})
+        raise SystemExit(1)
+    assert bindings == [["assistant-owners", None, None, True, False]], bindings
+
+
 def run(blueprints):
     from authentik.blueprints.models import BlueprintInstance, BlueprintInstanceStatus
     from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
@@ -337,6 +434,8 @@ def run(blueprints):
         emit({"not_idempotent": changed, "first": states[0], "second": states[1]})
         raise SystemExit(1)
     assert_state()
+    if "custom/open-webui.yaml" in expected_custom:
+        assert_open_webui()
     emit(
         {
             "custom_applied": len(custom),
