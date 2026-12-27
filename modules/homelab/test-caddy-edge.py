@@ -198,9 +198,8 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
          "metrics"),
         ("outpost-checks-reach-authentik", text.replace("respond /outpost.goauthentik.io/auth/* 404\n", "", 1),
          "outpost-checks"),
-        ("apex-without-forward-auth", text.replace(f"{d} {{\n\t{tls}\n\troute {{\n\t\t@outside not remote_ip {P['lanCidr']}\n\t\trespond @outside 403\n\t\timport authentik\n",
-                                                   f"{d} {{\n\t{tls}\n\troute {{\n\t\t@outside not remote_ip {P['lanCidr']}\n\t\trespond @outside 403\n", 1),
-         "apex"),
+        ("apex-without-forward-auth", text.replace(f"\timport authentik\n\t\troot * {P['apexRoot']}\n",
+                                                   f"\troot * {P['apexRoot']}\n", 1), "apex"),
         ("raw-fragment-reaches-authentik", text.replace("respond @fragment 400\n", "", 1), "outpost-checks"),
     ]
 
