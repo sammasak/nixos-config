@@ -33,6 +33,7 @@ let
   authentications = [
     "authentik"
     "authentik-forward-auth"
+    "authentik-forward-auth-and-oidc"
     "authentik-oidc"
     "bearer-token"
     "fleet-credential"
@@ -168,5 +169,18 @@ rec {
       intersectLists sites (subtractLists active (attrNames table.sites))
     )
     ++ optional (table.apex.status != "inactive") "@apex: stays inactive until it has its own route"
+    ++ concatMap (
+      n:
+      optional (!named ? ${n}) "${n}: a fleet-only row names no row"
+      ++ optional (
+        named ? ${n} && named.${n}.networks != [ "fleet" ]
+      ) "${n}: fleet-only, but admits ${toString named.${n}.networks}"
+    ) table.fleetOnly
+    ++ concatMap (
+      n:
+      optional (
+        named.${n}.authentication == "fleet-credential" && !elem n table.fleetOnly
+      ) "${n}: enforced by fleet credential alone, so it must be listed fleet-only"
+    ) (attrNames named)
     ++ denied;
 }

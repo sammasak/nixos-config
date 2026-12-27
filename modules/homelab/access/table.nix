@@ -34,6 +34,11 @@
     "otlp"
   ];
 
+  fleetOnly = [
+    "@listeners"
+    "otlp"
+  ];
+
   networks = [
     "home-wifi"
     "lan"
@@ -72,7 +77,7 @@
       eligible = false;
       name = "Fleet listeners";
       icon = "server";
-      description = "Every sam.fleet.listeners port: callers are fleet hosts, never a person.";
+      description = "The sam.fleet.listeners ports as one row, not checked against that list: callers are fleet hosts, never a person.";
       path = null;
     };
   };
@@ -126,7 +131,7 @@
 
     grafana = {
       status = "active";
-      authentication = "authentik-oidc";
+      authentication = "authentik-forward-auth-and-oidc";
       anonymous = false;
       groups = [
         "grafana-viewers"
@@ -205,7 +210,7 @@
       ];
       networks = [ "lan" ];
       enforcedBy = [ "ntfy" ];
-      pending = [ "#2195" ];
+      pending = [ "#2219" ];
       launcher = {
         eligible = false;
         name = "ntfy";

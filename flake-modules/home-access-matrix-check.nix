@@ -205,6 +205,21 @@ in
               "outside"
             ];
           }) sites "otlp: a machine endpoint must grant no person";
+          assert red "fleet listeners opened to the flat LAN" (lib.recursiveUpdate table {
+            listeners.networks = [
+              "fleet"
+              "lan"
+            ];
+          }) sites "@listeners: fleet-only, but admits fleet lan";
+          assert red "otlp opened to the flat LAN" (site "otlp" {
+            networks = [
+              "fleet"
+              "lan"
+            ];
+          }) sites "otlp: fleet-only, but admits fleet lan";
+          assert red "a firewall-only endpoint left off the fleet-only list" (lib.recursiveUpdate table {
+            sites.llm-gateway.authentication = "fleet-credential";
+          }) sites "llm-gateway: enforced by fleet credential alone";
           assert red "a machine endpoint with a person's grant" (site "ntfy" {
             groups = [ "home-owners" ];
             launcher.eligible = true;
