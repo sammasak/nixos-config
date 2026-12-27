@@ -88,3 +88,34 @@ Open questions:
    (the forward-auth `copy_headers` path overwrites it; needs a test).
 4. Whether the brand default application is acceptable for every external user, since it is brand-wide.
 5. Sign-out link: Authentik's invalidation flow URL for the domain-gate provider, to be confirmed in #2205's matrix.
+
+## Revisited 2026-12-27: internal-type friends, and the pages built (#2199)
+
+Making friends internal so the native library becomes their launcher stays ruled out. What the type gates on 2026.5.6
+(source read on msi, not a fixture run): `/if/user/` and `/if/admin/` are both `BrandDefaultRedirectView` (Authentik's
+core URL table), so an internal friend gets the admin interface shell as well as the library, with only RBAC on the API
+behind it; the session-end page offers internal users the overview link; enterprise views admit internal users only.
+Nothing else branches on it, so the type buys a friend the two interfaces and the settings pages behind them
+(`modules/homelab/authentik/blueprints/custom/user-settings-lock.yaml` locks username and email, the name stays editable), and the tenant's default avatars are
+`gravatar,initials`, a third-party request from the library page. It costs the one attribute that tells a friend from
+an owner apart from group membership: the access table's classes declare it (`effectiveGroups`) and the Google
+source's planned controls require external, though no Authentik binding checks it today.
+
+So the pages are static, from `modules/homelab/access/launcher.nix`: one `<group>/index.html` per declared group,
+cards exactly `cards` of the table for that group on any of its networks, no script, no asset, no personal text,
+and a CSP meta tag. `checks.x86_64-linux.launcher-pages` (`flake-modules/launcher-pages-check.nix`) proves the link
+set per group against the table and seeds a leaked card, a leaked label, a script, an off-site asset, a missing page,
+a grant, a revoke and a hostile description.
+
+Open questions, answered for the edge PR:
+
+1. Several groups: no union page. A user with any owner or operator group is internal and goes to the native
+   library; the apex serves `home-friends/index.html` only to a user whose groups name `home-friends` and no owner or
+   operator group, and 403 otherwise. The other groups' pages exist for the check and as the fallback if owners lose
+   the library.
+2. No greeting by name: the page has no per-request text, so Caddy's `templates` stays off.
+3. Groups come from `X-Authentik-Groups` as the outpost returns it through `forward_auth`'s `copy_headers`; the edge
+   PR must prove a client-sent copy is overwritten.
+4. Brand-wide default application: still open, for the edge PR.
+5. Sign-out is `/outpost.goauthentik.io/sign_out` on the apex; the page says it ends the home sign-in on this device
+   and that an app with its own session (Open WebUI) can keep it. #2205's matrix must confirm both halves.

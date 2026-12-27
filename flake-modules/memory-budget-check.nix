@@ -1,7 +1,8 @@
 { lib, ... }:
 let
-  budget =
-    oomd: expendable:
+  budget = oomd: expendable: seed oomd expendable { } { };
+  seed =
+    oomd: expendable: transient: services:
     (lib.evalModules {
       modules = [
         ../modules/core/memory-budget.nix
@@ -15,10 +16,10 @@ let
             networking.hostName = "seed";
             sam.memory = {
               ram = "16G";
-              inherit expendable;
+              inherit expendable transient;
             };
             systemd = {
-              services = { };
+              inherit services;
               slices = { };
               oomd.enable = oomd;
             };
@@ -36,6 +37,32 @@ let
   noGuests = budget true (removeAttrs both [ "environments.slice" ]);
   kill = c: n: c.systemd.slices.${n}.sliceConfig.ManagedOOMMemoryPressure or null;
   ok = c: failing c == [ ] && kill c "environments" == "kill" && kill c "system-nixwork" == null;
+  svc = type: max: {
+    serviceConfig = {
+      Type = type;
+      MemoryMax = max;
+    };
+  };
+  migrate = {
+    "migrate.service" = "the seed's migration, before its server starts";
+  };
+  fits = seed true { } migrate {
+    server = svc "simple" "12G";
+    migrate = svc "oneshot" "8G";
+  };
+  overrun = seed true { } migrate {
+    server = svc "simple" "12G";
+    other = svc "simple" "5G";
+    migrate = svc "oneshot" "8G";
+  };
+  longRunning = seed true { } migrate {
+    server = svc "simple" "4G";
+    migrate = svc "simple" "1G";
+  };
+  counted = seed true { } { } {
+    server = svc "simple" "12G";
+    migrate = svc "oneshot" "8G";
+  };
 in
 {
   perSystem =
@@ -50,6 +77,18 @@ in
           assert lib.assertMsg (lib.any (lib.hasInfix "enable systemd.oomd") (
             failing off
           )) "memory-budget-oomd: seed: expendable slices with oomd off pass (${toString (failing off)})";
+          assert lib.assertMsg (
+            failing fits == [ ]
+          ) "memory-budget-oomd: a transient oneshot is still counted (${toString (failing fits)})";
+          assert lib.assertMsg (lib.any (lib.hasInfix "exceed the RAM") (
+            failing overrun
+          )) "memory-budget-oomd: seed: caps over the RAM pass once a transient oneshot is listed";
+          assert lib.assertMsg (lib.any (lib.hasInfix "not a Type=oneshot") (
+            failing longRunning
+          )) "memory-budget-oomd: seed: a long-running service leaves the sum through sam.memory.transient";
+          assert lib.assertMsg (lib.any (lib.hasInfix "exceed the RAM") (
+            failing counted
+          )) "memory-budget-oomd: seed: an unlisted oneshot is left out of the sum";
           pkgs.writeText "memory-budget-oomd" (
             builtins.toJSON {
               on = failing on;

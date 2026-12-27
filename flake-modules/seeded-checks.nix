@@ -38,6 +38,7 @@ let
           "forward-auth"
           "llm-gateway"
           "otlp"
+          "outpost-checks"
           "routes"
         ]
         (

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -1414,6 +1415,34 @@ def check_deadline(tmp):
             slots=[slot("dev1"), slot("dev2")], argv=argv)
     check(r.rc == 1 and len(r.ghwrites()) == 1 and "deadline" in r.err,
           f"past the deadline after a failed write, the pass keeps the rc 1 it already had ({r.rc}, {r.err[-300:]})")
+    st = tmp / "factory-pick.prom"
+    st.unlink(missing_ok=True)
+    read = lambda: {k: float(v) for k, v in (line.split() for line in st.read_text().splitlines())}
+    late = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
+    r = run(tmp, late, slots=[slot("dev1"), slot("dev2")], argv=[*argv, "--stamp", str(st)])
+    one = read()
+    check(r.rc == 0 and one["factory_pick_ticks_past_deadline_total"] == 1
+          and one["factory_pick_ticks_past_deadline_in_a_row"] == 1 and one["factory_pick_tick_duration_seconds"] > 150
+          and abs(one["factory_pick_last_success_timestamp_seconds"] - time.time()) < 120 and not list(tmp.glob("*.tmp")),
+          f"a tick past the deadline that exits 0 stamps its seconds, one tick past the deadline, in all and in a row, and its success ({r.rc}, {one}, {r.err[-300:]})")
+    st.write_text("".join(f"{k} {5 if 'success' in k else v}\n" for k, v in one.items()))
+    r = run(tmp, {**late, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1"), slot("dev2")], argv=[*argv, "--stamp", str(st)])
+    two = read()
+    check(r.rc == 1 and two["factory_pick_ticks_past_deadline_total"] == 2
+          and two["factory_pick_ticks_past_deadline_in_a_row"] == 2 and two["factory_pick_last_success_timestamp_seconds"] == 5,
+          f"a second tick past the deadline, exiting 1, counts two, in all and in a row, carried from the last stamp, and leaves the time of the last success as it was ({r.rc}, {two}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": []}}, args=(*APPLY, "--stamp", str(st)))
+    three = read()
+    check(r.rc == 0 and three["factory_pick_ticks_past_deadline_total"] == 2
+          and three["factory_pick_ticks_past_deadline_in_a_row"] == 0 and three["factory_pick_tick_duration_seconds"] < 150
+          and three["factory_pick_last_success_timestamp_seconds"] > 5,
+          f"a tick inside the deadline keeps the count, resets the count in a row to 0, stamps its own seconds and its success ({r.rc}, {three}, {r.err[-300:]})")
+    st.write_text("garbage\n")
+    r = run(tmp, {"issues": {"o/r": []}}, args=(*APPLY, "--stamp", str(st)))
+    four = read()
+    check(r.rc == 0 and four["factory_pick_ticks_past_deadline_total"] == 0 and four["factory_pick_ticks_past_deadline_in_a_row"] == 0,
+          f"an unreadable stamp restarts both counts at 0, a counter reset to Prometheus ({r.rc}, {st.read_text()!r}, {r.err[-300:]})")
+    st.unlink()
 
 
 def check_waits(tmp, path):
@@ -1957,6 +1986,9 @@ def check_unit(tmp, path, github_hosts):
     check("--transitions" in argv and argv[argv.index("--transitions") + 1].startswith("/var/lib/herdr-metrics/"),
           f"the unit counts its transitions into a textfile node-exporter serves ({argv})")
     argv[argv.index("--transitions") + 1] = str(tmp / "unit-transitions.prom")
+    check("--stamp" in argv and argv[argv.index("--stamp") + 1] == "/var/lib/herdr-metrics/factory-pick.prom",
+          f"the unit stamps the textfile FactoryPickStale and FactoryPickPastDeadline read ({argv})")
+    argv[argv.index("--stamp") + 1] = str(tmp / "factory-pick.prom")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
