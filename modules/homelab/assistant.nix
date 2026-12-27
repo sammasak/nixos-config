@@ -48,7 +48,7 @@ let
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || builtins.match ".*_API_KEYS?" name != null;
+    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
 in
 {
   imports = [ ./sqlite-backup.nix ];
