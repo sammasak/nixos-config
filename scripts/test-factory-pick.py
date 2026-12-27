@@ -962,6 +962,163 @@ def check_close(tmp):
           f"r-7 snapshot first, then freed ({r.mutations()}, {r.err[-200:]})")
 
 
+def fenced(skills):
+    out = []
+    for name in ("skills/factory-loop/prompts/triage.md", "skills/factory-loop/SKILL.md"):
+        text = pathlib.Path(skills, name).read_text()
+        out += [b for b in re.findall(r"^```\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
+                if b.startswith(("Triage: ", "Done: "))]
+    return out
+
+
+def protocol(skills):
+    rows = {}
+    for line in pathlib.Path(skills, "skills/factory-loop/protocol.tsv").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, writer, _, _, accepted, refused, status = line.split("\t")
+            rows[name] = (set(writer.split(",")), accepted.split(" | "), refused.split(" | "), status)
+    return rows
+
+
+def check_contract(tmp, skills):
+    blocks = {b.split("\n", 1)[0]: b for b in fenced(skills)}
+    want = {"Triage: ready", "Triage: epic", "Triage: duplicate", "Triage: wontfix"}
+    check(want <= blocks.keys(), f"the skill's closing-comment examples include {sorted(want)} ({sorted(blocks)})")
+    for first, job, labels, writes in [("Triage: ready", "triage", (), [post(20, "agent:pool-ready")]),
+                                       ("Triage: epic", "triage", (), [post(20, HOLD), post(20, "epic")]),
+                                       ("Triage: duplicate", "triage", (), [post(20, "duplicate")]),
+                                       ("Triage: wontfix", "triage", (), [post(20, "wontfix")])]:
+        r = closing(tmp, job, blocks.get(first, first + " missing from the skill"), labels=labels)
+        check(r.rc == 0 and r.ghwrites() == [*writes, freed_on()] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+              f"the skill's {first!r} example, verbatim, writes {writes}, reaps and frees ({r.mutations()}, {r.err[-200:]})")
+    skill = pathlib.Path(skills, "skills/factory-loop/SKILL.md").read_text()
+    check("`Done: PR #<n> (head <sha>)`" in skill and "`Done: none`" in skill,
+          "SKILL.md names the two closing forms, Done: PR #<n> (head <sha>) and Done: none")
+    rows = protocol(skills)
+    want = {"done-pr": "current", "done-none": "current", "done-slot": "deprecated", "next": "deprecated"}
+    check({n: rows[n][3] for n in want if n in rows} == want and all({"worker", "reviewer"} <= rows[n][0] for n in want),
+          f"protocol.tsv has Done: PR and Done: none current and Done: <host>-<slot> and Next: deprecated, each "
+          f"written by worker and reviewer ({ {n: rows.get(n) for n in want} })")
+    running = [delete(20, "agent:pool-running")]
+    slotted = [f"{d}\n{n}" for d in rows.get("done-slot", ((), ["done-slot missing"]))[1]
+               for n in rows.get("next", ((), ["next missing"]))[1]]
+    for name, bodies in [("done-pr", rows.get("done-pr", ((), ["done-pr missing"]))[1]),
+                         ("done-none", rows.get("done-none", ((), ["done-none missing"]))[1]), ("done-slot", slotted)]:
+        for body in bodies:
+            for job in ("implement", "review", "fix"):
+                writes = [*running, freed_on()] if job == "implement" else [freed_on(21)]
+                r = closing(tmp, job, body, labels=["agent:pool-running"])
+                check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                      f"protocol.tsv's accepted {name} example {body!r} closes a {job} claim: {writes}, "
+                      f"after the reap and the free ({r.mutations()}, {r.err[-200:]})")
+    refused = [b for n in ("done-pr", "done-none", "done-slot") for b in rows.get(n, ((), (), []))[2]]
+    refused += [f"{d}\n{n}" for d in rows.get("done-slot", ((), []))[1] for n in rows.get("next", ((), (), []))[2]]
+    check(len(refused) >= 6, f"protocol.tsv refuses Done: and Next: examples ({refused})")
+    for body in refused:
+        r = closing(tmp, "implement", body, labels=["agent:pool-running"], work=3)
+        check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments", "body=Unparsed: acer-swift-dev1"),
+                                             post(20, HOLD), *running] and not r.herdrwrites(),
+              f"protocol.tsv's refused example {body!r} holds the implement claim with Unparsed: and reaps nothing "
+              f"({r.mutations()}, {r.err[-200:]})")
+    for prompt, job, forms in [("work.md", "implement", ["Done: PR #<n> (head <sha>)", "Done: none"]),
+                               ("review.md", "review", ["Done: PR #<P> (head <sha>)", "Done: none"])]:
+        text = pathlib.Path(skills, "skills/factory-loop/prompts", prompt).read_text()
+        done = sorted(set(re.findall(r'"(Done: [^"]*)"', text)))
+        check(done == forms, f"prompts/{prompt} names the Done lines {forms} ({done})")
+        for form in done:
+            body = re.sub(r"<[nP]>", "21", form).replace("<sha>", HEAD)
+            writes = [*running, freed_on()] if job == "implement" else [freed_on(21)]
+            r = closing(tmp, job, body, labels=["agent:pool-running"])
+            check(r.rc == 0 and r.ghwrites() == writes and r.herdrwrites() == [EXIT] and r.units() == IDLE,
+                  f"prompts/{prompt}'s Done line {body!r} closes the {job} claim: {writes}, after the reap and the free "
+                  f"({r.mutations()}, {r.err[-200:]})")
+
+
+def check_wip(tmp):
+    world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2)]}}
+    slots = [slot("dev1"), slot("dev2")]
+    one = prom([("nixos-config", "1", "acer-swift"), ("nixos-config", "1", "black-pi")], last=NOW_TS - 19 * 60)
+    two = prom([("nixos-config", "1", "acer-swift"), ("nixos-config", "2", "black-pi")])
+    limited = [("acer-swift-dev1", "o/r#8", "triage")]
+    picked = [("acer-swift-dev1", "o/r#7", "implement"), ("acer-swift-dev2", "o/r#8", "triage")]
+    for what, wip, now, want in [
+            ("1 by day (one PR on two hosts, series without a host or of another name uncounted)", one, NOW, picked),
+            ("2 by day", two, NOW, limited),
+            ("1 at 23:00", prom([("x", "1", "a")], last=NOW_TS + 11 * 3600), "2026-12-22T23:00:00+00:00", limited),
+            ("1 at 07:00, the night wrapping past midnight", prom([("x", "1", "a")], last=NOW_TS - 5 * 3600),
+             "2026-12-22T07:00:00+00:00", limited),
+            ("0 at 07:00", prom(last=NOW_TS - 5 * 3600), "2026-12-22T07:00:00+00:00", picked),
+            ("missing", False, NOW, limited), ("stale", prom(last=NOW_TS - 21 * 60), NOW, limited),
+            ("without a last run", prom(last=None), NOW, limited), ("with a NaN last run", prom(last="NaN"), NOW, limited),
+            ("with an infinite last run", prom(last="+Inf"), NOW, limited)]:
+        r = run(tmp, world, slots=slots, wip=wip, now=now)
+        check(r.rc == 0 and r.claims() == want, f"WIP {what}: {r.claims()} ({r.err[-200:]})")
+
+
+def check_failures(tmp):
+    world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]},
+             "herdr": {"acer-swift": herdr(), "msi-ms7758": herdr()}}
+    slots = [slot("dev1", host="msi-ms7758"), slot("dev1")]
+    for what, override in [("a failing pane list", {"fail": {"herdr": ["msi-ms7758 pane list"]}}),
+                           ("a failing process-info", {"fail": {"herdr": ["msi-ms7758 pane process-info"]}}),
+                           ("unparsable output", {"herdr": {**world["herdr"], "msi-ms7758": "not json"}}),
+                           ("JSON of another shape", {"herdr": {**world["herdr"], "msi-ms7758": "{}"}})]:
+        r = run(tmp, {**world, **override}, slots=slots, args=APPLY)
+        check(r.rc == 1 and r.claims() == [("acer-swift-dev1", "o/r#7", "triage")]
+              and not [c for c in r.herdrwrites() if "msi-ms7758" in c] and "msi-ms7758" in r.err,
+              f"{what} on one host skips its slots only; the others claim and the run exits 1 ({r.rc}, {r.claims()}, {r.err[-200:]})")
+    r = run(tmp, {**world, "fail": {"gh": ["issues/7/comments -f"]}}, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 1 and r.claims() == [("acer-swift-dev1", "o/r#7", "triage"), ("acer-swift-dev2", "o/r#8", "triage")]
+          and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w3:p1", launch("dev2", "o/r", 8, 8, start=False)]],
+          f"a failed claim comment skips that claim only, with no launch; the next one goes ahead; exit 1 "
+          f"({r.rc}, {r.herdrwrites()}, {r.err[-200:]})")
+    r = run(tmp, {**world, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and "'pane', 'run', 'w1:p1'" in r.err, f"a failed launch exits 1 and logs its argv ({r.rc}, {r.err[-300:]})")
+    world["comments"] = {"o/r#7": [claim(1, "dev1", "triage")]}
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#7", "triage")],
+          f"the next tick, with no session on the slot, takes the item again ({r.claims()}, {r.err[-300:]})")
+    pr = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]}}
+    for kind, world2, item, prior in [
+            ("implement", {"issues": {"o/r": [issue(7, 1, "agent:pool-ready")]}}, "o/r#7", [claim(1, "dev1", "implement")]),
+            ("review", pr, "o/r#21", [claim(1, "dev1", "review")]),
+            ("fix", pr, "o/r#21", [*reviewed(comment(1, f"Grade: 5/10 (head {HEAD[:7]})")), claim(20, "dev1", "fix")])]:
+        if kind == "fix":
+            world2 = {**pr, "comments": {"o/r#21": prior[:3]}}
+        r = run(tmp, {**world2, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 1 and r.claims() == [("acer-swift-dev1", item, kind)] and [c[0] for c in r.mutations()] == ["gh", "herdr"],
+              f"a failed {kind} launch stops its claim after the comment: no label write ({r.mutations()}, {r.err[-200:]})")
+        again = {**world2, "comments": {**world2.get("comments", {}), item: prior}}
+        r = run(tmp, again, slots=[slot("dev1")])
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev1", item, kind)],
+              f"the next tick takes the {kind} job again{', still agent:pool-ready' if kind == 'implement' else ''} "
+              f"({r.claims()}, {r.err[-300:]})")
+    two = {"issues": {"o/s": [issue(3, 1, "agent:pool-ready")],
+                      "o/r": [issue(4, 2, "agent:pool-ready"), issue(5, 1, "agent:pool-ready", user="x")]}}
+    for needle in ["repos/o/s/issues?", "o/s/pulls", "o/s/issues/3/comments"]:
+        r = run(tmp, {**two, "fail": {"gh": [needle]}}, slots=[slot("dev1"), slot("dev2")], args=("--repo", "o/s", "--repo", "o/r"))
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#4", "implement")] and "o/s" in r.err,
+              f"a failing read of one repo ({needle}) skips that repo only: the next repo's sammasak issue is claimed "
+              f"and the tick exits 0 ({r.rc}, {r.claims()}, {r.err[-300:]})")
+    for needle in ["o/r/pulls", "issues/8/comments"]:
+        r = run(tmp, {**world, "fail": {"gh": [needle]}}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 1 and not r.mutations() and "factory-pick" in r.err,
+              f"a failing gh read ({needle}) exits 1 with no write ({r.rc}, {r.mutations()}, {r.err[-200:]})")
+
+
+def check_machines(tmp):
+    world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready")]}}
+    for what, machines in [("absent", {}), ("closing", {"acer-swift/dev1": "closing"})]:
+        r = run(tmp, {**world, "machines": machines}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.plan == [] and not r.mutations() and "dev1" in r.err
+              and ["ssh", "acer-swift", "machinectl", "show", "dev1", "-p", "State", "--value"] in r.calls,
+              f"a slot whose machine is {what}: no comment, no label, no launch, logged "
+              f"({r.rc}, {r.plan}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "machines": {"acer-swift/dev2": "running"}}, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#7", "implement")],
+          f"a stopped dev1 leaves the job to a running dev2 ({r.claims()}, {r.err[-300:]})")
+
+
 def start(unit, host="acer-swift"):
     return [f"deploy@{host}", "sudo", "-n", "systemctl", "start", unit]
 
