@@ -362,7 +362,13 @@ acerPkgs.testers.runNixOSTest {
             texts[lang] = str(body.get("text", ""))
             got[lang] = {"status": int(status), "body": body, "audio_s": round(seconds, 1), "elapsed_s": round(elapsed, 1)}
         peak = show("assistant.service", "MemoryPeak")["MemoryPeak"]
-        print(f"assistant-vm: speech to text {got}, MemoryPeak {peak}")
+        stat = machine.succeed("cat /sys/fs/cgroup/system.slice/assistant.service/memory.stat")
+        memory: dict[str, int] = {}
+        for line in stat.splitlines():
+            key, value = line.split(" ", 1)
+            if key in ("anon", "file"):
+                memory[key] = int(value)
+        print(f"assistant-vm: speech to text {got}, MemoryPeak {peak}, after {memory}")
         assert got["en"]["status"] == 200 and "test" in texts["en"].lower(), (
             f"assistant-vm: speech to text failed offline: {got}")
 
