@@ -171,6 +171,16 @@ def load_mutants():
     add("duplicate size", "duplicate size", lambda d: d["sizes"].append(["work-item", "running", "size:s", 80]))
     add("empty size label", "no size label", lambda d: d["sizes"].append(["work-item", "running", "", 80]))
     add("edge to edge", "goes from", lambda d: d["rows"].insert(2, ["work-item", "[*]", "noop", "", "[*]", "nobody", None]))
+    add("no stages", "keys are not", lambda d: d.pop("stages"))
+    add("stages null", "not all lists", lambda d: d.__setitem__("stages", None))
+    add("three stages", "not 1 to 4", lambda d: d["stages"].pop())
+    add("a fifth stage", "not 1 to 4", lambda d: d["stages"].append([5, "polish", "x"]))
+    add("stages reversed", "not 1 to 4", lambda d: d["stages"].reverse())
+    add("stage 1 as true", "not 1 to 4", lambda d: d["stages"][0].__setitem__(0, True))
+    add("stage 2 as 2.0", "not 1 to 4", lambda d: d["stages"][1].__setitem__(0, 2.0))
+    add("stage named Work ing", "not 1 to 4", lambda d: d["stages"][0].__setitem__(1, "Work ing"))
+    add("stage of 2 cells", "not 3 cells", lambda d: d["stages"][0].pop())
+    add("stage question null", "not a string", lambda d: d["stages"][2].__setitem__(2, None))
     return out
 
 
@@ -337,8 +347,33 @@ def run_main(*args):
 check(fm.load(TEXT) == T, "the real table loads, and equals the module's TABLE")
 check({s.machine for s in T.states} == set(fm.MACHINES), "every machine has states")
 
+PANE = {"working": None, "waiting": None, "done_unposted": 15, "idle": 30, "dialog": None, "typed": 5, "gone": None}
+
+
+def pane_problems(table):
+    got = {s.name: s.limit for s in table.states if s.machine == "pane"}
+    bad = [] if got == PANE else [f"pane states and limits {got} are not #2098's {PANE}"]
+    for s in sorted(set(PANE) - {"gone"}):
+        if fm.step("pane", s, "closed", (), table)[0] != "gone":
+            bad.append(f"pane {s} closed does not go to gone")
+    for s, e, n in (("working", "finished", "idle"), ("working", "outbox_written", "done_unposted"),
+                    ("done_unposted", "posted", "idle"), ("typed", "ran", "working")):
+        if fm.step("pane", s, e, (), table)[0] != n:
+            bad.append(f"pane {s} {e} does not go to {n}")
+    return bad
+
+
+check(fm.MACHINES.get("pane") == "F", f"the driver pane is machine F {fm.MACHINES}")
+check(pane_problems(T) == [], f"the pane machine has #2098's states, limits and moves {pane_problems(T)}")
+check(pane_problems(T._replace(states=tuple(s._replace(limit=20) if s[:2] == ("pane", "idle") else s for s in T.states)))
+      != [], "mutant: idle at 20 min fails the pane machine")
+check(pane_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("pane", "typed", "closed")))) != [],
+      "mutant: a typed pane with no closed row fails the pane machine")
+check(pane_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("pane", "working", "outbox_written")))) != [],
+      "mutant: a working pane with no outbox_written row fails the pane machine")
+
 check(step_problems(T) == [], f"each row's step gives its next with one transition effect {step_problems(T)[:3]}")
-check(step_problems(fm.Table(T.states, tuple(reversed(T.rows)), T.sizes, T.aliases)) != [],
+check(step_problems(fm.Table(T.states, tuple(reversed(T.rows)), T.sizes, T.aliases, T.stages)) != [],
       "mutant: rows reversed, an unguarded row before its guarded ones, fails the per-row step")
 
 check(unmatched_problems(T) == [], f"unmatched input stays put with one unmatched effect {unmatched_problems(T)}")
@@ -385,6 +420,23 @@ dropped = mutant(DOC, "  running --> ready: timeout\n", "")
 edited = mutant(DOC, "| hold | drop |  | dropped | coordinator |  |\n", "| hold | drop |  | ready | coordinator |  |\n")
 check(fm.render(dropped) != dropped and fm.render(dropped) == DOC, "mutant: a removed mermaid line differs and renders back")
 check(fm.render(edited) != edited and fm.render(edited) == DOC, "mutant: an edited event-table row differs and renders back")
+check([(s.number, s.name) for s in T.stages] == [(1, "working"), (2, "integration"), (3, "quality"), (4, "maintainability")]
+      and all(f"| {s.number} | {s.name} | {s.question} |\n" in section(DOC, "A") for s in T.stages)
+      and "`nine_or_more` holds for a grade of 9 or more on the head whose `Stage:` is at least the item's stage" in DOC,
+      f"the four stages load in order and the doc's part A prints each with what nine_or_more means ({T.stages})")
+restaged = mutant(DOC, "| 2 | integration |", "| 2 | wiring |")
+check(fm.render(restaged) != restaged and fm.render(restaged) == DOC, "mutant: an edited stage row differs and renders back")
+asked = T._replace(stages=(*T.stages[:3], T.stages[3]._replace(question="Anything else?")))
+check("| 4 | maintainability | Anything else? |\n" in fm.render(DOC, asked),
+      "mutant: a table with another stage question renders it into the doc")
+unstaged = re.sub(r"\*\*Stages\.\*\* .*?\n\n\| Stage \|.*?\n\n", "", DOC, count=1, flags=re.S)
+try:
+    fm.render(unstaged)
+    got = None
+except fm.Bad as e:
+    got = str(e)
+check(unstaged != DOC and got is not None and "section A. has no block" in got,
+      f"mutant: a doc with no stages block in part A fails to render ({got})")
 try:
     fm.render(re.sub(r"(## B\. .*?)```mermaid", r"\1```text", DOC, count=1, flags=re.S))
     check(False, "a section with no mermaid fence raises Bad")
@@ -480,7 +532,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("# TYPE factory_transition_total counter\n" in text and "# TYPE factory_unmatched_total counter\n" in text
           and "# HELP factory_transition_total " in text, "the file carries HELP and TYPE counter headers")
     check(not Path(tmp, "factory-transitions.prom.tmp").exists(), "the tmp file is renamed away")
-    other = fm.Table(T.states, tuple(r for r in T.rows if r[:3] != args), T.sizes, T.aliases)
+    other = fm.Table(T.states, tuple(r for r in T.rows if r[:3] != args), T.sizes, T.aliases, T.stages)
     check(fired(*args, prom=prom, table=other, **kw)[0] == "ready" and counts(prom).get(IMPLEMENT) == 2,
           "mutant: a table without the row leaves the count at 2 and stays in ready")
     got, err = fired("work-item", "review", "teleport", prom=prom, item="o/r#8", by="picker")

@@ -1,7 +1,7 @@
 # Factory state machines
 
-Four machines describe the dark factory: a work item, a worker slot, a delivery, and an improvement to the factory
-itself. Nothing here is a new engine. A state is a fact you can read from GitHub or a host. No new state is stored.
+Five machines describe the dark factory: a work item, a worker slot, a delivery, an improvement to the factory
+itself, and a driver pane (part F). Nothing here is a new engine. A state is a fact you can read from GitHub or a host. No new state is stored.
 The one store that exists is the exporter's `deployed.json`: since-times, breach marks, dwell and breach counters.
 Losing it resets `factory_state_breaches_total` and dwell. The picker (`pkgs/factory-pick/factory_pick.py`) keeps
 nothing. The picker, the exporter (`pkgs/factory-outcomes/factory_outcomes.py`), the deploy timer
@@ -36,6 +36,7 @@ stateDiagram-v2
   untriaged --> review: pr_linked
   untriaged --> hold: unparsed
   untriaged --> hold: hold
+  ready --> ready: implement if paused
   ready --> running: implement
   ready --> hold: hold
   running --> review: close if done_pr
@@ -61,6 +62,7 @@ stateDiagram-v2
   mergeable --> fix: grade
   mergeable --> review: head_pushed
   mergeable --> mergeable: prove
+  mergeable --> mergeable: merge if paused
   mergeable --> merged_not_live: merge if deploy_repo
   mergeable --> completed: merge
   mergeable --> hold: unparsed
@@ -102,6 +104,7 @@ fails a hand edit.
 | untriaged | pr_linked |  | review | coordinator |  |
 | untriaged | unparsed |  | hold | picker |  |
 | untriaged | hold |  | hold | picker | 3x |
+| ready | implement | paused | ready | picker |  |
 | ready | implement |  | running | picker |  |
 | ready | hold |  | hold | picker | 3x |
 | running | close | done_pr | review | picker |  |
@@ -127,6 +130,7 @@ fails a hand edit.
 | mergeable | grade |  | fix | slot |  |
 | mergeable | head_pushed |  | review | coordinator |  |
 | mergeable | prove |  | mergeable | picker |  |
+| mergeable | merge | paused | mergeable | coordinator |  |
 | mergeable | merge | deploy_repo | merged_not_live | coordinator |  |
 | mergeable | merge |  | completed | coordinator |  |
 | mergeable | unparsed |  | hold | picker |  |
@@ -142,12 +146,14 @@ the PR body. `unlinked`: the picker comments `Unlinked: no open issue` on a PR w
 triage claim and `Done:` on an implement claim; with no guard it is any other Triage class (a hold), or `Done: none`
 (back to untriaged). `triage_ready`: the class is `ready`. `done_pr`: `Done: PR #<n> (head <sha>)`. `next_hold`: the
 old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `Slot:` with `Job: implement`.
+`paused`: an open issue of the repository holds `agent:pool-pause`; the whole repository is paused, so no implement
+starts and nothing is ready to merge.
 `timeout`: an implement or fix claim, or any claim whose slot has no pane, over 90 min old with no closing line, on a
 host the picker reads; running goes
 back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
 result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim; from mergeable, a later
-grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head.
+grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head, at the item's stage (**Stages.**).
 `rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
 prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
 `closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
@@ -155,6 +161,15 @@ prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR i
 red check or a failed proof. `prove`: the picker starts the proof and posts `Prove: <host> (head <sha>)`. `settled`:
 a reading on every scheduled host, or `Live: PASS (<sha>) none`. `released`: the hold's reason is gone and the
 coordinator relabels ready. `drop`: a `Drop: <reason>` line. `archived`: the item leaves the factory.
+
+**Stages.** From `stages` in pkgs/factory-machine/table.json (docs/adr/0104-staged-review.md). An item's stage is its one `stage:N` label; no label, two, or a PR's lower than its closing issue's reads as 4. A grade's stage is its `Stage: N` line, 4 without one. `nine_or_more` holds for a grade of 9 or more on the head whose `Stage:` is at least the item's stage; a grade below the item's stage is no verdict.
+
+| Stage | Name | The review's question |
+| --- | --- | --- |
+| 1 | working | Is it safe, and does it do its one thing? |
+| 2 | integration | Stage 1, and: does it keep its contracts with the services around it? |
+| 3 | quality | Stage 2, and: are the failure modes handled and the numbers real? |
+| 4 | maintainability | Everything: glue, structure, docs, tests. |
 
 **Assigned.** An item is assigned while a `worker_task_info` names its number: a slot's checkout on branch
 `pool/<repo>-<N>`. The exporter counts the rest per state as `factory_state_unassigned_items`, with the oldest one's
@@ -202,6 +217,9 @@ Where this differs from #1939, and from the code:
    has no taker, and the coordinator labels by hand.
 8. **Other repos.** A skills or herman item is completed at merge. Its pin PR in the deploy repo is a new item. Only
    `factory_pin_behind_seconds` (alert `FactoryPinBehind`, 3 days) ties the two.
+9. **Stage.** The exporter reads `stage:N` labels and `Stage: N` lines. A PR with no closing issue or more than one,
+   or with a label list not read whole, reads as 4; a comment's stage is its lowest whole `Stage: N` line. The picker
+   and prove-pr read neither yet, so to them every grade counts at every stage.
 
 ## B. Worker slot
 
@@ -505,3 +523,73 @@ Not enforced. Each row is one future issue. The first three give the most enforc
 | 16 | A staged boot gets its live check | `deploy-due` runs the live checks of a staged deploy at the first run after the boot, when `.boot` is gone | s | deliveries left `unknown` for good goes to 0 |
 | 17 | The deployer is a delivery target | The exporter counts lenovo: a merged PR awaits live there until lenovo's running rev contains it and a reading passes | s | factory changes read live on lenovo |
 | 18 | An unlinked PR gets a review | Picker: an open PR by the owner account with no linked issue is a `review` job; fixture | xs | time a PR sits unlinked (105 min for #2004) |
+
+## F. Driver pane (a Herdr agent pane outside a slot)
+
+A driver pane is an agent pane that Herdr lists on lenovo, acer, msi or asus and that runs no slot's guest shell: a
+coordinator, reviewer or helper session. It is read from `herdr [--machine <h>] agent list` and `pane list` per host,
+and from the files in `~/rev/*-outbox/` outside `posted/`. No series reads it yet: the per-pane state, its seconds in
+state, the outbox count and the three alerts are #2098.
+
+```mermaid
+stateDiagram-v2
+  [*] --> working: opened
+  working --> waiting: lock_wait
+  working --> done_unposted: outbox_written
+  working --> idle: finished
+  working --> dialog: dialog_opened
+  working --> typed: typed
+  working --> gone: closed
+  waiting --> working: resumed
+  waiting --> typed: typed
+  waiting --> gone: closed
+  done_unposted --> idle: posted
+  done_unposted --> gone: closed
+  idle --> working: prompted
+  idle --> gone: closed
+  dialog --> working: answered
+  dialog --> gone: closed
+  typed --> working: ran
+  typed --> gone: closed
+  gone --> [*]: archived
+```
+
+| State | Fact that defines it | Owner | Exits (exact cause) | Limit | Measure |
+| --- | --- | --- | --- | --- | --- |
+| gone (done) | `agent list` no longer names the pane | nobody | none | none | MISSING (#2098) |
+| typed | A `pane run` line sits in the pane's input behind a command that still runs | coordinator | The command ends and the line runs, or the coordinator closes the pane | 5 min | MISSING (#2098) |
+| dialog | The pane shows a dialog (a permission or trust prompt) and its agent waits on it | coordinator | The coordinator answers it, or the pane closes | none | MISSING (#2098) |
+| idle | The agent is done and idle at its prompt, with no outbox file outside `posted/` | coordinator | The coordinator gives it a new prompt, or the pane closes | 30 min | MISSING (#2098) |
+| done_unposted | The agent is done and its outbox under `~/rev/*-outbox/` holds a file outside `posted/` | coordinator | The coordinator posts the file and moves it to `posted/`, or the pane closes | 15 min | MISSING (#2098) |
+| waiting | The agent waits on its own shell: a command it started, or the heavy-work lock | pane | The command returns or the lock is taken; a `pane run` line is typed; the pane closes | none | MISSING (#2098) |
+| working | None of the above: the agent is working | pane | It finishes, writes an outbox file, opens a dialog or waits on its shell; a `pane run` line is typed; the pane closes | none | MISSING (#2098) |
+
+| State | Event | Guard | Next | Owner | Bound |
+| --- | --- | --- | --- | --- | --- |
+| [*] | opened |  | working | coordinator |  |
+| working | lock_wait |  | waiting | pane |  |
+| working | outbox_written |  | done_unposted | pane |  |
+| working | finished |  | idle | pane |  |
+| working | dialog_opened |  | dialog | pane |  |
+| working | typed |  | typed | coordinator |  |
+| working | closed |  | gone | coordinator |  |
+| waiting | resumed |  | working | pane |  |
+| waiting | typed |  | typed | coordinator |  |
+| waiting | closed |  | gone | coordinator |  |
+| done_unposted | posted |  | idle | coordinator |  |
+| done_unposted | closed |  | gone | coordinator |  |
+| idle | prompted |  | working | coordinator |  |
+| idle | closed |  | gone | coordinator |  |
+| dialog | answered |  | working | coordinator |  |
+| dialog | closed |  | gone | coordinator |  |
+| typed | ran |  | working | pane |  |
+| typed | closed |  | gone | coordinator |  |
+| gone | archived |  | [*] | nobody |  |
+
+**Moves.** `opened`: Herdr starts an agent pane outside a slot. `lock_wait`: the agent runs a command in its own
+shell, or waits for the heavy-work lock. `resumed`: that command returned or the lock is taken. `outbox_written`: the
+agent wrote a file in its outbox outside `posted/`. `finished`: the agent is done and wrote no outbox file.
+`dialog_opened`: a dialog opened in the pane. `answered`: the coordinator answered the dialog. `typed`: a `pane run`
+line was typed while a command still runs. `ran`: the typed line runs. `posted`: the coordinator posted the outbox file
+and moved it to `posted/`. `prompted`: the coordinator gave an idle pane a new prompt. `closed`: the pane is gone from
+`agent list`, from any state. `archived`: the pane leaves the factory.

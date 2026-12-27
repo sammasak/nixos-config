@@ -4,9 +4,12 @@
 Per pull request updated in the window (open, merged or closed, read page by page up to --max-pages), for each
 repository: its open and merge times, the first `Grade: N/10 (head <sha>)` verdict and its time (the last one in an
 issue comment or a submitted, undismissed PR review, in time order, naming one of the PR's commits, indented or
-relayed inline, never quoted), the rounds to reach 9 and whether it did, the newest verdict on an open PR's head
-while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not paused (ready to merge), the
-newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
+relayed inline, never quoted, its stage the lowest whole unquoted `Stage: N` line of the comment, bold or not, 4
+without one or for one that is no stage of the factory-machine table, and a verdict only at or above the PR's stage:
+its one `stage:N` label when it has exactly one closing issue and is not lower than that issue's, else 4, and 4 when a
+label or issue list was not read whole), every PR's stage, the rounds to reach 9 and whether it did, the newest
+verdict on an open PR's head while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not
+paused (ready to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
 repository the merge time of a PR merged since --await-since that awaits live on a host and the time a host's deploy
 record first contained its merge commit (`git merge-base --is-ancestor` in a cached clone); a merge already in the
 record when the host is first seen is unknown, not stamped. For each other repository the deploy repository's main
@@ -36,14 +39,15 @@ The item states of nixos-config#1860, from the same reads: an open issue is read
 label, since that label; a repository is paused while an open issue of it holds agent:pool-pause, unknown when its
 issues are not read whole; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
 head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
-newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
+newest run on that side of 9, but fix while GitHub calls it CONFLICTING, since first read so, and UNKNOWN keeping
+that fix), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
 and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
-to the merge are only Slot:, Job:, Grade: and Evidence: lines or a merge comment (unattended); a malformed state file
-is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the
-picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy
-while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
+to the merge are only Slot:, Job:, Grade:, Stage: and Evidence: lines or a merge comment (unattended); a malformed
+state file is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus)
+that the picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty,
+busy while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
 heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
 nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
@@ -90,6 +94,9 @@ from factory_machine import EDGE, TABLE, fire
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
+STAGE = re.compile(r"[ \t]*\**Stage:\**[ \t]*([0-9]+)\**[ \t\r]*")
+STAGES = tuple(str(s.number) for s in TABLE.stages)
+TOP = int(STAGES[-1])
 LIVE = re.compile(r"^Live:[ \t]+(PASS|FAIL)[ \t]+\(([0-9a-fA-F]{7,40})\)[ \t]+(\S+)", re.MULTILINE)
 HARNESS = re.compile(r"^Harness:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
 MODEL = re.compile(r"^Model:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
@@ -101,8 +108,13 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
       nodes {
         number state body createdAt updatedAt mergedAt closedAt headRefOid isDraft mergeable
         mergeCommit { oid }
+        labels(first: 20) { totalCount nodes { name } }
         closingIssuesReferences(first: 1) {
-          nodes { number createdAt comments(last: 100) { nodes { body createdAt } } }
+          totalCount
+          nodes {
+            number createdAt labels(first: 20) { totalCount nodes { name } }
+            comments(last: 100) { nodes { body createdAt } }
+          }
         }
         commits(last: 100) { nodes { commit { oid committedDate } } }
         files(first: 100) { pageInfo { hasNextPage } nodes { path } }
@@ -161,6 +173,8 @@ METRICS = {
     "factory_review_first_grade_timestamp_seconds": "Unix time of the comment or review holding the first verdict.",
     "factory_review_rounds": "Verdicts up to the first grade of 9 or more, or all while none reached 9.",
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
+    "factory_pr_stage": "The PR's review stage: its one stage:N label with one closing issue whose label is not "
+    "higher, else 4; a grade counts as a verdict only at a Stage: N at or above it.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --await-since and "
@@ -194,8 +208,8 @@ METRICS = {
     "no pull request (any state) at their tip commit.",
     "factory_pool_branch_without_pr_oldest_seconds": "Age of the oldest such branch's head commit, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
-    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade: and Evidence: "
-    "lines or merge comments from its implement claim to the merge.",
+    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Stage: and "
+    "Evidence: lines or merge comments from its implement claim to the merge.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -224,7 +238,7 @@ OBSERVED = {(r.state, r.next): r for r in ROWS if r.owner not in FOREIGN
 SILENT = set(PAIRS) - {(r.state, r.next) for r in ROWS if r.owner not in FOREIGN}
 SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in OBSERVED.values() else r for r in TABLE.rows))
 FLAT = 0.05
-MACHINE = re.compile(r"[ \t]*(?:Slot|Job|Grade|Evidence):.*")
+MACHINE = re.compile(rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence):.*|Stage: (?:{'|'.join(STAGES)}))")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
 
 
@@ -233,6 +247,7 @@ class Grade:
     grade: int
     head: str
     at: str
+    stage: int = TOP
 
 
 @dataclass(frozen=True)
@@ -301,12 +316,33 @@ def grades(comments: list[dict[str, Any]], commits: list[str]) -> list[Grade]:
     oids = [c.lower() for c in commits]
     found = []
     for c in comments:
-        lines = (line for line in (c.get("body") or "").splitlines() if not line.lstrip().startswith(">"))
+        lines = [line for line in (c.get("body") or "").splitlines() if not line.lstrip().startswith(">")]
         ours = [m for line in lines for m in GRADE.finditer(line)
                 if any(o.startswith(m.group(2).lower()) for o in oids)]
         if ours:
-            found.append(Grade(int(ours[-1].group(1)), ours[-1].group(2).lower(), c.get("createdAt") or ""))
+            found.append(Grade(int(ours[-1].group(1)), ours[-1].group(2).lower(), c.get("createdAt") or "",
+                               min((stage([m.group(1)]) for line in lines if (m := STAGE.fullmatch(line))),
+                                   default=TOP)))
     return found
+
+
+def stage(named: list[str]) -> int:
+    return int(named[0]) if len(named) == 1 and named[0] in STAGES else TOP
+
+
+def whole(conn: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+    nodes: list[dict[str, Any]] = (conn or {}).get("nodes") or []
+    return nodes if (conn or {}).get("totalCount") == len(nodes) else None
+
+
+def labelled(node: dict[str, Any]) -> int:
+    names = whole(node.get("labels"))
+    return TOP if names is None else stage([n["name"][6:] for n in names if (n.get("name") or "").startswith("stage:")])
+
+
+def pr_stage(pr: dict[str, Any]) -> int:
+    issues, own = whole(pr.get("closingIssuesReferences")), labelled(pr)
+    return own if issues is not None and len(issues) == 1 and own >= labelled(issues[0]) else TOP
 
 
 def review(verdicts: list[Grade]) -> Review | None:
@@ -574,7 +610,15 @@ def limit(state: str, labels: frozenset[str]) -> float | None:
     return LIMITS[state, size] * 60.0
 
 
-def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple[str, float] | None:
+def item_key(repo: str, pr: dict[str, Any]) -> str:
+    refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+    return f"{repo}#{refs[0]['number']}" if refs else f"{repo}!{pr['number']}"
+
+
+def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool, before: tuple[str, float] | None = None,
+             now: float | None = None) -> tuple[str, float] | None:
+    """A 9 or more on the head is fix while GitHub calls the PR CONFLICTING, since the kept fix or else now; UNKNOWN
+    keeps a kept fix of the same run of grades, so GitHub's recomputing moves nothing."""
     if pr.get("mergedAt"):
         return ("merged_not_live", epoch(pr["mergedAt"])) if awaiting else None
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
@@ -584,7 +628,13 @@ def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple
     if on_head:
         ok = on_head[-1].grade >= 9
         run = list(itertools.takewhile(lambda g: (g.grade >= 9) == ok, reversed(on_head)))
-        return "mergeable" if ok else "fix", epoch(run[-1].at)
+        start = epoch(run[-1].at)
+        kept = before if before is not None and before[0] == "fix" and before[1] >= start else None
+        if ok and pr.get("mergeable") == "CONFLICTING":
+            return kept or ("fix", start if now is None else max(start, now))
+        if ok and pr.get("mergeable") == "UNKNOWN" and kept:
+            return kept
+        return "mergeable" if ok else "fix", start
     pushed = [epoch(n["commit"]["committedDate"]) for n in (pr.get("commits") or {}).get("nodes") or []
               if n["commit"]["oid"].lower() == head and n["commit"].get("committedDate")]
     return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)])
@@ -600,8 +650,7 @@ def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, A
     for pr, st in prs:
         if st is None:
             continue
-        refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
-        key = f"{repo}#{refs[0]['number']}" if refs else f"{repo}!{pr['number']}"
+        key = item_key(repo, pr)
         if st[1] >= taken.get(key, -1.0):
             taken[key] = st[1]
             found[key] = Item(repo, st[0], st[1], limit(st[0], frozenset()))
@@ -886,7 +935,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
          clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
-         kept: dict[str, str] | None = None) -> tuple[str, float] | None:
+         kept: dict[str, str] | None = None, now: float | None = None) -> tuple[str, float] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -894,7 +943,9 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     out.add("factory_pr_opened_timestamp_seconds", epoch(pr["createdAt"]), **lab)
     comments = thread(pr)
     commits = [n["commit"]["oid"] for n in (pr.get("commits") or {}).get("nodes") or []]
-    verdicts = grades(comments, commits)
+    at_stage = pr_stage(pr)
+    verdicts = [g for g in grades(comments, commits) if g.stage >= at_stage]
+    out.add("factory_pr_stage", at_stage, **lab)
     r = review(verdicts)
     if r:
         out.add("factory_review_first_grade", r.first, **lab)
@@ -909,8 +960,10 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if marker:
         out.add("factory_pr_live_timestamp_seconds", epoch(marker.at), **lab, host=marker.host, result=marker.result)
     merge = (pr.get("mergeCommit") or {}).get("oid")
+    was = state.items.get(item_key(repo, pr))
+    before = None if was is None else (was[1], was[2])
     if not pr.get("mergedAt") or not merge:
-        return pr_state(pr, verdicts, False)
+        return pr_state(pr, verdicts, False, before, now)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
@@ -1016,7 +1069,7 @@ def main(argv: list[str] | None = None) -> int:
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
-                                 epoch(a.live_since), loop, held, kept=kept)))
+                                 epoch(a.live_since), loop, held, kept=kept, now=now.timestamp())))
             k = f"{repo}#{pr['number']}"
             if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
                 state.unattended[k] = epoch(pr["mergedAt"])
