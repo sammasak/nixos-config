@@ -3,20 +3,21 @@
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per
 free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
-head graded 9 or more and main in each --prove host's idle prove pane, then post Prove: and Main: on the PR; a head
-whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main), one with a
-failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2 names the picker; without
-it no merge and no carry, a head is proved once) it merges (#2101), one PR per repo a tick, with --match-head-commit
-after re-reading head, labels, state, main, its newest proof and its comments, a linked open PR whose linked issue
-holds an implement claim closed by that slot's signed `Done: PR #<n>`, whose last grade on its exact head by a slot
-that neither implemented nor fixed it is 9 or more, with no grade under 9 on that head in or after its comment, with
-an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest
-prove/pr-plus-main status on that head is success on the current main (a carry included), that GitHub calls mergeable
-(behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that changes no PROTECTED file,
-and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the picker's own
-last merge is not yet counted), only when every file is PROSE; then posts the merge comment. A slot whose guest has the
-heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
-so it is not reset under its build (#2073). Dry run unless --apply."""
+head graded 9 or more and main in each --prove host's idle prove pane, then post Prove: and Main: on the PR; a proof
+that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
+tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main),
+one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2 names the
+picker; without it no merge and no carry, a head is proved once) it merges (#2101), one PR per repo a tick, with
+--match-head-commit after re-reading head, labels, state, main, its newest proof and its comments, a linked open PR
+whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`, whose last grade on its exact
+head by a slot that neither implemented nor fixed it is 9 or more, with no grade under 9 on that head in or after its
+comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` signature of its review claim's own
+slot, whose newest prove/pr-plus-main status on that head is success on the current main (a carry included), that GitHub
+calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that changes no
+PROTECTED file, and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the
+picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment. A slot whose
+guest has the heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one
+with a pane, so it is not reset under its build (#2073). Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -72,6 +74,7 @@ PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
+TRY = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)[ \t]*(?:\nMain: (\S+)[ \t]*)?(?=\n|$)")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
@@ -81,9 +84,11 @@ SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$",
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
 LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
-PROVE = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && "
+PROVE = ("bash -c 'd=$(mktemp -d) && "
          "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' {repo} {n}")
+         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+         "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
+         "{repo} {n} 'Prove-retry: {host} (head {sha})\\nMain: {main}'")
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -170,6 +175,16 @@ def author(raw: Any) -> Any:
 
 def failing(comments: list[tuple[int, str]], sha: str, after: int) -> bool:
     return any(int(g) < 9 and sha.startswith(h) for i, b in comments if i >= after for g, h in GRADE.findall(b))
+
+
+def tries(it: Item, word: str) -> Counter[str]:
+    return Counter(m.group(3) or "" for _, b in it.comments if (m := TRY.match(b)) and m.group(1) == word
+                   and m.group(2) == it.sha)
+
+
+def proved_on(it: Item) -> set[str]:
+    started, busy = tries(it, "Prove"), tries(it, "Prove-retry")
+    return {main for main, n in started.items() if n > busy[main]}
 
 
 def main_sha(repo: str) -> tuple[str, float]:
@@ -455,8 +470,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if it.repo not in PROVEN or not re.fullmatch("[0-9a-f]{40}", it.sha):
                 return None
             if not merging:
-                return None if any(re.fullmatch(rf"Prove: \S+ \(head {it.sha}\)", b.split("\n", 1)[0].rstrip())
-                                   for _, b in it.comments) else "prove"
+                return None if proved_on(it) else "prove"
             if not it.main:
                 return None
             if it.mergeable is not True:
@@ -487,9 +501,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "merge"
             log(f"{it.key}: graded {on_head[-1][0]}/10 on its head, not merged on main {it.main[:12]}: "
                 + ", ".join(why))
-            proved = bool(m) and not passed or fresh or any(
-                re.match(rf"Prove: \S+ \(head {it.sha}\)[ \t]*\nMain: {it.main}[ \t]*(?:\n|$)", b)
-                for _, b in it.comments)
+            proved = bool(m) and not passed or fresh or it.main in proved_on(it)
             return None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
@@ -669,9 +681,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         taken.add(proof.key)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         old = PROOF.fullmatch((proof.proof or ("", ""))[1])
-        carry = f"--carry {old.group(1)} --head {proof.sha} " if old and merging else ""
+        retried = tries(proof, "Prove-retry")[proof.main]
+        carry = f"--carry {old.group(1)} --head {proof.sha} " if old and merging and not retried else ""
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane,
-                        "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry)},
+                        "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host,
+                                                sha=proof.sha, main=proof.main)},
                        {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}"}])
     return groups
 
