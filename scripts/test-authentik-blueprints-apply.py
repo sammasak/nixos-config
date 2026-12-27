@@ -44,6 +44,19 @@ EXPECTED_CUSTOM = [
     "custom/grafana.yaml",
     "custom/login-persistence.yaml",
 ]
+OWNER_APP = {
+    "superuser": True,
+    "owner": True,
+    "operator": True,
+    "friend": False,
+    "stranger": False,
+    "internal": False,
+}
+EXPECTED_ACCESS = {
+    "grafana": OWNER_APP,
+    "sammasak-domain-gate": OWNER_APP,
+    "open-webui": dict.fromkeys(OWNER_APP, False),
+}
 
 
 def emit(value):
@@ -359,6 +372,63 @@ def assert_open_webui():
     assert bindings == [["assistant-owners", None, None, True, False]], bindings
 
 
+def assert_bindings():
+    from django.test import RequestFactory
+    from authentik.core.apps import AppAccessWithoutBindings
+    from authentik.core.models import Application, Group, User, UserTypes
+    from authentik.policies.models import PolicyBinding
+    from authentik.policies.views import PolicyAccessView
+
+    applications = list(Application.objects.order_by("slug"))
+    unbound = [
+        a.slug
+        for a in applications
+        if not PolicyBinding.objects.filter(target=a, enabled=True).exists()
+    ]
+    emit(
+        {
+            "default_app_access": AppAccessWithoutBindings.get(),
+            "unbound_applications": unbound,
+        }
+    )
+    if unbound:
+        raise SystemExit(1)
+    superusers, _ = Group.objects.get_or_create(
+        name="isolated-superusers", defaults={"is_superuser": True}
+    )
+    friends, _ = Group.objects.get_or_create(name="home-friends")
+    personas = {
+        "superuser": (superusers, UserTypes.INTERNAL),
+        "owner": (Group.objects.get(name="home-owners"), UserTypes.INTERNAL),
+        "operator": (Group.objects.get(name="grafana-admins"), UserTypes.INTERNAL),
+        "friend": (friends, UserTypes.EXTERNAL),
+        "stranger": (None, UserTypes.EXTERNAL),
+        "internal": (None, UserTypes.INTERNAL),
+    }
+    users = {}
+    for name, (group, kind) in personas.items():
+        user = User.objects.create(username=f"isolated-persona-{name}", type=kind)
+        if group:
+            user.groups.add(group)
+        users[name] = user
+    assert users["superuser"].is_superuser
+    assert not any(users[n].is_superuser for n in personas if n != "superuser")
+    request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    access = {}
+    for application in applications:
+        view = PolicyAccessView()
+        view.request = request
+        view.application = application
+        access[application.slug] = {
+            name: view.user_has_access(user).passing for name, user in users.items()
+        }
+    emit({"application_access": access})
+    expected = {slug: EXPECTED_ACCESS.get(slug) for slug in access}
+    if access != expected:
+        emit({"application_access_wrong": access, "expected": expected})
+        raise SystemExit(1)
+
+
 def run(blueprints):
     from authentik.blueprints.models import BlueprintInstance, BlueprintInstanceStatus
     from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
@@ -436,6 +506,7 @@ def run(blueprints):
     assert_state()
     if "custom/open-webui.yaml" in expected_custom:
         assert_open_webui()
+    assert_bindings()
     emit(
         {
             "custom_applied": len(custom),

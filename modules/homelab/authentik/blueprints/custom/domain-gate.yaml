@@ -2,6 +2,31 @@ version: 1
 metadata:
   name: Domain Gate Proxy Provider
 entries:
+  - model: authentik_core.group
+    id: home-owners
+    state: present
+    identifiers:
+      name: home-owners
+    attrs:
+      name: home-owners
+
+  - model: authentik_core.group
+    id: grafana-admins
+    state: present
+    identifiers:
+      name: grafana-admins
+    attrs:
+      name: grafana-admins
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: superusers
+    state: present
+    identifiers:
+      name: sammasak-superusers
+    attrs:
+      name: sammasak-superusers
+      expression: return request.user.is_superuser
+
   # Forward-domain proxy provider covering all *.sammasak.dev apps that Caddy
   # sends through forward_auth (modules/homelab/edge.nix).
   # A single provider with cookie_domain=sammasak.dev covers all subdomains.
@@ -21,6 +46,7 @@ entries:
       refresh_token_validity: "days=30"
 
   - model: authentik_core.application
+    id: domain-gate-application
     state: present
     identifiers:
       slug: sammasak-domain-gate
@@ -40,3 +66,39 @@ entries:
     attrs:
       providers:
         - !KeyOf domain-gate-provider
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf domain-gate-application
+      group: !KeyOf home-owners
+    attrs:
+      order: 0
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf domain-gate-application
+      group: !KeyOf grafana-admins
+    attrs:
+      order: 10
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf domain-gate-application
+      policy: !KeyOf superusers
+    attrs:
+      order: 20
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
