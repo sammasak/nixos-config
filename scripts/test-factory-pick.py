@@ -1930,7 +1930,7 @@ def series(m, s, e, n):
 
 def check_transitions(tmp):
     rows = json.loads(TABLE.read_text())["rows"]
-    picker = {tuple(r[:3]) for r in rows if r[5] == "picker"}
+    picker = {(r[0], r[1], r[2], r[4]) for r in rows if r[5] == "picker"}
     path = tmp / "factory-transitions.prom"
     path.unlink(missing_ok=True)
     seen = []
@@ -2093,7 +2093,7 @@ def check_transitions(tmp):
     r = run(tmp, unproved, slots=[], args=prove[:4])
     check([p.get("edge") for p in r.plan] == [None, ["work-item", "mergeable", "prove"]] and not moves(r),
           f"a dry run proof prints no line and the Prove: step carries the edge ({r.plan}, {r.err[-300:]})")
-    fired = {(m["machine"], m["from"], m["event"]) for m in seen}
+    fired = {(m["machine"], m["from"], m["event"], m["to"]) for m in seen}
     check(seen and not [m for m in seen if m["result"] != "transition"] and fired <= picker,
           f"no run printed result=unmatched, and every fired machine, state and event is a picker row of the table "
           f"({sorted(fired - picker)}, {[m for m in seen if m['result'] != 'transition']})")
