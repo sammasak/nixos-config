@@ -58,6 +58,7 @@ stateDiagram-v2
   fix --> fix: timeout
   fix --> hold: hold
   mergeable --> fix: conflict
+  mergeable --> fix: grade
   mergeable --> review: head_pushed
   mergeable --> mergeable: prove
   mergeable --> merged_not_live: merge if deploy_repo
@@ -123,6 +124,7 @@ fails a hand edit.
 | fix | timeout |  | fix | picker | 90m |
 | fix | hold |  | hold | picker | 3x |
 | mergeable | conflict |  | fix | coordinator |  |
+| mergeable | grade |  | fix | slot |  |
 | mergeable | head_pushed |  | review | coordinator | 3x |
 | mergeable | prove |  | mergeable | picker | 3x |
 | mergeable | merge | deploy_repo | merged_not_live | coordinator |  |
@@ -143,7 +145,8 @@ old grammar, `Done: <slot>` with `Next: hold` or `Next: parked`. `implement`: `S
 `timeout`: an implement or fix claim over 90 min old with no closing line, on a host the picker reads; running goes
 back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was emptied with no closing line.
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
-result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim. `nine_or_more`: 9 or 10 on the head.
+result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim; from mergeable, a later
+grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head.
 `rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
 prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
 `closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
@@ -361,6 +364,10 @@ Guards:
 - **The proof starts by itself, and is not required.** When a herman or nixos-config head holds a counted grade of 9 or
   more, the picker runs `scripts/prove-pr.py` from a fresh clone of main in the idle Herdr workspace `prove` on acer
   (`--prove`), then posts `Prove: <host> (head <sha>)` and `Main: <sha>` on the PR; one proof per head and main.
+  One proof per host is in flight: prove-pr.py holds `/run/work-locks/prove-pr.lock` without waiting, and a second
+  one exits 7 with `proof already running on <host>`; the picker's pane then posts `Prove-retry: <host> (head <sha>)`
+  and `Main: <sha>`. A head is proved on a main while its `Prove:` comments for that head and main outnumber its
+  `Prove-retry:` ones, so the next tick starts that proof again, in full when it was a carry.
   prove-pr.py posts status `prove/pr-plus-main` on the head. The merge path is behind the picker's `--merge`, which
   the unit in `modules/homelab/factory-pick.nix` does not pass until rule 2 names the picker; without it a head is
   proved once and nothing is merged or carried. With it, when main moves past a passing proof the picker logs
