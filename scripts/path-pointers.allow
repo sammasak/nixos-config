@@ -19,6 +19,15 @@ modules/homelab/paddock.nix docs/ssd-expert-backing-progress.md
 # upstream sources (authentik, nixpkgs)
 modules/homelab/authentik.nix ./authentik/lib/default.yml
 modules/homelab/authentik.nix ./lifecycle/gunicorn.conf.py
+modules/homelab/authentik.nix pkgs/by-name/au/authentik/package.nix
+pkgs/authentik/package.nix ./config.yaml
+pkgs/authentik/package.nix ./schema.yml
+pkgs/authentik/package.nix ./packages/client-ts/config.yaml
+pkgs/authentik/package.nix ../../../../package.json
+pkgs/authentik/package.nix authentik/root/settings.py
+pkgs/authentik/package.nix authentik/lib/default.yml
+pkgs/authentik/package.nix authentik/stages/email/utils.py
+pkgs/authentik/package.nix authentik/admin/files/backends/file.py
 docs/adr/0069-tailscale-autoconnect.md nixos/modules/services/networking/tailscale.nix
 # devenv's per-checkout local overrides: untracked by design (.gitignore), hashed when present (devenv.nix builtFrom)
 devenv.nix ./devenv.local.nix
