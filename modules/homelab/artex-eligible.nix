@@ -16,7 +16,7 @@
         "edge-site"
         "served-beyond-listeners"
       ];
-      reviewedIn = "sammasak/nixos-config#2041";
+      reviewedIn = "sammasak/nixos-config#2236";
     };
     node-exporter-asus-b460m = {
       methods = [
