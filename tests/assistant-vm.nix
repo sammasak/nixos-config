@@ -326,7 +326,7 @@ acerPkgs.testers.runNixOSTest {
         assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
 
 
-    def memory(label):
+    def memory_reading(label):
         peak = int(show("assistant.service", "MemoryPeak")["MemoryPeak"])
         cap = int(show("assistant.service", "MemoryMax")["MemoryMax"])
         stat = dict(line.split(" ", 1) for line in machine.succeed(
@@ -434,13 +434,13 @@ acerPkgs.testers.runNixOSTest {
     with subtest("empty database: a non-owner signing in first gets no admin and no access, the owner gets admin"):
         owner, stranger = first_signins()
         knowledge(owner, stranger, "notes")
-        memory("knowledge after boot")
+        memory_reading("knowledge after boot")
         prompt_cut(owner)
         declared(owner)
         owner = admin_write(owner)
         speech_to_text(owner)
         knowledge(owner, stranger, "notes-after-voice")
-        memory("knowledge after voice")
+        memory_reading("knowledge after voice")
         status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
         assert status == 200, (status, text)
         chat = json.loads(text)["id"]
