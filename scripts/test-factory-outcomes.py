@@ -177,6 +177,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_pr_merged_timestamp_seconds", "factory_state_dwell_seconds_bucket", "factory_review_first_grade",
                 "factory_review_rounds", "factory_review_reached", "factory_pr_live_timestamp_seconds",
                 "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
+                "factory_wip_batches", "factory_wip_batches_total",
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
                 "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
@@ -1456,7 +1457,7 @@ def check_deadline(exe, tmp):
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source=f"{s}-branches") for s in ("nixos-config", "skills", "herman")} \
-        | {key(failed, source="flake-lock")} \
+        | {key(failed, source="flake-lock")} | {key(failed, source="deploy-journal")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
@@ -1482,7 +1483,7 @@ def check_default_deadline(exe, fo, tmp):
         state.mkdir()
         if first == "fetch":
             clone.mkdir()
-        calls, moved = [], [0.0]
+        calls, moved, journal = [], [0.0], []
         base = (time.monotonic(), time.time())
         clock = (lambda: base[0] + moved[0]), (lambda: base[1] + moved[0])
         pick = {time.CLOCK_REALTIME: clock[1]}.get
@@ -1494,6 +1495,9 @@ def check_default_deadline(exe, fo, tmp):
         real = {n: getattr(time, n) for n in fakes}, subprocess.run
 
         def fake(cmd, *a, timeout=None, **k):
+            if cmd[0] == "journalctl":
+                journal.append(timeout)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
             op = next((w for w in ("fetch", "clone", "cat-file", "merge-base", "graphql") if w in cmd), cmd[0])
             calls.append((op, timeout))
             moved[0] += {1: 50, 2: 0, 3: 150, 4: 19.7}.get(len(calls), 30)
@@ -1528,10 +1532,11 @@ def check_default_deadline(exe, fo, tmp):
             sys.modules["factory_outcomes"] = fo
         want = [(first, cap), ("cat-file", 60), ("graphql", 120), ("graphql", 20), ("graphql", 0.3)]
         check(rc == 0 and out.exists() and [op for op, _ in calls] == [op for op, _ in want]
-              and all(isinstance(t, (int, float)) and abs(t - w) < 0.05 for (_, t), (_, w) in zip(calls, want)),
+              and all(isinstance(t, (int, float)) and abs(t - w) < 0.05 for (_, t), (_, w) in zip(calls, want))
+              and journal == [30],
               f"the default deadline is 220 s after the run begins and each git and gh call gets the smaller of its own"
-              f" cap and the time left, none once it is gone: with the {first} first, calls and timeouts {calls}, want"
-              f" {want} (rc {rc!r})")
+              f" cap and the time left, none once it is gone, the deploy journal read (on a clock it does not move) "
+              f"its 30 s: with the {first} first, calls and timeouts {calls}, want {want}, journal {journal} (rc {rc!r})")
 
 
 def check_promql(fo, tmp, promtool):

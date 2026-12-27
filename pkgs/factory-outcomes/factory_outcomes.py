@@ -920,7 +920,7 @@ def batches(clone: pathlib.Path, lines: list[str], since: float) -> dict[str, li
 
     def revs(sha: str) -> frozenset[str] | None:
         if sha not in seen:
-            r = git(clone, "rev-list", "--first-parent", f"--since=@{int(since)}", sha) if has(clone, sha) else None
+            r = git(clone, "rev-list", "--first-parent", f"--max-age={int(since)}", sha) if has(clone, sha) else None
             seen[sha] = frozenset(r.stdout.split()) if r and r.returncode == 0 else None
         return seen[sha]
 
