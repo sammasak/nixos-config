@@ -53,7 +53,14 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON { capabilities.builtin_tools = false; };
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
+    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
+    ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
     ENABLE_MEMORIES = "False";

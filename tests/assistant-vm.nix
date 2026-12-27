@@ -280,8 +280,19 @@ acerPkgs.testers.runNixOSTest {
             f"assistant-vm: a chat feature that adds prompt tokens or requests is on: {got}")
         status, text = api("GET", "/api/v1/configs/models/defaults", owner)
         metadata = json.loads(text).get("DEFAULT_MODEL_METADATA")
-        assert status == 200 and metadata == {"capabilities": {"builtin_tools": False}}, (
-            f"assistant-vm: built-in tools are not off by default: {status} {text}")
+        assert status == 200 and metadata == {"capabilities": {"builtin_tools": False, "file_context": True}}, (
+            f"assistant-vm: built-in tools are not off or file context is not on by default: {status} {text}")
+        machine.succeed("printf %s assistant-vm-attachment > /tmp/attachment.txt")
+        out = machine.succeed(
+            f"curl -s -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' -F file=@/tmp/attachment.txt "
+            f"'{BASE}/api/v1/files/?process_in_background=false'"
+        )
+        file_id = json.loads(out).get("id")
+        row = machine.succeed(
+            f"runuser -u assistant -- sqlite3 {DB} "
+            f"\"SELECT json_extract(data, '$.status') || '|' || json_extract(data, '$.content') FROM file WHERE id='{file_id}'\""
+        ).strip()
+        assert row == "completed|assistant-vm-attachment", f"assistant-vm: an attached text file is not kept as text without embeddings: {row} {out}"
 
 
     machine.start()

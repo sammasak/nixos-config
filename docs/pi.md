@@ -91,9 +91,14 @@ model (`DEFAULT_MODEL_METADATA`, capability `builtin_tools`): on 0.14.3 they put
 browser chat, and the owner's first one-line question carried 10967 input tokens. Follow-up and tag generation are
 off (one extra model call each per answer); title generation stays (one call of about 300 tokens per new chat). Memories,
 notes, canvas, artifacts, calendar, automations and the code interpreter are off too, so turning built-in tools back on
-for one model brings back only the always-on ones. With built-in tools off, knowledge attached to a model is not used
-under native function calling: a Knowledge collection (#2279) needs that model's `builtin_tools` capability on, or
-legacy function calling, or a tool server.
+for one model brings back only the always-on ones. With built-in tools off, a file attached to a browser chat
+reaches the model only through the capability `file_context`, which is on (without it 0.14.3 drops the file
+silently). The embedding model cannot load here (`OFFLINE_MODE`, nothing cached), so `BYPASS_EMBEDDING_AND_RETRIEVAL`
+is on: an upload's text is extracted on acer (plain text, PDF through pypdf) and goes into the prompt whole, so a
+large file costs its full length in tokens; retrieval query generation is off, as its queries would go unused.
+Knowledge attached to a model is not used under native function calling: a Knowledge collection (#2279) needs that
+model's `builtin_tools` capability on, or legacy function calling, or a tool server, and is pasted whole while the
+bypass is on.
 
 Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
 and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is
