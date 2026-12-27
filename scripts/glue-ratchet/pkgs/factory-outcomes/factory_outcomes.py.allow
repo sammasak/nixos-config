@@ -2,3 +2,4 @@ python	663	#2091	the dark factory outcome exporter (PR, review, merge, deploy, l
 python	+2	#2136	the import of the factory-machine table the item states and limits are built from, beside the script or from pkgs/factory-machine
 python	+12	#2250	the pool refs read page by page under refs/heads/ to --max-pages and compare asked 100 refs a query; retire with the #2091 row
 python	+17	#2144	the transitions settle observes, returned and fired through factory_machine.fire only after the state file is saved, with a seed table of the rows it can fire, the rows it cannot see left out, and the --transitions argument
+python	+7	#2153	unattended() reads the PR's own comments and reviews for a Picker merge (#2101) comment and holds them to machine lines or a slot signature; retire with the #2091 row

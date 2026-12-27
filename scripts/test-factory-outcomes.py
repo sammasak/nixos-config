@@ -517,8 +517,9 @@ def check_states(fo, exe):
     counted once per entry into a state, a left state adds its time to the dwell sum, count and buckets, all kept through the
     state file across runs, and an unread repository's items are kept as they were. A slot is busy with a live claim
     (running or fix), free with an empty work dir, else stuck. A merged PR with a closing issue is unattended when every
-    issue comment from the implement claim to the merge is only Slot:, Job:, Grade: and Evidence: lines or a merge
-    comment. Two merged PRs sharing a Session: export
+    issue comment from the implement claim to the merge is only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:,
+    Prove:, Prove-retry: and Main: lines or a merge comment, and, when the PR holds a Picker merge (#2101) comment, so is
+    every comment of the PR's own to the merge. Two merged PRs sharing a Session: export
     tokens unknown and no number, never a query, even over a kept known row (#1856)."""
     now = datetime.fromisoformat(NOW).timestamp()
 
@@ -669,6 +670,35 @@ def check_states(fo, exe):
     check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
           f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
           f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
+    sha = "c" * 40
+    issued = [(60, "Slot: msi-ms7758-dev2\nJob: implement"),
+              (40, f"Done: PR #38 (head {sha})\n\nThe check passed.\n\n-- msi-ms7758-dev2"),
+              (39, "Freed: msi-ms7758-dev2")]
+    reviewed = [(30, "Slot: msi-ms7758-dev1\nJob: review"), (20, f"Review by an independent worker.\n\nGrade: 9/10 "
+                f"(head {sha})\nEvidence: ran the test\n- rc=0\n\n-- msi-ms7758-dev1"),
+                (12, f"Prove: acer-swift (head {sha})\nMain: {'d' * 40}"),
+                (3, f"Picker merge (#2101): head {sha}, graded 9/10 with Evidence: by an independent review")]
+    cases = [pr(38, issue=9, merged=4, on_issue=issued, comments=reviewed),
+             pr(39, issue=9, merged=4, on_issue=[*issued, (35, "Timeout: msi-ms7758-dev2")],
+                comments=[*reviewed, (11, f"Prove-retry: acer-swift (head {sha})\nMain: {'d' * 40}")]),
+             pr(40, issue=9, merged=4, on_issue=issued, comments=[*reviewed, (15, "Also fix x.")]),
+             pr(41, issue=9, merged=4, on_issue=[*issued, (15, "Also fix x.")], comments=reviewed),
+             pr(42, issue=9, merged=4, on_issue=issued, comments=[*reviewed, (1, "Merged, thanks.")]),
+             pr(43, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, "Also fix x.")]),
+             pr(44, issue=9, merged=4, on_issue=[*issued, (35, f"Done: PR #44 (head {sha})\nAlso fix x.")],
+                comments=reviewed),
+             pr(45, issue=9, merged=4, on_issue=[*issued, (35, "Looks good.\n-- sammasak")], comments=reviewed),
+             pr(46, issue=9, merged=4, on_issue=issued, comments=reviewed[:3])
+             | {"reviews": {"nodes": [{"body": "Also fix x.", "createdAt": ago(15)}]}},
+             pr(47, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, f"> {fo.PICKED}\nWhy?")])]
+    got = [fo.unattended(p) for p in cases]
+    check(got == [True, True, False, False, True, True, False, False, True, True], f"unattended picker merge: "
+          f"Done:, Freed:, Timeout:, Prove:, Prove-retry: and Main: lines are machine lines, a comment whose last line is "
+          f"a slot's push-filter signature `-- <slot>` is a slot's, and a PR holding a Picker merge (#2101) comment "
+          f"counts only when its own comments and reviews to the merge are such comments too; a human comment on the "
+          f"issue or on such a PR before the merge makes it attended, one after the merge, on a PR without that comment "
+          f"or quoting it does not, and neither a Done: line beside unsigned prose nor a signature naming no slot is "
+          f"a slot's ({got})")
 
     sys.path.insert(0, str(pathlib.Path(exe).resolve().parent))
     import pr_tokens
