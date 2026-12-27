@@ -18,11 +18,13 @@ does not have is unknown, never a no.
 
 The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
 --probes (read for its hosts and which are scheduled) only on its own reading: a `Live: PASS (<sha>) <host>` line in
-its thread after the newest Live: FAIL for that host, or a pass of the Live-check it
-names in the deploy unit's <deploy-dir>/<host>.live (nixos-config#1972); the earliest of those is the stamp. Generic
-probes passing prove nothing about one PR. Until then a merge since --await-since awaits live on each scheduled host
-its files reach (nixos-config#2073): every one, or when each file is hostless or under hosts/<dir>/ only the hosts of
-those dirs; a Live: FAIL or a text-only `Live: PASS (<sha>) none` marker settles it by hand. A merge whose files no
+its thread or a pass of the Live-check it names in the deploy unit's <deploy-dir>/<host>.live (nixos-config#1972),
+after the newest fail for that host from either source (a Live: FAIL line or a .live fail, merged by time,
+nixos-config#2137); the earliest such pass is the stamp. Generic probes passing prove nothing about one PR. Until then
+a merge since --await-since awaits live on each scheduled host its files reach (nixos-config#2073): every one, or when
+each file is hostless or under hosts/<dir>/ only the hosts of those dirs; a text-only `Live: PASS (<sha>) none`
+marker settles it by hand. A host whose newest reading is a fail (failed_live) awaits live, scheduled or owed or not,
+and only that host. A merge whose files no
 host's closure reads (hostless, nixos-config#2026) awaits live nowhere and is complete at merge. Nor does it await a
 host whose first deploy containing it kept the toplevel drvPath of the deploy just before, one without the merge
 (<deploy-dir>/<host>.top), unless it may touch the deploy wrapper; any unknown leaves it owed.
@@ -784,17 +786,18 @@ def live_checks(deploy_dir: pathlib.Path, hosts: list[str]) -> dict[str, dict[st
     return found
 
 
-def live_on(pr: dict[str, Any], markers: list[Live], host: str, loop: Loop) -> float | None:
-    """The earliest reading of this PR live on the host: a Live: PASS line naming the host after its newest Live: FAIL
-    there, or a pass of the PR's own Live-check in the host's .live record; None without one."""
+def live_on(pr: dict[str, Any], markers: list[Live], host: str, loop: Loop) -> tuple[float | None, bool]:
+    """(stamp, failing) from this PR's readings on the host, its Live: PASS|FAIL lines naming the host and the pass or
+    fail of its own Live-check in the host's .live record, merged by time: the stamp is the earliest pass after the
+    newest fail, None without one; failing is whether a fail is the newest reading (a pass at the same time loses)."""
     entry = loop.checks.get(host, {}).get(str(pr["number"]))
-    mine = sorted((epoch(m.at), m.result) for m in markers if m.host == host and m.at)
-    failed = max((t for t, r in mine if r == "fail"), default=float("-inf"))
-    times = [t for t, r in mine if r == "pass" and t > failed]
-    if isinstance(entry, dict) and entry.get("result") == "pass" and isinstance(entry.get("at"), NUM) \
+    mine = [(epoch(m.at), m.result) for m in markers if m.host == host and m.at]
+    if isinstance(entry, dict) and entry.get("result") in ("pass", "fail") and isinstance(entry.get("at"), NUM) \
             and not isinstance(entry.get("at"), bool):
-        times.append(float(entry["at"]))
-    return min(times, default=None)
+        mine.append((float(entry["at"]), entry["result"]))
+    failed = max((t for t, r in mine if r == "fail"), default=None)
+    stamp = min((t for t, r in mine if r == "pass" and (failed is None or t > failed)), default=None)
+    return stamp, stamp is None and failed is not None
 
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
@@ -882,14 +885,14 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
             out.add("factory_pr_deployed_timestamp_seconds", stamp, **lab, host=host)
     recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
     if deploys is not None and recent:
-        owed = set() if marker is not None and (marker.result == "fail" or marker.host == "none") \
+        owed = set() if marker is not None and marker.host == "none" \
             or epoch(pr["mergedAt"]) <= loop.since else reached(pr, loop.targets)
         owed -= {h for h in owed if f"{repo}#{pr['number']}@{h}" in state.same}
         for host, t in loop.targets.items():
-            at = live_on(pr, markers, host, loop)
+            at, failing = live_on(pr, markers, host, loop)
             if at is not None:
                 out.add("factory_pr_verified_live_timestamp_seconds", at, **lab, host=host)
-            elif t["scheduled"] and host in owed:
+            elif failing or t["scheduled"] and host in owed:
                 awaiting = True
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
     return pr_state(pr, verdicts, awaiting)
