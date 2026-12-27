@@ -19,8 +19,9 @@ not reach them.
 pkgs/authentik is nixpkgs' pkgs/by-name/au/authentik at the pin, with the version, the hashes and the comment lines
 changed, and two packaging edits that 2026.5.10 needs: the Rust worker links nixpkgs' aws-lc through pkg-config
 (aws-lc-sys 0.45 honours the cargo hook's `AWS_LC_SYS_USE_SYSTEM=1`), and the Python set takes msgspec in place of
-drf-orjson-renderer, as upstream did. The x86_64-linux web UI dependency hash is the only one, so aarch64 throws at
-evaluation.
+drf-orjson-renderer, as upstream did. The x86_64-linux web UI dependency hash is the only one, so `meta.platforms` is
+x86_64-linux alone and the aarch64 pkgs-dir set leaves it out (flake-modules/pkgs-dir.nix keeps only a package
+available on its system).
 
 Delete trigger: nixpkgs carries 2026.8.7 or later, or 2026.5.10 or later in 2026.5. Then delete pkgs/authentik, its
 overlay line and the assertion, and move through the series with the authentik-restore-rehearsal.
