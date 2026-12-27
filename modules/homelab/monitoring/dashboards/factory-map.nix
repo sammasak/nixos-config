@@ -1796,11 +1796,13 @@ let
       title = "1 Review not started";
       description = "Longest time in 24 h that an open PR with no grade on its head had no reviewer, when over 20 min (FactoryReviewUnclaimed); 0 when every review started within 20 min.";
       expr = "max(max_over_time(factory_state_unassigned_oldest_seconds{${picker},state=\"review\"}[24h]) > 1200)";
+      present = "count(factory_state_unassigned_oldest_seconds{${picker},state=\"review\"})";
     }
     {
       title = "7 Ready, slot free";
       description = "Longest time in 24 h that an issue sat in Ready while a worker slot was free, when over 30 min (FactoryReadyUnclaimed names the WIP count that holds implement back); 0 when none did.";
       expr = "max_over_time((max(factory_state_unassigned_oldest_seconds{${picker},state=\"ready\"}) and on () (sum(factory_slots{${job},state=\"free\"}) > 0))[24h:5m]) > 1800";
+      present = "count(factory_state_unassigned_oldest_seconds{${picker},state=\"ready\"})";
     }
     {
       title = "4 Worker pane blocked";
@@ -2119,7 +2121,7 @@ in
       i: f:
       (if f.raw or false then rawTile else tile) f.title f.description (grid (i * 3) 59 3 3) (f.unit
         or "s"
-      ) (orZero f.expr) failed
+      ) "(${f.expr}) or on () (0 * ${f.present})" failed
     ) failures
   );
 }
