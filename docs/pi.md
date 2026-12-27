@@ -112,7 +112,7 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Admin section | State, and what pins it |
 |---------------|-------------------------|
 | General | On, from the sign-in pins: `WEBUI_URL`, `ENABLE_SIGNUP=False`, `DEFAULT_USER_ROLE=pending`, `ENABLE_API_KEYS=False`, `ENABLE_COMMUNITY_SHARING=False` |
-| Features | Memories, notes, canvas, artifacts, calendar, automations off (#2278's `ENABLE_*`); channels, teams and apps off by the package's defaults; Tether off (`ENABLE_TETHER=False`): it lets a user's own device serve models and tools through acer, which friends must not do |
+| Features | On, pinned from the owner's admin export of 28 Dec (`ENABLE_*=True`): memories, notes, canvas, artifacts, calendar, automations, apps, channels, comments, tasks, Tether and context compaction (`CONTEXT_COMPACTION_TOKEN_CAP=80000`). Memories and notes add prompt tokens when used (#2278 had them off). Tether lets a signed-in user's own device serve models and tools through acer: only the two admins sign in today, and it must be off for the user role before any friend account gets that role |
 | System Model | Title generation on (package default); follow-up, tags, retrieval and search query generation off (`ENABLE_*_GENERATION=False`): one extra model call each |
 | Users, Groups | Database rows by design: Authentik sign-in creates each user, `OAUTH_ADMIN_ROLES=assistant-owners` with `ENABLE_OAUTH_ROLE_MANAGEMENT` sets the role at every sign-in. The group is the owner and the coordinator's operator login `claude-coordinator`, both from the blueprint (#2150) |
 | Teams | Off, the package's `ENABLE_TEAMS` default |
