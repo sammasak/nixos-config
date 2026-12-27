@@ -327,7 +327,10 @@ in
                 echo "artex-rendered: seed ${name} passed" >&2
                 exit 1
               fi
-              grep -qx ${lib.escapeShellArg "rendered: ${s.reason}"} seed
+              if ! grep -qx ${lib.escapeShellArg "rendered: ${s.reason}"} seed; then
+                cat seed >&2
+                exit 1
+              fi
               echo ${lib.escapeShellArg "seed ${name} red: ${s.reason}"}
               touch $out
             ''
