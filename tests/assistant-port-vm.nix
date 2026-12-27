@@ -17,7 +17,12 @@ acerPkgs.testers.runNixOSTest {
       ../modules/homelab/assistant.nix
       seed
     ];
+    services.prometheus.exporters.node = {
+      enable = true;
+      extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+    };
     systemd.tmpfiles.rules = [
+      "d /run/node-exporter-textfile 0755 root root -"
       "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=x\\nOAUTH_CLIENT_SECRET=x\\n"
     ];
     homelab.assistant = {
