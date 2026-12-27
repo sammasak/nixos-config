@@ -65,6 +65,8 @@ in
         TimeoutStartSec = 1980;
         MemoryMax = "64M";
         Nice = 10;
+        CPUWeight = 800;
+        IOWeight = 800;
         ExecStart = lib.escapeShellArgs [
           (lib.getExe picker)
           "--apply"
@@ -84,17 +86,8 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--prove"
           "acer-swift"
-        ];
-        ExecStartPost = [
-          (lib.escapeShellArgs [
-            (lib.getExe pkgs.gawk)
-            ''BEGIN { print "factory_pick_last_success_timestamp_seconds", systime() > "${stamp}.tmp" }''
-          ])
-          (lib.escapeShellArgs [
-            "${pkgs.coreutils}/bin/mv"
-            "${stamp}.tmp"
-            stamp
-          ])
+          "--stamp"
+          stamp
         ];
       };
     };
@@ -117,9 +110,19 @@ in
         in
         config.homelab.herdrMetrics.enable
         && lib.elem "d ${stampDir} 0755 ${user} - -" config.systemd.tmpfiles.rules
-        && writes "ExecStartPost"
-        && !(writes "ExecStartPre");
-      message = "modules/homelab/factory-pick.nix stamps ${stamp} in ExecStartPost alone, after a tick that succeeded, into the textfile directory homelab.herdrMetrics serves: a stamp before or on a failed tick hides FactoryPickStale.";
+        && writes "ExecStart"
+        && !(writes "ExecStartPre")
+        && !(writes "ExecStartPost");
+      message = "modules/homelab/factory-pick.nix hands ${stamp} to the picker's --stamp alone, which writes the time of success on exit 0 only, into the textfile directory homelab.herdrMetrics serves: a stamp before or on a failed tick hides FactoryPickStale.";
+    }
+    {
+      assertion =
+        let
+          sc = config.systemd.user.services.factory-pick.serviceConfig;
+          herdr = config.home-manager.users.${user}.systemd.user.services.herdr.Service or { };
+        in
+        sc.CPUWeight > (herdr.CPUWeight or 100) && sc.IOWeight > (herdr.IOWeight or 100);
+      message = "modules/homelab/factory-pick.nix weighs factory-pick.service above herdr.service, its sibling in app.slice that holds every pane: at equal weight a pane's test run held each tick past its deadline on 26 Dec (#2216).";
     }
     {
       assertion = config.sam.profile.devTools && config.users.users.${user}.linger == true;
