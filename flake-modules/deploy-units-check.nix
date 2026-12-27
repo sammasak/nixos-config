@@ -335,14 +335,14 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and its own deploy every 15 min by day, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), msi, asus and black-pi every 15 min on msi's weekdays with each last run 4 h before power-off (#1926)"
+            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), msi, asus and black-pi every 15 min on msi's weekdays with each last run 4 h before power-off (#1926)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
-                OnCalendar = "*-*-* 08..19:00/15";
+                OnCalendar = "*-*-* 09..19:00/15";
                 Persistent = false;
               }
               && lenovo.config.systemd.timers.deploy-lenovo.timerConfig == {
-                OnCalendar = "*-*-* 08..19:07/15";
+                OnCalendar = "*-*-* 09..19:07/15";
                 Persistent = false;
               }
               && !(c.systemd.timers ? deploy-lenovo)

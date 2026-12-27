@@ -32,7 +32,7 @@ let
     let
       m = builtins.match "(.* )?([0-9]{2})(\\.\\.([0-9]{2}))?:([0-9]{2})(/([0-9]+))?" spec;
       minute = lib.toIntBase10 (lib.elemAt m 4);
-      step = if lib.elemAt m 6 == null then 60 else lib.toIntBase10 (lib.elemAt m 6);
+      step = if lib.elemAt m 6 == null then 60 else lib.max 1 (lib.toIntBase10 (lib.elemAt m 6));
       at = hour: lib.toIntBase10 hour * 60 + minute;
     in
     if m == null then
