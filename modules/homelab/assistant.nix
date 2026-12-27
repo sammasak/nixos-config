@@ -30,7 +30,15 @@ let
     ENABLE_API_KEYS = "False";
     ENABLE_COMMUNITY_SHARING = "False";
     ENABLE_ADMIN_CHAT_ACCESS = "False";
+    ENABLE_BEARER_SESSIONS = "False";
     DEFAULT_USER_ROLE = "pending";
+    WEBUI_ADMIN_EMAIL = "bootstrap@assistant.invalid";
+    WEBUI_ADMIN_NAME = "Bootstrap, never signs in";
+    WEBUI_ADMIN_PASSWORD = "unused-password-sign-in-is-off";
+    ENABLE_OAUTH_ROLE_MANAGEMENT = "True";
+    OAUTH_ROLES_CLAIM = "groups";
+    OAUTH_ADMIN_ROLES = "assistant-owners";
+    OAUTH_ALLOWED_ROLES = "";
     ENABLE_OAUTH_SIGNUP = "True";
     OAUTH_MERGE_ACCOUNTS_BY_EMAIL = "False";
     OAUTH_PROVIDER_NAME = "Authentik";

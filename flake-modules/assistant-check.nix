@@ -22,6 +22,15 @@ in
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: retired path or wrong unit paths" ];
         };
+        assistant-vm-guard-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-guard-seed";
+          drv =
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.WEBUI_ADMIN_EMAIL = lib.mkForce "";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [ "assistant-vm: a non-owner became admin on an empty database" ];
+        };
       };
     };
 }
