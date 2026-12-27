@@ -11,6 +11,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+from urllib.parse import parse_qs, urlsplit
 
 EXPECTED_LOGIN = {
     "name": "default-authentication-login",
@@ -340,7 +341,7 @@ def snapshot():
 
 
 def assert_open_webui():
-    from django.test import RequestFactory
+    from django.test import Client, RequestFactory
     from django.urls import reverse
     from authentik.blueprints.models import BlueprintInstance
     from authentik.core.models import Application, Group, User
@@ -368,6 +369,7 @@ def assert_open_webui():
         "jwks_uri": discovery["jwks_uri"],
         "discovery_issuer": discovery["issuer"],
         "client_type": provider.client_type,
+        "grant_types": provider.grant_types,
         "client_id": provider.client_id,
         "client_secret": provider.client_secret,
         "scopes": sorted(m.scopemapping.scope_name for m in mappings),
@@ -397,6 +399,7 @@ def assert_open_webui():
         "jwks_uri": "https://auth.sammasak.dev/application/o/open-webui/jwks/",
         "discovery_issuer": "https://auth.sammasak.dev/application/o/open-webui/",
         "client_type": "confidential",
+        "grant_types": ["authorization_code"],
         "client_id": "open-webui",
         "client_secret": "isolated-open-webui-secret",
         "scopes": ["email", "openid", "profile"],
@@ -446,6 +449,40 @@ def assert_open_webui():
         emit({"open_webui_access_wrong": access})
         raise SystemExit(1)
     assert bindings == [["assistant-owners", None, None, True, False]], bindings
+    from django.conf import settings
+
+    settings.TEST = True
+    client = Client()
+    client.force_login(users["owner"])
+
+    def authorize():
+        response = client.get(
+            "/application/o/authorize/",
+            {
+                "client_id": "open-webui",
+                "response_type": "code",
+                "redirect_uri": "https://chat.sammasak.dev/oauth/oidc/callback",
+                "scope": "openid email profile",
+                "state": "isolated-state",
+            },
+            secure=True,
+            HTTP_HOST="auth.sammasak.dev",
+        )
+        location = urlsplit(response.get("Location", ""))
+        error = parse_qs(location.query).get("error")
+        return [response.status_code, location.path, error]
+
+    granted = authorize()
+    OAuth2Provider.objects.filter(pk=provider.pk).update(grant_types=[])
+    refused = authorize()
+    OAuth2Provider.objects.filter(pk=provider.pk).update(
+        grant_types=provider.grant_types
+    )
+    settings.TEST = False
+    emit({"open_webui_authorize": granted, "open_webui_authorize_no_grant": refused})
+    assert granted[0] == 302 and granted[2] is None, granted
+    assert granted[1].startswith("/if/flow/"), granted
+    assert refused == [302, "/oauth/oidc/callback", ["invalid_request"]], refused
 
 
 def assert_bindings():
@@ -817,6 +854,12 @@ def assert_state():
     assert len(mappings) == 3 and None not in mappings, scopes
     assert scopes == ["email", "openid", "profile"], scopes
     assert grafana.client_id == "isolated-client-id"
+    grants = {
+        p.name: sorted(p.grant_types) for p in OAuth2Provider.objects.order_by("name")
+    }
+    emit({"oauth2_grant_types": grants})
+    assert grants["grafana"] == ["authorization_code"], grants
+    assert all("authorization_code" in g for g in grants.values()), grants
     gate = ProxyProvider.objects.get(name="sammasak-domain-gate")
     embedded = Outpost.objects.get(managed=MANAGED_OUTPOST)
     emit(
