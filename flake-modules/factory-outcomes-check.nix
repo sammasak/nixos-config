@@ -11,6 +11,10 @@
                 pkgs.python3
                 pkgs.git
               ];
+              passthru.selectedBy = [
+                ../pkgs/factory-machine/factory_machine.py
+                ../pkgs/factory-machine/table.json
+              ];
             }
             ''
               mkdir -p scripts/fixtures
