@@ -43,6 +43,12 @@
   ["pane", "waiting", "pane", null],
   ["pane", "working", "pane", null]
  ],
+ "stages": [
+  [1, "working", "Is it safe, and does it do its one thing?"],
+  [2, "integration", "Stage 1, and: does it keep its contracts with the services around it?"],
+  [3, "quality", "Stage 2, and: are the failure modes handled and the numbers real?"],
+  [4, "maintainability", "Everything: glue, structure, docs, tests."]
+ ],
  "sizes": [
   ["work-item", "running", "size:xs", 45],
   ["work-item", "running", "size:s", 75],
@@ -63,6 +69,7 @@
   ["work-item", "untriaged", "pr_linked", "", "review", "coordinator", null],
   ["work-item", "untriaged", "unparsed", "", "hold", "picker", null],
   ["work-item", "untriaged", "hold", "", "hold", "picker", "3x"],
+  ["work-item", "ready", "implement", "paused", "ready", "picker", null],
   ["work-item", "ready", "implement", "", "running", "picker", null],
   ["work-item", "ready", "hold", "", "hold", "picker", "3x"],
   ["work-item", "running", "close", "done_pr", "review", "picker", null],
@@ -88,6 +95,7 @@
   ["work-item", "mergeable", "grade", "", "fix", "slot", null],
   ["work-item", "mergeable", "head_pushed", "", "review", "coordinator", null],
   ["work-item", "mergeable", "prove", "", "mergeable", "picker", null],
+  ["work-item", "mergeable", "merge", "paused", "mergeable", "coordinator", null],
   ["work-item", "mergeable", "merge", "deploy_repo", "merged_not_live", "coordinator", null],
   ["work-item", "mergeable", "merge", "", "completed", "coordinator", null],
   ["work-item", "mergeable", "unparsed", "", "hold", "picker", null],

@@ -93,7 +93,6 @@ let
       address = "192.168.10.235";
       slots = true;
       sleeps = true;
-      alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
@@ -106,7 +105,6 @@ let
       address = "192.168.10.113";
       slots = true;
       sleeps = true;
-      alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
       gpu = "nvidia";
       sunshine = 47989;

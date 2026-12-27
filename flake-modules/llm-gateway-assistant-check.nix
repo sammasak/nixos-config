@@ -8,7 +8,6 @@ let
     "${lib.getExe pkgs.llmGateway} ${(pkgs.formats.toml { }).generate "llm-gateway.toml" settings}";
   base = builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway.toml);
   assistant = import ../modules/homelab/llm-gateway-assistant.nix;
-  inherit (assistant.settings) projects;
   deployed = acer.homelab.llmGateway.settings;
   extend = module: (host.extendModules { modules = [ module ]; }).config;
   on = extend { homelab.llmGateway.assistant.enable = true; };
@@ -17,6 +16,9 @@ let
     homelab.llmGateway.asus.enable = lib.mkForce false;
   };
   onCatalog = on.homelab.llmGateway.settings;
+  inherit (assistant.settings onCatalog) projects;
+  local = assistant.localModels onCatalog;
+  everyModel = map (m: "${m.provider}/${m.id}") onCatalog.models;
   kinds = lib.listToAttrs (map (p: lib.nameValuePair p.name p.kind) onCatalog.providers);
   selfHosted = m: kinds.${m.provider} == "self-hosted";
   admits =
@@ -61,7 +63,7 @@ let
     project:
     map (a: a.message) (
       lib.filter (a: !a.assertion) (
-        assistant.assertions (if project == null then { } else { assistant = project; })
+        assistant.assertions onCatalog (if project == null then { } else { assistant = project; })
       )
     );
   with' = attrs: projects.assistant // attrs;
@@ -90,6 +92,10 @@ let
     models-auto = with' { models = [ "auto" ]; };
     models-absent = removeAttrs projects.assistant [ "models" ];
     models-cloud-id = with' { models = [ "gemini/gemini-3.6-flash" ]; };
+    models-local-unnamed = with' { models = [ "local" ]; };
+    models-named-and-cloud-id = with' {
+      models = projects.assistant.models ++ [ "gemini/gemini-3.6-flash" ];
+    };
     models-local-and-best = with' {
       models = [
         "local"
@@ -103,6 +109,8 @@ let
     assistant = {
       reached = reached assistantOn;
       allows = lib.genAttrs [ "auto" "best" "local" ] (allows assistantOn);
+      listed = assistantOn.models;
+      byName = lib.genAttrs everyModel (allows assistantOn);
     };
     open-webui = {
       reached = reached onCatalog.projects.open-webui;
@@ -145,6 +153,14 @@ in
               }
             )
             "llm-gateway-assistant: the assistant project does not refuse auto and best and allow local: ${builtins.toJSON report.assistant.allows}";
+          assert lib.assertMsg
+            (
+              local != [ ]
+              && report.assistant.listed == [ "local" ] ++ local
+              && report.assistant.byName == lib.genAttrs everyModel (n: builtins.elem n local)
+              && hosted everyModel != [ ]
+            )
+            "llm-gateway-assistant: the assistant project does not list local and each self-hosted tier-3 model by name, or it allows a hosted model by name: ${builtins.toJSON report.assistant}";
           assert lib.assertMsg (
             failing projects.assistant == [ ]
           ) "llm-gateway-assistant: the pinned project fails: ${toString (failing projects.assistant)}";

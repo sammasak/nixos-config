@@ -19,6 +19,37 @@ let
         }).config.assertions
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
+  promptCut = {
+    DEFAULT_MODEL_METADATA = ''{"capabilities":{"builtin_tools":false,"file_context":true}}'';
+    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
+    ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
+    ENABLE_FOLLOW_UP_GENERATION = "False";
+    ENABLE_TAGS_GENERATION = "False";
+    ENABLE_MEMORIES = "False";
+    ENABLE_NOTES = "False";
+    ENABLE_CANVAS = "False";
+    ENABLE_ARTIFACTS = "False";
+    ENABLE_CALENDAR = "False";
+    ENABLE_AUTOMATIONS = "False";
+    ENABLE_CODE_INTERPRETER = "False";
+  };
+  pinnedMessage =
+    name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
+  promptFacts =
+    env:
+    lib.mapAttrs (n: _: {
+      value = env.${n} or null;
+      pinned = pinnedMessage n (failed {
+        ${n} = "seed";
+      });
+    }) promptCut;
+  acerEnv = acer.config.systemd.services.assistant.environment;
+  flippedEnv =
+    (acer.extendModules {
+      modules = [
+        { systemd.services.assistant.environment.ENABLE_TAGS_GENERATION = lib.mkForce "True"; }
+      ];
+    }).config.systemd.services.assistant.environment;
   test =
     seed:
     import ../tests/assistant-vm.nix {
@@ -29,6 +60,23 @@ in
 {
   perSystem =
     { pkgs, system, ... }:
+    let
+      promptCheck =
+        name: env:
+        pkgs.runCommand name
+          {
+            nativeBuildInputs = [ pkgs.jq ];
+            facts = builtins.toJSON (promptFacts env);
+            want = builtins.toJSON promptCut;
+          }
+          ''
+            if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat: $facts"
+              exit 1
+            fi
+            touch $out
+          '';
+    in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         assistant-vm = test { };
@@ -53,6 +101,12 @@ in
             )
             "assistant-password-assertion: the bootstrap password assertion does not fire exactly when password sign-in or the login form is on";
           pkgs.writeText "assistant-password-assertion" "ok";
+        assistant-prompt-assertion = promptCheck "assistant-prompt-assertion" acerEnv;
+        assistant-prompt-assertion-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-prompt-assertion-seed";
+          drv = promptCheck "assistant-prompt-assertion-flipped" flippedEnv;
+          expectedBuilderLogEntries = [ "assistant-prompt-assertion: acer's assistant.service does not pin" ];
+        };
         assistant-vm-password-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-password-seed";
           drv =
