@@ -163,10 +163,14 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
-  skips the wipe with `Result=exec-condition`, so Stuck:, not Freed:), then comments `Freed: <host>-<slot>`
-  on the item (#1879). With `worker_work_entries` at exactly 0 it starts `container-idle-restart-<slot>` alone (no
-  reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no reading nothing; a slot being freed takes
-  no new job in that pass (#1933). Host, slot, repository and N
+  skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
+  `InactiveExitTimestampMonotonic` not older than its `ConditionTimestampMonotonic`), its `~/work` condition passed, so
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, for up to 90 min
+  after the claim's last comment, then Stuck:, #2176), then
+  comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
+  `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
+  reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,
+  #2176); a slot being freed takes no new job in that pass (#1933). Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
   line, and the pass goes on to the other slots and still exits 0 (#1879); a `Freed:` after the claim ends the freeing for that claim. One `Stuck:` is retried once on the next pass, with
@@ -183,7 +187,12 @@ pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
 `implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
-build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
+repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
+(#2176): the first comments `Unmatched: <host>-<slot>` and `Pane: <repo>#<N>` on the claimed item, the next exits the
+pane and frees the slot with the snapshot of the pane's task `<repo>-<N>` before the reset, so the reset still refuses
+to discard anything the snapshot lacks. A pane whose session names no item is never reaped; one started by hand with `worker-start <repo> <N>` names one, so on a slot whose latest claim is closed it is reaped after two ticks, its task snapshot first, and an open
+claim is never counted. A `/exit` or process read that herdr answers `pane_not_found` counts as exited. Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.
