@@ -26,6 +26,8 @@ let
     ENABLE_SIGNUP = "False";
     ENABLE_LOGIN_FORM = "False";
     ENABLE_PASSWORD_AUTH = "False";
+    ENABLE_LDAP = "False";
+    WEBUI_AUTH = "True";
     ENABLE_INITIAL_ADMIN_SIGNUP = "False";
     ENABLE_API_KEYS = "False";
     ENABLE_COMMUNITY_SHARING = "False";
@@ -174,6 +176,12 @@ in
         message = "homelab.assistant: assistant.service's environment overrides a pinned Open WebUI setting: ${
           toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
         }.";
+      }
+      {
+        assertion =
+          env.WEBUI_ADMIN_PASSWORD or "" == ""
+          || env.ENABLE_PASSWORD_AUTH or "" == "False" && env.ENABLE_LOGIN_FORM or "" == "False";
+        message = "homelab.assistant: the bootstrap admin, which holds Open WebUI's first-user slot, has WEBUI_ADMIN_PASSWORD as a literal anyone can read in this repository, so ENABLE_PASSWORD_AUTH and ENABLE_LOGIN_FORM must stay \"False\", or anyone could sign in with it as admin.";
       }
       {
         assertion = !lib.any forbidden (lib.attrNames env);

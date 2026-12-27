@@ -26,6 +26,13 @@ let
       preferred_username = "friend";
       groups = [ "home-friends" ];
     };
+    impostor = {
+      sub = "e9a7b5c3-1f2d-4e6a-8b9c-0d1e2f3a4b5c";
+      email = "owner@sammasak.dev";
+      name = "Impostor";
+      preferred_username = "impostor";
+      groups = [ "assistant-owners" ];
+    };
     stranger = {
       sub = "c4f8a2b6-3d5e-4f70-9182-a3b4c5d6e7f8";
       email = "stranger@example.test";
@@ -105,6 +112,8 @@ acerPkgs.testers.runNixOSTest {
     PEOPLE = ${builtins.toJSON people}
     BOOTSTRAP = "bootstrap@assistant.invalid"
     ORIGIN = "https://chat.sammasak.dev"
+    ACTION_PROHIBITED = "The requested action has been restricted as a security measure."
+    ACCESS_PROHIBITED = "You do not have permission to access this resource. Please contact your administrator for assistance."
     OVERRIDES = {
         "ui.enable_signup": "true",
         "ui.enable_login_form": "true",
@@ -151,6 +160,26 @@ acerPkgs.testers.runNixOSTest {
         ).strip()
 
 
+    def browser_post(path, body):
+        out = machine.succeed(
+            f"curl -s -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Content-Type: application/json' "
+            f"-d '{json.dumps(body)}' {BASE}{path}"
+        )
+        text, _, status = out.rpartition("\n")
+        return int(status), json.loads(text).get("detail") if text.startswith("{") else text
+
+
+    def password_closed():
+        env = dict(kv.split("=", 1) for kv in shlex.split(show("assistant.service", "Environment")["Environment"]))
+        bootstrap = {"email": env["WEBUI_ADMIN_EMAIL"] or BOOTSTRAP, "password": env["WEBUI_ADMIN_PASSWORD"]}
+        got = browser_post("/api/v1/auths/signin", bootstrap)
+        assert got == (403, ACTION_PROHIBITED), f"assistant-vm: the bootstrap admin signs in with its password: {got}"
+        got = browser_post("/api/v1/auths/ldap", {"user": bootstrap["email"], "password": bootstrap["password"]})
+        assert got == (400, "LDAP authentication is not enabled"), f"assistant-vm: LDAP sign-in open: {got}"
+        got = browser_post("/api/v1/auths/signup", {"name": "x", "email": "signup@example.test", "password": "signup-password"})
+        assert got == (403, ACCESS_PROHIBITED), f"assistant-vm: password signup open: {got}"
+
+
     def serving():
         machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
         assert json.loads(machine.succeed(f"curl -fsS {BASE}/health")) == {"status": True}
@@ -158,9 +187,7 @@ acerPkgs.testers.runNixOSTest {
         assert listen == [f"127.0.0.1:{PORT}"], f"assistant-vm: not on loopback only: {listen}"
         assert code("GET", "/api/v1/chats/") == "401", code("GET", "/api/v1/chats/")
         assert code("GET", "/api/models") == "401", code("GET", "/api/models")
-        account = {"name": "x", "email": "stranger@example.test", "password": "stranger-password"}
-        assert code("POST", "/api/v1/auths/signup", account) == "403", "assistant-vm: password signup open"
-        assert code("POST", "/api/v1/auths/signin", account) == "403", "assistant-vm: password sign-in open"
+        password_closed()
         config = json.loads(machine.succeed(f"curl -fsS {BASE}/api/config"))
         features = config["features"]
         got = {
@@ -223,6 +250,9 @@ acerPkgs.testers.runNixOSTest {
         role, oauth = users()[PEOPLE["owner"]["email"]]
         assert role == "admin" and json.loads(oauth) == {"oidc": {"sub": PEOPLE["owner"]["sub"]}}, users()
         assert admins() == sorted([BOOTSTRAP, PEOPLE["owner"]["email"]]), users()
+        before = users()
+        impostor = signin("impostor")
+        assert impostor["token"] is None and users() == before, f"assistant-vm: a new sub took the owner's email: {impostor} {users()}"
         return owner["token"], stranger["token"]
 
 
