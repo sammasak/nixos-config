@@ -727,6 +727,12 @@ in
           assert expect "the committed grafana entry stands without the 404 on the outpost's check paths" (
             lib.hasInfix "respond /outpost.goauthentik.io/auth/* 404" caddy.extraConfig
           );
+          assert expect
+            "the committed grafana entry stands without the 400 on a request target forward auth cannot parse"
+            (
+              lib.hasInfix "@fragment vars_regexp {http.request.uri} ^[^/]|[#]\n" caddy.extraConfig
+              && lib.hasInfix "respond @fragment 400\n" caddy.extraConfig
+            );
           assert expect "a real listener off the committed eligible list is selected" (
             refusesIn { } written (select [
               "alertmanager"
