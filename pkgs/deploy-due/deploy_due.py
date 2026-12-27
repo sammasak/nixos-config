@@ -264,7 +264,7 @@ def seconds(unit: str) -> str:
     return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
 
 
-def prev(state: pathlib.Path, host: str) -> str:
+def last_good(state: pathlib.Path, host: str) -> str:
     was = rev_in(state / f"{host}.sha")
     return "none" if was == "unknown" else was[:7]
 
@@ -421,7 +421,7 @@ def healthy(a: argparse.Namespace) -> int:
     revf = a.state / f"{host}.rev"
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
-                    f"sha={sha}", f"prev={prev(a.state, host)}"], check=False)
+                    f"sha={sha}", f"prev={last_good(a.state, host)}"], check=False)
     moved(host, rev_in(revf), "merged", "skipped")
     return 1
 
@@ -569,7 +569,7 @@ def record(a: argparse.Namespace) -> int:
     boot, checked = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
-                          f"prev={prev(a.state, a.record)}", f"heavy_builds={heavy}",
+                          f"prev={last_good(a.state, a.record)}", f"heavy_builds={heavy}",
                           f"mode={'boot' if boot else 'switch'}", f"live={checked}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
@@ -602,7 +602,7 @@ def record_failure(a: argparse.Namespace) -> int:
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     say(f"deploy-{host}.service ended with {result}: recording result=fail for {sha}")
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=fail", f"reason={result}",
-                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}", f"prev={prev(a.state, host)}"],
+                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}", f"prev={last_good(a.state, host)}"],
                    check=False)
     moved(host, rev_in(revf), "merged", "failed")
     return 0
