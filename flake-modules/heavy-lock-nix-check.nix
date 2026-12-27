@@ -72,6 +72,14 @@
               ok "$(HEAVY_LOCK_HELD=1 nix eval --expr 1)" "ran held=1" "held lock: a nested call (HEAVY_LOCK_HELD) runs at once"
               ok "$(NIXOS_QA_LOCKED=1 nix eval --expr 1)" "ran held=unset" "held lock: under nixos:qa's lane (NIXOS_QA_LOCKED) runs at once"
               wait
+              touch "$TMPDIR/scheduled-gate.lock"
+              flock "$HEAVY_LOCK" sleep 4 &
+              sleep 0.5
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=1 flock -o "$TMPDIR/scheduled-gate.lock" nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc $msg" "0 ran held=1" "heavy lane held elsewhere, the caller holds the scheduled-gate lane: runs at once, no lane held idle (#2226)"
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=1 flock -o "$TMPDIR/light-work.lock" nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc" 75 "heavy lane held elsewhere, the caller holds light-work.lock: not a build lane, waits, exit 75"
+              wait
               ok "$(HEAVY_LOCK=$TMPDIR/absent nix eval --expr 1)" "ran held=unset" "no lock file: runs unlocked"
               rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=2 flock -o "$HEAVY_LOCK" nix eval --expr 1 2>&1) || rc=$?
               ok "$rc $msg" "0 ran held=1" "flock -o LOCK nix eval: the caller's flock holds it, so it runs at once"
@@ -88,7 +96,7 @@
               ok "$rc $msg $((($(date +%s) - start) >= 1))" "0 ran held=1 1" "HEAVY_LOCK_WAIT_MAX=0: no limit, waits the holder out and runs"
               wait
               ok "$(grep -c '^-t heavy-lock waited [1-9][0-9]* s for .*: nix$' "$HEAVY_LOCK.logged")" 1 "a wait is logged once to the journal (logger -t heavy-lock)"
-              ok "$(grep -c '^-t heavy-lock gave up after 1 s' "$HEAVY_LOCK.logged")" 2 "each give-up is logged to the journal"
+              ok "$(grep -c '^-t heavy-lock gave up after 1 s' "$HEAVY_LOCK.logged")" 3 "each give-up is logged to the journal"
               ok "$(grep -c 'waited 0 s' "$HEAVY_LOCK.logged")" 0 "no wait, no line"
               ok "$(grep -c 'HEAVY_LOCK_WAIT_MAX:-7200}' ${wrappers}/bin/nix)" 1 "unset, the wait is 7200 s: a slot build outlasts a gate that holds the lock for its whole run (#2073)"
               [ "$failed" = 0 ]
