@@ -47,7 +47,10 @@ let
         let
           ends = splitString "-" part;
         in
-        if length ends == 2 then lib.range (dayIndex (head ends)) (dayIndex (last ends)) else [ (dayIndex part) ]
+        if length ends == 2 then
+          lib.range (dayIndex (head ends)) (dayIndex (last ends))
+        else
+          [ (dayIndex part) ]
       ) (splitString "," spec);
   calendar =
     spec:
@@ -61,10 +64,11 @@ let
       days = concatStringsSep "," (map toString (daysOf (head words)));
       time = last words;
     };
+  daily = lib.replaceStrings [ "*-*-* " ] [ "daily " ];
   powerOf =
     h:
     if h.power != null then
-      "wakes ${h.power.wake}, off ${h.power.off}" + lib.optionalString h.power.manualOff " or by hand"
+      "wakes ${daily h.power.wake}, off ${daily h.power.off}" + lib.optionalString h.power.manualOff " or by hand"
     else if h.alwaysOnUntilOwnerSays != null then
       "kept on since ${h.alwaysOnUntilOwnerSays}"
     else if h.quiet != null then
@@ -99,9 +103,7 @@ let
       s = siteOf n;
     in
     ''
-      <li><a class="site" href="https://${esc n}/"><img class="ico" src="${iconFile s.icon}" alt=""><b>${esc n}</b><span>${esc s.about}</span></a>${
-        lib.optionalString (elem (removeSuffix ".${domain}" n) probed) ''<a class="probe" href="https://grafana.${esc domain}/d/${esc probes.uid}" title="${esc probes.title}">probe history</a>''
-      }</li>
+      <li><a class="site" href="https://${esc n}/"><img class="ico" src="${iconFile s.icon}" alt=""><b>${esc n}</b><span>${esc s.about}</span></a>${lib.optionalString (elem (removeSuffix ".${domain}" n) probed) ''<a class="probe" href="https://grafana.${esc domain}/d/${esc probes.uid}" title="${esc probes.title}">probe history</a>''}</li>
     '';
   hostCard =
     hostName: h:
@@ -115,13 +117,22 @@ let
         in
         ''data-wake-days="${wake.days}" data-wake="${wake.time}" data-off-days="${off.days}" data-off="${off.time}"''
       );
-      text = concatStringsSep " " ([ entry.name hostName h.address ] ++ entry.roles);
+      text = concatStringsSep " " (
+        [
+          entry.name
+          hostName
+          h.address
+        ]
+        ++ entry.roles
+      );
     in
     ''
       <section class="host" data-text="${esc text}" ${planned}>
       <h2><img class="ico" src="${iconFile (hostIcon entry)}" alt="">${esc entry.name}<span class="dot${
         lib.optionalString (h.power == null) " on"
-      }"></span><span class="state">${if h.power == null then "always on" else "planned window"}</span></h2>
+      }"></span><span class="state">${
+        if h.power == null then "always on" else "planned window"
+      }</span></h2>
       <p class="meta">${esc hostName} · ${esc h.address} · ${esc (concatStringsSep ", " entry.roles)} · ${esc (powerOf h)}</p>
       ${
         if mine == [ ] then
@@ -158,7 +169,11 @@ let
     ${lib.concatStrings (lib.mapAttrsToList hostCard hosts)}
     </main>
     <footer>Built by Nix from the edge's virtual hosts and sam.fleet. Icons: Adwaita, GNOME (${
-      esc (concatStringsSep " or " (map (l: l.spdxId or l.shortName) (lib.toList pkgs.adwaita-icon-theme.meta.license)))
+      esc (
+        concatStringsSep " or " (
+          map (l: l.spdxId or l.shortName) (lib.toList pkgs.adwaita-icon-theme.meta.license)
+        )
+      )
     }).</footer>
     </body>
     </html>
