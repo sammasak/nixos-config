@@ -18,6 +18,7 @@ in
     ../../modules/hardware/video/intel.nix
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
+    ../../modules/homelab/assistant-secrets.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
@@ -32,6 +33,7 @@ in
   ];
 
   homelab = {
+    assistant.enable = true;
     journalCollector.enable = true;
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;
@@ -70,6 +72,12 @@ in
           swapMax = "1536M";
         };
         "heavy.slice".high = "10G";
+      };
+      transient = {
+        "authentik-migrate.service" =
+          "Authentik's migrations: a oneshot that runs before authentik and authentik-worker start, never beside them";
+        "authentik-state-read.service" =
+          "a read-only dump of Authentik's state into the journal, started only by hand and done in seconds, never part of the steady state";
       };
       expendable = {
         "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";

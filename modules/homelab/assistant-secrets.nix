@@ -1,0 +1,77 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.homelab.assistant;
+  sopsFile = ../../secrets/homelab/assistant.yaml;
+  keyDir = "/run/assistant-gateway-key";
+  keyEnv = "${keyDir}/env";
+  extract = pkgs.writeText "assistant-gateway-key.awk" ''
+    { gsub(/"/, "") }
+    $1 == "assistant" { printf "OPENAI_API_KEY=%s\n", $2 > out; found = 1 }
+    END { exit !found }
+  '';
+in
+{
+  imports = [ ./assistant.nix ];
+
+  config = lib.mkIf cfg.enable {
+    sops = {
+      secrets =
+        lib.genAttrs
+          [
+            "assistant/oidc_client_secret"
+            "assistant/session_key"
+          ]
+          (n: {
+            inherit sopsFile;
+            key = baseNameOf n;
+            mode = "0400";
+          })
+        // {
+          "llm-gateway/project-keys.toml".restartUnits = [
+            "assistant-gateway-key.service"
+            "assistant.service"
+          ];
+        };
+      templates."assistant.env" = {
+        content = ''
+          WEBUI_SECRET_KEY=${config.sops.placeholder."assistant/session_key"}
+          OAUTH_CLIENT_SECRET=${config.sops.placeholder."assistant/oidc_client_secret"}
+        '';
+        mode = "0400";
+        restartUnits = [ "assistant.service" ];
+      };
+    };
+
+    homelab.assistant = {
+      secretsFile = config.sops.templates."assistant.env".path;
+      gatewayKeyFile = keyEnv;
+    };
+
+    systemd.services.assistant-gateway-key = {
+      description = "Extract the llm-gateway's assistant project key for assistant.service";
+      requiredBy = [ "assistant.service" ];
+      before = [ "assistant.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.gawk}/bin/awk -F ' = ' -v out=${keyEnv} -f ${extract} ${
+          config.sops.secrets."llm-gateway/project-keys.toml".path
+        }";
+        RuntimeDirectory = baseNameOf keyDir;
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateNetwork = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+      };
+    };
+  };
+}

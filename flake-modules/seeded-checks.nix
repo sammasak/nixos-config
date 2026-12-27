@@ -39,6 +39,7 @@ let
           "llm-gateway"
           "native-oidc"
           "otlp"
+          "outpost-checks"
           "routes"
         ]
         (

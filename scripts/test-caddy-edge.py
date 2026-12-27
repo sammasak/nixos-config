@@ -253,11 +253,12 @@ def stray_run(run):
     http["http_port"], http["https_port"] = plain, https
     for srv in http["servers"].values():
         srv["listen"] = [f"127.0.0.1:{scrape if srv['listen'] == [metrics_listen] else https}"]
-    seen = set()
+    seen, asked = set(), set()
 
     class Authentik(http_server.BaseHTTPRequestHandler):
         def do_GET(self):
             seen.update(v for v in (self.headers["Host"], self.headers["X-Forwarded-Host"]) if v)
+            asked.add(self.path)
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -297,6 +298,8 @@ def stray_run(run):
             for sni, host, path in (("stray-x7k2.sammasak.dev", "stray-x7k2.sammasak.dev", "/"),
                                     ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/"),
                                     ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/outpost.goauthentik.io/ping"),
+                                    ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/outpost.goauthentik.io/auth/nginx"),
+                                    ("auth.sammasak.dev", "auth.sammasak.dev:4711", "/outpost.goauthentik.io/auth/nginx"),
                                     ("auth.sammasak.dev", "auth.sammasak.dev:4711", "/")):
                 with socket.create_connection(("127.0.0.1", https), timeout=5) as raw, \
                         tls.wrap_socket(raw, server_hostname=sni) as c:
@@ -309,14 +312,18 @@ def stray_run(run):
             proc.terminate()
             proc.wait(timeout=10)
             upstream.shutdown()
-    return [line for line in body.splitlines() if line.startswith("caddy_http_")], seen
+    return [line for line in body.splitlines() if line.startswith("caddy_http_")], seen, asked
 
 
 def stray(lines):
     return [line for line in lines if "stray-x7k2" in line or ":4711" in line]
 
 
-lines, seen = stray_run(config)
+lines, seen, asked = stray_run(config)
+check("/outpost.goauthentik.io/ping" in asked and "/outpost.goauthentik.io/auth/caddy" in asked
+      and "/outpost.goauthentik.io/auth/nginx" not in asked,
+      f"a client's /outpost.goauthentik.io/auth/* stops at Caddy, ping and Caddy's own forward auth reach Authentik "
+      f"{sorted(asked)}")
 counted = [line for line in lines if line.startswith("caddy_http_requests_total{") and 'server="public"' in line]
 check(stray(lines) == [] and counted, f"a stray name or Host port adds no caddy_http_ series, the public server counts "
       f"them {stray(lines)[:3]} {counted}")
@@ -330,7 +337,7 @@ for h, _ in flatten([h for srv in seeded["apps"]["http"]["servers"].values() for
     if authentik in dials(h):
         for k in ("Host", "X-Forwarded-Host"):
             h.get("headers", {}).get("request", {}).get("set", {}).pop(k, None)
-lines, seen = stray_run(seeded)
+lines, seen, _ = stray_run(seeded)
 check(any("stray-x7k2" in line for line in lines) and any(":4711" in line for line in lines)
       and "auth.sammasak.dev:4711" in seen and "grafana.sammasak.dev:4711" in seen,
       f"seeded: with per_host and no Host rewrite the stray name and port show {len(stray(lines))} {sorted(seen)}")
