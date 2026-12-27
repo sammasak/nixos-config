@@ -24,6 +24,7 @@ import argparse
 import json
 import math
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -58,12 +59,13 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|(?:.*/)?(?:\.claude|\.agents|\.codex|\.github|\.githooks|skills|agents|secrets)/.*"
                        r"|modules/programs/cli/(?:claude-code|codex|pi)/.*|modules/homelab/finding\.md"
                        r"|flake\.(?:nix|lock)|scripts/lint_ratchet\.py|scripts/glue-ratchet/.*"
-                       r"|(?:scripts/glue-ratchet/)?(?:pkgs/(?:factory-pick|factory-outcomes|nixpkgs-weekly-lane)/.*"
-                       r"|scripts/(?:test-factory-pick|prove-pr|test-prove-pr|gate_probe)\.py"
+                       r"|(?:scripts/glue-ratchet/)?(?:pkgs/(?:factory-pick|factory-outcomes|factory-machine"
+                       r"|nixpkgs-weekly-lane)/.*"
+                       r"|scripts/(?:test-factory-pick|test-factory-machine|prove-pr|test-prove-pr|gate_probe)\.py"
                        r"|pkgs/(?:exec-pool-push-filter|worker-start)/.*|modules/(?:workers|core)/.*|lib/users\.nix"
                        r"|devenv\.(?:nix|lock|yaml)|(?:.*/)?ssh_known_hosts"
                        r"|scripts/test-(?:exec-pool-push-filter|worker-start|workers-eval|worker-permissions)\.py"
-                       r"|flake-modules/(?:exec-pool-push-filter|worker-start)-check\.nix"
+                       r"|flake-modules/(?:exec-pool-push-filter|worker-start|factory-machine)-check\.nix"
                        r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
@@ -297,8 +299,13 @@ def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
     idle = f"container-idle-restart-{slot}.service"
     units = ((f"worker-snapshot-{slot}@{task}.service", 360), (f"worker-reset@{slot}.service", 660),
              (f"worker-reset-keep@{slot}.service", 60), (idle, 90))[0 if full else 3:]
-    return [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
-            {**ctx, "do": "emptied", "unit": idle}, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}"}]
+    steps: list[Step] = [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
+                         {**ctx, "do": "emptied", "unit": idle}]
+    if full:
+        steps[0]["edge"] = ["slot", "exiting", "pane_exited"]
+        steps[1:] = [{**st, "stuck": True} for st in steps[1:]]
+    return [*steps, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}",
+                     "edge": ["slot", "closing" if full else "exiting", "free"]}]
 
 
 def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str | None:
@@ -544,6 +551,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         ctx = {"slot": c.slot, "job": "timeout" if timeout else "close", "item": it.key}
         swap: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
         swap += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        if timeout and adds:
+            swap[-1]["edge"] = ["work-item", "running", "timeout"]
+        elif not timeout and swap and c.job in ("implement", "triage"):
+            guard = {"ready": "triage_ready", "review": "done_pr" if it.key in prs else "", "hold": "next_hold",
+                     "parked": "next_hold"}.get(got[2], "")
+            swap[-1]["edge"] = ["work-item", "running" if c.job == "implement" else "untriaged", "close", guard]
         steps = [] if timeout else swap
         if timeout and not marked(it, c, ("Timeout",)):
             log(f"{c.slot}: {it.key}'s {c.job} claim is over {TIMEOUT // 60} min old with no Done:, timed out")
@@ -558,7 +571,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             elif (tail := h.tails.get(on[0], [])[:2]) != [it.repo, str(linked.get(it.key, it).number)]:
                 log(f"{c.slot}: {it.key} is closed, but its pane runs {tail}, not reaped")
             else:
-                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC})
+                steps.append({**ctx, "do": "reap", "host": s["host"], "pane": on[0], "wait": EXIT_SEC,
+                              "edge": ["slot", "working", "timeout" if timeout else "close"]})
                 reaped = True
         freed = release(it, c, ctx, reaped)
         steps += freed
@@ -574,10 +588,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for _, it in (c for c in pool if c[0] == "ready"):
         log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, back to {READY}")
         groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY},
-                       {"do": "unlabel", "job": "ready", "item": it.key, "label": RUNNING}])
+                       {"do": "unlabel", "job": "ready", "item": it.key, "label": RUNNING,
+                        "edge": ["work-item", "running", "ready"]}])
     for _, it in (c for c in pool if c[0] == "park"):
         log(f"{it.key}: {ROUNDS} grades, the last under 9 on its head, parked")
-        groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED}])
+        groups.append([{"do": "label", "job": "park", "item": it.key, "label": PARKED,
+                        "edge": ["work-item", "fix", "park"]}])
     merged = set[str]()
     for _, it in (c for c in pool if c[0] == "merge"):
         if it.repo in merged:
@@ -597,7 +613,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "comment", "body": body}])
     groups += [[{"slot": "", "job": "unlinked", "item": it.key, "do": "comment",
                  "body": f"Unlinked: no open issue\nAdd Refs #N to the PR body, or name the branch "
-                         f"pool/{it.repo.split('/')[1]}-N, so the picker gives it a job"}]
+                         f"pool/{it.repo.split('/')[1]}-N, so the picker gives it a job",
+                 "edge": ["work-item", "unlinked", "unlinked"]}]
                for it in items if it.pr and it.key not in linked and not it.labels & STOP
                and not any(b.startswith("Unlinked:") for _, b in it.comments)]
     taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
@@ -634,10 +651,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         command = (TRIAGE_LAUNCH if kind == "triage" else LAUNCH).format(
             agent=agent, user=USER, slot=s["slot"], cmd=CMD[agent], repo=it.repo,
             flag="--review " if kind == "review" else "", n=linked[it.key].number if it.pr else it.number, m=it.number)
+        swapped: list[Step] = [{**ctx, "do": "label", "label": RUNNING},
+                               {**ctx, "do": "unlabel", "label": READY, "edge": ["work-item", "ready", "implement"]}]
         groups.append([{**ctx, "do": "comment", "body": body},
-                       {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command},
-                       *([{**ctx, "do": "label", "label": RUNNING}, {**ctx, "do": "unlabel", "label": READY}]
-                         if kind == "implement" else [])])
+                       {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
+                        "edge": ["slot", "free", kind]},
+                       *(swapped if kind == "implement" else [])])
     for host in prove:
         h = hosts.get(host)
         proof = next((it for k, it in pool if k == "prove" and it.key not in taken and it.repo not in merged), None)
@@ -772,7 +791,12 @@ def main() -> int:
     p.add_argument("--merge", action="store_true",
                    help="merge a PR graded and proved on the current main, and carry a proof to a new main (#2101)")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
+    p.add_argument("--transitions", type=pathlib.Path, default=None,
+                   help="a node-exporter textfile counting the transitions this pass made")
     a = p.parse_args()
+    here = pathlib.Path(__file__).resolve().parent
+    sys.path[:0] = [str(here), str(here.parent / "factory-machine")]
+    import factory_machine
     now = a.now or datetime.now().astimezone()
     rc = 0
     try:
@@ -823,7 +847,14 @@ def main() -> int:
                 except Failed as e:
                     log(f"{e}; {step['item']}'s {step.get('job', 'reap')} skipped")
                     rc = rc if isinstance(e, Stuck) else 1
+                    if isinstance(e, Stuck) and step.get("stuck"):
+                        factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
+                                             by="picker", prom=a.transitions)
                     break
+                if "edge" in step:
+                    machine, state, event, *holds = step["edge"]
+                    factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
+                                         by="picker", prom=a.transitions)
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc

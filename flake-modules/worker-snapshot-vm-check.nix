@@ -186,6 +186,9 @@
             assert machine.succeed(f"cat {tomb}").split() == [machine.succeed(f"sha256sum {snap}").split()[0]], "root truncated the append-only .discarded, or tmpfiles changed it"
 
             before = machine.succeed(f"sha256sum {snap} {prom}")
+            sha = machine.succeed(f"sha256sum {snap}").split()[0]
+            kept = f"/var/lib/workers/snapshots/kept/dev1-{sha}.tar.zst"
+            machine.succeed(f"touch {kept}")
             machine.succeed(
                 f"mkdir -p {task}/repo/.git && echo 'ref: refs/heads/main' > {task}/repo/.git/HEAD && chown -R {guest} {home}/work"
             )
@@ -196,7 +199,7 @@
                 assert int(machine.succeed(f"journalctl -q -o cat _PID=1 UNIT={u} EXIT_STATUS=3 | wc -l")) == 1, f"{u} did not exit with its refusal code"
             machine.fail(f"systemctl is-failed --quiet {unit} {tar}")
             machine.succeed(f"journalctl -u {tar} | grep 'holds a task a reset discarded' > /dev/null")
-            machine.succeed(f"rm -r {task}")
+            machine.succeed(f"rm -r {task} {kept}")
 
             holder = "systemd-run --unit=lock-holder ${pkgs.util-linux}/bin/flock /var/lib/workers/snapshots/dev1.lock ${pkgs.coreutils}/bin/sleep infinity"
             def frozen_while_locked(start, stop, what):
@@ -226,12 +229,10 @@
             machine.succeed(f"test -f {home}/work/t2/repo/.git/HEAD")
 
             keep = "worker-reset-keep@dev1.service"
-            sha = machine.succeed(f"sha256sum {snap}").split()[0]
-            machine.succeed(f"systemctl start {keep}")
-            kept = f"/var/lib/workers/snapshots/kept/dev1-{sha}.tar.zst"
-            assert machine.succeed(f"test ! -e {snap} && sha256sum < {kept}").split()[0] == sha, "the keep did not rename the discarded archive into kept/"
             machine.succeed("systemctl start worker-snapshot-dev1@t2.service")
-            assert thawed(), "the snapshot after the keep left container@dev1 frozen"
+            assert machine.succeed(f"sha256sum < {kept}").split()[0] == sha, "the snapshot did not first keep the discarded archive in kept/"
+            assert machine.succeed(f"sha256sum {snap}").split()[0] != sha, "the snapshot of t2 kept the discarded archive but wrote no new one"
+            assert thawed(), "the snapshot after its keep left container@dev1 frozen"
             fresh = machine.succeed(f"sha256sum {snap}")
             machine.fail(f"systemctl start {keep}")
             assert state(keep, "Result") == "exit-code", "a keep of an archive no reset discarded did not fail its unit"

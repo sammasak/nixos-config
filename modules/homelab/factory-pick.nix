@@ -88,6 +88,8 @@ in
           "acer-swift"
           "--stamp"
           stamp
+          "--transitions"
+          "${stampDir}/factory-transitions.prom"
         ];
       };
     };

@@ -10,6 +10,8 @@ let
   linkName = "zz-link.yaml";
   openWebuiName = "open-webui.yaml";
   openWebui = ../modules/homelab/authentik/blueprints/custom/open-webui.yaml;
+  gateName = "domain-gate.yaml";
+  gate = ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml;
   openWebuiGateOpen = acer.sops.secrets ? "authentik/open_webui_oidc_client_secret";
 in
 {
@@ -51,6 +53,10 @@ in
               }
               dir=$(jq -er .blueprints_dir ${authentikConfig})
               run tree "$dir" > tree.jsonl || {
+                cat tree.jsonl
+                exit 1
+              }
+              grep -Fx '{"default_app_access": true, "unbound_applications": []}' tree.jsonl || {
                 cat tree.jsonl
                 exit 1
               }
@@ -130,7 +136,24 @@ in
                 cat unbound.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl unbound.jsonl
+              mkdir -p "$TMPDIR/gateless" "$TMPDIR/gateless-runtime"
+              cp -r "$dir" "$TMPDIR/gateless/blueprints"
+              chmod -R u+w "$TMPDIR/gateless"
+              sed '/model: authentik_policies.policybinding/,$d' ${gate} > "$TMPDIR/gateless/blueprints/custom/${gateName}"
+              if [ "$(grep -c policybinding ${gate})" != 4 ] || grep -q policybinding "$TMPDIR/gateless/blueprints/custom/${gateName}"; then
+                echo "authentik-blueprints-apply: the gateless seed still holds a policy binding" >&2
+                exit 1
+              fi
+              if run gateless-runtime "$TMPDIR/gateless/blueprints" > gateless.jsonl; then
+                cat gateless.jsonl
+                echo "authentik-blueprints-apply: the domain gate without its bindings passed" >&2
+                exit 1
+              fi
+              grep -Fx '{"default_app_access": true, "unbound_applications": ["sammasak-domain-gate"]}' gateless.jsonl || {
+                cat gateless.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl unbound.jsonl gateless.jsonl
               touch "$out"
             '';
       };
