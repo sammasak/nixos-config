@@ -21,13 +21,13 @@
             prompts = "${inputs.skills}/skills/factory-loop/prompts";
           };
         };
-      called = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform) (
-        lib.genAttrs (lib.filter (d: builtins.pathExists ../pkgs/${d}/package.nix) dirs) (
-          d: pkgs.callPackage ../pkgs/${d}/package.nix { }
-        )
+      called = lib.genAttrs (lib.filter (d: builtins.pathExists ../pkgs/${d}/package.nix) dirs) (
+        d: pkgs.callPackage ../pkgs/${d}/package.nix { }
       );
     in
     {
-      legacyPackages.pkgsDir = called // lib.filterAttrs (d: _: lib.elem d dirs) built;
+      legacyPackages.pkgsDir = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform) (
+        called // lib.filterAttrs (d: _: lib.elem d dirs) built
+      );
     };
 }
