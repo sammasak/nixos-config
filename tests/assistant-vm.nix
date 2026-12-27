@@ -294,9 +294,9 @@ acerPkgs.testers.runNixOSTest {
         status, text = api("GET", "/api/config", owner)
         features = json.loads(text)["features"]
         names = ["enable_follow_up_generation", "enable_tags_generation", "enable_memories", "enable_notes",
-                 "enable_canvas", "enable_artifacts", "enable_calendar", "enable_automations", "enable_code_interpreter"]
-        got = {n: features.get(n) for n in names + ["enable_title_generation"]}
-        assert status == 200 and got == {**dict.fromkeys(names, False), "enable_title_generation": True}, (
+                 "enable_canvas", "enable_artifacts", "enable_calendar", "enable_automations"]
+        got = {n: features.get(n) for n in names + ["enable_title_generation", "enable_code_interpreter"]}
+        assert status == 200 and got == {**dict.fromkeys(names, False), "enable_title_generation": True, "enable_code_interpreter": True}, (
             f"assistant-vm: a chat feature that adds prompt tokens or requests is on: {got}")
         status, text = api("GET", "/api/v1/configs/models/defaults", owner)
         metadata = json.loads(text).get("DEFAULT_MODEL_METADATA")

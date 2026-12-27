@@ -31,7 +31,6 @@ let
     ENABLE_ARTIFACTS = "False";
     ENABLE_CALENDAR = "False";
     ENABLE_AUTOMATIONS = "False";
-    ENABLE_CODE_INTERPRETER = "False";
   };
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);

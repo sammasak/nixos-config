@@ -86,7 +86,7 @@ let
     ENABLE_ARTIFACTS = "False";
     ENABLE_CALENDAR = "False";
     ENABLE_AUTOMATIONS = "False";
-    ENABLE_CODE_INTERPRETER = "False";
+    ENABLE_CODE_INTERPRETER = "True";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
     ENABLE_TOOLS = "False";
