@@ -1116,8 +1116,9 @@ def check_free(tmp):
             ("the slot was freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
             ("a process in the guest holds or waits for the heavy-work lock", {"locked": {"acer-swift/dev1": 1}}),
             ("the slot is stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"), comment(9, "Stuck: acer-swift-dev1\nUnit: x")]}}),
-            ("the pane is alive and runs another issue", {"herdr": {"acer-swift": {
-                **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}}})]:
+            ("the pane is alive and runs another open issue", {"herdr": {"acer-swift": {
+                **herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "99"))}}},
+                "issues": {"o/r": [*world["issues"]["o/r"], issue(99, 3, "epic")]}})]:
         r = run(tmp, {**world, **override}, slots=[slot("dev1")], args=APPLY)
         check(not r.units() and "Freed" not in str(r.ghwrites()) and "Stuck" not in r.err,
               f"{what}: no unit starts ({r.units()}, {r.ghwrites()}, {r.err[-300:]})")
