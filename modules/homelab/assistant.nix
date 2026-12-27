@@ -13,6 +13,22 @@ let
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
   secretPath = types.nullOr (types.strMatching "/.+");
+  whisper = pkgs.linkFarm "faster-whisper-small" (
+    lib.mapAttrsToList
+      (name: hash: {
+        inherit name;
+        path = pkgs.fetchurl {
+          url = "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/${name}";
+          inherit hash;
+        };
+      })
+      {
+        "config.json" = "sha256-tVSWrHlAp65H0sAeq0Dt/YcB/uwSKdnM47QAFDg/uCg=";
+        "model.bin" = "sha256-PjBZIVBtiHKBYCPkwnPnXSQZ+4myTal7T+e84UFw1nE=";
+        "tokenizer.json" = "sha256-+3tjGR6bsEUILHn9dCoxBqEsmVE6sw30oNR/pstv0Ks=";
+        "vocabulary.txt" = "sha256-NM4/4cUEECez+NQpEicJk/mG28S7NM8n+VHjSh5FORM=";
+      }
+  );
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
@@ -91,6 +107,8 @@ let
     ENABLE_ONEDRIVE_INTEGRATION = "False";
     CONTENT_EXTRACTION_ENGINE = "";
     AUDIO_STT_ENGINE = "";
+    WHISPER_MODEL = "${whisper}";
+    WHISPER_COMPUTE_TYPE = "int8";
     AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
