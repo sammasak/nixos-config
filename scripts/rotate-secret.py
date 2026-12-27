@@ -68,6 +68,22 @@ ROTATIONS = {
         "create a fine-grained token: resource owner sammasak, the repositories the assistant may read, read-only "
         "Contents, Issues and Pull requests (Metadata comes with them), nothing else, an expiry; paste it",
         re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
+    "google-drive-client": Rotation(
+        "homelab/assistant-google-drive.yaml", ("client_id",), "https://console.cloud.google.com/apis/credentials",
+        "with the Google Drive API and the Google Picker API enabled and the OAuth consent screen in Testing with you as "
+        "its only test user, create an OAuth client ID of type Web application, authorised JavaScript origin "
+        "https://chat.sammasak.dev and no client secret in use; paste its client ID",
+        re.compile(r"[0-9]+-[0-9a-z]+\.apps\.googleusercontent\.com")),
+    "google-drive-key": Rotation(
+        "homelab/assistant-google-drive.yaml", ("api_key",), "https://console.cloud.google.com/apis/credentials",
+        "in the same project create an API key restricted to the HTTP referrer https://chat.sammasak.dev/* and to the "
+        "Google Picker API only; paste it, then run google-drive-client too",
+        re.compile(r"AIza[0-9A-Za-z_-]{35}")),
+    "onedrive-client": Rotation(
+        "homelab/assistant-onedrive.yaml", ("client_id",), "https://entra.microsoft.com",
+        "App registrations, New registration: personal Microsoft accounts only, platform Single-page application with "
+        "redirect URI https://chat.sammasak.dev, no client secret; paste its Application (client) ID",
+        re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")),
     "tailscale": Rotation(
         "homelab/tailscale.yaml", ("tailscale", "authkey"), "https://login.tailscale.com/admin/settings/keys",
         "generate a reusable auth key, paste it", re.compile(r"tskey-auth-[A-Za-z0-9-]{10,}")),

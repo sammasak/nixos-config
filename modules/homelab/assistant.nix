@@ -92,8 +92,6 @@ let
     ENABLE_IMAGE_EDIT = "False";
     ENABLE_IMAGE_PROMPT_GENERATION = "False";
     ENABLE_VIDEO_GENERATION = "False";
-    ENABLE_GOOGLE_DRIVE_INTEGRATION = "False";
-    ENABLE_ONEDRIVE_INTEGRATION = "False";
     CONTENT_EXTRACTION_ENGINE = "";
     AUDIO_STT_ENGINE = "";
     AUDIO_TTS_ENGINE = "";
@@ -132,6 +130,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-drive.nix
   ];
 
   options.homelab.assistant = {
