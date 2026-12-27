@@ -2,7 +2,7 @@
 Caddy matches them: the admin API is a socket only caddy may write to; every served name is matched by exactly one
 route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; artex, auth and
 grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik, and artex and grafana 400 to a
-request target holding a raw # before forward auth copies it to Authentik; grafana passes
+request target holding a raw # or no leading / before forward auth copies it to Authentik; grafana passes
 forward auth before its backend with the five X-Authentik-* fields; otlp admits the fleet alone; llm-gateway serves /v1
 only; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to loopback, nothing else.
 On the real Caddyfile each of the review's planted breaks must be caught under its own label; a seeded host's facts
@@ -129,7 +129,8 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
         steps = list(flatten(route(name).get("handle", [])))
         refused = [i for i, (h, m) in enumerate(steps)
                    if (h.get("handler"), h.get("status_code")) == ("static_response", 400) and len(m) == 1
-                   and m[0].get("vars_regexp", {}).get(REQUEST_URI, {}).get("pattern") == "[#]"]
+                   and set(m[0]) == {"vars_regexp"} and set(m[0]["vars_regexp"]) == {REQUEST_URI}
+                   and m[0]["vars_regexp"][REQUEST_URI].get("pattern") == "^[^/]|[#]"]
         reached = [i for i, (h, _) in enumerate(steps) if authentik in dials(h)]
         if len(refused) != 1 or not reached or refused[0] > reached[0]:
             found.add("outpost-checks")

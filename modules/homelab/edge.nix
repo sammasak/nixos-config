@@ -209,7 +209,7 @@ in
     # Caddy deletes a client-sent copy of each copied header before it sets the outpost's value.
     extraConfig = ''
       (authentik) {
-        @fragment vars_regexp {http.request.uri} [#]
+        @fragment vars_regexp {http.request.uri} ^[^/]|[#]
         respond @fragment 400
         respond /outpost.goauthentik.io/auth/* 404
         reverse_proxy /outpost.goauthentik.io/* ${authentik} {

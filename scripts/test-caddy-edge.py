@@ -246,7 +246,7 @@ def stray_run(run):
         def do_GET(self):
             seen.update(v for v in (self.headers["Host"], self.headers["X-Forwarded-Host"]) if v)
             asked.add(self.path)
-            forwarded.add(self.headers["X-Forwarded-Uri"])
+            forwarded.update(v for v in [self.headers["X-Forwarded-Uri"]] if v is not None)
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -291,6 +291,7 @@ def stray_run(run):
                                     ("auth.sammasak.dev", "auth.sammasak.dev:4711", "/"),
                                     ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/?a=b"),
                                     ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/?#%zz"),
+                                    ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "http:x:y"),
                                     ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/a#b")):
                 with socket.create_connection(("127.0.0.1", https), timeout=5) as raw, \
                         tls.wrap_socket(raw, server_hostname=sni) as c:
@@ -315,8 +316,9 @@ check("/outpost.goauthentik.io/ping" in asked and "/outpost.goauthentik.io/auth/
       and "/outpost.goauthentik.io/auth/nginx" not in asked,
       f"a client's /outpost.goauthentik.io/auth/* stops at Caddy, ping and Caddy's own forward auth reach Authentik "
       f"{sorted(asked)}")
-check("/?a=b" in forwarded and not any("#" in str(uri) for uri in forwarded),
-      f"a request target holding a raw # stops at Caddy, a plain query reaches forward auth {sorted(map(str, forwarded))}")
+check("/?a=b" in forwarded and all(uri.startswith("/") and "#" not in uri for uri in forwarded),
+      f"a request target holding a raw # or no leading / stops at Caddy, a plain query reaches forward auth "
+      f"{sorted(forwarded)}")
 counted = [line for line in lines if line.startswith("caddy_http_requests_total{") and 'server="public"' in line]
 check(stray(lines) == [] and counted, f"a stray name or Host port adds no caddy_http_ series, the public server counts "
       f"them {stray(lines)[:3]} {counted}")
