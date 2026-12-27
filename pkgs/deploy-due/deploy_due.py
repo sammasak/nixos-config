@@ -90,7 +90,8 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
     whose body is unread or whose NAME is not there is unknown, and so is every one while STATE/HOST.boot exists (the
     rev runs only after a reboot). Each PR of the range without a line gets one batch entry, check "batch": every
-    liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged), so a batch is read
+    liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
+    whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
     with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
     and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown.
     Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
@@ -553,11 +554,13 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
                        if known and not staged else "unknown"}
     if bare and isinstance(programs, dict) and programs:
         ran = {"unknown"} if staged else {verdict(prefix, f"{flake}#liveChecks.{host}.{name}", program, a.target)
-                                          for name, program in sorted(programs.items()) if LIVE_NAME.fullmatch(name)}
+                                          if LIVE_NAME.fullmatch(name) else "unknown"
+                                          for name, program in sorted(programs.items())}
         batch = next((r for r in ("fail", "unknown", "pass") if r in ran), "unknown")
         say(f"the batch's {len(programs)} checks of liveChecks.{host} at {new[:12]}: {batch} for #{', #'.join(bare)}")
         results |= {pr: {"sha": new, "check": "batch", "at": int(time.time()), "result": batch} for pr in bare}
-    say(f"{len(results)} live checks of {len(checks)} named for {host} at {new[:12]}")
+    say(f"{len(results)} live entries for {host} at {new[:12]}: {len(checks)} PRs naming a check, {len(bare)} "
+        f"read by the batch")
     got = {**entries(a.state, host), **results}
     got.pop("run", None)
     write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))
