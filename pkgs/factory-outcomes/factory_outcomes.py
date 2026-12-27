@@ -80,6 +80,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "factory-machine"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from factory_machine import EDGE, TABLE
+
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
 GRADE = re.compile(r"Grade:[ \t]*(10|[0-9])/10[ \t]*\(head ([0-9a-fA-F]{7,40})\)")
@@ -199,10 +203,12 @@ METRICS = {
 COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count",
             "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total"}
 DWELL_LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
-LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
-          ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
-          ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60}
-ITEM_STATES = tuple(dict.fromkeys(s for s, _ in LIMITS))
+ITEM_STATES = tuple(dict.fromkeys(
+    r.state for r in TABLE.rows if r.machine == "work-item"
+    and r.state in {s.name for s in TABLE.states if s.machine == "work-item" and s.limit}
+    and r.state not in {e.next for e in TABLE.rows if e.machine == "work-item" and e.state == EDGE}))
+LIMITS = {**{(s.name, ""): s.limit for s in TABLE.states if s.machine == "work-item" and s.name in ITEM_STATES
+             and s.limit}, **{(s, size): n for m, s, size, n in TABLE.sizes if m == "work-item"}}
 EXEMPT = {"needs-owner", "tracking", "epic"}
 SLOT_STATES = ("busy", "free", "stuck")
 ASSIGNABLE = tuple(s for s in ITEM_STATES if s != "hold")
@@ -896,7 +902,6 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import pr_tokens
 
     started = time.monotonic()

@@ -214,6 +214,65 @@ def load(path):
     return mod
 
 
+OLD_LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
+              ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
+              ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60}
+OLD_STATES = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
+
+
+def variant(exe, name, old, new):
+    """The exporter loaded from a copy of its directory and the factory-machine module, NAME's OLD made NEW."""
+    here = pathlib.Path(exe).resolve().parent
+    keep, path = {k: sys.modules[k] for k in ("factory_outcomes", "factory_machine")}, sys.path[:]
+    with tempfile.TemporaryDirectory() as t:
+        for f in (*here.glob("*.*"), *(here.parent / "factory-machine").glob("*.*")):
+            shutil.copyfile(f, pathlib.Path(t) / f.name)
+        text = (pathlib.Path(t) / name).read_text()
+        assert text.count(old) == 1, f"mutant anchor {old!r} is not unique in {name}"
+        (pathlib.Path(t) / name).write_text(text.replace(old, new))
+        del sys.modules["factory_machine"]
+        try:
+            return load(str(pathlib.Path(t) / "factory_outcomes.py"))
+        finally:
+            sys.modules.update(keep)
+            sys.path[:] = path
+
+
+def off_table(fo, names, machine="work-item"):
+    known = {s.name for s in fo.TABLE.states if s.machine == machine}
+    return sorted(set(names) - known - {a for m, a, _ in fo.TABLE.aliases if m == machine})
+
+
+def check_table(fo, exe):
+    check(fo.LIMITS == OLD_LIMITS and fo.ITEM_STATES == OLD_STATES,
+          f"the limits and item states built from the table are the old literal ones ({fo.LIMITS}, {fo.ITEM_STATES})")
+    for name, old, new in (("table.json", '"ready", "picker", 15]', '"ready", "picker", 20]'),
+                           ("table.json", '"size:m", 120]', '"size:m", 100]'),
+                           ("factory_outcomes.py", "e.state == EDGE", "e.state == e.next")):
+        bad = variant(exe, name, old, new)
+        check((bad.LIMITS, bad.ITEM_STATES) != (OLD_LIMITS, OLD_STATES),
+              f"mutant: {name} with {new} changes an emitted limit or state ({bad.LIMITS}, {bad.ITEM_STATES})")
+
+
+def check_emitted(fo, tmp):
+    found = {"work-item": set(), "slot": set()}
+    for f in (f for f in tmp.rglob("*.prom") if f.is_file()):
+        for name, st in re.findall(r'^(factory_state_\w+|factory_slots)\{[^}]*\bstate="([^"]*)"', f.read_text(), re.M):
+            found["slot" if name == "factory_slots" else "work-item"].add(st)
+    for f in (f for f in tmp.rglob("*.json") if f.is_file()):
+        data = None
+        with contextlib.suppress(ValueError):
+            data = json.loads(f.read_text())
+        if isinstance(data, dict) and isinstance(data.get("items"), dict):
+            found["work-item"] |= {v[1] for v in data["items"].values()}
+    off = {m: off_table(fo, names, m) for m, names in found.items()}
+    check(set(fo.ITEM_STATES) <= found["work-item"] and set(fo.SLOT_STATES) <= found["slot"]
+          and off == {"work-item": [], "slot": []},
+          f"every item and slot state the runs wrote is a table state or alias ({found}, {off})")
+    renamed = {m: off_table(fo, {"reviewing" if s == "review" else s for s in names}, m) for m, names in found.items()}
+    check(renamed["work-item"] == ["reviewing"], f"mutant: a written state reviewing is no table state ({renamed})")
+
+
 def git(d, *argv):
     return subprocess.run(["git", "-C", str(d), *argv], check=True, capture_output=True, text=True,
                           env={**os.environ, **GIT_ENV}).stdout.strip()
@@ -339,6 +398,12 @@ def check_states(fo, exe):
           f"a second verdict on the same side of 9 on the head keeps the state's start at the first, so no second "
           f"breach and no dwell; crossing 9 starts it anew ({again.counters})")
     current = fo.items("r", tl, [(p, s) for (p, _), s in zip(prs, got)])
+    check(off_table(fo, [it.state for it in current.values()]) == [],
+          f"every item state over these PRs and issues is a table state ({current})")
+    bad = variant(exe, "factory_outcomes.py", 'return "review", max(', 'return "reviewing", max(')
+    wrong = [bad.pr_state(p, v, p["number"] == 23) for p, v in prs]
+    check(off_table(fo, [s[0] for s in wrong if s]) == ["reviewing"],
+          f"mutant: a pr_state of reviewing is no table state ({wrong})")
     by = {s: sorted(k for k, it in current.items() if it.state == s) for s in fo.ITEM_STATES}
     check(by == {"ready": ["r#1"], "running": ["r#2", "r#3", "r#5"], "hold": ["r#4"], "review": ["r#6"],
                  "fix": ["r!21"], "mergeable": ["r!22"], "merged_not_live": ["r!23"]}
@@ -1513,6 +1578,7 @@ def main():
     check_parsers(fo)
     check_states(fo, exe)
     check_assignment(fo)
+    check_table(fo, exe)
     listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
     check(listed.returncode == 0 and listed.stdout.splitlines() == list(fo.METRICS),
           f"--list prints every metric it can write, one per line, for the dashboards check ({listed.returncode}, "
@@ -1538,6 +1604,7 @@ def main():
         check_clone_paths(fo, tmp, src)
         check_default_deadline(exe, fo, tmp)
         check_write_atomic(exe, tmp)
+        check_emitted(fo, tmp)
         if len(sys.argv) > 3:
             pathlib.Path(sys.argv[3]).write_text(written_labels(tmp))
     finish()
