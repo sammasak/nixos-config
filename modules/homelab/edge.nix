@@ -99,6 +99,7 @@ let
   '';
   sites = {
     artex = {
+      icon = "status/security-high";
       about = "ARTEX, the assessment console (ADR 0100)";
       host = listeners.artex-ui.host;
       caddy = ''
@@ -131,6 +132,7 @@ let
       '';
     };
     auth = {
+      icon = "status/dialog-password";
       about = "Authentik, the sign-in every gated name sends you to";
       host = config.networking.hostName;
       caddy = ''
@@ -141,6 +143,7 @@ let
       '';
     };
     chat = {
+      icon = "actions/chat-message-new";
       about = "Open WebUI, the assistant chat";
       host = config.networking.hostName;
       caddy = ''
@@ -153,6 +156,7 @@ let
       '';
     };
     grafana = {
+      icon = "actions/view-grid";
       about = "Grafana, the dashboards and alerts";
       host = listeners.grafana.host;
       caddy = ''
@@ -163,6 +167,7 @@ let
       '';
     };
     llm-gateway = {
+      icon = "status/network-transmit-receive";
       about = "The LLM gateway's /v1 API, by project key";
       host = listeners.gateway-api.host;
       caddy = ''
@@ -177,6 +182,7 @@ let
     };
     # alloy-otlp checks the bearer token itself
     otlp = {
+      icon = "status/network-receive";
       about = "OTLP intake for the harnesses' telemetry, fleet only";
       host = config.networking.hostName;
       caddy = ''
@@ -190,12 +196,14 @@ let
       '';
     };
     ntfy = {
+      icon = "legacy/preferences-system-notifications";
       about = "ntfy, the fleet's push notifications";
       inherit (ntfy) host;
       caddy = "reverse_proxy ${hosts.${ntfy.host}.address}:${toString ntfy.port}";
     };
     # herman's deploy/nginx.conf: hashed wasm/js/css that exist immutable and never the SPA fallback, the rest no-cache
     herman = {
+      icon = "legacy/web-browser";
       about = "herman, a static web app from its Nix build";
       host = config.networking.hostName;
       caddy = ''
@@ -226,90 +234,21 @@ let
       inherit (h) roles;
     }
   ) (import ../../flake-modules/hosts.nix).configurations.nixos;
-  powerOf =
-    h:
-    if h.power != null then
-      "wakes ${h.power.wake}, off ${h.power.off}" + lib.optionalString h.power.manualOff " or by hand"
-    else if h.alwaysOnUntilOwnerSays != null then
-      "kept on since ${h.alwaysOnUntilOwnerSays}"
-    else if h.quiet != null then
-      "always on, throttled ${config.sam.fleet.night.start} to ${config.sam.fleet.night.end}"
-    else
-      "always on";
-  dashboards = map (d: import d { inherit lib; }) [
-    ./monitoring/dashboards/factory-map.nix
-    ./monitoring/dashboards/home.nix
-  ];
-  esc = lib.escapeXML;
   apexMap =
     c:
-    let
-      served = lib.filter (n: lib.hasSuffix ".${domain}" n && !lib.hasPrefix "*." n) (
-        lib.attrNames c.services.caddy.virtualHosts
-      );
-      siteOf =
-        n:
-        {
-          about = "";
-          host = c.networking.hostName;
-        }
-        // sites.${lib.removeSuffix ".${domain}" n} or { };
-      card = n: ''
-        <li><a href="https://${esc n}/">${esc n}</a><span>${esc (siteOf n).about}</span></li>
-      '';
-      hostCard =
-        hostName: h:
-        let
-          mine = lib.filter (n: (siteOf n).host == hostName) served;
-          entry =
-            fleetHosts.${hostName} or {
-              name = hostName;
-              roles = [ ];
-            };
-        in
-        ''
-          <section>
-          <h2>${esc entry.name}</h2>
-          <p class="meta">${esc hostName} · ${esc h.address} · ${esc (lib.concatStringsSep ", " entry.roles)} · ${esc (powerOf h)}</p>
-          ${
-            if mine == [ ] then
-              "<p class=\"meta\">No site of its own.</p>"
-            else
-              "<ul>${lib.concatMapStrings card mine}</ul>"
-          }
-          </section>
-        '';
-    in
-    pkgs.writeTextDir "index.html" ''
-      <!doctype html>
-      <html lang="en">
-      <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>${esc domain}</title>
-      <style>
-      :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.4; }
-      body { max-width: 44rem; margin: 0 auto; padding: 1rem; }
-      .dash { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; list-style: none; }
-      .dash a { display: block; padding: .75rem 1rem; border: 2px solid currentColor; border-radius: .5rem; font-weight: 600; text-decoration: none; }
-      section { border-top: 1px solid #8884; padding-top: .5rem; margin-top: 1rem; }
-      h2 { margin: 0; }
-      .meta { margin: .25rem 0; opacity: .75; font-size: .9rem; }
-      ul { padding-left: 1.2rem; }
-      li span { display: block; opacity: .75; font-size: .9rem; }
-      </style>
-      </head>
-      <body>
-      <h1>${esc domain}</h1>
-      <ul class="dash">
-      ${lib.concatMapStrings (
-        d: "<li><a href=\"https://grafana.${esc domain}/d/${esc d.uid}\">${esc d.title}</a></li>"
-      ) dashboards}
-      </ul>
-      ${lib.concatStrings (lib.mapAttrsToList hostCard c.sam.fleet.hosts)}
-      </body>
-      </html>
-    '';
+    import ./apex-map { inherit lib pkgs; } {
+      inherit domain sites;
+      inherit (c.sam.fleet) hosts night;
+      edge = c.networking.hostName;
+      roles = fleetHosts;
+      vhosts = lib.attrNames c.services.caddy.virtualHosts;
+      probed = c.sam.fleet.sites;
+      dashboards = map (d: import d { inherit lib; }) [
+        ./monitoring/dashboards/factory-map.nix
+        ./monitoring/dashboards/home.nix
+      ];
+      probes = lib.importJSON ./monitoring/dashboards/edge.json;
+    };
 in
 {
   imports = [
@@ -526,9 +465,13 @@ in
           '') (declared c)}
         '';
       in
-      pkgs.runCommandLocal "apex-map-check" { } ''
+      pkgs.runCommandLocal "apex-map-check" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
         ${lists config}
         ${lists planted}
+        cp ${./apex-map/plan.js} plan.js
+        cp ${./apex-map/test-plan.js} test-plan.js
+        echo '{"type": "module"}' > package.json
+        node --test test-plan.js
         touch $out
       '';
   };
