@@ -782,22 +782,25 @@ def main():
         rc, err, got, nixed, asked = checked()
         results = {pr: (e["result"], e["check"]) for pr, e in got.items() if e["sha"] == HEAD}
         check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken"),
-                                      "15": ("unknown", ""), "18": ("pass", "good")}
+                                      "15": ("unknown", ""), "18": ("pass", "good"), "14": ("fail", "batch"),
+                                      "16": ("fail", "batch"), "17": ("fail", "batch")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
-              f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; no entry for a PR "
-              f"without a whole Live-check line or a hostile name; a squash subject read like a merge, a PR branch's own "
+              f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; a PR without a "
+              f"whole Live-check line or with a hostile name gets the batch's worst, fail (#2320); a squash subject read like a merge, a PR branch's own "
               f"commit not (#2037); a name not in "
               f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "15", "18"},
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
-        check((t / "live-ran").read_text().split() == ["localhost"] * 3,
-              f"--live runs each built check with the target as its one argument ({(t / 'live-ran').read_text()!r})")
+        check((t / "live-ran").read_text().split() == ["localhost"] * 5,
+              f"--live runs each built check with the target as its one argument, each named one and the batch's "
+              f"buildable two once ({(t / 'live-ran').read_text()!r})")
         evals = [a for a in nixed if a[0] == "eval"]
         builds = sorted(a[-1] for a in nixed if a[0] == "build")
         check(len(evals) == 1 and evals[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#liveChecks"]
-              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "broken", "good", "good")]
+              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "bad", "broken", "broken", "good", "good", "good")]
               and all(a[:3] == ["build", "--no-link", "--print-out-paths"] for a in nixed if a[0] == "build"),
               f"--live: one evaluation of the deployed rev's liveChecks, then a build of each named check found there "
+              f"and of every check once for the batch "
               f"({nixed})")
         sent = json.dumps([nixed, asked])
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
