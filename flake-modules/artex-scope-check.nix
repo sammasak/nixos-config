@@ -103,6 +103,28 @@ let
     alloy-otlp = "127.0.0.1:${toString edge.sam.fleet.otlpPort}";
     ntfy = at edge.sam.fleet.ntfy;
   };
+  served =
+    rendered:
+    rendered.settings == { }
+    && lib.all (name: rendered.virtualHosts.${name}.hostName == name) (
+      lib.attrNames rendered.virtualHosts
+    )
+    && lib.all (
+      name:
+      let
+        vhost = rendered.virtualHosts."${name}.${edge.sam.fleet.domain}";
+      in
+      dials vhost.extraConfig == listed name
+      && vhost.serverAliases == [ ]
+      && !lib.hasInfix "output net" vhost.logFormat
+    ) sites;
+  renamed =
+    hostName:
+    (acer-swift.extendModules {
+      modules = [
+        { services.caddy.virtualHosts."herman.${edge.sam.fleet.domain}".hostName = hostName; }
+      ];
+    }).config;
   listed = name: lib.sort lib.lessThan (map (u: upstream.${u}) scope.siteUpstreams.${name});
   times = word: text: lib.length (lib.splitString word text) - 1;
   linesOf = text: map lib.trim (lib.splitString "\n" text);
@@ -409,15 +431,13 @@ in
             ]
           );
           assert expect "a site of the edge's Caddy dials other upstreams than lib/artex-scope.nix lists" (
-            lib.all (
-              name:
-              let
-                vhost = caddy.virtualHosts."${name}.${edge.sam.fleet.domain}";
-              in
-              dials vhost.extraConfig == listed name
-              && vhost.serverAliases == [ ]
-              && !lib.hasInfix "output net" vhost.logFormat
-            ) sites
+            served caddy
+          );
+          assert expect "a site served under another site's name, or a second name, passes" (
+            lib.all (hostName: !served (renamed hostName).services.caddy) [
+              "llm-gateway.${edge.sam.fleet.domain}"
+              "herman.${edge.sam.fleet.domain} paddock.${edge.sam.fleet.domain}"
+            ]
           );
           assert expect "the edge's Caddy serves a name beside its sites, the unserved names and its metrics"
             (
