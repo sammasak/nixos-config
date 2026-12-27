@@ -226,30 +226,27 @@ def accounts() -> dict[str, Any]:
     }
 
 
-def binding_target(pb: Any) -> dict[str, Any]:
-    from authentik.policies.models import Policy
-
-    if pb.policy_id:
-        policy = Policy.objects.get_subclass(pk=pb.policy_id)
-        return {
-            "target": "policy",
-            "name": policy.name,
-            "policy_type": type(policy).__name__,
-        }
-    if pb.group_id:
-        return {"target": "group", "name": pb.group.name}
-    return {"target": "user", "name": pb.user.username}
-
-
 def applications() -> dict[str, Any]:
     from django.contrib.messages.storage.cookie import CookieStorage
     from django.test import RequestFactory
 
     from authentik.core.apps import AppAccessWithoutBindings
     from authentik.core.models import Application, User
-    from authentik.policies.models import PolicyBinding
+    from authentik.policies.models import Policy, PolicyBinding
     from authentik.policies.types import PolicyRequest
     from authentik.policies.views import PolicyAccessView
+
+    def binding_target(pb: PolicyBinding) -> dict[str, Any]:
+        if pb.policy_id:
+            policy = Policy.objects.get_subclass(pk=pb.policy_id)
+            return {
+                "target": "policy",
+                "name": policy.name,
+                "policy_type": type(policy).__name__,
+            }
+        if pb.group_id:
+            return {"target": "group", "name": pb.group.name}
+        return {"target": "user", "name": pb.user.username}
 
     class ReadOnlyAccess(PolicyAccessView):
         def modify_policy_request(self, request: PolicyRequest) -> PolicyRequest:
