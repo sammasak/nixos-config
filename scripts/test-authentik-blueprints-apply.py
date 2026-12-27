@@ -43,7 +43,12 @@ EXPECTED_CUSTOM = [
     "custom/embedded-outpost.yaml",
     "custom/grafana.yaml",
     "custom/login-persistence.yaml",
+    "custom/user-settings-lock.yaml",
 ]
+LOCKED = {
+    "goauthentik.io/user/can-change-email": False,
+    "goauthentik.io/user/can-change-username": False,
+}
 OWNER_APP = {
     "superuser": True,
     "owner": True,
@@ -559,6 +564,71 @@ def assert_state():
     )
     emit({"default_authentication_login_bindings": bindings})
     assert bindings == EXPECTED_LOGIN_BINDINGS, bindings
+    assert_user_settings_lock()
+
+
+def assert_user_settings_lock():
+    from django.test import Client
+    from django.urls import reverse
+    from authentik.blueprints.models import BlueprintInstance
+    from authentik.brands.models import Brand
+    from authentik.core.models import User
+    from authentik.tenants.models import Tenant
+
+    packaged = BlueprintInstance.objects.exclude(path__startswith="custom/")
+    reapplied = {i.path: apply(i)[0] for i in packaged.order_by("path")}
+    emit({"packaged_after_custom": sorted(p for p, ok in reapplied.items() if not ok)})
+    assert reapplied and all(reapplied.values()), reapplied
+    tenant = Tenant.objects.values(
+        "default_user_change_name",
+        "default_user_change_email",
+        "default_user_change_username",
+    )
+    emit({"tenant_defaults": list(tenant)})
+    Tenant.objects.update(
+        default_user_change_email=True, default_user_change_username=True
+    )
+    user = User.objects.create(
+        username="isolated-settings", name="Isolated", email="isolated@example.invalid"
+    )
+    from django.conf import settings
+
+    settings.TEST = True
+    client = Client()
+    client.force_login(user)
+    url = reverse(
+        "authentik_api:flow-executor",
+        kwargs={"flow_slug": "default-user-settings-flow"},
+    )
+    attempts = {
+        "name": "Renamed",
+        "username": "isolated-renamed",
+        "email": "renamed@example.invalid",
+    }
+    changed = {}
+    for key, value in attempts.items():
+        challenge = client.get(url).json()
+        assert challenge["component"] == "ak-stage-prompt", challenge
+        data = {f["field_key"]: f["initial_value"] for f in challenge["fields"]}
+        data[key] = value
+        response = client.post(
+            url,
+            json.dumps({"component": "ak-stage-prompt", **data}),
+            content_type="application/json",
+            follow=True,
+        ).json()
+        user.refresh_from_db()
+        changed[key] = getattr(user, key) == value
+        emit({"user_settings_attempt": key, "errors": response.get("response_errors")})
+    settings.TEST = False
+    emit({"user_settings_changed": changed})
+    if changed != {"name": True, "username": False, "email": False}:
+        emit({"user_settings_wrong": changed})
+        raise SystemExit(1)
+    brand = Brand.objects.get(domain="authentik-default", default=True)
+    observed = {k: brand.attributes.get(k) for k in LOCKED}
+    emit({"user_settings_brand": observed})
+    assert observed == LOCKED, observed
 
 
 if __name__ == "__main__":

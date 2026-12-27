@@ -37,8 +37,11 @@ in
     shuntMetrics.enable = true;
     # the always-on heavy host: msi and asus are off at night
     flakeCheck.enable = true;
-    llmGateway.asus.enable = true;
-    llmGateway.piLane.enable = true;
+    llmGateway = {
+      asus.enable = true;
+      assistant.enable = true;
+      piLane.enable = true;
+    };
     nixpkgsWeekly.pull.enable = true;
   };
 
