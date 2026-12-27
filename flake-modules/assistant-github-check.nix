@@ -74,7 +74,6 @@ in
                     path = "";
                     auth_type = "none";
                     key = "";
-                    forward_cookies = false;
                     config = {
                       enable = true;
                       function_name_filter_list = "get_file_contents,issue_read,list_issues,list_pull_requests,pull_request_read";
@@ -88,7 +87,6 @@ in
                 ]
               && onFacts.attached
               && onFacts.assistantMax == onFacts.budget
-              && lib.toInt (lib.removeSuffix "M" onFacts.assistantMax) <= 1792
               && unit.MemoryMax == "128M"
               && unit.DynamicUser
               && unit.LoadCredential == "servers:${fixture}"

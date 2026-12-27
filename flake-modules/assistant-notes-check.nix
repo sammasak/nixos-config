@@ -5,6 +5,7 @@ let
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   env = c: c.systemd.services.assistant.environment;
   connections = c: builtins.fromJSON (env c).TOOL_SERVER_CONNECTIONS;
+  notesOnly = c: lib.filter (x: x.info.id == "notes") (connections c);
   unit = acer.config.systemd.services.assistant-notes.serviceConfig;
   both = with' { homelab.assistant.github.configFile = "/run/assistant-github-check.json"; };
   granted = builtins.tryEval (
@@ -45,14 +46,13 @@ in
             (
               failed acer.config == [ ]
               &&
-                connections acer.config == [
+                notesOnly acer.config == [
                   {
                     type = "mcp";
-                    url = "http://127.0.0.1:8097/mcp";
+                    url = "http://127.0.0.1:8098/mcp";
                     path = "";
                     auth_type = "none";
                     key = "";
-                    forward_cookies = false;
                     config = {
                       enable = true;
                       function_name_filter_list = "list_directory,search_files,read_text_file";
@@ -64,9 +64,13 @@ in
                     };
                   }
                 ]
-              && (builtins.fromJSON (env acer.config).DEFAULT_MODEL_METADATA).toolIds == [ "server:mcp:notes" ]
+              &&
+                (builtins.fromJSON (env acer.config).DEFAULT_MODEL_METADATA).toolIds == [
+                  "server:fleet"
+                  "server:mcp:notes"
+                ]
               && map (b: b.id) (builtins.fromJSON (env acer.config).WEBUI_BANNERS) == [ "night" ]
-              && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1792M"
+              && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1696M"
               && unit.MemoryMax == "128M"
               && unit.DynamicUser
               && unit.IPAddressDeny == "any"
@@ -76,10 +80,11 @@ in
               && failed both == [ ]
               &&
                 map (c: c.info.id) (connections both) == [
+                  "fleet"
                   "github"
                   "notes"
                 ]
-              && both.systemd.services.assistant.serviceConfig.MemoryMax == "1664M"
+              && both.systemd.services.assistant.serviceConfig.MemoryMax == "1568M"
             )
             "assistant-notes-eval: acer does not declare exactly the read-only, admin-only notes connection of ADR 0105 slice 1, its sandboxed unit, the night banner and the memory taken from the assistant, or the GitHub server does not stack beside it";
           pkgs.writeText "assistant-notes-eval" "ok";

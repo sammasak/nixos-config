@@ -117,8 +117,8 @@ acerPkgs.testers.runNixOSTest {
       PORT = ${toString port}
       BASE = f"http://127.0.0.1:{PORT}"
       ORIGIN = "https://chat.sammasak.dev"
-      NOTES_PORT = ${toString server.port}
-      MCP = f"http://127.0.0.1:{NOTES_PORT}${server.path}"
+      MCP = "${server.url}"
+      NOTES_PORT = int(MCP.split(":")[2].split("/")[0])
       NOTES = "${notes}"
       FUNCTIONS = ${builtins.toJSON server.functions}
       WRITES = ["write_file", "edit_file", "move_file", "create_directory", "copy_file", "append_file"]

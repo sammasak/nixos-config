@@ -53,8 +53,8 @@ in
       homelab.assistant.toolServers.github = {
         name = "GitHub";
         description = "Read-only issues, pull requests and file contents of the repositories the owner's token can read";
-        inherit port;
-        path = "/servers/github/mcp";
+        type = "mcp";
+        url = "http://127.0.0.1:${toString port}/servers/github/mcp";
         functions = [
           "get_file_contents"
           "issue_read"

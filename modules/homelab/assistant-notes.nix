@@ -7,7 +7,7 @@ sources:
 }:
 let
   cfg = config.homelab.assistant;
-  port = 8097;
+  port = 8098;
   markdown =
     name: src: top:
     builtins.path {
@@ -49,7 +49,8 @@ in
     homelab.assistant.toolServers.notes = {
       name = "Notes";
       description = "Read-only project notes: the Markdown docs and ADRs of nixos-config and the owner's pinned repositories, as of acer's last deploy";
-      inherit port;
+      type = "mcp";
+      url = "http://127.0.0.1:${toString port}/mcp";
       functions = [
         "list_directory"
         "search_files"

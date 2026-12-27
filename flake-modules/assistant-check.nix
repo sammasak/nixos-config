@@ -1,7 +1,7 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
-  servers = lib.attrNames acer.config.homelab.assistant.toolServers;
+  servers = acer.config.homelab.assistant.toolServers;
   failed =
     env:
     map (a: a.message) (
@@ -28,7 +28,11 @@ let
           file_context = true;
         };
       }
-      // lib.optionalAttrs (servers != [ ]) { toolIds = map (id: "server:mcp:${id}") servers; }
+      // lib.optionalAttrs (servers != { }) {
+        toolIds = lib.mapAttrsToList (
+          id: s: if s.type == "mcp" then "server:mcp:${id}" else "server:${id}"
+        ) servers;
+      }
     );
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
