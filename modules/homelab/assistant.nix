@@ -1,0 +1,176 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  inherit (lib) mkOption types;
+  cfg = config.homelab.assistant;
+  state = "/var/lib/assistant";
+  data = "${state}/data";
+  runtime = "/run/assistant";
+  inherit (config.sam.fleet) domain;
+  url = "https://chat.${domain}";
+  secretPath = types.nullOr (types.strMatching "/.+");
+  pinned = {
+    DATA_DIR = data;
+    STATIC_DIR = "${runtime}/static";
+    HOME = state;
+    WEBUI_URL = url;
+    ENABLE_PERSISTENT_CONFIG = "False";
+    OFFLINE_MODE = "True";
+    ENABLE_OLLAMA_API = "False";
+    ENABLE_OPENAI_API = "True";
+    OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.sam.fleet.listeners.gateway-api.port}/v1";
+    ENABLE_SIGNUP = "False";
+    ENABLE_LOGIN_FORM = "False";
+    ENABLE_PASSWORD_AUTH = "False";
+    ENABLE_INITIAL_ADMIN_SIGNUP = "False";
+    ENABLE_API_KEYS = "False";
+    ENABLE_COMMUNITY_SHARING = "False";
+    ENABLE_ADMIN_CHAT_ACCESS = "False";
+    DEFAULT_USER_ROLE = "pending";
+    ENABLE_OAUTH_SIGNUP = "True";
+    OAUTH_MERGE_ACCOUNTS_BY_EMAIL = "False";
+    OAUTH_PROVIDER_NAME = "Authentik";
+    OAUTH_CLIENT_ID = "open-webui";
+    OAUTH_SCOPES = "openid email profile";
+    OPENID_PROVIDER_URL = "https://auth.${domain}/application/o/open-webui/.well-known/openid-configuration";
+    OPENID_REDIRECT_URI = "${url}/oauth/oidc/callback";
+    ACCESS_TOKEN_MAX_AGE = "5m";
+    BROWSER_SESSION_MAX_AGE = "12h";
+    SESSION_MAX_AGE = "1d";
+    WEBUI_SESSION_COOKIE_SECURE = "True";
+  };
+  env = config.systemd.services.assistant.environment;
+  forbidden =
+    name:
+    lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
+    || lib.hasPrefix "OLLAMA_" name
+    || builtins.match ".*_API_KEYS?" name != null;
+in
+{
+  imports = [ ./sqlite-backup.nix ];
+
+  options.homelab.assistant = {
+    enable = lib.mkEnableOption "Open WebUI as assistant.service, on loopback only, with its own user, state and runtime directories";
+    port = mkOption {
+      type = types.port;
+      default = 8095;
+      description = "The port Open WebUI listens on, on 127.0.0.1 only.";
+    };
+    secretsFile = mkOption {
+      type = secretPath;
+      default = null;
+      description = "An environment file outside the store, read by systemd, with WEBUI_SECRET_KEY and OAUTH_CLIENT_SECRET (secrets/homelab/assistant.yaml's session_key and oidc_client_secret).";
+    };
+    gatewayKeyFile = mkOption {
+      type = secretPath;
+      default = null;
+      description = "An environment file outside the store, read by systemd, with OPENAI_API_KEY set to the llm-gateway's assistant project key; without it no model answers.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    users.users.assistant = {
+      isSystemUser = true;
+      group = "assistant";
+    };
+    users.groups.assistant = { };
+
+    homelab.sqliteBackups.assistant = {
+      database = "${data}/webui.db";
+      tables = [
+        "user"
+        "auth"
+        "chat"
+        "config"
+      ];
+      floorTables = [ "user" ];
+      directories = [ "${data}/uploads" ];
+      user = "assistant";
+      startAt = "*-*-* 03:40:00";
+    };
+
+    systemd.services.assistant = {
+      description = "Open WebUI, the owner's assistant, behind Authentik OIDC";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      environment = pinned;
+      serviceConfig = {
+        ExecStart = "${lib.getExe pkgs.openWebui} serve --host 127.0.0.1 --port ${toString cfg.port}";
+        EnvironmentFile = lib.filter (f: f != null) [
+          cfg.secretsFile
+          cfg.gatewayKeyFile
+        ];
+        User = "assistant";
+        Group = "assistant";
+        StateDirectory = "assistant";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "assistant";
+        RuntimeDirectoryMode = "0700";
+        WorkingDirectory = state;
+        UMask = "0077";
+        Restart = "on-failure";
+        RestartSec = 5;
+        MemoryMax = "2G";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        PrivateUsers = true;
+        DevicePolicy = "closed";
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        AmbientCapabilities = "";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectControlGroups = true;
+        ProtectProc = "invisible";
+        ProcSubset = "all";
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged"
+        ];
+      };
+    };
+
+    assertions = [
+      {
+        assertion = cfg.secretsFile != null;
+        message = "homelab.assistant.secretsFile is unset: Open WebUI needs WEBUI_SECRET_KEY and OAUTH_CLIENT_SECRET from an environment file outside the store.";
+      }
+      {
+        assertion = lib.all (f: f == null || !lib.hasPrefix builtins.storeDir f) [
+          cfg.secretsFile
+          cfg.gatewayKeyFile
+        ];
+        message = "homelab.assistant: secretsFile and gatewayKeyFile must lie outside the Nix store.";
+      }
+      {
+        assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
+        message = "homelab.assistant: assistant.service's environment overrides a pinned Open WebUI setting: ${
+          toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
+        }.";
+      }
+      {
+        assertion = !lib.any forbidden (lib.attrNames env);
+        message = "homelab.assistant: assistant.service's environment sets a trusted header, an Ollama URL or a provider key (${toString (lib.filter forbidden (lib.attrNames env))}); sign-in is Authentik OIDC and the only model backend is the llm-gateway.";
+      }
+    ];
+  };
+}
