@@ -104,13 +104,15 @@ def proxy_providers() -> list[dict[str, Any]]:
 
     rows = []
     for p in ProxyProvider.objects.order_by("name"):
-        lines = p.skip_path_regex.splitlines()
+        raw = p.skip_path_regex
+        lines = raw.split("\n") if raw != "" else []
         rows.append(
             {
                 "name": p.name,
                 "mode": p.mode,
                 "skip_path_regex": lines,
-                "unauthenticated_paths_empty": not any(x.strip() for x in lines),
+                "unauthenticated_paths_empty": raw == "",
+                "unauthenticated_paths_has_empty_line": "" in lines,
                 "intercept_header_auth": p.intercept_header_auth,
                 "basic_auth_enabled": p.basic_auth_enabled,
             }

@@ -162,6 +162,19 @@ def seed():
         basic_auth_user_attribute=FREE_TEXT["gate_basic_user_attribute"],
         basic_auth_password_attribute=FREE_TEXT["gate_basic_password_attribute"],
     )
+    for name, value in (
+        ("seed-skip-blank", "\n"),
+        ("seed-skip-trailing", "^/a\n"),
+        ("seed-skip-middle", "^/a\n\n^/b"),
+    ):
+        ProxyProvider.objects.create(
+            name=name,
+            authorization_flow=authz,
+            invalidation_flow=inval,
+            external_host=f"https://{name}.example",
+            mode="proxy",
+            skip_path_regex=value,
+        )
     ProxyProvider.objects.create(
         name="seed-skip",
         authorization_flow=authz,
@@ -537,6 +550,7 @@ def main():
                     "mode": "forward_domain",
                     "skip_path_regex": [],
                     "unauthenticated_paths_empty": True,
+                    "unauthenticated_paths_has_empty_line": False,
                     "intercept_header_auth": True,
                     "basic_auth_enabled": False,
                 },
@@ -545,8 +559,36 @@ def main():
                     "mode": "proxy",
                     "skip_path_regex": ["^/public/.*", "^/healthz$"],
                     "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": False,
                     "intercept_header_auth": False,
                     "basic_auth_enabled": True,
+                },
+                {
+                    "name": "seed-skip-blank",
+                    "mode": "proxy",
+                    "skip_path_regex": ["", ""],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": True,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
+                },
+                {
+                    "name": "seed-skip-middle",
+                    "mode": "proxy",
+                    "skip_path_regex": ["^/a", "", "^/b"],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": True,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
+                },
+                {
+                    "name": "seed-skip-trailing",
+                    "mode": "proxy",
+                    "skip_path_regex": ["^/a", ""],
+                    "unauthenticated_paths_empty": False,
+                    "unauthenticated_paths_has_empty_line": True,
+                    "intercept_header_auth": True,
+                    "basic_auth_enabled": False,
                 },
             ], state["proxy_providers"]
             assert [b["stage"] for b in state["authentication_flow"]["bindings"]] == [
