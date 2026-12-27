@@ -1338,6 +1338,22 @@ def check_free(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
           and not r.mutations(), f"the dry run of a leftover work dir prints the chain and starts nothing ({r.plan}, "
                                  f"{r.mutations()})")
+    older = {"issues": {"o/r": [issue(10, 1, state="closed"), issue(20, 1, state="closed"), issue(30, 2, "agent:pool-ready")]},
+             "comments": {"o/r#10": [claim(1, "dev1", "implement"), comment(2, "Done: acer-swift-dev1\nNext: none"),
+                                     comment(3, "Freed: acer-swift-dev1")], "o/r#20": done},
+             "work": {"acer-swift/dev1": 1}}
+    r = run(tmp, older, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and "/10/" not in str(r.ghwrites()),
+          f"a leftover work dir whose slot has an older freed claim on a closed item updated later than its latest: the "
+          f"newest claim (#20) names the task r-20, freed (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    two = {**closed, "issues": {**closed["issues"], "o/s": [issue(40, 2)]},
+           "comments": {**closed["comments"], "o/s#40": [claim(9, "dev1", "implement")]},
+           "fail": {"gh": ["repos/o/s/issues?state=open"]}}
+    r = run(tmp, two, slots=[slot("dev1")], args=("--repo", "o/r", "--repo", "o/s", "--apply"))
+    check(not [u for u in r.units() if "worker-snapshot-" in u[-1] or "worker-reset" in u[-1]]
+          and "Freed" not in str(r.ghwrites()) and "Stuck" not in str(r.ghwrites()),
+          f"a leftover work dir in a tick where one repository's read failed (its open claim unseen): no snapshot, "
+          f"reset, Freed: or Stuck: (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     for what, override in [
             ("its last claim already freed", {"comments": {"o/r#20": [*done, comment(8, "Freed: acer-swift-dev1")]}}),
             ("its last claim stuck twice", {"comments": {"o/r#20": [*done, comment(8, "Stuck: acer-swift-dev1\nUnit: x"),

@@ -239,19 +239,15 @@ def read(repo: str) -> list[Item]:
 
 def read_ended(repo: str, sids: set[str]) -> list[Item]:
     raw = parse(["gh", "api", f"repos/{repo}/issues?state=closed&sort=updated&direction=desc&per_page=30"])
-    out, left = [], set(sids)
+    out: list[Item] = []
     if not isinstance(raw, list):
         raise Failed(f"gh api repos/{repo}/issues?state=closed: not a list")
     try:
         for r in (r for r in raw if isinstance(r, dict) and author(r) == AUTHOR):
-            if not left:
-                break
             mine = [c for c in gh_list(f"repos/{repo}/issues/{r['number']}/comments?per_page=100")
                     if author(c) == AUTHOR]
-            on = {m.group(1) for c in mine if (m := CLAIM.fullmatch(str(c.get("body") or "")))} & left
-            if not on:
+            if not {m.group(1) for c in mine if (m := CLAIM.fullmatch(str(c.get("body") or "")))} & sids:
                 continue
-            left -= on
             pr = "pull_request" in r
             ref = str(parse(["gh", "api", f"repos/{repo}/pulls/{r['number']}"])["head"]["ref"]) if pr else ""
             it = Item(repo, int(r["number"]), str(r["created_at"]), {str(lb["name"]) for lb in r["labels"]}, pr, ref,
@@ -934,7 +930,7 @@ def main() -> int:
         log(f"{e}; every slot skipped")
         work, locked, rc = None, None, 1
     claimed = {m.group(1) for it in items for _, b in it.comments if (m := CLAIM.fullmatch(b))}
-    left = {sid for s in slots if (h := hosts.get(s["host"])) and not h.runs.get(s["slot"])
+    left = {sid for s in slots if len(got) == len(a.repo) and (h := hosts.get(s["host"])) and not h.runs.get(s["slot"])
             and (work or {}).get((s["host"], s["slot"])) and not (locked or {}).get((s["host"], s["slot"]))
             and (sid := f"{s['host']}-{s['slot']}") not in claimed}
     ended: list[Item] = []
@@ -942,7 +938,9 @@ def main() -> int:
         try:
             ended += read_ended(repo, left)
         except Failed as e:
-            log(f"{e}; its closed items skipped this tick")
+            log(f"{e}; no leftover work dir is freed this tick")
+            ended = []
+            break
     groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                   counted[1] if counted else -math.inf, a.merge, ended)
     for steps in groups:
