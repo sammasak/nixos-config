@@ -677,13 +677,27 @@ in
               "grafana"
             ]) "selection: grafana is not on the eligible list"
           );
-          assert expect "the committed eligible list is node-exporter-asus-b460m alone" (
-            builtins.attrNames written == [ "node-exporter-asus-b460m" ]
+          assert expect "the committed eligible list is herman and node-exporter-asus-b460m alone" (
+            builtins.attrNames written == [
+              "herman"
+              "node-exporter-asus-b460m"
+            ]
           );
-          assert expect "the committed eligible list resolves node-exporter-asus-b460m alone" (
-            resolvesIn { } written (select [ "node-exporter-asus-b460m" ]) == {
+          assert expect "the committed eligible list resolves to other than its two tuples" (
+            resolvesIn { } written (select [
+              "node-exporter-asus-b460m"
+              "herman"
+            ]) == {
               success = true;
               value = [
+                {
+                  listener = "herman";
+                  scheme = "https";
+                  name = "herman.sammasak.dev";
+                  address = "192.168.10.110";
+                  port = 443;
+                  protocol = "tcp";
+                }
                 {
                   listener = "node-exporter-asus-b460m";
                   scheme = "http";
@@ -694,6 +708,9 @@ in
                 }
               ];
             }
+          );
+          assert expect "the committed herman entry waives other than a static site's three classes" (
+            written.herman.waives == static
           );
           assert expect "a real listener off the committed eligible list is selected" (
             refusesIn { } written (select [

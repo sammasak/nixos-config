@@ -1,5 +1,23 @@
 {
   homelab.artex.eligible = {
+    herman = {
+      methods = [
+        "GET"
+        "HEAD"
+      ];
+      routes = "Every path of herman.<domain>: a file of pkgs.hermanWeb when one exists, /index.html for any other path (the SPA fallback), except a missing *.wasm, *.js, *.css, /manifest.json or /favicon.ico, which is a 404. The site is the herman block of modules/homelab/edge.nix: root, two headers, one rewrite, encode gzip and file_server, which answers GET and HEAD alone.";
+      authentication = "none: the herman block imports no forward auth and has no source rule (modules/homelab/edge.nix); sam.fleet.public says the edge's 443 serves herman unauthenticated. No name under the domain has a public record, so it is reached from the LAN and the tailnet.";
+      forwards = false;
+      callsOut = false;
+      writesOnGet = false;
+      worstCaseGet = "One read of one file of the herman build in the Nix store, the wasm bundle being the largest, sent precompressed when a .gz sits beside it and gzipped by Caddy otherwise, and one line in Caddy's access log on the edge. No upstream is dialed and nothing else is written.";
+      waives = [
+        "edge"
+        "edge-site"
+        "served-beyond-listeners"
+      ];
+      reviewedIn = "sammasak/nixos-config#2041";
+    };
     node-exporter-asus-b460m = {
       methods = [
         "GET"
