@@ -108,6 +108,34 @@ def property_problems(table):
     return bad
 
 
+def cycles(table, machine):
+    adj = {}
+    for r in table.rows:
+        if r.machine == machine and fm.EDGE not in (r.state, r.next):
+            adj.setdefault(r.state, set()).add(r.next)
+    found = []
+
+    def walk(start, at, path):
+        for n in sorted(adj.get(at, ())):
+            if n == start:
+                found.append(path)
+            elif n > start and n not in path:
+                walk(start, n, [*path, n])
+    for s in sorted(adj):
+        walk(s, s, [s])
+    return found
+
+
+def cycle_problems(table):
+    bad = []
+    for m in fm.MACHINES:
+        for c in cycles(table, m):
+            hops = set(zip(c, [*c[1:], c[0]]))
+            if not any(r.bound for r in table.rows if r.machine == m and (r.state, r.next) in hops):
+                bad.append(f"{m}: {' -> '.join([*c, c[0]])}")
+    return bad
+
+
 def load_error(data=None, text=None):
     try:
         fm.load(text if text is not None else json.dumps(data))
@@ -358,6 +386,16 @@ for holds, want in (("xnine_or_more_x", "fix"), ("nine_or_more", "mergeable"), (
 check(property_problems(T) == [], f"every state x event of its machine moves by a row or stays put {property_problems(T)[:3]}")
 check(property_problems(T._replace(states=(*T.states, fm.State("work-item", "limbo", "nobody", None)))) != [],
       "mutant: a state with no exit and no way in fails the property")
+
+unbounded = cycle_problems(T)
+print(f"cycles with no bound: {len(unbounded)}", *unbounded, sep="\n  ")
+check(unbounded == [], f"every elementary cycle of each machine has a row with a bound {unbounded}")
+check(len(cycles(T, "work-item")) > 10 and ["mergeable"] in cycles(T, "work-item"),
+      "the cycle walk finds the work-item cycles, self-loops included")
+for m, s, e in (("work-item", "fix", "head_pushed"), ("work-item", "mergeable", "prove"),
+                ("slot", "free", "host_off"), ("improvement", "held", "released")):
+    loose = T._replace(rows=tuple(r._replace(bound=None) if r[:3] == (m, s, e) else r for r in T.rows))
+    check(cycle_problems(loose) != [], f"mutant: {m} {s} {e} with no bound leaves a cycle unbounded")
 
 for name, expect, data, text in load_mutants():
     got = load_error(data, text)
