@@ -13,8 +13,8 @@ from typing import Any, NamedTuple
 COLUMNS = ("machine", "state", "event", "guard", "next", "owner", "bound")
 STATE_COLUMNS = ("machine", "state", "owner", "limit")
 KEYS = {"columns", "state_columns", "states", "stages", "sizes", "aliases", "rows"}
-MACHINES = {"work-item": "A", "slot": "B", "delivery": "C", "improvement": "D"}
-OWNERS = {"picker", "slot", "coordinator", "timer", "nobody"}
+MACHINES = {"work-item": "A", "slot": "B", "delivery": "C", "improvement": "D", "pane": "F"}
+OWNERS = {"picker", "slot", "pane", "coordinator", "timer", "nobody"}
 EDGE = "[*]"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")

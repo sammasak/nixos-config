@@ -347,6 +347,31 @@ def run_main(*args):
 check(fm.load(TEXT) == T, "the real table loads, and equals the module's TABLE")
 check({s.machine for s in T.states} == set(fm.MACHINES), "every machine has states")
 
+PANE = {"working": None, "waiting": None, "done_unposted": 15, "idle": 30, "dialog": None, "typed": 5, "gone": None}
+
+
+def pane_problems(table):
+    got = {s.name: s.limit for s in table.states if s.machine == "pane"}
+    bad = [] if got == PANE else [f"pane states and limits {got} are not #2098's {PANE}"]
+    for s in sorted(set(PANE) - {"gone"}):
+        if fm.step("pane", s, "closed", (), table)[0] != "gone":
+            bad.append(f"pane {s} closed does not go to gone")
+    for s, e, n in (("working", "finished", "idle"), ("working", "outbox_written", "done_unposted"),
+                    ("done_unposted", "posted", "idle"), ("typed", "ran", "working")):
+        if fm.step("pane", s, e, (), table)[0] != n:
+            bad.append(f"pane {s} {e} does not go to {n}")
+    return bad
+
+
+check(fm.MACHINES.get("pane") == "F", f"the driver pane is machine F {fm.MACHINES}")
+check(pane_problems(T) == [], f"the pane machine has #2098's states, limits and moves {pane_problems(T)}")
+check(pane_problems(T._replace(states=tuple(s._replace(limit=20) if s[:2] == ("pane", "idle") else s for s in T.states)))
+      != [], "mutant: idle at 20 min fails the pane machine")
+check(pane_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("pane", "typed", "closed")))) != [],
+      "mutant: a typed pane with no closed row fails the pane machine")
+check(pane_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("pane", "working", "outbox_written")))) != [],
+      "mutant: a working pane with no outbox_written row fails the pane machine")
+
 check(step_problems(T) == [], f"each row's step gives its next with one transition effect {step_problems(T)[:3]}")
 check(step_problems(fm.Table(T.states, tuple(reversed(T.rows)), T.sizes, T.aliases, T.stages)) != [],
       "mutant: rows reversed, an unguarded row before its guarded ones, fails the per-row step")
