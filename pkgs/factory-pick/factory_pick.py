@@ -528,7 +528,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         failed = any((m := MAIN_FAILED.fullmatch(b.rstrip())) and m.group(1) == it.sha for _, b in it.comments)
         if sha != it.sha or failed or tried and now - it.times.get(tried[-1], -math.inf) > FRESH:
             log(f"{it.key}: GitHub reports a conflict" + (", after its one main merge" if sha != it.sha else
-                ", its main merge failed or did not report" if tried else "") + ", refused and handed to a fix")
+                ", its main merge failed or did not report" if tried or failed else "") + ", refused and handed to a fix")
             return "fix"
         if tried:
             log(f"{it.key}: GitHub reports a conflict, its main merge runs")
