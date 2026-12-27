@@ -1,4 +1,4 @@
-# 0106: Google sign-in to Authentik: identifier matching, zero-access enrolment, owner links from settings
+# 0106: Google sign-in to Authentik: identifier matching, zero-access enrolment, MFA on return, owner links from settings
 
 ## Status
 
@@ -14,6 +14,11 @@ blueprint directory unless secrets/homelab/authentik.yaml holds both `google_oau
 - `user_matching_mode: identifier`. A Google account reaches an Authentik user only through a source connection row
   for its Google subject id. No email or username matching: with those modes, a Google account that carries an
   existing user's email or username is signed in as that user.
+- A returning Google sign-in runs `google-source-authentication`, a flow of this blueprint, not the packaged
+  `default-source-authentication`. It binds the password flow's own stage `default-authentication-mfa-validation`
+  (by `!Find`, so the same row and the same not-configured behaviour) before its login stage. A user with an
+  authenticator device answers it as on the password path; a user without one is treated as on the password path. A
+  packaged re-apply does not touch this flow.
 - The owner links Google to `sammasak` while signed in: user settings, Connected services, Google. Authentik links
   any signed-in callback to the signed-in user. The username and email locks (#2233) live in the user settings flow
   and do not touch this path.
@@ -30,6 +35,18 @@ the Google round trip. Group grants for visitors (`home-friends`, home Wi-Fi che
 Google app beyond the test list is #2206.
 
 ## Consequence
+
+- Scope: the source ships enabled, with enrolment on. Today the exposure rests on Google's Testing list, which
+  admits only the owner's account and which nothing in this repository checks, and on Authentik answering only on
+  the LAN.
+- A zero-access Google user can still sign in to Authentik itself: they can create API tokens and app passwords for
+  themselves, which grant nothing, because every provider path runs the application's policy engine. Their display
+  name comes from Google and they can rename it; the username stays `google-<id>`.
+- Authentik's default application access (`AppAccessWithoutBindings`) is true, so an application with no binding
+  would admit every Google user. The `unbound_applications` assertion of the apply check is what keeps new
+  applications closed. Turn the default off before #2206 publishes the Google app.
+- The client secret is stored in Authentik's database, so it is also in acer's nightly dumps and lenovo's off-host
+  copy, as the Grafana client secret is.
 
 - A stranger's Google account becomes, at most, a new user with no application access. A Google account that
   shows the owner's email is denied, not merged.

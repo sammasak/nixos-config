@@ -198,7 +198,9 @@ in
                   grep -F '"google_new_user": ' tree.jsonl | jq -e '.google_new_user | .superuser == false and .groups == [] and .admitted_groups == [] and .access == [] and .flow == "google-source-enrollment"' > /dev/null &&
                   grep -Fx '{"google_same_email": {"owner_connections": 0, "owner_unchanged": true, "signed_in_as": null, "twin_connections": [], "users_created": 0}}' tree.jsonl &&
                   grep -F '"google_linked": ' tree.jsonl | jq -e '.google_linked | .linked_to == ["sammasak"] and .returning_as == "sammasak" and .other_identifier_as == null and .owner_unchanged' > /dev/null &&
-                  grep -Fx '{"google_new_user_settings": {"email": false, "name": true, "username": false}}' tree.jsonl || {
+                  grep -Fx '{"google_new_user_settings": {"email": false, "name": true, "username": false}}' tree.jsonl &&
+                  grep -F '"google_mfa": ' tree.jsonl | jq -e '.google_mfa | .challenge == ["ak-stage-authenticator-validate"] and .signed_in_before_code == null and .after_wrong_code[1] == null and .after_code == ["xak-flow-redirect", "sammasak"]' > /dev/null &&
+                  grep -F '"google_source": ' tree.jsonl | jq -e '.google_source.authentication_stages[0] == [30, "default-authentication-mfa-validation", true]' > /dev/null || {
                   cat tree.jsonl
                   exit 1
                 }
@@ -208,7 +210,7 @@ in
                   exit 1
                 }
               fi
-              mkdir -p "$TMPDIR/nogoogle" "$TMPDIR/nogoogle-runtime" "$TMPDIR/emaillink" "$TMPDIR/emaillink-runtime" "$TMPDIR/admitted-runtime"
+              mkdir -p "$TMPDIR/nogoogle" "$TMPDIR/nogoogle-runtime" "$TMPDIR/emaillink" "$TMPDIR/emaillink-runtime" "$TMPDIR/admitted-runtime" "$TMPDIR/mfaskip-runtime"
               cp -r "$dir" "$TMPDIR/nogoogle/blueprints"
               chmod -R u+w "$TMPDIR/nogoogle"
               rm -f "$TMPDIR/nogoogle/blueprints/custom/${googleName}"
@@ -241,7 +243,16 @@ in
                 cat admitted.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl nogoogle.jsonl emaillink.jsonl admitted.jsonl
+              if run mfaskip-runtime "$TMPDIR/emaillink/blueprints" --seed google-mfa-skip > mfaskip.jsonl; then
+                cat mfaskip.jsonl
+                echo "authentik-blueprints-apply: a Google sign-in past the MFA stage passed" >&2
+                exit 1
+              fi
+              grep -F '"google_mfa_wrong": ' mfaskip.jsonl | jq -e '.google_mfa_wrong | .flow == "default-source-authentication" and .signed_in_before_code == "sammasak"' > /dev/null || {
+                cat mfaskip.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl nogoogle.jsonl emaillink.jsonl admitted.jsonl mfaskip.jsonl
               touch "$out"
             '';
         authentik-restore-rehearsal =

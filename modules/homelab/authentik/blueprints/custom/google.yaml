@@ -8,12 +8,6 @@ entries:
         name: Default - Authentication flow
       required: false
 
-  - model: authentik_blueprints.metaapplyblueprint
-    attrs:
-      identifiers:
-        name: Default - Source authentication flow
-      required: false
-
   - model: authentik_sources_oauth.oauthsourcepropertymapping
     id: google-username
     state: present
@@ -110,6 +104,68 @@ entries:
       evaluate_on_plan: true
       re_evaluate_policies: false
 
+  - model: authentik_policies_expression.expressionpolicy
+    id: google-authentication-if-sso
+    state: present
+    identifiers:
+      name: google-source-authentication-if-sso
+    attrs:
+      name: google-source-authentication-if-sso
+      expression: return ak_is_sso_flow
+
+  - model: authentik_flows.flow
+    id: google-authentication
+    state: present
+    identifiers:
+      slug: google-source-authentication
+    attrs:
+      name: google-source-authentication
+      title: Welcome
+      designation: authentication
+      authentication: require_unauthenticated
+      policy_engine_mode: all
+
+  - model: authentik_policies.policybinding
+    state: present
+    identifiers:
+      target: !KeyOf google-authentication
+      policy: !KeyOf google-authentication-if-sso
+    attrs:
+      order: 0
+      enabled: true
+      negate: false
+      timeout: 30
+      failure_result: false
+
+  - model: authentik_stages_user_login.userloginstage
+    id: google-authentication-login
+    state: present
+    identifiers:
+      name: google-source-authentication-login
+    attrs:
+      session_duration: "seconds=0"
+      remember_me_offset: "seconds=0"
+
+  - model: authentik_flows.flowstagebinding
+    state: present
+    identifiers:
+      target: !KeyOf google-authentication
+      stage: !Find [authentik_stages_authenticator_validate.authenticatorvalidatestage, [name, default-authentication-mfa-validation]]
+      order: 30
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: false
+
+  - model: authentik_flows.flowstagebinding
+    state: present
+    identifiers:
+      target: !KeyOf google-authentication
+      stage: !KeyOf google-authentication-login
+      order: 100
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: false
+
   - model: authentik_sources_oauth.oauthsource
     id: google-source
     state: present
@@ -122,7 +178,7 @@ entries:
       provider_type: google
       consumer_key: !Env GOOGLE_OAUTH_CLIENT_ID
       consumer_secret: !Env GOOGLE_OAUTH_CLIENT_SECRET
-      authentication_flow: !Find [authentik_flows.flow, [slug, default-source-authentication]]
+      authentication_flow: !KeyOf google-authentication
       enrollment_flow: !KeyOf google-enrollment
       user_matching_mode: identifier
       group_matching_mode: identifier

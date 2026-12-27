@@ -11,6 +11,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 EXPECTED_LOGIN = {
@@ -101,7 +102,7 @@ GOOGLE_STATIC = {
 }
 GOOGLE_HTTP = {"profile": None, "calls": set()}
 SEEDS_RESTORE = ("drop-membership", "future-migration")
-SEEDS_APPLY = ("no-owner", "google-email-link", "google-admitted-group")
+SEEDS_APPLY = ("no-owner", "google-email-link", "google-admitted-group", "google-mfa-skip")
 
 
 def emit(value):
@@ -1074,17 +1075,20 @@ def google_sign_in(client, profile):
     )
     landed = urlsplit(callback.get("Location", ""))
     flow = None
+    url = None
     components = []
     if landed.path.startswith("/if/flow/"):
         flow = landed.path.split("/")[3]
         url = reverse("authentik_api:flow-executor", kwargs={"flow_slug": flow})
-        challenge = execute(client, f"{url}?{urlencode({'query': landed.query})}")
+        url = f"{url}?{urlencode({'query': landed.query})}"
+        challenge = execute(client, url)
         components.append(challenge.get("component"))
     GOOGLE_HTTP["profile"] = None
     return {
         "redirect": redirect,
         "callback": [callback.status_code, landed.path, landed.fragment],
         "flow": flow,
+        "url": url,
         "components": components,
         "user": signed_in(client),
     }
@@ -1140,12 +1144,20 @@ def owner_state():
     )
 
 
-def password_sign_in():
+def static_device(user, *tokens):
+    from authentik.stages.authenticator_static.models import StaticDevice, StaticToken
+
+    device = StaticDevice.objects.create(user=user, name="isolated-static", confirmed=True)
+    for token in tokens:
+        StaticToken.objects.create(device=device, token=token)
+
+
+def password_sign_in(username="fixture-password", token=None):
     from django.test import Client
     from django.urls import reverse
     from authentik.core.models import User
 
-    user = User.objects.create(username="fixture-password", email="fixture@example.invalid")
+    user = User.objects.create(username=username, email=f"{username}@example.invalid")
     user.set_password("fixture-password-only")
     user.save()
     answers = {
@@ -1153,6 +1165,9 @@ def password_sign_in():
         "ak-stage-password": {"password": "fixture-password-only"},
         "ak-stage-user-login": {"remember_me": False},
     }
+    if token:
+        static_device(user, token)
+        answers["ak-stage-authenticator-validate"] = {"code": token}
     client = Client()
     url = reverse(
         "authentik_api:flow-executor", kwargs={"flow_slug": "default-authentication-flow"}
@@ -1203,14 +1218,29 @@ def assert_no_google():
     )
 
 
+def flow_stages(slug):
+    from authentik.flows.models import FlowStageBinding
+
+    return [
+        [b.order, b.stage.name, str(b.stage.pk)]
+        for b in FlowStageBinding.objects.filter(target__slug=slug).order_by("order")
+    ]
+
+
 def assert_google(seed):
     from django.conf import settings
     from django.test import Client
+    from authentik.blueprints.models import BlueprintInstance
     from authentik.core.models import Group, User
+    from authentik.flows.models import Flow
     from authentik.sources.oauth.models import OAuthSource, UserOAuthSourceConnection
     from authentik.stages.identification.models import IdentificationStage
     from authentik.stages.user_write.models import UserWriteStage
 
+    packaged = BlueprintInstance.objects.exclude(path__startswith="custom/")
+    reapplied = {i.path: apply(i)[0] for i in packaged.order_by("path")}
+    assert reapplied and all(reapplied.values()), reapplied
+    mfa = [b for b in flow_stages("default-authentication-flow") if b[1].endswith("-mfa-validation")]
     source = OAuthSource.objects.get(slug="google")
     stage = IdentificationStage.objects.get(name="default-authentication-identification")
     write = UserWriteStage.objects.get(name="google-source-enrollment-write")
@@ -1237,6 +1267,10 @@ def assert_google(seed):
             ],
             "identification_sources": sorted(s.slug for s in stage.sources.all()),
             "identification_user_fields": sorted(stage.user_fields),
+            "authentication_stages": [
+                [o, n, pk == mfa[0][2]] for o, n, pk in flow_stages(source.authentication_flow.slug)
+            ],
+            "password_mfa_stage": [m[1] for m in mfa],
         },
         {
             "provider_type": "google",
@@ -1245,7 +1279,7 @@ def assert_google(seed):
             "consumer_secret": GOOGLE_SECRET,
             "user_matching_mode": "identifier",
             "group_matching_mode": "identifier",
-            "authentication_flow": "default-source-authentication",
+            "authentication_flow": "google-source-authentication",
             "enrollment_flow": "google-source-enrollment",
             "user_path": "goauthentik.io/sources/google",
             "user_mappings": ["google-username"],
@@ -1254,8 +1288,14 @@ def assert_google(seed):
             "write_stage": ["always_create", "external", None, False],
             "identification_sources": ["google"],
             "identification_user_fields": ["email", "username"],
+            "authentication_stages": [
+                [30, "default-authentication-mfa-validation", True],
+                [100, "google-source-authentication-login", False],
+            ],
+            "password_mfa_stage": ["default-authentication-mfa-validation"],
         },
     )
+    emit({"google_after_packaged_reapply": sorted(reapplied)})
     if seed == "google-email-link":
         OAuthSource.objects.filter(pk=source.pk).update(user_matching_mode="email_link")
         emit({"seed_user_matching_mode": "email_link"})
@@ -1358,12 +1398,13 @@ def assert_google(seed):
         },
         {
             "signed_in_as": created.username,
-            "flow": "default-source-authentication",
+            "flow": "google-source-authentication",
             "google_users": 1,
         },
     )
     denied = {
         "unverified": profile(3, verified_email=False),
+        "verified_missing": {k: v for k, v in profile(8).items() if k != "verified_email"},
         "verified_as_text": profile(4, verified_email="true"),
         "no_email": profile(5, email=""),
         "owner_email_other_case": profile(6, email=OWNER_EMAIL.upper()),
@@ -1418,6 +1459,7 @@ def assert_google(seed):
             "taken_identity": [taken["user"], connected(visitor["id"])],
             "returning_as": returning["user"],
             "returning_flow": returning["flow"],
+            "returning_components": returning["components"],
             "other_identifier_as": stranger["user"],
             "other_identifier_connections": connected(profile(7)["id"]),
             "owner_unchanged": owner_state() == before,
@@ -1430,9 +1472,55 @@ def assert_google(seed):
             "linked_to": [OWNER],
             "taken_identity": [OWNER, ["google-100000000000000000001"]],
             "returning_as": OWNER,
-            "returning_flow": "default-source-authentication",
+            "returning_flow": "google-source-authentication",
+            "returning_components": ["xak-flow-redirect"],
             "other_identifier_as": None,
             "other_identifier_connections": [],
+            "owner_unchanged": True,
+        },
+    )
+    if seed == "google-mfa-skip":
+        OAuthSource.objects.filter(pk=source.pk).update(
+            authentication_flow=Flow.objects.get(slug="default-source-authentication")
+        )
+        emit({"seed_authentication_flow": "default-source-authentication"})
+    static_device(User.objects.get(username=OWNER), "isolated-token-1")
+    client = Client()
+    challenged = google_sign_in(client, twin)
+    prompted = challenged["components"] == ["ak-stage-authenticator-validate"]
+    answer = {"component": "ak-stage-authenticator-validate"}
+    wrong = execute(client, challenged["url"], answer | {"code": "wrong-token"}) if prompted else {}
+    after_wrong = signed_in(client)
+    time.sleep(3)
+    right = execute(client, challenged["url"], answer | {"code": "isolated-token-1"}) if prompted else {}
+    check(
+        "google_mfa",
+        {
+            "flow": challenged["flow"],
+            "challenge": challenged["components"],
+            "signed_in_before_code": challenged["user"],
+            "after_wrong_code": [wrong.get("component"), after_wrong],
+            "after_code": [right.get("component"), signed_in(client)],
+            "password_path_with_device": password_sign_in("fixture-mfa", "isolated-token-2"),
+            "owner_unchanged": owner_state() == before,
+        },
+        {
+            "flow": "google-source-authentication",
+            "challenge": ["ak-stage-authenticator-validate"],
+            "signed_in_before_code": None,
+            "after_wrong_code": ["ak-stage-authenticator-validate", None],
+            "after_code": ["xak-flow-redirect", OWNER],
+            "password_path_with_device": {
+                "sources": [["Google", "/source/oauth/login/google/"]],
+                "components": [
+                    "ak-stage-identification",
+                    "ak-stage-password",
+                    "ak-stage-authenticator-validate",
+                    "ak-stage-user-login",
+                    "xak-flow-redirect",
+                ],
+                "user": "fixture-mfa",
+            },
             "owner_unchanged": True,
         },
     )
