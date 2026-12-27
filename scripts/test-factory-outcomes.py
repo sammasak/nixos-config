@@ -398,18 +398,10 @@ def check_transitions(fo, exe, tmp):
     check(rim(fo, fo.TABLE) == [] and rim(fo, extra) != [],
           f"no entry or exit row names a state the exporter keeps, so a first-seen or vanished item has none to fire, "
           f"and a mutant table with one fails ({rim(fo, fo.TABLE)}, {rim(fo, extra)})")
-    text = pathlib.Path(exe).resolve().read_text()
-    for name, prog in (("", text), ("mutant: ", text.replace('pr.get("isDraft"):',
-                                                         'pr.get("isDraft") or pr.get("mergeable") == "CONFLICTING":'))):
-        fn = next(n for n in ast.walk(ast.parse(prog)) if isinstance(n, ast.FunctionDef) and n.name == "pr_state")
-        reads = sorted(n.slice.value if isinstance(n, ast.Subscript) else n.args[0].value for n in ast.walk(fn)
-                       if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)
-                       or isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
-                       and n.args and isinstance(n.args[0], ast.Constant))
-        seen = "mergeable" not in reads and {f.name for f in dataclasses.fields(fo.Item)} == {"repo", "state", "since", "limit"}
-        check(seen == (not name) and prog != text * bool(name) and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
-              f"{name}UNSEEN holds mergeable conflict while pr_state reads no mergeable flag, and review merge while an "
-              f"Item carries no grade to tell prose_or_pin ({reads})")
+    fields = {f.name for f in dataclasses.fields(fo.Item)}
+    check(fields == {"repo", "state", "since", "limit"} and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
+          f"UNSEEN holds mergeable conflict and review merge while an Item carries no cause to tell a conflict from "
+          f"a grade under 9, or a prose_or_pin merge from a graded one ({sorted(fields)})")
     src = PICK.read_text()
     edges = picker_edges(src)
     swapped = src.replace('["work-item", "fix", "park"]', '["work-item", "fix", "head_pushed"]')
@@ -654,6 +646,54 @@ def check_states(fo, exe):
                   "pause-unknown": None},
           f"a 9 on the head is ready to merge only when GitHub says MERGEABLE and the repository is read as not paused: "
           f"a CONFLICTING, UNKNOWN or unread mergeable, a paused repository or an unknown pause give no ready time ({got})")
+    nine = pr(27) | {"mergeable": "MERGEABLE"}
+    got = {m: fo.pr_state(nine | {"mergeable": m}, good, False, None, now) for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
+    kept = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 120), now)
+            for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
+    stale = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 900), now) for m in ("CONFLICTING", "UNKNOWN")}
+    low = fo.pr_state(nine | {"mergeable": "CONFLICTING"}, [fo.Grade(5, head, ago(5))], False, None, now)
+    check(got == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)}
+          and kept == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now - 120),
+                       "UNKNOWN": ("fix", now - 120)}
+          and stale == {"CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)} and low == ("fix", now - 300),
+          f"a 9 on the head is mergeable when GitHub says MERGEABLE and fix when CONFLICTING, since first read so; UNKNOWN "
+          f"keeps the kept state, a fix of the same run of grades staying fix and anything else mergeable; a fix kept "
+          f"from before the run of 9s is not kept; under 9 stays fix since its grade ({got}, {kept}, {stale}, {low})")
+    st = fo.State({}, set())
+    for m in ("CONFLICTING", "UNKNOWN", "MERGEABLE"):
+        fo.settle(st, fo.items("r", {}, [(nine, fo.pr_state(nine | {"mergeable": m}, good, False,
+                                                               (lambda w: w and (w[1], w[2]))(st.items.get("r!27")), now))]),
+                  {"r"}, now + 60)
+        if m == "UNKNOWN":
+            unknown = st.items["r!27"]
+    check(unknown == ("r", "fix", now) and st.items["r!27"] == ("r", "mergeable", now - 300)
+          and st.counters.get("dwell_count\tr\tfix") == 1,
+          f"over runs a CONFLICTING 9 is fix, an UNKNOWN read next keeps it fix since the same time, and MERGEABLE makes "
+          f"it mergeable, the fix's dwell counted once ({unknown}, {st.items}, {st.counters})")
+    nodes = {n: pr(n, issue=i) | {"mergeable": "MERGEABLE"} for n, i in ((40, 1), (41, 2), (42, None))}
+    every = fo.paused(held | {3: fo.timeline(issue((30, "agent:pool-ready")), start, now)}, False)
+    stamps = {n: fo.ready(p, good, every) for n, p in nodes.items()}
+    steps = [sys.modules["factory_machine"].step("work-item", "ready", "implement", "paused"), sys.modules["factory_machine"].step("work-item", "mergeable", "merge",
+                                                                                ("paused", "deploy_repo"))]
+    check(every is True and stamps == dict.fromkeys(nodes) and [s for s, _ in steps] == ["ready", "mergeable"]
+          and {r.guard for r in fo.TABLE.rows if r.guard == "paused"} == {"paused"},
+          f"one issue with agent:pool-pause pauses the whole repository: every issue's PR, the paused issue's, another "
+          f"issue's and one with no issue, gets no ready time, and the table's one paused guard keeps ready from "
+          f"implement and mergeable from merge ({every}, {stamps}, {steps})")
+    graded = pr(28, issue=9, comments=[(5, f"Grade: 9/10 (head {head})")])
+    through = {}
+    for name, m, kept_items in (("unknown-fix", "UNKNOWN", {"r#9": ("r", "fix", now - 120)}),
+                                ("conflicting-fix", "CONFLICTING", {"r#9": ("r", "fix", now - 120)}),
+                                ("conflicting-mergeable", "CONFLICTING", {"r#9": ("r", "mergeable", now - 120)}),
+                                ("unknown-other-key", "UNKNOWN", {"r!28": ("r", "fix", now - 120)}),
+                                ("conflicting-none", "CONFLICTING", {})):
+        through[name] = fo.emit(fo.Out(), "r", graded | {"mergeable": m}, None, path.parent, fo.State({}, set(), dict(kept_items)),
+                                0.0, fo.Loop({}, {}), False, now=now)
+    check(through == {"unknown-fix": ("fix", now - 120), "conflicting-fix": ("fix", now - 120),
+                      "conflicting-mergeable": ("fix", now), "unknown-other-key": ("mergeable", now - 300),
+                      "conflicting-none": ("fix", now)},
+          f"through emit, the kept state of the PR's own item (its closing issue r#9, not r!28) decides: UNKNOWN and "
+          f"CONFLICTING keep a kept fix, a kept mergeable or none makes a CONFLICTING 9 fix since now ({through})")
 
     machine = [(60, "Triage: s, implement."), (50, "Slot: acer-swift-dev1\nJob: implement"),
                (20, "Grade: 9/10 (head " + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10")]
@@ -974,6 +1014,15 @@ def check_run(exe, tmp, src, shas):
                             model="unknown")))
         check(rp.returncode == 0 and seen == expect, f"through the CLI, an open issue labelled {labels[0]} gives paused "
               f"{expect[0]} and its repository's mergeable 9 on the head ready time {expect[1]} ({seen}, {rp.stderr[-300:]})")
+    conflicting = json.loads((tmp / "fx" / "paddock.json").read_text())
+    conflicting["data"]["repository"]["pullRequests"]["nodes"][0]["mergeable"] = "CONFLICTING"
+    (tmp / "fx" / "paddock.json").write_text(json.dumps(conflicting))
+    rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock")
+    prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
+    seen = [prows.get(key("factory_state_items", repo="paddock", state=s)) for s in ("fix", "mergeable")] + [
+        prows.get(key("factory_state_oldest_seconds", repo="paddock", state="fix"))]
+    check(rp.returncode == 0 and seen == [1, 0, 0], f"through the CLI, the mergeable 9 that GitHub now calls "
+          f"CONFLICTING is one fix item since this run, none mergeable ({seen}, {rp.stderr[-300:]})")
     more = json.loads((tmp / "fx" / "paddock-issues-open.json").read_text())
     more["data"]["repository"]["issues"]["pageInfo"] = {"hasNextPage": True, "endCursor": "i1"}
     (tmp / "fx" / "paddock-issues-open.json").write_text(json.dumps(more))

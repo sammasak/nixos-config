@@ -36,7 +36,8 @@ The item states of nixos-config#1860, from the same reads: an open issue is read
 label, since that label; a repository is paused while an open issue of it holds agent:pool-pause, unknown when its
 issues are not read whole; its open, non-draft PR overrides it (review with no verdict on the head, since the PR, the
 head commit or the last verdict; fix under 9 and mergeable at 9 or more on the head, since the first verdict of the
-newest run on that side of 9), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
+newest run on that side of 9, but fix while GitHub calls it CONFLICTING, since first read so, and UNKNOWN keeping
+that fix), and a merged PR awaiting live is merged_not_live since its merge. LIMITS holds each
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
 and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
@@ -574,7 +575,15 @@ def limit(state: str, labels: frozenset[str]) -> float | None:
     return LIMITS[state, size] * 60.0
 
 
-def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple[str, float] | None:
+def item_key(repo: str, pr: dict[str, Any]) -> str:
+    refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+    return f"{repo}#{refs[0]['number']}" if refs else f"{repo}!{pr['number']}"
+
+
+def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool, before: tuple[str, float] | None = None,
+             now: float | None = None) -> tuple[str, float] | None:
+    """A 9 or more on the head is fix while GitHub calls the PR CONFLICTING, since the kept fix or else now; UNKNOWN
+    keeps a kept fix of the same run of grades, so GitHub's recomputing moves nothing."""
     if pr.get("mergedAt"):
         return ("merged_not_live", epoch(pr["mergedAt"])) if awaiting else None
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
@@ -584,7 +593,13 @@ def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool) -> tuple
     if on_head:
         ok = on_head[-1].grade >= 9
         run = list(itertools.takewhile(lambda g: (g.grade >= 9) == ok, reversed(on_head)))
-        return "mergeable" if ok else "fix", epoch(run[-1].at)
+        start = epoch(run[-1].at)
+        kept = before if before is not None and before[0] == "fix" and before[1] >= start else None
+        if ok and pr.get("mergeable") == "CONFLICTING":
+            return kept or ("fix", start if now is None else max(start, now))
+        if ok and pr.get("mergeable") == "UNKNOWN" and kept:
+            return kept
+        return "mergeable" if ok else "fix", start
     pushed = [epoch(n["commit"]["committedDate"]) for n in (pr.get("commits") or {}).get("nodes") or []
               if n["commit"]["oid"].lower() == head and n["commit"].get("committedDate")]
     return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)])
@@ -600,8 +615,7 @@ def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, A
     for pr, st in prs:
         if st is None:
             continue
-        refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
-        key = f"{repo}#{refs[0]['number']}" if refs else f"{repo}!{pr['number']}"
+        key = item_key(repo, pr)
         if st[1] >= taken.get(key, -1.0):
             taken[key] = st[1]
             found[key] = Item(repo, st[0], st[1], limit(st[0], frozenset()))
@@ -886,7 +900,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
          clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
-         kept: dict[str, str] | None = None) -> tuple[str, float] | None:
+         kept: dict[str, str] | None = None, now: float | None = None) -> tuple[str, float] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -909,8 +923,10 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if marker:
         out.add("factory_pr_live_timestamp_seconds", epoch(marker.at), **lab, host=marker.host, result=marker.result)
     merge = (pr.get("mergeCommit") or {}).get("oid")
+    was = state.items.get(item_key(repo, pr))
+    before = None if was is None else (was[1], was[2])
     if not pr.get("mergedAt") or not merge:
-        return pr_state(pr, verdicts, False)
+        return pr_state(pr, verdicts, False, before, now)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
@@ -1016,7 +1032,7 @@ def main(argv: list[str] | None = None) -> int:
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
-                                 epoch(a.live_since), loop, held, kept=kept)))
+                                 epoch(a.live_since), loop, held, kept=kept, now=now.timestamp())))
             k = f"{repo}#{pr['number']}"
             if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
                 state.unattended[k] = epoch(pr["mergedAt"])
