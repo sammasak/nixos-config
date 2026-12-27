@@ -112,8 +112,8 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }"""
-HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|(?:.+/)?tests/.+|(?:.+/)?test[-_][^/]+"
-                      r"|scripts/(?:fixtures/.+|glue-ratchet/.+|path-pointers\.allow)|flake-modules/[^/]+-check\.nix"
+HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet/.+"
+                      r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
                       r"|comment-ban-baseline\.json|statix\.toml")
 WRAPPER = re.compile(r"flake\.(?:nix|lock)|flake-modules/deploy\.nix|pkgs/patches/deploy-rs[^/]*")
 REACH = re.compile(rf"hosts/([^/]+)/(?!ssh_known_hosts$).+|{HOSTLESS.pattern}")
@@ -856,9 +856,9 @@ def write_atomic(path: pathlib.Path, text: str) -> None:
 
 def reached(pr: dict[str, Any], targets: dict[str, Any]) -> set[str]:
     """The targets a merge's files reach. Every one, unless the files were read whole (100 or fewer, one or more) and
-    each is a path no host's closure reads (HOSTLESS: docs, top-level Markdown, a tests/ dir or test-*/test_* file
-    anywhere, fixtures, check modules, ratchet allow files) or lies under hosts/<dir>/: then the targets whose node
-    is such a dir, none when every file is hostless."""
+    each is a path no host's closure reads (HOSTLESS: docs, top-level Markdown, tests, fixtures, check modules, rule
+    tests, ratchet allow files) or lies under hosts/<dir>/: then the targets whose node is such a dir, none when
+    every file is hostless."""
     files = pr.get("files") or {}
     found = [REACH.fullmatch(n.get("path") or "") for n in files.get("nodes") or []]
     narrow = (files.get("pageInfo") or {}).get("hasNextPage") is False and found and all(found)
