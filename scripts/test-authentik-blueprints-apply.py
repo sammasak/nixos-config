@@ -602,10 +602,13 @@ def refuse_downgrade(seed):
                 " VALUES ('authentik_core', '9999_from_a_newer_release', now())"
             )
     loader = MigrationLoader(connection, ignore_no_migrations=True)
+    known = set(loader.disk_migrations) | {
+        tuple(r) for m in loader.disk_migrations.values() for r in m.replaces
+    }
     unknown = sorted(
         f"{app}.{name}"
         for app, name in loader.applied_migrations
-        if app in loader.migrated_apps and (app, name) not in loader.disk_migrations
+        if app in loader.migrated_apps and (app, name) not in known
     )
     emit({"migrations_unknown_to_this_release": unknown})
     if unknown:
