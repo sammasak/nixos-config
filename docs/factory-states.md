@@ -537,13 +537,13 @@ stateDiagram-v2
 
 | State | Fact that defines it | Owner | Exits (exact cause) | Limit | Measure |
 | --- | --- | --- | --- | --- | --- |
-| gone | `agent list` no longer names the pane | nobody | none | none | MISSING (#2098) |
+| gone (done) | `agent list` no longer names the pane | nobody | none | none | MISSING (#2098) |
 | typed | A `pane run` line sits in the pane's input behind a command that still runs | coordinator | The command ends and the line runs, or the coordinator closes the pane | 5 min | MISSING (#2098) |
-| dialog | The pane shows a dialog (a permission or trust prompt) and its agent waits on it | coordinator | The coordinator answers it | none | MISSING (#2098) |
-| idle | The agent is done and idle at its prompt, with no outbox file outside `posted/` | coordinator | The coordinator gives it a new prompt or closes it | 30 min | MISSING (#2098) |
-| done_unposted | The agent is done and its outbox under `~/rev/*-outbox/` holds a file outside `posted/` | coordinator | The coordinator posts the file and moves it to `posted/` | 15 min | MISSING (#2098) |
-| waiting | The agent waits on its own shell: a command it started, or the heavy-work lock | pane | The command returns or the lock is taken | none | MISSING (#2098) |
-| working | None of the above: the agent is working | pane | It finishes, writes an outbox file, opens a dialog or waits on its shell | none | MISSING (#2098) |
+| dialog | The pane shows a dialog (a permission or trust prompt) and its agent waits on it | coordinator | The coordinator answers it, or the pane closes | none | MISSING (#2098) |
+| idle | The agent is done and idle at its prompt, with no outbox file outside `posted/` | coordinator | The coordinator gives it a new prompt, or the pane closes | 30 min | MISSING (#2098) |
+| done_unposted | The agent is done and its outbox under `~/rev/*-outbox/` holds a file outside `posted/` | coordinator | The coordinator posts the file and moves it to `posted/`, or the pane closes | 15 min | MISSING (#2098) |
+| waiting | The agent waits on its own shell: a command it started, or the heavy-work lock | pane | The command returns or the lock is taken; a `pane run` line is typed; the pane closes | none | MISSING (#2098) |
+| working | None of the above: the agent is working | pane | It finishes, writes an outbox file, opens a dialog or waits on its shell; a `pane run` line is typed; the pane closes | none | MISSING (#2098) |
 
 | State | Event | Guard | Next | Owner | Bound |
 | --- | --- | --- | --- | --- | --- |

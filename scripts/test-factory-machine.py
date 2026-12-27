@@ -359,6 +359,8 @@ check(pane_problems(T._replace(states=tuple(s._replace(limit=20) if s[:2] == ("p
       != [], "mutant: idle at 20 min fails the pane machine")
 check(pane_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("pane", "typed", "closed")))) != [],
       "mutant: a typed pane with no closed row fails the pane machine")
+check(pane_problems(T._replace(rows=tuple(r for r in T.rows if r[:3] != ("pane", "working", "outbox_written")))) != [],
+      "mutant: a working pane with no outbox_written row fails the pane machine")
 
 check(step_problems(T) == [], f"each row's step gives its next with one transition effect {step_problems(T)[:3]}")
 check(step_problems(fm.Table(T.states, tuple(reversed(T.rows)), T.sizes, T.aliases)) != [],
