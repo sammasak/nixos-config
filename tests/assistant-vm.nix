@@ -182,11 +182,13 @@ acerPkgs.testers.runNixOSTest {
             since = machine.succeed("date +%s").strip()
             machine.succeed("systemctl start assistant.service")
             machine.wait_until_succeeds(
-                f"journalctl -u assistant.service --since @{since} | grep -q 'WEBUI_SECRET_KEY is not set'", timeout=300
+                f"journalctl -u assistant.service --since @{since} | grep -q 'WEBUI_SECRET_KEY is not set'"
+                " || test -e /var/lib/assistant/.webui_secret_key",
+                timeout=300,
             )
-            machine.fail(f"curl -fsS {BASE}/health")
             keys = machine.succeed("find / -xdev -name .webui_secret_key").strip()
             assert keys == "", f"assistant-vm: Open WebUI wrote its own session key: {keys}"
+            machine.fail(f"curl -fsS {BASE}/health")
         machine.succeed("systemctl stop assistant.service")
         machine.succeed(f"printf %s {shlex.quote(good)} > /run/assistant-vm.env")
         machine.succeed("systemctl start assistant.service")
