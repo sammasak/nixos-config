@@ -1,13 +1,29 @@
 import hmac
 import json
+import logging
 import os
 import sys
 from contextlib import redirect_stdout
 from typing import Any
+from uuid import UUID
 
 GRAFANA = "grafana"
 DOMAIN_GATE = "sammasak-domain-gate"
 FALLBACK_FLOW = "default-authentication-flow"
+OUTPOST_CONFIG = (
+    "authentik_host",
+    "authentik_host_insecure",
+    "authentik_host_browser",
+    "log_level",
+    "refresh_interval",
+)
+
+
+def matches_env(live: str, name: str) -> bool | None:
+    configured = os.environ.get(name)
+    if configured is None:
+        return None
+    return hmac.compare_digest(live.encode(), configured.encode())
 
 
 def outpost() -> dict[str, Any] | None:
@@ -19,10 +35,12 @@ def outpost() -> dict[str, Any] | None:
         return None
     return {
         "name": row.name,
+        "type": row.type,
         "managed": row.managed,
         "providers": sorted(p.name for p in row.providers.all()),
         "config_fields": sorted(row._config),
         "authentik_host": row._config.get("authentik_host"),
+        "config": {k: row._config.get(k) for k in OUTPOST_CONFIG},
     }
 
 
@@ -42,12 +60,6 @@ def grafana_provider() -> dict[str, Any] | None:
     grafana = OAuth2Provider.objects.filter(name=GRAFANA).first()
     if grafana is None:
         return None
-    configured = os.environ.get("GF_AUTH_GENERIC_OAUTH_CLIENT_ID")
-    matches = (
-        None
-        if configured is None
-        else hmac.compare_digest(grafana.client_id.encode(), configured.encode())
-    )
     return {
         "name": grafana.name,
         "sub_mode": grafana.sub_mode,
@@ -61,7 +73,12 @@ def grafana_provider() -> dict[str, Any] | None:
             for u in grafana.redirect_uris
         ],
         "property_mappings": sorted(m.name for m in grafana.property_mappings.all()),
-        "client_id_matches_configured": matches,
+        "client_id_matches_configured": matches_env(
+            grafana.client_id, "GF_AUTH_GENERIC_OAUTH_CLIENT_ID"
+        ),
+        "client_secret_matches_configured": matches_env(
+            grafana.client_secret, "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET"
+        ),
     }
 
 
@@ -82,9 +99,35 @@ def domain_gate() -> dict[str, Any] | None:
     )
 
 
+def bound_policies(target: UUID) -> list[dict[str, Any]]:
+    from authentik.policies.models import Policy, PolicyBinding
+
+    rows = []
+    for pb in PolicyBinding.objects.filter(target_id=target).order_by("order"):
+        policy = Policy.objects.get_subclass(pk=pb.policy_id) if pb.policy_id else None
+        if policy is not None:
+            kind = type(policy).__name__
+        elif pb.group_id:
+            kind = "group"
+        else:
+            kind = "user"
+        rows.append(
+            {
+                "policy": policy.name if policy is not None else None,
+                "policy_type": kind,
+                "order": pb.order,
+                "enabled": pb.enabled,
+                "negate": pb.negate,
+                "failure_result": pb.failure_result,
+                "timeout": pb.timeout,
+            }
+        )
+    return rows
+
+
 def authentication_flow() -> dict[str, Any]:
     from authentik.brands.models import Brand
-    from authentik.flows.models import FlowStageBinding, Stage
+    from authentik.flows.models import Flow, FlowStageBinding, Stage
 
     brand = (
         Brand.objects.filter(default=True).select_related("flow_authentication").first()
@@ -100,12 +143,18 @@ def authentication_flow() -> dict[str, Any]:
                 "order": b.order,
                 "stage": stage.name,
                 "stage_type": type(stage).__name__,
+                "re_evaluate_policies": b.re_evaluate_policies,
+                "evaluate_on_plan": b.evaluate_on_plan,
+                "policies": bound_policies(b.pbm_uuid),
             }
         )
     return {
         "brand_domain": brand.domain if brand is not None else None,
         "brand_flow": flow.slug if flow is not None else None,
         "slug": slug,
+        "authentication": Flow.objects.filter(slug=slug)
+        .values_list("authentication", flat=True)
+        .first(),
         "bindings": bindings,
     }
 
@@ -147,9 +196,16 @@ def stages() -> dict[str, list[dict[str, Any]]]:
                 "passwordless_flow"
             )
         ],
-        "credential_check": list(
-            PasswordStage.objects.order_by("name").values("name", "backends")
-        ),
+        "credential_check": [
+            {
+                "name": s.name,
+                "backends": s.backends,
+                "configure_flow": s.configure_flow.slug if s.configure_flow else None,
+            }
+            for s in PasswordStage.objects.order_by("name").select_related(
+                "configure_flow"
+            )
+        ],
     }
 
 
@@ -171,6 +227,109 @@ def accounts() -> dict[str, Any]:
     }
 
 
+def applications() -> dict[str, Any]:
+    from django.contrib.messages.storage.cookie import CookieStorage
+    from django.test import RequestFactory
+
+    from authentik.core.apps import AppAccessWithoutBindings
+    from authentik.core.models import Application, User
+    from authentik.policies.models import Policy, PolicyBinding
+    from authentik.policies.types import PolicyRequest
+    from authentik.policies.views import PolicyAccessView
+
+    def binding_target(pb: PolicyBinding) -> dict[str, Any]:
+        if pb.policy_id:
+            policy = Policy.objects.get_subclass(pk=pb.policy_id)
+            return {
+                "target": "policy",
+                "name": policy.name,
+                "policy_type": type(policy).__name__,
+            }
+        if pb.group_id:
+            return {"target": "group", "name": pb.group.name}
+        return {"target": "user", "name": pb.user.username}
+
+    class ReadOnlyAccess(PolicyAccessView):
+        def modify_policy_request(self, request: PolicyRequest) -> PolicyRequest:
+            request.debug = True
+            return request
+
+    http = RequestFactory().get("/", secure=True)
+    http._messages = CookieStorage(http)
+    view = ReadOnlyAccess()
+    view.request = http
+
+    def access(user: User) -> dict[str, Any]:
+        result = view.user_has_access(user)
+        return {
+            "username": user.username,
+            "is_superuser": user.is_superuser,
+            "type": user.type,
+            "allowed": result.passing,
+            "messages": len(result.messages),
+        }
+
+    users = list(User.objects.filter(is_active=True).order_by("username"))
+    rows = []
+    unbound = []
+    for app in Application.objects.order_by("slug"):
+        bindings = []
+        for pb in (
+            PolicyBinding.objects.filter(target=app.pk)
+            .select_related("group", "user")
+            .order_by("order")
+        ):
+            bindings.append(
+                {
+                    "order": pb.order,
+                    "enabled": pb.enabled,
+                    "negate": pb.negate,
+                    **binding_target(pb),
+                }
+            )
+        if not any(b["enabled"] for b in bindings):
+            unbound.append(app.slug)
+        view.application = app
+        logging.disable(logging.CRITICAL)
+        try:
+            rows_access = [access(u) for u in users]
+        finally:
+            logging.disable(logging.NOTSET)
+        rows.append(
+            {
+                "slug": app.slug,
+                "policy_engine_mode": app.policy_engine_mode,
+                "bindings": bindings,
+                "access": rows_access,
+            }
+        )
+    return {
+        "default_app_access": AppAccessWithoutBindings.get(),
+        "applications": rows,
+        "unbound_applications": unbound,
+        "evaluations_with_messages": sorted(
+            [r["slug"], a["username"]]
+            for r in rows
+            for a in r["access"]
+            if a["messages"]
+        ),
+    }
+
+
+def groups() -> list[dict[str, Any]]:
+    from authentik.core.models import Group
+
+    return [
+        {
+            "name": g.name,
+            "is_superuser": g.is_superuser,
+            "parents": sorted(p.name for p in g.parents.all()),
+            "members": sorted(u.username for u in g.users.all()),
+        }
+        for g in Group.objects.order_by("name").prefetch_related("parents", "users")
+    ]
+
+
 def read() -> dict[str, Any]:
     from django.db import connection
 
@@ -190,6 +349,8 @@ def read() -> dict[str, Any]:
         "domain_gate": domain_gate(),
         "authentication_flow": authentication_flow(),
         "stages": stages(),
+        **applications(),
+        "groups": groups(),
         **accounts(),
     }
 

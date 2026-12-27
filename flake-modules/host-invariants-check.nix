@@ -322,6 +322,35 @@ in
           assert hostFacts "asus-b460m";
           pkgs.writeText "fleet-endpoints-asus-b460m" "";
 
+        ram-budget-asus =
+          let
+            c = hosts.asus-b460m.config;
+            user = c.systemd.slices.user.sliceConfig;
+            msg = "hosts/asus-b460m: with homelab.paddock on";
+            x = expect "ram-budget-asus";
+          in
+          assert x "asus's RAM assertion holds" (!fails msg c);
+          assert x "user.slice is throttled before its 2G cap" (
+            user.MemoryHigh < user.MemoryMax && user.MemoryMax == 2 * GiB
+          );
+          assert x "user.slice's swap is at most a quarter of its cap" (
+            user.MemorySwapMax * 4 <= user.MemoryMax
+          );
+          assert x "Paddock is the kernel OOM killer's last victim" (
+            c.systemd.services.paddock.serviceConfig.OOMScoreAdjust <= -900
+          );
+          assert x "seeded: a 3G user.slice exceeds the RAM assertion" (
+            fails msg (
+              extend "asus-b460m" [
+                ({ lib, ... }: { systemd.slices.user.sliceConfig.MemoryMax = lib.mkForce (3 * GiB); })
+              ]
+            )
+          );
+          assert x "the gaming boot leaves user.slice uncapped" (
+            !(c.specialisation.gaming.configuration.systemd.slices.user.sliceConfig ? MemoryMax)
+          );
+          pkgs.writeText "ram-budget-asus" "";
+
         build-bounds-lenovo =
           let
             c = hosts.lenovo.config;
@@ -406,7 +435,38 @@ in
           pkgs.writeText "build-bounds-lenovo" "";
 
         build-bounds-acer-swift =
+          let
+            c = hosts.acer-swift.config;
+            x = expect "build-bounds-acer-swift";
+            pool = bytes c.systemd.slices.environments.sliceConfig.MemoryMax;
+            units = lib.mapAttrs (
+              n: _: c.systemd.services."container@${n}".serviceConfig
+            ) c.services.devEnvironments.instances;
+            slots = lib.filterAttrs (_: u: u.Slice == "environments.slice") units;
+            reserves = lib.foldl' (s: u: s + bytes u.MemoryMin) 0 (lib.attrValues units);
+            over = extend "acer-swift" [
+              ({ lib, ... }: { services.devEnvironments.instances.dev1.memory.max = lib.mkForce "8G"; })
+            ];
+          in
           assert daemonBound "acer-swift" "6G";
+          assert x
+            "every slot directly in environments.slice (${toString (lib.attrNames slots)}) is killed at its own MemoryMax, which with every other instance's reserve fits in the pool, so one slot's evaluation cannot bring the slice to its ceiling while its neighbours hold their reserves"
+            (
+              slots ? dev1
+              && slots ? pi1
+              && lib.all (
+                u:
+                bytes (u.MemoryMax or null) != null
+                && bytes u.MemoryMin <= bytes u.MemoryMax
+                && bytes u.MemoryMax + reserves - bytes u.MemoryMin <= pool
+                && bytes u.MemorySwapMax * 4 <= bytes u.MemoryMax
+                && !(u ? MemoryHigh)
+              ) (lib.attrValues slots)
+            );
+          assert x "acer-swift fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "seeded: a slot capped above what its neighbours' reserves leave of the pool fails" (
+            fails "at its cap it would take a neighbour's reserve" over
+          );
           pkgs.writeText "build-bounds-acer-swift" "";
 
         build-bounds-msi-ms7758 =

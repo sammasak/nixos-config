@@ -29,8 +29,15 @@ let
     name = "authentik-blueprints";
     paths = [
       "${django}/blueprints"
-      ./authentik/blueprints
+      ownBlueprints
     ];
+  };
+  assistantSopsFile = ../../secrets/homelab/assistant.yaml;
+  assistantReady = builtins.pathExists assistantSopsFile;
+  ownBlueprints = builtins.path {
+    name = "blueprints";
+    path = ./authentik/blueprints;
+    filter = path: _: assistantReady || path != toString ./authentik/blueprints/custom/open-webui.yaml;
   };
   settings = {
     postgresql = {
@@ -62,6 +69,15 @@ let
     # the grafana blueprint reads these two by name (!Env); an unset one renders empty and blanks Grafana's client
     GF_AUTH_GENERIC_OAUTH_CLIENT_ID = "authentik/grafana_oidc_client_id";
     GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET = "authentik/grafana_oidc_client_secret";
+  }
+  // lib.optionalAttrs assistantReady {
+    OPEN_WEBUI_OAUTH_CLIENT_SECRET = "authentik/open_webui_oidc_client_secret";
+  };
+  secretSources = {
+    "authentik/open_webui_oidc_client_secret" = {
+      sopsFile = assistantSopsFile;
+      key = "oidc_client_secret";
+    };
   };
   # exit 1 (skipped, not failed) unless the database holds users: a deploy before the restore stays green
   restored = pkgs.writeShellScript "authentik-restored" ''
@@ -202,7 +218,9 @@ in
     environment.etc."authentik/config.yml".text = builtins.toJSON settings;
     environment.systemPackages = [ ak ];
 
-    sops.secrets = lib.mapAttrs' (_: key: lib.nameValuePair key { inherit sopsFile; }) envNames;
+    sops.secrets = lib.mapAttrs' (
+      _: key: lib.nameValuePair key (secretSources.${key} or { inherit sopsFile; })
+    ) envNames;
     sops.templates."authentik.env" = {
       content = lib.concatStrings (
         lib.mapAttrsToList (var: key: "${var}=${config.sops.placeholder.${key}}\n") envNames
@@ -254,6 +272,7 @@ in
             }) (promDir "authentik-worker"))
             {
               description = "Authentik worker";
+              restartTriggers = [ config.environment.etc."authentik/config.yml".source ];
               wantedBy = [ "multi-user.target" ];
               after = [ "authentik-migrate.service" ];
               requires = [ "authentik-migrate.service" ];
@@ -274,6 +293,7 @@ in
             }) (promDir "authentik"))
             {
               description = "Authentik server and embedded outpost";
+              restartTriggers = [ config.environment.etc."authentik/config.yml".source ];
               wantedBy = [ "multi-user.target" ];
               after = [
                 "authentik-migrate.service"
@@ -454,6 +474,20 @@ in
           "authentik-migrate"
         ];
         message = "modules/homelab/authentik.nix: every Authentik unit carries a MemoryMax.";
+      }
+      {
+        assertion =
+          lib.all
+            (
+              u:
+              lib.elem config.environment.etc."authentik/config.yml".source
+                config.systemd.services.${u}.restartTriggers
+            )
+            [
+              "authentik"
+              "authentik-worker"
+            ];
+        message = "modules/homelab/authentik.nix: the server and the worker read /etc/authentik/config.yml once at start, so a change to it (blueprints_dir included) must restart both.";
       }
     ];
   };

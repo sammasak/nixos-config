@@ -12,11 +12,65 @@ import tempfile
 EXPECTED_LOGIN = {
     "name": "default-authentication-login",
     "session_duration": "seconds=0",
-    "remember_me_offset": "seconds=0",
+    "remember_me_offset": "days=7",
     "remember_device": "days=30",
     "terminate_other_sessions": False,
     "network_binding": "no_binding",
     "geoip_binding": "no_binding",
+}
+EXPECTED_LOGIN_BINDINGS = [
+    {
+        "target__slug": "default-authentication-flow",
+        "order": 100,
+        "evaluate_on_plan": False,
+        "re_evaluate_policies": True,
+        "invalid_response_action": "retry",
+        "policy_engine_mode": "any",
+        "policy_bindings": 0,
+    },
+    {
+        "target__slug": "initial-setup",
+        "order": 100,
+        "evaluate_on_plan": True,
+        "re_evaluate_policies": False,
+        "invalid_response_action": "retry",
+        "policy_engine_mode": "any",
+        "policy_bindings": 0,
+    },
+]
+EXPECTED_CUSTOM = [
+    "custom/domain-gate.yaml",
+    "custom/embedded-outpost.yaml",
+    "custom/grafana.yaml",
+    "custom/login-persistence.yaml",
+    "custom/user-settings-lock.yaml",
+]
+LOCKED = {
+    "goauthentik.io/user/can-change-email": False,
+    "goauthentik.io/user/can-change-username": False,
+}
+DENIED = dict.fromkeys(
+    (
+        "superuser",
+        "grafana-viewer",
+        "grafana-admin",
+        "artex-operator",
+        "home-owner",
+        "friend",
+        "stranger",
+        "internal",
+    ),
+    False,
+)
+GRAFANA_ACCESS = DENIED | {
+    "superuser": True,
+    "grafana-viewer": True,
+    "grafana-admin": True,
+}
+EXPECTED_ACCESS = {
+    "grafana": GRAFANA_ACCESS,
+    "sammasak-domain-gate": GRAFANA_ACCESS | {"artex-operator": True},
+    "open-webui": DENIED,
 }
 
 
@@ -60,6 +114,7 @@ def main():
             "AUTHENTIK_BLUEPRINTS_DIR": str(blueprints),
             "GF_AUTH_GENERIC_OAUTH_CLIENT_ID": "isolated-client-id",
             "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET": "isolated-client-secret",
+            "OPEN_WEBUI_OAUTH_CLIENT_SECRET": "isolated-open-webui-secret",
         }
     )
     os.chdir(package)
@@ -236,6 +291,173 @@ def snapshot():
     return state
 
 
+def assert_open_webui():
+    from django.test import RequestFactory
+    from django.urls import reverse
+    from authentik.core.models import Application, Group, User
+    from authentik.policies.views import PolicyAccessView
+    from authentik.providers.oauth2.models import OAuth2Provider
+    from authentik.providers.oauth2.views.jwks import JWKSView
+    from authentik.providers.oauth2.views.provider import ProviderInfoView
+
+    provider = OAuth2Provider.objects.get(name="open-webui")
+    application = Application.objects.get(slug="open-webui")
+    mappings = list(provider.property_mappings.all())
+    request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    info = ProviderInfoView()
+    info.request = request
+    discovery = info.get_info(provider)
+    jwk = (
+        JWKSView.get_jwk_for_key(provider.signing_key, "sig")
+        if provider.signing_key
+        else {}
+    )
+    observed = {
+        "signing_key": getattr(provider.signing_key, "name", None),
+        "id_token_alg": discovery["id_token_signing_alg_values_supported"],
+        "jwk": [jwk.get("kty"), jwk.get("alg"), jwk.get("use"), bool(jwk.get("kid"))],
+        "jwks_uri": discovery["jwks_uri"],
+        "discovery_issuer": discovery["issuer"],
+        "client_type": provider.client_type,
+        "client_id": provider.client_id,
+        "client_secret": provider.client_secret,
+        "scopes": sorted(m.scopemapping.scope_name for m in mappings),
+        "redirect_uris": [
+            [str(u.matching_mode), u.url, str(u.redirect_uri_type)]
+            for u in provider.redirect_uris
+        ],
+        "sub_mode": provider.sub_mode,
+        "issuer": provider.get_issuer(request),
+        "application_provider": application.provider_id == provider.pk,
+        "discovery": reverse(
+            "authentik_providers_oauth2:provider-info",
+            kwargs={"application_slug": application.slug},
+        ),
+        "policy_engine_mode": application.policy_engine_mode,
+    }
+    bindings = [
+        [b.group.name if b.group else None, b.user_id, b.policy_id, b.enabled, b.negate]
+        for b in application.bindings.all()
+    ]
+    emit({"open_webui": observed, "open_webui_bindings": bindings})
+    assert len(mappings) == 3 and None not in mappings, observed
+    assert observed == {
+        "signing_key": "authentik Self-signed Certificate",
+        "id_token_alg": ["RS256"],
+        "jwk": ["RSA", "RS256", "sig", True],
+        "jwks_uri": "https://auth.sammasak.dev/application/o/open-webui/jwks/",
+        "discovery_issuer": "https://auth.sammasak.dev/application/o/open-webui/",
+        "client_type": "confidential",
+        "client_id": "open-webui",
+        "client_secret": "isolated-open-webui-secret",
+        "scopes": ["email", "openid", "profile"],
+        "redirect_uris": [
+            ["strict", "https://chat.sammasak.dev/oauth/oidc/callback", "authorization"]
+        ],
+        "sub_mode": "user_uuid",
+        "issuer": "https://auth.sammasak.dev/application/o/open-webui/",
+        "application_provider": True,
+        "discovery": "/application/o/open-webui/.well-known/openid-configuration",
+        "policy_engine_mode": "any",
+    }, observed
+    owners = Group.objects.get(name="assistant-owners")
+    assert not owners.users.exists(), list(
+        owners.users.values_list("username", flat=True)
+    )
+    superusers = Group.objects.create(name="isolated-superusers", is_superuser=True)
+    users = {}
+    for name, group in (
+        ("member", owners),
+        ("outsider", None),
+        ("superuser", superusers),
+    ):
+        user = User.objects.create(username=f"isolated-{name}")
+        if group:
+            user.groups.add(group)
+        users[name] = user
+    assert users["superuser"].is_superuser and not users["outsider"].is_superuser
+    view = PolicyAccessView()
+    view.request = request
+    view.application = application
+    access = {name: view.user_has_access(user).passing for name, user in users.items()}
+    emit({"open_webui_access": access})
+    if access != {"member": True, "outsider": False, "superuser": False}:
+        emit({"open_webui_access_wrong": access})
+        raise SystemExit(1)
+    assert bindings == [["assistant-owners", None, None, True, False]], bindings
+
+
+def assert_bindings():
+    from django.test import RequestFactory
+    from authentik.core.apps import AppAccessWithoutBindings
+    from authentik.core.models import Application, Group, User, UserTypes
+    from authentik.policies.models import PolicyBinding
+    from authentik.policies.views import PolicyAccessView
+
+    applications = list(Application.objects.order_by("slug"))
+    unbound = [
+        a.slug
+        for a in applications
+        if not PolicyBinding.objects.filter(target=a, enabled=True).exists()
+    ]
+    emit(
+        {
+            "default_app_access": AppAccessWithoutBindings.get(),
+            "unbound_applications": unbound,
+        }
+    )
+    if unbound:
+        raise SystemExit(1)
+    superusers, _ = Group.objects.get_or_create(
+        name="isolated-superusers", defaults={"is_superuser": True}
+    )
+    personas = {
+        "superuser": (superusers, UserTypes.INTERNAL),
+        "grafana-viewer": (
+            Group.objects.get(name="grafana-viewers"),
+            UserTypes.INTERNAL,
+        ),
+        "grafana-admin": (Group.objects.get(name="grafana-admins"), UserTypes.INTERNAL),
+        "artex-operator": (
+            Group.objects.get(name="artex-operators"),
+            UserTypes.INTERNAL,
+        ),
+        "home-owner": (
+            Group.objects.get_or_create(name="home-owners")[0],
+            UserTypes.INTERNAL,
+        ),
+        "friend": (
+            Group.objects.get_or_create(name="home-friends")[0],
+            UserTypes.EXTERNAL,
+        ),
+        "stranger": (None, UserTypes.EXTERNAL),
+        "internal": (None, UserTypes.INTERNAL),
+    }
+    assert set(personas) == set(DENIED), personas
+    users = {}
+    for name, (group, kind) in personas.items():
+        user = User.objects.create(username=f"isolated-persona-{name}", type=kind)
+        if group:
+            user.groups.add(group)
+        users[name] = user
+    assert users["superuser"].is_superuser
+    assert not any(users[n].is_superuser for n in personas if n != "superuser")
+    request = RequestFactory().get("/", HTTP_HOST="auth.sammasak.dev", secure=True)
+    access = {}
+    for application in applications:
+        view = PolicyAccessView()
+        view.request = request
+        view.application = application
+        access[application.slug] = {
+            name: view.user_has_access(user).passing for name, user in users.items()
+        }
+    emit({"application_access": access})
+    expected = {slug: EXPECTED_ACCESS.get(slug) for slug in access}
+    if access != expected:
+        emit({"application_access_wrong": access, "expected": expected})
+        raise SystemExit(1)
+
+
 def run(blueprints):
     from authentik.blueprints.models import BlueprintInstance, BlueprintInstanceStatus
     from authentik.blueprints.v1.labels import LABEL_AUTHENTIK_INSTANTIATE
@@ -274,6 +496,7 @@ def run(blueprints):
         str(p.relative_to(blueprints)) for p in (blueprints / "custom").rglob("*.yaml")
     )
     assert [i.path for i in custom] == expected_custom, [i.path for i in custom]
+    assert set(EXPECTED_CUSTOM) <= set(expected_custom), expected_custom
     emit({"packaged": len(pending), "custom": [i.path for i in custom]})
     for attempt in range(1, 4):
         failures = {}
@@ -310,6 +533,9 @@ def run(blueprints):
         emit({"not_idempotent": changed, "first": states[0], "second": states[1]})
         raise SystemExit(1)
     assert_state()
+    if "custom/open-webui.yaml" in expected_custom:
+        assert_open_webui()
+    assert_bindings()
     emit(
         {
             "custom_applied": len(custom),
@@ -321,6 +547,8 @@ def run(blueprints):
 
 
 def assert_state():
+    from django.db.models import Count
+    from authentik.flows.models import FlowStageBinding
     from authentik.outposts.apps import MANAGED_OUTPOST
     from authentik.outposts.models import Outpost
     from authentik.providers.oauth2.models import OAuth2Provider
@@ -352,6 +580,79 @@ def assert_state():
     observed = login.get()
     emit({"default_authentication_login": observed})
     assert observed == EXPECTED_LOGIN, observed
+    bindings = list(
+        FlowStageBinding.objects.filter(stage__name=EXPECTED_LOGIN["name"])
+        .annotate(policy_bindings=Count("bindings"))
+        .order_by("target__slug")
+        .values(*EXPECTED_LOGIN_BINDINGS[0])
+    )
+    emit({"default_authentication_login_bindings": bindings})
+    assert bindings == EXPECTED_LOGIN_BINDINGS, bindings
+    assert_user_settings_lock()
+
+
+def assert_user_settings_lock():
+    from django.test import Client
+    from django.urls import reverse
+    from authentik.blueprints.models import BlueprintInstance
+    from authentik.brands.models import Brand
+    from authentik.core.models import User
+    from authentik.tenants.models import Tenant
+
+    packaged = BlueprintInstance.objects.exclude(path__startswith="custom/")
+    reapplied = {i.path: apply(i)[0] for i in packaged.order_by("path")}
+    emit({"packaged_after_custom": sorted(p for p, ok in reapplied.items() if not ok)})
+    assert reapplied and all(reapplied.values()), reapplied
+    tenant = Tenant.objects.values(
+        "default_user_change_name",
+        "default_user_change_email",
+        "default_user_change_username",
+    )
+    emit({"tenant_defaults": list(tenant)})
+    Tenant.objects.update(
+        default_user_change_email=True, default_user_change_username=True
+    )
+    user = User.objects.create(
+        username="isolated-settings", name="Isolated", email="isolated@example.invalid"
+    )
+    from django.conf import settings
+
+    settings.TEST = True
+    client = Client()
+    client.force_login(user)
+    url = reverse(
+        "authentik_api:flow-executor",
+        kwargs={"flow_slug": "default-user-settings-flow"},
+    )
+    attempts = {
+        "name": "Renamed",
+        "username": "isolated-renamed",
+        "email": "renamed@example.invalid",
+    }
+    changed = {}
+    for key, value in attempts.items():
+        challenge = client.get(url).json()
+        assert challenge["component"] == "ak-stage-prompt", challenge
+        data = {f["field_key"]: f["initial_value"] for f in challenge["fields"]}
+        data[key] = value
+        response = client.post(
+            url,
+            json.dumps({"component": "ak-stage-prompt", **data}),
+            content_type="application/json",
+            follow=True,
+        ).json()
+        user.refresh_from_db()
+        changed[key] = getattr(user, key) == value
+        emit({"user_settings_attempt": key, "errors": response.get("response_errors")})
+    settings.TEST = False
+    emit({"user_settings_changed": changed})
+    if changed != {"name": True, "username": False, "email": False}:
+        emit({"user_settings_wrong": changed})
+        raise SystemExit(1)
+    brand = Brand.objects.get(domain="authentik-default", default=True)
+    observed = {k: brand.attributes.get(k) for k in LOCKED}
+    emit({"user_settings_brand": observed})
+    assert observed == LOCKED, observed
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ let
   outsideEdge = "10.0.5.1";
   outsideClient = "10.0.5.2";
   port = 11541;
+  ownerUidFixture = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
   policy = lib.concatStringsSep "; " [
     "default-src 'self'"
     "script-src 'self' 'unsafe-inline'"
@@ -53,6 +54,9 @@ let
             users = self.headers.get_all("X-Authentik-Username") or []
             with open("/tmp/backend-user.log", "a") as seen:
                 seen.write(f"{self.path} {','.join(users)}\n")
+            uids = self.headers.get_all("X-Authentik-Uid") or []
+            with open("/tmp/backend-uid.log", "a") as seen:
+                seen.write(f"{self.path} {','.join(uids)}\n")
             body = b"{}" if self.path.startswith("/api/") else b"<html></html>"
             self.send_response(200)
             self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
@@ -70,6 +74,8 @@ let
   authStub = pkgs.writers.writePython3 "authentik-stub" { } ''
     import http.server
 
+    UID = "${ownerUidFixture}"
+
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -80,6 +86,7 @@ let
                 elif "authentik_proxy=ok" in cookie:
                     self.send_response(200)
                     self.send_header("X-Authentik-Username", "owner")
+                    self.send_header("X-Authentik-Uid", UID)
                 else:
                     self.send_response(302)
                     self.send_header(
@@ -353,5 +360,23 @@ pkgs.testers.runNixOSTest {
         assert backend_log() == [], backend_log()
         print("PASS: a forged X-Authentik-Username in any case never reaches the upstream: signed in it carries the "
               "outpost's value alone, with none from the outpost it carries none, signed out it is a 302 to Authentik")
+
+    with subtest("the upstream gets the outpost's X-Authentik-Uid, never the browser's"):
+        asus.succeed("rm -f /tmp/backend.log /tmp/backend-user.log /tmp/backend-uid.log")
+        forged = [["X-Authentik-Uid", "a" * 64],
+                  ["x-authentik-uid", "b" * 64],
+                  ["X-AUTHENTIK-UID", "c" * 64]]
+        status = [["GET", "/api/auth/status"]]
+        got = probe(status, headers=forged) + probe(status, cookie="authentik_proxy=nouser", headers=forged)
+        assert [r["status"] for r in got] == [200, 200], got
+        seen = asus.succeed("cat /tmp/backend-uid.log").splitlines()
+        assert seen == ["/api/auth/status ${ownerUidFixture}", "/api/auth/status "], seen
+        asus.succeed("rm -f /tmp/backend.log /tmp/backend-user.log /tmp/backend-uid.log")
+        got = probe(status + [["GET", "/"]], cookie="", headers=forged)
+        wrong = [r for r in got if r["status"] != 302 or not (r["location"] or "").startswith("https://auth.sammasak.dev/")]
+        assert not wrong, wrong
+        assert backend_log() == [], backend_log()
+        print("PASS: a forged X-Authentik-Uid in any case never reaches the upstream: signed in it carries the "
+              "outpost's uid alone, with none from the outpost it carries none, signed out it is a 302 to Authentik")
   '';
 }

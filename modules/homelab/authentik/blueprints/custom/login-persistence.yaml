@@ -1,0 +1,11 @@
+version: 1
+metadata:
+  name: Login Persistence
+entries:
+  - model: authentik_stages_user_login.userloginstage
+    state: present
+    identifiers:
+      name: default-authentication-login
+    attrs:
+      session_duration: "seconds=0"
+      remember_me_offset: "days=7"
