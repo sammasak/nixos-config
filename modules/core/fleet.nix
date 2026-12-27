@@ -541,6 +541,7 @@ in
     sites = [
       "artex"
       "auth"
+      "chat"
       "grafana"
       "herman"
       "llm-gateway"

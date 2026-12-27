@@ -409,6 +409,106 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0x4 1x4 0x4 1x4 0x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0x4 1x4 2x4 0x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryPickPastDeadline
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "factory-pick passed its deadline on two ticks in a row"
+              description: "The picker on lenovo-21CB001PMX ran past its 150 s deadline on two ticks in a row and left groups to the next tick: slots are claimed, reaped and freed late. Read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+              query: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter"} >= 2'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickpastdeadline"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+      - eval_time: 14m
+        alertname: FactoryPickPastDeadline
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "factory-pick passed its deadline on two ticks in a row"
+              description: "The picker on lenovo-21CB001PMX ran past its 150 s deadline on two ticks in a row and left groups to the next tick: slots are claimed, reaped and freed late. Read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+              query: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter"} >= 2'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickpastdeadline"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+      - eval_time: 15m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0x4 1x9 2x9 3x9 0x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FactoryPickPastDeadline
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "factory-pick passed its deadline on two ticks in a row"
+              description: "The picker on lenovo-21CB001PMX ran past its 150 s deadline on two ticks in a row and left groups to the next tick: slots are claimed, reaped and freed late. Read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+              query: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter"} >= 2'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickpastdeadline"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+      - eval_time: 25m
+        alertname: FactoryPickPastDeadline
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "factory-pick passed its deadline on two ticks in a row"
+              description: "The picker on lenovo-21CB001PMX ran past its 150 s deadline on two ticks in a row and left groups to the next tick: slots are claimed, reaped and freed late. Read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+              query: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter"} >= 2'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickpastdeadline"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+      - eval_time: 34m
+        alertname: FactoryPickPastDeadline
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "factory-pick passed its deadline on two ticks in a row"
+              description: "The picker on lenovo-21CB001PMX ran past its 150 s deadline on two ticks in a row and left groups to the next tick: slots are claimed, reaped and freed late. Read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+              query: 'factory_pick_ticks_past_deadline_in_a_row{job="node-exporter"} >= 2'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickpastdeadline"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read factory_pick_tick_duration_seconds and node_load1 on lenovo, then move the pane that loads it to msi or acer."
+      - eval_time: 35m
+        alertname: FactoryPickPastDeadline
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
         values: '5460x30'
       - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'

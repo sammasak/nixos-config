@@ -18,6 +18,7 @@ in
     };
     "/run/work-locks/heavy-work.lock".f = file;
     "/run/work-locks/light-work.lock".f = file;
+    "/run/work-locks/prove-pr.lock".f = file;
     # no gate holds it since #1514 step 19, slice 4; kept until its readers drop it
     "/run/work-locks/scheduled-gate.lock".f = file;
   };

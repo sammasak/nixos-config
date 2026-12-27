@@ -82,6 +82,8 @@ in
         config.homelab.factoryPick.slotsFile
         "--loki"
         listeners.loki.url
+        "--transitions"
+        "${dir}/factory-transitions.prom"
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
@@ -89,6 +91,8 @@ in
       MemoryMax = "128M";
       MemorySwapMax = 0;
       Nice = 10;
+      CPUWeight = 800;
+      IOWeight = 800;
       ProtectSystem = "strict";
       ProtectHome = "read-only";
       PrivateTmp = true;

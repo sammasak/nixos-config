@@ -10,6 +10,49 @@ let
     "/var/lib/open-webui-backup"
     "/var/lib/backup-metrics/open-webui-backup"
   ];
+  idp = "auth.sammasak.dev";
+  people = {
+    owner = {
+      sub = "0b1c5a8e-6f0d-4d47-9a51-1f7a2c3d4e5f";
+      email = "owner@sammasak.dev";
+      name = "Owner";
+      preferred_username = "owner";
+      groups = [ "assistant-owners" ];
+    };
+    friend = {
+      sub = "7d2e9f40-1b3c-4a5d-8e6f-2a3b4c5d6e7f";
+      email = "friend@example.test";
+      name = "Friend";
+      preferred_username = "friend";
+      groups = [ "home-friends" ];
+    };
+    impostor = {
+      sub = "e9a7b5c3-1f2d-4e6a-8b9c-0d1e2f3a4b5c";
+      email = "owner@sammasak.dev";
+      name = "Impostor";
+      preferred_username = "impostor";
+      groups = [ "assistant-owners" ];
+    };
+    stranger = {
+      sub = "c4f8a2b6-3d5e-4f70-9182-a3b4c5d6e7f8";
+      email = "stranger@example.test";
+      name = "Stranger";
+      preferred_username = "stranger";
+      groups = [ ];
+    };
+  };
+  tls = acerPkgs.runCommand "assistant-vm-idp-tls" { nativeBuildInputs = [ acerPkgs.openssl ]; } ''
+    mkdir $out
+    openssl req -x509 -newkey rsa:2048 -nodes -days 36500 -subj /CN=${idp} \
+      -addext subjectAltName=DNS:${idp} -keyout $out/key.pem -out $out/cert.pem
+  '';
+  issuer = acerPkgs.writers.writePython3 "assistant-vm-idp" {
+    libraries = [ acerPkgs.python3Packages.joserfc ];
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./assistant-vm-idp.py);
+  signin = acerPkgs.writers.writePython3Bin "assistant-vm-signin" {
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./assistant-vm-signin.py);
 in
 acerPkgs.testers.runNixOSTest {
   name = "assistant-vm";
@@ -30,16 +73,32 @@ acerPkgs.testers.runNixOSTest {
       enable = true;
       extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
     };
-    systemd.tmpfiles.rules = [
-      "d /run/node-exporter-textfile 0755 root root -"
-      "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
-    ];
+    systemd = {
+      tmpfiles.rules = [
+        "d /run/node-exporter-textfile 0755 root root -"
+        "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+      ];
+      services.assistant = {
+        after = [ "assistant-vm-idp.service" ];
+        requires = [ "assistant-vm-idp.service" ];
+        environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+      };
+      services.assistant-vm-idp = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${acerPkgs.writeText "people.json" (builtins.toJSON people)}";
+      };
+    };
     homelab.assistant = {
       enable = true;
       inherit port;
       secretsFile = "/run/assistant-vm.env";
     };
-    environment.systemPackages = [ acerPkgs.sqlite ];
+    environment.systemPackages = [
+      acerPkgs.sqlite
+      signin
+    ];
+    networking.hosts."127.0.0.1" = [ idp ];
+    security.pki.certificateFiles = [ "${tls}/cert.pem" ];
   };
 
   testScript = ''
@@ -50,6 +109,11 @@ acerPkgs.testers.runNixOSTest {
     BASE = f"http://127.0.0.1:{PORT}"
     RETIRED = ${builtins.toJSON retired}
     DB = "/var/lib/assistant/data/webui.db"
+    PEOPLE = ${builtins.toJSON people}
+    BOOTSTRAP = "bootstrap@assistant.invalid"
+    ORIGIN = "https://chat.sammasak.dev"
+    ACTION_PROHIBITED = "The requested action has been restricted as a security measure."
+    ACCESS_PROHIBITED = "You do not have permission to access this resource. Please contact your administrator for assistance."
     OVERRIDES = {
         "ui.enable_signup": "true",
         "ui.enable_login_form": "true",
@@ -96,6 +160,26 @@ acerPkgs.testers.runNixOSTest {
         ).strip()
 
 
+    def browser_post(path, body):
+        out = machine.succeed(
+            f"curl -s -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Content-Type: application/json' "
+            f"-d '{json.dumps(body)}' {BASE}{path}"
+        )
+        text, _, status = out.rpartition("\n")
+        return int(status), json.loads(text).get("detail") if text.startswith("{") else text
+
+
+    def password_closed():
+        env = dict(kv.split("=", 1) for kv in shlex.split(show("assistant.service", "Environment")["Environment"]))
+        bootstrap = {"email": env["WEBUI_ADMIN_EMAIL"] or BOOTSTRAP, "password": env["WEBUI_ADMIN_PASSWORD"]}
+        got = browser_post("/api/v1/auths/signin", bootstrap)
+        assert got == (403, ACTION_PROHIBITED), f"assistant-vm: the bootstrap admin signs in with its password: {got}"
+        got = browser_post("/api/v1/auths/ldap", {"user": bootstrap["email"], "password": bootstrap["password"]})
+        assert got == (400, "LDAP authentication is not enabled"), f"assistant-vm: LDAP sign-in open: {got}"
+        got = browser_post("/api/v1/auths/signup", {"name": "x", "email": "signup@example.test", "password": "signup-password"})
+        assert got == (403, ACCESS_PROHIBITED), f"assistant-vm: password signup open: {got}"
+
+
     def serving():
         machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
         assert json.loads(machine.succeed(f"curl -fsS {BASE}/health")) == {"status": True}
@@ -103,9 +187,7 @@ acerPkgs.testers.runNixOSTest {
         assert listen == [f"127.0.0.1:{PORT}"], f"assistant-vm: not on loopback only: {listen}"
         assert code("GET", "/api/v1/chats/") == "401", code("GET", "/api/v1/chats/")
         assert code("GET", "/api/models") == "401", code("GET", "/api/models")
-        account = {"name": "x", "email": "stranger@example.test", "password": "stranger-password"}
-        assert code("POST", "/api/v1/auths/signup", account) == "403", "assistant-vm: password signup open"
-        assert code("POST", "/api/v1/auths/signin", account) == "403", "assistant-vm: password sign-in open"
+        password_closed()
         config = json.loads(machine.succeed(f"curl -fsS {BASE}/api/config"))
         features = config["features"]
         got = {
@@ -114,6 +196,7 @@ acerPkgs.testers.runNixOSTest {
             "enable_signup": features["enable_signup"],
             "enable_login_form": features["enable_login_form"],
             "auth_trusted_header": features["auth_trusted_header"],
+            "auth_sessions": features["auth_sessions"],
         }
         want = {
             "version": "0.14.3",
@@ -121,6 +204,7 @@ acerPkgs.testers.runNixOSTest {
             "enable_signup": False,
             "enable_login_form": False,
             "auth_trusted_header": False,
+            "auth_sessions": False,
         }
         assert got == want, f"assistant-vm: config from env does not hold: {got}"
 
@@ -133,6 +217,59 @@ acerPkgs.testers.runNixOSTest {
         return dict(line.split("|", 1) for line in out.strip().splitlines())
 
 
+    def users():
+        out = machine.succeed(f"runuser -u assistant -- sqlite3 -json {DB} 'SELECT email, role, oauth FROM user'").strip()
+        return {r["email"]: (r["role"], r["oauth"]) for r in json.loads(out or "[]")}
+
+
+    def admins():
+        return sorted(email for email, (role, _) in users().items() if role == "admin")
+
+
+    def signin(who):
+        return json.loads(machine.succeed(f"assistant-vm-signin {who} {PORT}"))
+
+
+    def api(method, path, token, body=None, bearer=False):
+        auth = f"Authorization: Bearer {token}" if bearer else f"Cookie: token={token}"
+        data = f"-H 'Content-Type: application/json' -d '{json.dumps(body)}' " if body is not None else ""
+        out = machine.succeed(f"curl -s -w '\\n%{{http_code}}' -X {method} -H 'Origin: {ORIGIN}' -H '{auth}' {data}{BASE}{path}")
+        text, _, status = out.rpartition("\n")
+        return int(status), text
+
+
+    def first_signins():
+        friend = signin("friend")
+        assert admins() == [BOOTSTRAP], f"assistant-vm: a non-owner became admin on an empty database: {users()}"
+        assert friend["token"] is None and "error=" in friend["location"], f"assistant-vm: friend got in: {friend}"
+        stranger = signin("stranger")
+        assert users()[PEOPLE["stranger"]["email"]][0] == "pending", users()
+        for path in ("/api/v1/chats/", "/api/models", "/api/v1/users/"):
+            assert api("GET", path, stranger["token"])[0] == 401, f"assistant-vm: pending stranger reads {path}"
+        owner = signin("owner")
+        role, oauth = users()[PEOPLE["owner"]["email"]]
+        assert role == "admin" and json.loads(oauth) == {"oidc": {"sub": PEOPLE["owner"]["sub"]}}, users()
+        assert admins() == sorted([BOOTSTRAP, PEOPLE["owner"]["email"]]), users()
+        before = users()
+        impostor = signin("impostor")
+        assert impostor["token"] is None and users() == before, f"assistant-vm: a new sub took the owner's email: {impostor} {users()}"
+        return owner["token"], stranger["token"]
+
+
+    def guarded(owner, stranger, chat):
+        status, me = api("GET", "/api/v1/auths/", owner)
+        assert status == 200 and json.loads(me)["role"] == "admin", (status, me)
+        assert api("GET", "/api/v1/auths/", owner, bearer=True)[0] == 401, "assistant-vm: a session token works as a bearer"
+        status, text = api("POST", "/api/v1/auths/api_key", owner)
+        assert status == 403 and "not allowed" in text, f"assistant-vm: API keys are on: {status} {text}"
+        bootstrap = machine.succeed(f"runuser -u assistant -- sqlite3 {DB} \"SELECT id FROM user WHERE email='{BOOTSTRAP}'\"").strip()
+        assert api("GET", f"/api/v1/chats/list/user/{bootstrap}", owner)[0] == 401, "assistant-vm: admin chat access is on"
+        status, text = api("GET", f"/api/v1/chats/{chat}", owner)
+        assert status == 200 and json.loads(text)["title"] == "owner-only", (status, text)
+        assert api("GET", f"/api/v1/chats/{chat}", stranger)[0] == 401, "assistant-vm: a non-owner reads the owner's chat"
+        assert signin("friend")["token"] is None
+
+
     machine.start()
     machine.wait_for_unit("multi-user.target")
 
@@ -141,6 +278,13 @@ acerPkgs.testers.runNixOSTest {
 
     with subtest("first boot serves on loopback, closed to strangers"):
         serving()
+
+    with subtest("empty database: a non-owner signing in first gets no admin and no access, the owner gets admin"):
+        owner, stranger = first_signins()
+        status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
+        assert status == 200, (status, text)
+        chat = json.loads(text)["id"]
+        guarded(owner, stranger, chat)
 
     with subtest("seed retired paths and database overrides"):
         for p in RETIRED:
@@ -173,5 +317,43 @@ acerPkgs.testers.runNixOSTest {
         assert machine.succeed("cat /var/lib/assistant/data/uploads/sentinel").strip() == "kept"
         after = snapshot()
         assert after == before, f"assistant-vm: a retired path changed:\n{before}\n{after}"
+
+    with subtest("wipe, then restore the backup: the owner keeps data and admin, non-owners still nothing"):
+        kept = users()
+        machine.succeed("systemctl stop assistant.service && rm -rf /var/lib/assistant/data")
+        machine.succeed("systemctl start assistant.service")
+        serving()
+        first_signins()
+        machine.succeed("systemctl stop assistant.service && rm -rf /var/lib/assistant/data")
+        machine.succeed("install -d -o assistant -g assistant -m 0700 /var/lib/assistant/data")
+        machine.succeed("tar -xzf $(ls /var/lib/assistant-backup/assistant-*.tar.gz | head -1) -C /var/lib/assistant/data")
+        machine.succeed("chown -R assistant:assistant /var/lib/assistant/data")
+        machine.succeed("systemctl start assistant.service")
+        serving()
+        assert users() == kept, f"assistant-vm: the restore changed users:\n{kept}\n{users()}"
+        owner = signin("owner")["token"]
+        stranger = signin("stranger")["token"]
+        assert users()[PEOPLE["stranger"]["email"]][0] == "pending", users()
+        guarded(owner, stranger, chat)
+
+    with subtest("without a session key the unit refuses to start and writes no key of its own"):
+        good = machine.succeed("cat /run/assistant-vm.env")
+        for env in ["OAUTH_CLIENT_SECRET=x\n", "WEBUI_SECRET_KEY=\nOAUTH_CLIENT_SECRET=x\n"]:
+            machine.succeed("systemctl stop assistant.service")
+            machine.succeed(f"printf %s {shlex.quote(env)} > /run/assistant-vm.env")
+            since = machine.succeed("date +%s").strip()
+            machine.succeed("systemctl start assistant.service")
+            machine.wait_until_succeeds(
+                f"journalctl -u assistant.service --since @{since} | grep -q 'WEBUI_SECRET_KEY is not set'"
+                " || test -e /var/lib/assistant/.webui_secret_key",
+                timeout=300,
+            )
+            keys = machine.succeed("find / -xdev -name .webui_secret_key").strip()
+            assert keys == "", f"assistant-vm: Open WebUI wrote its own session key: {keys}"
+            machine.fail(f"curl -fsS {BASE}/health")
+        machine.succeed("systemctl stop assistant.service")
+        machine.succeed(f"printf %s {shlex.quote(good)} > /run/assistant-vm.env")
+        machine.succeed("systemctl start assistant.service")
+        serving()
   '';
 }

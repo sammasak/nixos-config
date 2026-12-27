@@ -65,8 +65,16 @@ let
     lib.filterAttrs (_: v: builtins.match "[0-9]+[KMG]?" (toString v) == null) allCaps
   );
   caps = lib.foldl' (s: v: s + bytes (toString v)) 0 (
-    lib.attrValues (lib.filterAttrs (n: _: !lib.elem n unsized && !cfg.expendable ? ${n}) allCaps)
+    lib.attrValues (
+      lib.filterAttrs (
+        n: _: !lib.elem n unsized && !cfg.expendable ? ${n} && !cfg.transient ? ${n}
+      ) allCaps
+    )
   );
+  notOneshot = lib.filter (
+    n:
+    (config.systemd.services.${lib.removeSuffix ".service" n}.serviceConfig.Type or null) != "oneshot"
+  ) (lib.attrNames cfg.transient);
   unexpendable = lib.attrNames (
     lib.filterAttrs (
       _: u: cfg.expendable ? ${u.serviceConfig.Slice or ""} && (u.serviceConfig.OOMScoreAdjust or 0) <= 0
@@ -115,6 +123,14 @@ in
       };
       description = "Slices left out of the sum, by name, each with the reason it may take the room the other caps count on: every service in one runs at an OOMScoreAdjust above 0, so when the host runs out the kernel kills there first, and the floors still hold. Together they may exceed what the caps leave, so each outside system.slice is ManagedOOMMemoryPressure=kill: systemd-oomd kills inside it once its memory pressure holds above oomd's limit, before the host thrashes into the kernel's global OOM. A system-*.slice (system-nixwork, nix-daemon's) is left to the kernel: oomd stays out of system.slice, where an oomd kill of nix-daemon would abort every build and deploy.";
     };
+    transient = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        "db-migrate.service" = "runs once before the database's server starts, never beside it";
+      };
+      description = "Oneshot services left out of the sum, by name, each with the reason it never runs beside the steady state the caps count: a short job that runs before the services it serves start, or apart from them. Their MemoryMax still applies to them; the budget's message names them, and a listed unit that is not Type=oneshot fails evaluation.";
+    };
     floors = mkOption {
       type = types.attrsOf size;
       default = { };
@@ -135,7 +151,13 @@ in
         assertion = caps + floors <= bytes cfg.ram;
         message = "sam.memory on ${config.networking.hostName}: the caps (${mib caps}: ${
           lib.concatStringsSep ", " (lib.mapAttrsToList (n: v: "${n} ${toString v}") allCaps)
-        }) plus the floors (${mib floors}) exceed the RAM (${cfg.ram}); with every capped unit at its MemoryMax the floors could not be kept. Lower a cap or a floor.";
+        }) plus the floors (${mib floors}) exceed the RAM (${cfg.ram}); with every capped unit at its MemoryMax the floors could not be kept. Lower a cap or a floor. Not counted, as expendable: ${toString (lib.attrNames cfg.expendable)}; as transient oneshots: ${
+          lib.concatStringsSep "; " (lib.mapAttrsToList (n: r: "${n} (${r})") cfg.transient)
+        }.";
+      }
+      {
+        assertion = notOneshot == [ ];
+        message = "sam.memory on ${config.networking.hostName}: sam.memory.transient lists ${toString notOneshot}, which is not a Type=oneshot service; only a short oneshot may leave the sum.";
       }
       {
         assertion = unexpendable == [ ];

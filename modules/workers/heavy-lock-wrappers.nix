@@ -10,10 +10,11 @@ let
     if [ -n "''${HEAVY_LOCK_HELD:-}" ] || [ -n "''${NIXOS_QA_LOCKED:-}" ] || [ ! -e "$lock" ]; then
       exec ${nix}/bin/${cmd} "$@"
     fi
+    gate=''${lock%/*}/scheduled-gate.lock
     pid=$$
     while [ "$pid" -gt 1 ]; do
       for fd in /proc/"$pid"/fd/*; do
-        if [[ $fd -ef $lock && $(<"/proc/$pid/fdinfo/''${fd##*/}") == *$'\n'lock:* ]]; then
+        if [[ ($fd -ef $lock || $fd -ef $gate) && $(<"/proc/$pid/fdinfo/''${fd##*/}") == *$'\n'lock:* ]]; then
           HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
         fi
       done

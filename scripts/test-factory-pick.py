@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -1436,6 +1437,34 @@ def check_deadline(tmp):
             slots=[slot("dev1"), slot("dev2")], argv=argv)
     check(r.rc == 1 and len(r.ghwrites()) == 1 and "deadline" in r.err,
           f"past the deadline after a failed write, the pass keeps the rc 1 it already had ({r.rc}, {r.err[-300:]})")
+    st = tmp / "factory-pick.prom"
+    st.unlink(missing_ok=True)
+    read = lambda: {k: float(v) for k, v in (line.split() for line in st.read_text().splitlines())}
+    late = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
+    r = run(tmp, late, slots=[slot("dev1"), slot("dev2")], argv=[*argv, "--stamp", str(st)])
+    one = read()
+    check(r.rc == 0 and one["factory_pick_ticks_past_deadline_total"] == 1
+          and one["factory_pick_ticks_past_deadline_in_a_row"] == 1 and one["factory_pick_tick_duration_seconds"] > 150
+          and abs(one["factory_pick_last_success_timestamp_seconds"] - time.time()) < 120 and not list(tmp.glob("*.tmp")),
+          f"a tick past the deadline that exits 0 stamps its seconds, one tick past the deadline, in all and in a row, and its success ({r.rc}, {one}, {r.err[-300:]})")
+    st.write_text("".join(f"{k} {5 if 'success' in k else v}\n" for k, v in one.items()))
+    r = run(tmp, {**late, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1"), slot("dev2")], argv=[*argv, "--stamp", str(st)])
+    two = read()
+    check(r.rc == 1 and two["factory_pick_ticks_past_deadline_total"] == 2
+          and two["factory_pick_ticks_past_deadline_in_a_row"] == 2 and two["factory_pick_last_success_timestamp_seconds"] == 5,
+          f"a second tick past the deadline, exiting 1, counts two, in all and in a row, carried from the last stamp, and leaves the time of the last success as it was ({r.rc}, {two}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": []}}, args=(*APPLY, "--stamp", str(st)))
+    three = read()
+    check(r.rc == 0 and three["factory_pick_ticks_past_deadline_total"] == 2
+          and three["factory_pick_ticks_past_deadline_in_a_row"] == 0 and three["factory_pick_tick_duration_seconds"] < 150
+          and three["factory_pick_last_success_timestamp_seconds"] > 5,
+          f"a tick inside the deadline keeps the count, resets the count in a row to 0, stamps its own seconds and its success ({r.rc}, {three}, {r.err[-300:]})")
+    st.write_text("garbage\n")
+    r = run(tmp, {"issues": {"o/r": []}}, args=(*APPLY, "--stamp", str(st)))
+    four = read()
+    check(r.rc == 0 and four["factory_pick_ticks_past_deadline_total"] == 0 and four["factory_pick_ticks_past_deadline_in_a_row"] == 0,
+          f"an unreadable stamp restarts both counts at 0, a counter reset to Prometheus ({r.rc}, {st.read_text()!r}, {r.err[-300:]})")
+    st.unlink()
 
 
 def check_waits(tmp, path):
@@ -1460,8 +1489,10 @@ def check_waits(tmp, path):
                                 f"step started just before it with each step's wait, and a Stuck: comment ({tick} s)")
 
 
-PROVE_CMD = ("flock -n /tmp/factory-prove.lock bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; exit $rc' nixos-config 21")
+PROVE_CMD = ("bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+             "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
+             f"nixos-config 21 'Prove-retry: acer-swift (head {HEAD})\\nMain: {MAIN}'")
 
 
 def check_prove(tmp):
@@ -1523,6 +1554,27 @@ def check_prove(tmp):
             (world([], pulls=[pull(21, 2, ref="pool/nixos-config-20", sha=HEAD[:7] + "(x")]), prove, "a head that is no sha")]:
         r = run(tmp, w, slots=[slot("dev1")], args=args)
         check(r.rc == 0 and proves(r) == [], f"{what} starts no proof ({r.rc}, {proves(r)}, {r.err[-200:]})")
+    started, busy = (f"{w}: acer-swift (head {HEAD})\nMain: {MAIN}" for w in ("Prove", "Prove-retry"))
+    for args, on in ((prove, "with --merge"), (prove[:-1], "without --merge")):
+        for cs, what in [([started, busy], "a proof that found another one running on its host"),
+                         ([busy, started], "a Prove-retry: that landed before its own Prove:"),
+                         ([started, busy, started, busy], "a second busy try")]:
+            r = run(tmp, world([comment(90 + i, c) for i, c in enumerate(cs)]), slots=[slot("dev1")], args=args)
+            check(r.rc == 0 and proves(r) == want,
+                  f"{what} is proved again next tick, {on} ({r.rc}, {proves(r)}, {r.err[-200:]})")
+        r = run(tmp, world([comment(90 + i, c) for i, c in enumerate([started, busy, started])]), slots=[slot("dev1")],
+                args=args)
+        check(r.rc == 0 and proves(r) == [],
+              f"the retry that got the host starts no third proof, {on} ({r.rc}, {proves(r)})")
+        r = run(tmp, world([comment(90, started), comment(91, f"Prove-retry: acer-swift (head {'0' * 40})\nMain: {MAIN}"),
+                            comment(92, f"Prove-retry: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]),
+                slots=[slot("dev1")], args=args)
+        check(r.rc == 0 and proves(r) == [],
+              f"a Prove-retry: for another head or main reopens nothing, {on} ({r.rc}, {proves(r)})")
+    r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}"), comment(91, started),
+                        comment(92, busy)]), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and proves(r) == want, f"a finished proof on an older main and a busy one on this main leave the "
+                                          f"head unproved on this main ({r.rc}, {proves(r)}, {r.err[-200:]})")
     r = run(tmp, world([comment(90, f"Re: Prove: acer-swift (head {HEAD})")]), slots=[slot("dev1")], args=prove)
     check(proves(r) == want, f"a line that only ends in Prove: does not count ({proves(r)}, {r.err[-200:]})")
     r = run(tmp, {**world([]), "fail": {"herdr": ["pane list"]}}, slots=[slot("dev1")], args=prove)
@@ -1724,6 +1776,13 @@ def check_merge(tmp):
               f"{r.plan}, {r.err[-200:]})")
     carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
     old = [*reviewed(comment(1, EVIDENCED)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]
+    retried = [*old, *(comment(91 + i, f"{w}: acer-swift (head {HEAD})\nMain: {MAIN}")
+                       for i, w in enumerate(("Prove", "Prove-retry")))]
+    r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=retried, pr={"mergeable_state": "behind"}),
+            slots=[slot("dev1")], args=args)
+    check(r.rc == 0 and not r.merges() and r.herdrwrites()[-1][-1] == PROVE_CMD,
+          f"a carry that found another proof running on its host is proved in full on the retry ({r.herdrwrites()}, "
+          f"{r.err[-300:]})")
     r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=old, pr={"mergeable_state": "behind"}),
             slots=[slot("dev1")], args=args)
     check(r.rc == 0 and not r.merges() and r.claims() == [("acer-swift-prove", f"{MERGE_REPO}#21", "prove")]
@@ -1979,6 +2038,9 @@ def check_unit(tmp, path, github_hosts):
     check("--transitions" in argv and argv[argv.index("--transitions") + 1].startswith("/var/lib/herdr-metrics/"),
           f"the unit counts its transitions into a textfile node-exporter serves ({argv})")
     argv[argv.index("--transitions") + 1] = str(tmp / "unit-transitions.prom")
+    check("--stamp" in argv and argv[argv.index("--stamp") + 1] == "/var/lib/herdr-metrics/factory-pick.prom",
+          f"the unit stamps the textfile FactoryPickStale and FactoryPickPastDeadline read ({argv})")
+    argv[argv.index("--stamp") + 1] = str(tmp / "factory-pick.prom")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
@@ -2026,8 +2088,8 @@ def check_unit(tmp, path, github_hosts):
     r = run(tmp, world, argv=argv)
     launches = [p for p in r.plan if p.get("do") == "launch"]
     check(r.rc == 0 and r.claims() == [("acer-swift-prove", "sammasak/nixos-config#9", "prove")] and len(launches) == 1
-          and launches[0]["host"] == "acer-swift" and launches[0]["command"].startswith("flock -n ")
-          and launches[0]["command"].endswith("' nixos-config 9"),
+          and launches[0]["host"] == "acer-swift" and launches[0]["command"].startswith("bash -c ")
+          and launches[0]["command"].endswith(f"' nixos-config 9 'Prove-retry: acer-swift (head {HEAD})\\nMain: {MAIN}'"),
           f"the unit's own command starts the proof of a PR graded 9/10 on acer ({r.rc}, {r.claims()}, {launches}, "
           f"{r.err[-300:]})")
     world = {**ready(), "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}

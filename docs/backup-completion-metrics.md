@@ -2,13 +2,14 @@
 
 The existing Edge dashboard shows when Authentik's timers fired and whether their units are
 failed. A timer trigger does not establish successful completion. The completion metrics in
-#564/#600 supplement those signals for three existing jobs:
+#564/#600 supplement those signals for four jobs:
 
 | Unit | Existing validation, after which success is recorded |
 |---|---|
 | `authentik-backup` (acer) | `pg_restore --list` reads the archive (`archive_list`) |
 | `authentik-offhost` (lenovo) | The pulled archive passes `pg_restore --list` (`archive_list`) |
 | `llm-gateway-backup` (acer) | Existing scratch SQLite restore/integrity and table-count check (`scratch_restore`) |
+| `assistant-backup` (acer) | Open WebUI's database and uploads: the same scratch SQLite restore/integrity, table-count and file-count check (`scratch_restore`) |
 
 Neither class proves the full #564 clean-environment disaster recovery contract. In particular,
 a recently completed off-host copy could have copied an old source dump. These metrics do not
@@ -58,7 +59,7 @@ remain required: adding the collector without this allocation exceeds the budget
 The `checks.x86_64-linux.backup-metrics` check exercises the real Python writer/collector with
 synthetic systemd results, including failed/killed/unfinished executions, timeouts, corrupted or
 future metadata, persistent old success, bounded labels, permissions and emitted Prometheus
-format. It also reads evaluated service wiring for all four units and preserves existing users
+format. It also reads evaluated service wiring for all five units and preserves existing users
 and backup state directories. The dashboard check consumes the actual fixture exposition as
 its metric catalog. `checks.x86_64-linux.backup-metrics-systemd` boots an isolated VM with a
 synthetic service to check the real post-success lifecycle, state ownership, private metadata,
