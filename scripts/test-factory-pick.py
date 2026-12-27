@@ -1419,23 +1419,27 @@ def check_deadline(tmp):
     late = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
     r = run(tmp, late, slots=[slot("dev1"), slot("dev2")], argv=[*argv, "--stamp", str(st)])
     one = read()
-    check(r.rc == 0 and one["factory_pick_ticks_past_deadline_total"] == 1 and one["factory_pick_tick_duration_seconds"] > 150
+    check(r.rc == 0 and one["factory_pick_ticks_past_deadline_total"] == 1
+          and one["factory_pick_ticks_past_deadline_in_a_row"] == 1 and one["factory_pick_tick_duration_seconds"] > 150
           and abs(one["factory_pick_last_success_timestamp_seconds"] - time.time()) < 120 and not list(tmp.glob("*.tmp")),
-          f"a tick past the deadline that exits 0 stamps its seconds, one tick past the deadline and its success ({r.rc}, {one}, {r.err[-300:]})")
+          f"a tick past the deadline that exits 0 stamps its seconds, one tick past the deadline, in all and in a row, and its success ({r.rc}, {one}, {r.err[-300:]})")
     st.write_text("".join(f"{k} {5 if 'success' in k else v}\n" for k, v in one.items()))
     r = run(tmp, {**late, "fail": {"herdr": ["pane run"]}}, slots=[slot("dev1"), slot("dev2")], argv=[*argv, "--stamp", str(st)])
     two = read()
-    check(r.rc == 1 and two["factory_pick_ticks_past_deadline_total"] == 2 and two["factory_pick_last_success_timestamp_seconds"] == 5,
-          f"a second tick past the deadline, exiting 1, counts two and leaves the time of the last success as it was ({r.rc}, {two}, {r.err[-300:]})")
+    check(r.rc == 1 and two["factory_pick_ticks_past_deadline_total"] == 2
+          and two["factory_pick_ticks_past_deadline_in_a_row"] == 2 and two["factory_pick_last_success_timestamp_seconds"] == 5,
+          f"a second tick past the deadline, exiting 1, counts two, in all and in a row, carried from the last stamp, and leaves the time of the last success as it was ({r.rc}, {two}, {r.err[-300:]})")
     r = run(tmp, {"issues": {"o/r": []}}, args=(*APPLY, "--stamp", str(st)))
     three = read()
-    check(r.rc == 0 and three["factory_pick_ticks_past_deadline_total"] == 2 and three["factory_pick_tick_duration_seconds"] < 150
+    check(r.rc == 0 and three["factory_pick_ticks_past_deadline_total"] == 2
+          and three["factory_pick_ticks_past_deadline_in_a_row"] == 0 and three["factory_pick_tick_duration_seconds"] < 150
           and three["factory_pick_last_success_timestamp_seconds"] > 5,
-          f"a tick inside the deadline keeps the count, stamps its own seconds and its success ({r.rc}, {three}, {r.err[-300:]})")
+          f"a tick inside the deadline keeps the count, resets the count in a row to 0, stamps its own seconds and its success ({r.rc}, {three}, {r.err[-300:]})")
     st.write_text("garbage\n")
     r = run(tmp, {"issues": {"o/r": []}}, args=(*APPLY, "--stamp", str(st)))
-    check(r.rc == 0 and read()["factory_pick_ticks_past_deadline_total"] == 0,
-          f"an unreadable stamp restarts the count at 0, a counter reset to Prometheus ({r.rc}, {st.read_text()!r}, {r.err[-300:]})")
+    four = read()
+    check(r.rc == 0 and four["factory_pick_ticks_past_deadline_total"] == 0 and four["factory_pick_ticks_past_deadline_in_a_row"] == 0,
+          f"an unreadable stamp restarts both counts at 0, a counter reset to Prometheus ({r.rc}, {st.read_text()!r}, {r.err[-300:]})")
 
 
 def check_waits(tmp, path):

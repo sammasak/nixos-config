@@ -223,9 +223,11 @@ It goes to homelab-improvements, not the owner page, so the night mute does not 
 
 ## FactoryPickPastDeadline
 
-Fires: `factory_pick_ticks_past_deadline_total` on lenovo rose within every 9 min window for 9 min, so two ticks in a
-row (5 min apart) ran over the picker's 150 s deadline; `factory_pick_tick_duration_seconds` holds the last tick's
-length. On 26 Dec a pane's test and mutation runs on lenovo did this to every tick for 15 min (#2216).
+Fires: `factory_pick_ticks_past_deadline_in_a_row` on lenovo is 2 or more, so two ticks in a row ran over the
+picker's 150 s deadline. `--stamp` adds 1 to the stamp's last value on a late tick and writes 0 on a tick inside the
+deadline, so a gap between ticks (a tick over 5 min skips the timer's next elapse) does not reset it;
+`factory_pick_ticks_past_deadline_total` counts every late tick and `factory_pick_tick_duration_seconds` holds the last
+tick's length. On 26 Dec a pane's test and mutation runs on lenovo did this to every tick for 15 min (#2216).
 First: `node_load1` and `systemd-cgtop` on lenovo; move the pane's builds and tests to msi or acer. The unit's
 CPUWeight is 8 times herdr.service's, so with load low read the tick's journal for a slow `gh` or `herdr --machine`
 call, and `memory.pressure` of user.slice.
