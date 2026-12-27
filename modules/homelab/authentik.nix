@@ -24,12 +24,20 @@ let
   state = "/var/lib/authentik";
   backups = "/var/lib/authentik-backup";
   pullKey = "restrict,from=\"${config.sam.fleet.hosts.lenovo-21CB001PMX.address}\",command=\"cat ${backups}/latest.dump\" ${config.programs.ssh.knownHosts.lenovo-21CB001PMX.publicKey}";
-  blueprints = pkgs.symlinkJoin {
+  blueprints = pkgs.runCommand "authentik-blueprints" { } "cp -rL ${joinedBlueprints} $out";
+  joinedBlueprints = pkgs.symlinkJoin {
     name = "authentik-blueprints";
     paths = [
       "${django}/blueprints"
-      ./authentik/blueprints
+      ownBlueprints
     ];
+  };
+  assistantSopsFile = ../../secrets/homelab/assistant.yaml;
+  assistantReady = builtins.pathExists assistantSopsFile;
+  ownBlueprints = builtins.path {
+    name = "blueprints";
+    path = ./authentik/blueprints;
+    filter = path: _: assistantReady || path != toString ./authentik/blueprints/custom/open-webui.yaml;
   };
   settings = {
     postgresql = {
@@ -61,6 +69,15 @@ let
     # the grafana blueprint reads these two by name (!Env); an unset one renders empty and blanks Grafana's client
     GF_AUTH_GENERIC_OAUTH_CLIENT_ID = "authentik/grafana_oidc_client_id";
     GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET = "authentik/grafana_oidc_client_secret";
+  }
+  // lib.optionalAttrs assistantReady {
+    OPEN_WEBUI_OAUTH_CLIENT_SECRET = "authentik/open_webui_oidc_client_secret";
+  };
+  secretSources = {
+    "authentik/open_webui_oidc_client_secret" = {
+      sopsFile = assistantSopsFile;
+      key = "oidc_client_secret";
+    };
   };
   # exit 1 (skipped, not failed) unless the database holds users: a deploy before the restore stays green
   restored = pkgs.writeShellScript "authentik-restored" ''
@@ -201,7 +218,9 @@ in
     environment.etc."authentik/config.yml".text = builtins.toJSON settings;
     environment.systemPackages = [ ak ];
 
-    sops.secrets = lib.mapAttrs' (_: key: lib.nameValuePair key { inherit sopsFile; }) envNames;
+    sops.secrets = lib.mapAttrs' (
+      _: key: lib.nameValuePair key (secretSources.${key} or { inherit sopsFile; })
+    ) envNames;
     sops.templates."authentik.env" = {
       content = lib.concatStrings (
         lib.mapAttrsToList (var: key: "${var}=${config.sops.placeholder.${key}}\n") envNames
@@ -253,6 +272,7 @@ in
             }) (promDir "authentik-worker"))
             {
               description = "Authentik worker";
+              restartTriggers = [ config.environment.etc."authentik/config.yml".source ];
               wantedBy = [ "multi-user.target" ];
               after = [ "authentik-migrate.service" ];
               requires = [ "authentik-migrate.service" ];
@@ -273,6 +293,7 @@ in
             }) (promDir "authentik"))
             {
               description = "Authentik server and embedded outpost";
+              restartTriggers = [ config.environment.etc."authentik/config.yml".source ];
               wantedBy = [ "multi-user.target" ];
               after = [
                 "authentik-migrate.service"
@@ -297,6 +318,57 @@ in
             ProtectSystem = "strict";
             PrivateTmp = true;
             ExecStart = "${backup} ${backups} authentik authentik_core_user";
+          };
+        };
+
+        authentik-state-read = {
+          description = "Read Authentik's live state into the journal, read-only";
+          after = [
+            "postgresql.target"
+            "authentik-migrate.service"
+          ];
+          requires = [ "postgresql.target" ];
+          environment = {
+            TZ = "UTC";
+            PGOPTIONS = "-c default_transaction_read_only=on";
+            AUTHENTIK_LOG_LEVEL = "warning";
+            PYTHONDONTWRITEBYTECODE = "1";
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            User = "authentik";
+            Group = "authentik";
+            EnvironmentFile = config.sops.templates."authentik.env".path;
+            WorkingDirectory = "${django}";
+            ExecStart = "${pyEnv}/bin/python -I ${../../scripts/authentik-state-read.py}";
+            UMask = "0077";
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            PrivateDevices = true;
+            PrivateNetwork = true;
+            IPAddressDeny = "any";
+            RestrictAddressFamilies = [ "AF_UNIX" ];
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
+            ProtectKernelTunables = true;
+            ProtectKernelModules = true;
+            ProtectKernelLogs = true;
+            ProtectControlGroups = true;
+            ProtectClock = true;
+            ProtectHostname = true;
+            ProtectProc = "invisible";
+            RestrictNamespaces = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            LockPersonality = true;
+            SystemCallArchitectures = "native";
+            SystemCallFilter = [
+              "@system-service"
+              "~@privileged"
+            ];
+            MemoryMax = "512M";
+            MemorySwapMax = 0;
           };
         };
       };
@@ -402,6 +474,20 @@ in
           "authentik-migrate"
         ];
         message = "modules/homelab/authentik.nix: every Authentik unit carries a MemoryMax.";
+      }
+      {
+        assertion =
+          lib.all
+            (
+              u:
+              lib.elem config.environment.etc."authentik/config.yml".source
+                config.systemd.services.${u}.restartTriggers
+            )
+            [
+              "authentik"
+              "authentik-worker"
+            ];
+        message = "modules/homelab/authentik.nix: the server and the worker read /etc/authentik/config.yml once at start, so a change to it (blueprints_dir included) must restart both.";
       }
     ];
   };

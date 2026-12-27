@@ -84,13 +84,14 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/ntfy.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | ntfy's publish token for the fleet topics |
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
+| `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key; the rule comes ahead of the file, and both consumers stay off until it exists (#2173) |
 | `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
 | `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
 | `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
-| `github/egress.yaml` | Personal + acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090); the rule comes ahead of the file, which the owner creates |
+| `github/egress.yaml` | Personal + acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090), its only source: the owner creates the file, and a slot host fails its evaluation without it |
 | `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
 No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
@@ -222,10 +223,16 @@ from a non-test, and one new or grown in a diff where held glue of its language 
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
 build tooling, `pkgs/` and `modules/` application code). An exception is a row in the file's own row file,
 `scripts/glue-ratchet/<path>.allow`: one tab-separated line per category, sorted (`LC_ALL=C sort`): category, ceiling,
-`#issue` or a `docs/adr/` file, retirement condition (malformed, unsorted or empty: exit 2). A row this diff adds or
-edits must sit above the count at the merge base; a row as main has it stands, above a fallen count too, so a falling
-count needs no row edit and two PRs touching different scripts touch different row files (#1839). A row main dropped
-that a merge brings back is one the diff adds, and fails when it grants nothing.
+`#issue` or a `docs/adr/` file, retirement condition (malformed, unsorted or empty: exit 2). A PR raises a ceiling by
+appending one increment row, `category`, `+N`, `#issue`, reason, below the base row, never by editing the base row:
+the ceiling is the base plus every increment, increments sit in any order, and an increment with no base row or a
+second base row is exit 2. `.gitattributes` merges only `docs/monitoring.md` and `docs/alert-runbooks.md` with git's
+union driver, so two PRs' appended lines merge clean and leave an empty `git show --remerge-diff`; GitHub ignores the
+driver. Row files, `docs/factory-states.md` (parsed by grafana-dashboards-check), code and yaml never use it: a union
+keeps a row main reworded or dropped and so raises a ceiling, and a row-file conflict must stay visible. A row this diff
+adds or edits must sit above the count at the merge base; a row as main has it stands, above a fallen count too, so a
+falling count needs no row edit and two PRs touching different scripts touch different row files (#1839). A row main
+dropped that a merge brings back is one the diff adds, and fails when it grants nothing.
 The rows are read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
 Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
 sees an extensionless script only when it is executable (the gate reads every one).

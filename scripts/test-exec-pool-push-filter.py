@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""pkgs/exec-pool-push-filter with real git pushes: git -> Caddy (a slot site's receive-pack route, X-Pool-Slot set)
--> the filter -> Caddy's push socket -> git http-backend on a bare repository. A slot creates or moves any
-`refs/heads/pool/*` branch (a large push too, chunked) and nothing else: main, a tag, `refs/pool-wip/*`, a mixed push,
-any deletion, an unknown slot and an unreadable body leave the remote as it was.
+"""pkgs/exec-pool-push-filter with real git pushes: git -> Caddy (a slot site's receive-pack route, to the slot's own
+socket of the filter) -> the filter -> Caddy's push socket -> git http-backend on a bare repository. A slot creates or
+moves any `refs/heads/pool/*` branch (a large push too, chunked) and nothing else: main, a tag, `refs/pool-wip/*`, a
+mixed push, any deletion, an unreadable body and a body that is not of git's own content type (what a web page may
+post without a preflight) leave the remote as it was. The filter listens on one socket per slot and nowhere else, and
+a header naming another slot that lists the same repository changes nothing.
 A pull request it opens (`POST /repos/o/r/pulls`) reaches the API only from a `pool/` branch of that repository; an
 edit (`PATCH .../pulls/<n>`) sets only its title and body. GraphQL is refused.
 An issue write (open, label, comment, assign) reaches the API only when no label it names is `approved`,
@@ -11,7 +13,10 @@ refused: a guest adds labels and never replaces them or closes an issue.
 A new issue's and a comment's body reaches the API signed, its last line `-- <slot id>`; one holding a line break other
 than "\n", or a line shaped like that signature, is refused and counted as a marker.
 A push into a repository not on the slot's own list is refused before its body is read.
-A fleet key (msi-ms7758, "fleet": true) admits its host's slot ids `msi-ms7758-dev<N>` only, counted under the key.
+A slot whose `branches` are pool, fix, feat, dash and docs (a host's own, acer-swift-host) pushes and opens pull
+requests under those five alone; its comments are signed `-- acer-swift-host`, a line no slot may write itself, in any
+case, with a letter of another script, with an invisible mark inside or inside markdown emphasis, and so is any
+other host's (`-- msi-ms7758-host`); a line that only ends in `-host` (`--target-host`) passes.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -22,6 +27,7 @@ import os
 import pathlib
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,7 +42,8 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM"
 PUSHES, PULLS, ISSUES, MARKERS = ("exec_pool_push_filter_pushes_total", "exec_pool_push_filter_pulls_total",
                                   "exec_pool_push_filter_issues_total", "exec_pool_push_filter_markers_total")
 JS = {"Content-Type": "application/json"}
-SLOT = "acer-swift-dev1"
+SLOT, HOST = "acer-swift-dev1", "acer-swift-host"
+HOST_BRANCHES = ["pool", "fix", "feat", "dash", "docs"]
 
 
 def signed(body, slot=SLOT):
@@ -140,15 +147,13 @@ def free_port():
         return s.getsockname()[1]
 
 
-def raw(sock, slot, body, headers=None, path="/o/r.git/git-receive-pack", method="POST"):
-    """A request straight to the filter's socket, the way Caddy would send it."""
+def raw(sock, body, headers=None, path="/o/r.git/git-receive-pack", method="POST"):
+    """A request straight to a slot's socket of the filter, the way Caddy would send it."""
     conn = http.client.HTTPConnection("localhost", timeout=10)
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.connect(sock)
-    h = {"Content-Type": "application/x-git-receive-pack-request", **(headers or {})}
-    if slot is not None:
-        h["X-Pool-Slot"] = slot
-    conn.request(method, path, body=body, headers=h)
+    sent = {"Content-Type": "application/x-git-receive-pack-request", **(headers or {})}
+    conn.request(method, path, body=body, headers={h: v for h, v in sent.items() if v is not None})
     status = conn.getresponse().status
     conn.close()
     return status
@@ -160,7 +165,6 @@ def site(port, sock, backend_port):
   @receive path_regexp (?i)git-receive-pack
   handle @receive {{
     reverse_proxy unix/{sock} {{
-      header_up X-Pool-Slot acer-swift-dev1
       flush_interval -1
     }}
   }}
@@ -169,18 +173,14 @@ def site(port, sock, backend_port):
     method POST PATCH
   }}
   handle @api {{
-    reverse_proxy unix/{sock} {{
-      header_up X-Pool-Slot acer-swift-dev1
-    }}
+    reverse_proxy unix/{sock}
   }}
   @graphql {{
     path /graphql
     method POST
   }}
   handle @graphql {{
-    reverse_proxy unix/{sock} {{
-      header_up X-Pool-Slot acer-swift-dev1
-    }}
+    reverse_proxy unix/{sock}
   }}
   handle {{
     reverse_proxy 127.0.0.1:{backend_port}
@@ -189,8 +189,10 @@ def site(port, sock, backend_port):
 """
 
 
-def start(sock, up, slots, prom):
-    return subprocess.Popen([FILTER, sock, up, str(slots), str(prom)], stdout=subprocess.DEVNULL,
+def start(listen, up, slots, prom):
+    """The filter listening in the new directory listen, one socket per slot of slots."""
+    listen.mkdir()
+    return subprocess.Popen([FILTER, str(listen), up, str(slots), str(prom)], stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
 
 
@@ -207,10 +209,10 @@ def main():
         backend = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Backend)
         threading.Thread(target=backend.serve_forever, daemon=True).start()
 
-        (d / "slots.json").write_text(json.dumps({"acer-swift-dev1": {"repos": ["O/R", "o/s"]}}))
-        (d / "slots2.json").write_text(json.dumps({"acer-swift-dev1": {"repos": ["O/R", "o/s"]},
-                                                   "msi-ms7758": {"repos": ["o/t"], "fleet": True}}))
-        fsock, push, down = str(d / "filter.sock"), str(d / "push.sock"), str(d / "down.sock")
+        (d / "slots.json").write_text(json.dumps({SLOT: {"repos": ["O/R", "o/s"], "branches": ["pool"]}}))
+        (d / "slots2.json").write_text(json.dumps({SLOT: {"repos": ["O/R", "o/s"], "branches": ["pool"]},
+                                                   HOST: {"repos": ["o/t", "o/s"], "branches": HOST_BRANCHES}}))
+        fsock, push, down = str(d / "filter" / f"{SLOT}.sock"), str(d / "push.sock"), str(d / "down.sock")
         port = free_port()
         (d / "Caddyfile").write_text("{\n  admin off\n  auto_https off\n}\n" + site(port, fsock, backend.server_port) + f"""
 http:// {{
@@ -227,12 +229,12 @@ http:// {{
         caddy = subprocess.Popen(["caddy", "run", "--adapter", "caddyfile", "--config", str(d / "Caddyfile")],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         prom = d / "push-filter.prom"
-        filt = start(fsock, push, d / "slots.json", prom)
-        broken = [(what, str(d / f"b{n}.sock"), d / f"b{n}.prom", start(str(d / f"b{n}.sock"), up, d / "slots.json",
-                                                                       d / f"b{n}.prom"))
+        filt = start(d / "filter", push, d / "slots.json", prom)
+        broken = [(what, str(d / f"b{n}" / f"{SLOT}.sock"), d / f"b{n}.prom", start(d / f"b{n}", up, d / "slots.json",
+                                                                                 d / f"b{n}.prom"))
                   for n, (what, up) in enumerate([("a 502 upstream", down), ("no upstream", str(d / "nothing.sock"))])]
-        rsock, rprom = str(d / "repos.sock"), d / "repos.prom"
-        two = start(rsock, push, d / "slots2.json", rprom)
+        rsocks, rprom = {s: str(d / "two" / f"{s}.sock") for s in (SLOT, HOST)}, d / "repos.prom"
+        two = start(d / "two", push, d / "slots2.json", rprom)
         try:
             wait_for(lambda: socket.create_connection(("127.0.0.1", port), 0.2).close(), "caddy", caddy)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(push), "caddy's push socket", caddy)
@@ -245,9 +247,13 @@ http:// {{
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
                 upstream_down(what, sock, bprom)
-            wait_for(lambda: socket.socket(socket.AF_UNIX).connect(rsock), "the two-slot filter", two)
-            repos(rsock, rprom)
-            fleet(rsock, rprom)
+            for sock in rsocks.values():
+                wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), "the two-slot filter", two)
+            listening = {p.name: stat.S_IMODE(p.stat().st_mode) for p in [*(d / "filter").iterdir(), *(d / "two").iterdir()]}
+            check(listening == {f"{SLOT}.sock": 0o700, f"{HOST}.sock": 0o700} and len(list((d / "two").iterdir())) == 2,
+                  f"the filter listens on one socket per slot, its user's alone, and on nothing else ({listening})")
+            repos(rsocks, rprom)
+            host(rsocks, rprom)
         finally:
             for *_, proc in [*broken, (two,)]:
                 proc.terminate()
@@ -288,7 +294,7 @@ def pkt(*updates, zero_new=False):
 
 
 def run(d, url, bare, fsock, prom):
-    zero = {(s, r): 0 for s in ("acer-swift-dev1", "unknown") for r in ("passed", "refused")}
+    zero = {(SLOT, r): 0 for r in ("passed", "refused")}
     check(counts(prom) == zero and counts(prom, PULLS) == zero and counts(prom, ISSUES) == zero
           and oct(prom.stat().st_mode & 0o777) == "0o644",
           f"at start the textfile holds every series at 0, readable by node-exporter ({counts(prom)})")
@@ -328,13 +334,13 @@ def run(d, url, bare, fsock, prom):
             git("commit", "-qam", "two", cwd=work)
         bad = push(*spec)
         check(bad.returncode != 0 and refs() == before, f"{what} is refused and the remote is untouched ({refs()})")
-    check(raw(fsock, "acer-swift-dev1", pkt("refs/heads/pool/t-1", zero_new=True)) == 403,
+    check(raw(fsock, pkt("refs/heads/pool/t-1", zero_new=True)) == 403,
           "(b) a deletion's ref update, sent straight to the filter, is refused")
     for ref in ("refs/heads/pool/../../tags/v1", "refs/heads/pool/a..b", "refs/heads/pool/.x", "refs/heads/pool/x/.y",
                 "refs/heads/pool//x", "refs/heads/pool/x/", "refs/heads/pool/x.lock", "refs/heads/pool/x.",
                 "refs/heads/pool/x\x01y", "refs/heads/pool/x\ty"):
-        check(raw(fsock, "acer-swift-dev1", pkt(ref)) == 403, f"a ref name git refuses, {ref!r}, is refused by the filter too")
-    check(raw(fsock, "acer-swift-dev1", pkt("refs/heads/pool/x.y/z-1_2")) != 403, "a dotted, nested pool ref name still passes")
+        check(raw(fsock, pkt(ref)) == 403, f"a ref name git refuses, {ref!r}, is refused by the filter too")
+    check(raw(fsock, pkt("refs/heads/pool/x.y/z-1_2")) != 403, "a dotted, nested pool ref name still passes")
 
     # past http.postBuffer: git probes, then sends the pack chunked
     (work / "big").write_bytes(os.urandom(3 << 20))
@@ -346,17 +352,19 @@ def run(d, url, bare, fsock, prom):
     check(ok.returncode == 0 and landed == head, f"a large push to a pool branch lands ({ok.stderr.strip()[-200:]})")
 
     shallow = b"shallow %s\n" % (b"2" * 40)
-    check(raw(fsock, "acer-swift-dev1", b"%04x%s" % (len(shallow) + 4, shallow) + pkt("refs/heads/pool/t-1")) != 403,
+    check(raw(fsock, b"%04x%s" % (len(shallow) + 4, shallow) + pkt("refs/heads/pool/t-1")) != 403,
           "a shallow clone's push, its capabilities after the shallow line, passes the filter")
-    check(raw(fsock, None, pkt("refs/heads/pool/t-1")) == 403 and raw(fsock, "acer-swift-dev9", pkt("refs/heads/pool/t-1")) == 403,
-          "a request with no slot, or a slot the filter does not know, is refused")
-    good = pkt("refs/heads/pool/t-1")
-    check(raw(fsock, "acer-swift-dev1", b"zzzz") == 403 and raw(fsock, "acer-swift-dev1", good[:10]) == 403
-          and raw(fsock, "acer-swift-dev1", good, {"Content-Encoding": "gzip"}) == 403,
+    good, received = pkt("refs/heads/pool/t-1"), len(Backend.received)
+    types = ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/x-git-upload-pack-request",
+             "application/x-git-receive-pack-request; charset=utf-8", None)
+    check([raw(fsock, good, {"Content-Type": t}) for t in types] == [403] * len(types) and len(Backend.received) == received,
+          "a pool push whose Content-Type is not exactly git's own for a receive-pack, the three a web page may post "
+          "without a preflight and none at all among them, is refused unforwarded")
+    check(raw(fsock, b"zzzz") == 403 and raw(fsock, good[:10]) == 403
+          and raw(fsock, good, {"Content-Encoding": "gzip"}) == 403,
           "a body that is no pkt-line, a cut one and a compressed one are refused")
     c = counts(prom)
-    check(c[("unknown", "refused")] == 2 and c[("acer-swift-dev1", "refused")] == 22 and "acer-swift-dev9" not in str(c),
-          f"a request with no slot or an unknown one counts as unknown, not as its header's name ({c})")
+    check(c == {(SLOT, "passed"): 7, (SLOT, "refused"): 28}, f"every request counts under its socket's slot ({c})")
 
 
 def api(port, path, body, headers=None, chunked=False, method="POST"):
@@ -417,16 +425,15 @@ def pulls(port, fsock, prom):
         check(status == 403 and len(Backend.api) == sent and "refused by the pool's filter" in got.get("message", ""),
               f"a pull request from {what} is refused with a message, and never reaches the API ({status} {got})")
     body = json.dumps(pr).encode()
-    for what, args in [("an unknown slot", ("acer-swift-dev9", body, JS, "/repos/o/r/pulls")),
-                       ("a query", ("acer-swift-dev1", body, JS, "/repos/o/r/pulls?x=1")),
-                       ("a POST to a number", ("acer-swift-dev1", body, JS, "/repos/o/r/pulls/1")),
-                       ("a PATCH of the list", ("acer-swift-dev1", body, JS, "/repos/o/r/pulls", "PATCH")),
-                       ("a merge", ("acer-swift-dev1", body, JS, "/repos/o/r/pulls/1/merge", "PUT")),
-                       ("a DELETE", ("acer-swift-dev1", body, JS, "/repos/o/r/pulls/1", "DELETE")),
-                       ("number 0", ("acer-swift-dev1", body, JS, "/repos/o/r/pulls/0", "PATCH"))]:
+    for what, args in [("a query", (body, JS, "/repos/o/r/pulls?x=1")),
+                       ("a POST to a number", (body, JS, "/repos/o/r/pulls/1")),
+                       ("a PATCH of the list", (body, JS, "/repos/o/r/pulls", "PATCH")),
+                       ("a merge", (body, JS, "/repos/o/r/pulls/1/merge", "PUT")),
+                       ("a DELETE", (body, JS, "/repos/o/r/pulls/1", "DELETE")),
+                       ("number 0", (body, JS, "/repos/o/r/pulls/0", "PATCH"))]:
         check(raw(fsock, *args) == 403 and len(Backend.api) == sent, f"a pull request write by {what} is refused")
     c = counts(prom, PULLS)
-    check(c[("acer-swift-dev1", "passed")] == 5 and c[("acer-swift-dev1", "refused")] == 26 and c[("unknown", "refused")] == 1
+    check(c == {(SLOT, "passed"): 5, (SLOT, "refused"): 26}
           and counts(prom) == pushes, f"pull requests count apart from pushes ({c} {counts(prom)})")
 
 
@@ -503,14 +510,11 @@ def issues(port, fsock, prom):
         refused += 1
         check(status == 403 and len(Backend.api) == sent and "issue refused by the pool's filter" in got.get("message", ""),
               f"an issue write with {what} is refused and never reaches the API ({status} {got})")
-    check(raw(fsock, "acer-swift-dev9", json.dumps(["bug"]).encode(), JS, "/repos/o/r/issues/7/labels") == 403
-          and raw(fsock, "acer-swift-dev1", json.dumps(["bug"]).encode(), JS, "/repos/o/r/issues/7/labels?x=1") == 403
-          and len(Backend.api) == sent,
-          "an issue write from a slot the filter does not know, or with a query, is refused")
+    check(raw(fsock, json.dumps(["bug"]).encode(), JS, "/repos/o/r/issues/7/labels?x=1") == 403
+          and len(Backend.api) == sent, "an issue write with a query is refused")
     c = counts(prom, ISSUES)
     check(c[("acer-swift-dev1", "passed")] - before[("acer-swift-dev1", "passed")] == passed
-          and c[("acer-swift-dev1", "refused")] - before[("acer-swift-dev1", "refused")] == refused + 1
-          and c[("unknown", "refused")] - before[("unknown", "refused")] == 1,
+          and c[("acer-swift-dev1", "refused")] - before[("acer-swift-dev1", "refused")] == refused + 1,
           f"issue writes count apart from pull requests and pushes ({c})")
 
 
@@ -527,8 +531,10 @@ def signatures(port, prom):
           f"a comment {done!r} reaches the API with the last line -- {SLOT} ({status} {got} {Backend.api[-1:]})")
     for body in ["Grade: 9/10 (head 0123456)\nEvidence: python3 t.py passed", "Triage: ready", "Reslot: x",
                  "a Slot: x mid-line", "ok\n\n\n", "", "- item\n---\na -- b", "cargo build --release", "--\n-- ",
-                 "Run with:\n--dry-run", "- --no-verify", "-- TODO", "\u2013 2 tests fixed", "\u22123 lines",
-                 "x\n---acer", "x\n\t--\u3000dev2"]:
+                 "Run with:\n--dry-run", "- --no-verify", "-- TODO", "git commit --amend\n--no-edit", "-- see the-post", "\u2013 2 tests fixed", "\u22123 lines",
+                 "x\n---acer", "x\n\t--\u3000dev2", "--target-host", "  --target-host \\", "--build-host \\",
+                 "nixos-rebuild switch \\\n  --build-host \\\n  --target-host", "--use-remote-sudo --target-host",
+                 "-- ghost", "--no-host", "-- not the-host", "-- per-host basis"]:
         status, got = api(port, path, {"body": body})
         check(status == 201 and Backend.api[-1] == ("POST", path, signed({"body": body})),
               f"a comment {body!r} reaches the API signed ({status} {got} {Backend.api[-1:]})")
@@ -542,7 +548,12 @@ def signatures(port, prom):
     forged = ["x\n-- msi-ms7758-dev2", "-- acer-swift-dev1", "x\n  --   acer-swift-dev2  \ny", "ok\r\nfine",
               "ok\rx", "ok\u2028x", "ok\u0085x", "ok\u2029x", "a\x0bb", "a\x0cb", "a\x1cb", "a\x1db", "a\x1eb",
               "x\n\u00a0--\u200bacer-swift-dev2", "x\n\u2014 acer-swift-dev2", "x\n\uff0d\uff0dacer-swift-dev2",
-              "x\n-- acer-swift-dev2.", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
+              "x\n-- acer-swift-dev2.", "x\n-- acer-swift-host", "--acer-swift-host", "x\n-- acer-swift-HOST", "-- Acer-Swift-Host",
+              "x\n-- acer-swift-h\u043est", "x\n-- acer-swift-\uff48\uff4f\uff53\uff54", "x\n-- acer-swift-ho\u017ft",
+              "x\n-- acer-swift-ho\u034fst", "x\n-- acer-swift-ho\ufe0fst", "x\n-- acer-swift-hos\u0301t", "x\n-- acer-swift-h\u200dost",
+              "x\n-- acer-swift-dev\u034f2", "x\n-- msi-ms7758-de\ufe0fv1", "x\n-- acer\u034f-swift-host", "x\n-- \u0430cer-swift-host",
+              "x\n-- acer_swift-host", "x\n-- msi-ms7758-host", "-- asus-b460m-HOST", "**-- msi-ms7758-host**",
+              "x\n\u2014\u00a0msi-ms7758-h\u043est.", "_-- asus-b460m-ho\u034fst_", "`-- msi-ms7758-dev2`", "Slot: x\nJob: triage", "Live: PASS (abc1234) acer", "Freed: acer-swift-dev1",
               "Stuck: x\nUnit: u", "Held: 2 claims ended with no result", "Unparsed: x", "Timeout: x",
               "Done: PR #7\nSlot: x\nJob: review", "  Slot: x\nJob: fix", "Live:\tPASS (abc1234) acer"]
     for body in forged:
@@ -574,7 +585,7 @@ def send(sock, method, path, body):
     conn = http.client.HTTPConnection("localhost", timeout=10)
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.connect(sock)
-    conn.request(method, path, body=json.dumps(body).encode(), headers={**JS, "X-Pool-Slot": "acer-swift-dev1"})
+    conn.request(method, path, body=json.dumps(body).encode(), headers=JS)
     resp = conn.getresponse()
     out = resp.status, resp.read().decode(errors="replace")
     conn.close()
@@ -587,82 +598,119 @@ def upstream_down(what, sock, prom):
                                ("PATCH", "/repos/o/r/pulls/1", {"title": "t"})]:
         status, got = send(sock, method, path, body)
         check(status == 502 and len(Backend.api) == sent, f"{what}: {method} {path} is a 502, nothing sent ({status} {got})")
-    check(raw(sock, "acer-swift-dev1", pkt("refs/heads/pool/t-1")) == 502, f"{what}: a pool push is a 502")
+    check(raw(sock, pkt("refs/heads/pool/t-1")) == 502, f"{what}: a pool push is a 502")
     check(counts(prom, ISSUES)[("acer-swift-dev1", "passed")] == 1 and counts(prom, PULLS)[("acer-swift-dev1", "passed")] == 1,
           f"{what}: each counts as passed the filter ({counts(prom, ISSUES)})")
 
 
-def receive(sock, slot, path, body):
-    """A receive-pack request straight to a filter's socket: its status, content type and text."""
+def receive(sock, path, body):
+    """A receive-pack request straight to a slot's socket of a filter: its status, content type and text."""
     conn = http.client.HTTPConnection("localhost", timeout=10)
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.connect(sock)
-    conn.request("POST", path, body=body, headers={"Content-Type": "application/x-git-receive-pack-request",
-                                                   "X-Pool-Slot": slot})
+    conn.request("POST", path, body=body, headers={"Content-Type": "application/x-git-receive-pack-request"})
     resp = conn.getresponse()
     out = resp.status, resp.getheader("Content-Type", ""), resp.read().decode(errors="replace")
     conn.close()
     return out
 
 
-def repos(sock, prom):
-    """A filter of its own whose slots file holds acer-swift-dev1 (o/r, o/s) and the fleet key msi-ms7758 (o/t), counted
-    under msi-ms7758 for its slot msi-ms7758-dev2: a slot pushes only into a repository on its own list, another slot's
-    list no help, refused before its body is read."""
-    zero = {(s, r): 0 for s in ("acer-swift-dev1", "msi-ms7758", "unknown") for r in ("passed", "refused")}
-    key = {"acer-swift-dev1": "acer-swift-dev1", "msi-ms7758-dev2": "msi-ms7758"}
+def repos(socks, prom):
+    """A filter of its own whose slots file holds acer-swift-dev1 (o/r, o/s) and acer-swift-host (o/t, o/s): a slot pushes
+    only into a repository on its own list, another slot's list no help, refused before its body is read."""
+    zero = {(s, r): 0 for s in socks for r in ("passed", "refused")}
     for path in ["/o/r.git/git-receive-pack", "/o/r/git-receive-pack", "/O/R.git/git-receive-pack",
                  "/o/S/git-receive-pack"]:
-        status, _, text = receive(sock, "acer-swift-dev1", path, pkt("refs/heads/pool/t-1"))
+        status, _, text = receive(socks[SLOT], path, pkt("refs/heads/pool/t-1"))
         check(status != 403 and "not on this slot's list" not in text and Backend.received[-1] == path,
-              f"acer-swift-dev1 pushing a pool branch to its listed {path} passes to the push site ({status} {text!r})")
-    check(counts(prom) == {**zero, ("acer-swift-dev1", "passed"): 4}, f"and counts 4 passed ({counts(prom)})")
-    refused = {"acer-swift-dev1": 0, "msi-ms7758-dev2": 0}
-    for slot, path, repo in [("acer-swift-dev1", "/o/t.git/git-receive-pack", "o/t"),
-                             ("acer-swift-dev1", "/x/pub.git/git-receive-pack", "x/pub"),
-                             ("msi-ms7758-dev2", "/o/r.git/git-receive-pack", "o/r"),
-                             ("acer-swift-dev1", "/o/r.git.git/git-receive-pack", "o/r.git"),
-                             ("acer-swift-dev1", "/o/rr.git/git-receive-pack", "o/rr"),
-                             ("acer-swift-dev1", "/oo/r/git-receive-pack", "oo/r")]:
+              f"{SLOT} pushing a pool branch to its listed {path} passes to the push site ({status} {text!r})")
+    check(counts(prom) == {**zero, (SLOT, "passed"): 4}, f"and counts 4 passed ({counts(prom)})")
+    refused = dict.fromkeys(socks, 0)
+    for slot, path, repo in [(SLOT, "/o/t.git/git-receive-pack", "o/t"),
+                             (SLOT, "/x/pub.git/git-receive-pack", "x/pub"),
+                             (HOST, "/o/r.git/git-receive-pack", "o/r"),
+                             (SLOT, "/o/r.git.git/git-receive-pack", "o/r.git"),
+                             (SLOT, "/o/rr.git/git-receive-pack", "o/rr"),
+                             (SLOT, "/oo/r/git-receive-pack", "oo/r")]:
         for body in (b"", pkt("refs/heads/pool/t-1")):
             received = len(Backend.received)
-            status, ctype, text = receive(sock, slot, path, body)
+            status, ctype, text = receive(socks[slot], path, body)
             refused[slot] += 1
             check(status == 403 and ctype == "text/plain" and len(Backend.received) == received
                   and text == f"push refused by the pool's ref filter: {repo}: a repository not on this slot's list\n",
                   f"{slot} pushing to {path} (body {len(body)} bytes), not on its list, is refused unforwarded "
                   f"({status} {ctype} {text!r})")
             c = counts(prom)
-            check(c[(key[slot], "refused")] == refused[slot], f"and counts one more refused push for {slot} ({c})")
-    status, _, text = receive(sock, "msi-ms7758-dev2", "/o/t.git/git-receive-pack", pkt("refs/heads/pool/t-1"))
+            check(c[(slot, "refused")] == refused[slot], f"and counts one more refused push for {slot} ({c})")
+    status, _, text = receive(socks[HOST], "/o/t.git/git-receive-pack", pkt("refs/heads/pool/t-1"))
     check(status != 403 and Backend.received[-1] == "/o/t.git/git-receive-pack",
-          f"msi-ms7758-dev2 pushing any pool branch to its listed o/t passes to the push site ({status} {text!r})")
-    status, _, text = receive(sock, "msi-ms7758-dev2", "/o/t.git/git-receive-pack", pkt("refs/heads/main"))
+          f"{HOST} pushing any pool branch to its listed o/t passes to the push site ({status} {text!r})")
+    status, _, text = receive(socks[HOST], "/o/t.git/git-receive-pack", pkt("refs/heads/main"))
     check(status == 403 and "not on this slot's list" not in text and "refs/heads/main" in text,
           f"and main there is refused for its ref, not its repository ({status} {text!r})")
-    check(counts(prom) == {**zero, ("acer-swift-dev1", "passed"): 4, ("acer-swift-dev1", "refused"): 10, ("msi-ms7758", "passed"): 1,
-                           ("msi-ms7758", "refused"): 3}
+    check(counts(prom) == {**zero, (SLOT, "passed"): 4, (SLOT, "refused"): 10, (HOST, "passed"): 1, (HOST, "refused"): 3}
           and counts(prom, PULLS) == zero and counts(prom, ISSUES) == zero,
           f"every refusal counts as a refused push of its slot, none as a pull request or issue write ({counts(prom)})")
 
 
-def fleet(sock, prom):
-    """The fleet key msi-ms7758 admits its host's slot ids msi-ms7758-dev<N>, signed with the full id, nothing else."""
+def host(socks, prom):
+    """acer-swift-host, whose branches are pool, fix, feat, dash and docs, beside acer-swift-dev1, whose are pool: each
+    pushes and opens pull requests under its own prefixes alone."""
+    push, pulls = "/o/t.git/git-receive-pack", "/repos/o/t/pulls"
+    for top in HOST_BRANCHES:
+        status, _, text = receive(socks[HOST], push, pkt(f"refs/heads/{top}/x-1"))
+        check(status != 403 and Backend.received[-1] == push, f"{HOST} pushes refs/heads/{top}/x-1 ({status} {text!r})")
+    both = "/o/s.git/git-receive-pack"
+    status, _, text = receive(socks[HOST], both, pkt("refs/heads/feat/x-1"))
+    check(status != 403 and Backend.received[-1] == both, f"{HOST} pushes refs/heads/feat/x-1 to o/s, which both slots list ({status} {text!r})")
+    received = len(Backend.received)
+    status = raw(socks[SLOT], pkt("refs/heads/feat/x-1"), {"X-Pool-Slot": HOST}, both)
+    check(status == 403 and len(Backend.received) == received,
+          f"the same push on {SLOT}'s socket, with a header naming {HOST}, is refused unforwarded: the socket is the slot ({status})")
+    for what, body in [("main", pkt("refs/heads/main")), ("a tag", pkt("refs/tags/v1")), ("a tag named like a branch", pkt("refs/tags/feat/x")),
+                       ("a prefix off its list", pkt("refs/heads/feature/x")), ("a prefix with no branch under it", pkt("refs/heads/feat")),
+                       ("a prefix in other case", pkt("refs/heads/Feat/x")), ("a branch of its list beside main", pkt("refs/heads/feat/x", "refs/heads/main")),
+                       ("a deletion under its list", pkt("refs/heads/feat/x", zero_new=True)), ("a dot segment under its list", pkt("refs/heads/docs/../main"))]:
+        status, _, text = receive(socks[HOST], push, body)
+        check(status == 403 and len(Backend.received) == received, f"{HOST} pushing {what} is refused unforwarded ({status} {text!r})")
+    for top in HOST_BRANCHES[1:]:
+        status, _, text = receive(socks[SLOT], "/o/r.git/git-receive-pack", pkt(f"refs/heads/{top}/x-1"))
+        check(status == 403 and len(Backend.received) == received and f"refs/heads/{top}/x" in text,
+              f"{SLOT}, a pool slot, pushing refs/heads/{top}/x-1 is refused ({status} {text!r})")
     sent = len(Backend.api)
+    pr = {"base": "main", "title": "t", "draft": True}
+    for top in HOST_BRANCHES:
+        status = raw(socks[HOST], json.dumps({**pr, "head": f"{top}/x-1"}).encode(), JS, pulls)
+        check(status == 201 and Backend.api[-1] == ("POST", pulls, json.dumps({**pr, "head": f"{top}/x-1"}).encode()),
+              f"{HOST} opens a draft pull request from {top}/x-1, as sent ({status})")
+    sent += len(HOST_BRANCHES)
+    for what, sock, path, body in [("main", HOST, pulls, {**pr, "head": "main"}), ("a prefix off its list", HOST, pulls, {**pr, "head": "feature/x"}),
+                                   ("a bare prefix", HOST, pulls, {**pr, "head": "feat"}), ("a fork's branch", HOST, pulls, {**pr, "head": "other:feat/x"}),
+                                   ("a repository off its list", HOST, "/repos/o/r/pulls", {**pr, "head": "feat/x"}),
+                                   ("another repository's branch", HOST, pulls, {**pr, "head": "feat/x", "head_repo": "o/r"}),
+                                   ("feat/x, as a pool slot", SLOT, "/repos/o/r/pulls", {**pr, "head": "feat/x"})]:
+        status = raw(socks[sock], json.dumps(body).encode(), JS, path)
+        check(status == 403 and len(Backend.api) == sent, f"a pull request from {what} is refused and never reaches the API ({status})")
+    status = raw(socks[HOST], json.dumps({"title": "t2"}).encode(), JS, f"{pulls}/5", "PATCH")
+    check(status == 200 and Backend.api[-1] == ("PATCH", f"{pulls}/5", json.dumps({"title": "t2"}).encode()),
+          f"{HOST} edits a pull request's title ({status})")
     path = "/repos/o/t/issues/7/comments"
-    status = raw(sock, "msi-ms7758-dev2", json.dumps({"body": "hi"}).encode(), JS, path)
-    check(status == 201 and len(Backend.api) == sent + 1
-          and Backend.api[-1] == ("POST", path, signed({"body": "hi"}, "msi-ms7758-dev2")),
-          f"msi-ms7758-dev2 under the fleet key msi-ms7758 comments, signed -- msi-ms7758-dev2 ({status} {Backend.api[-1:]})")
-    bad = ["msi-ms7758", "msi-ms7758-devx", "msi-ms7758-dev0", "msi-ms7758-dev1000", "msi-ms7758-dev", "msi-ms7758-",
-           "acer-swift-dev1-dev2", "msi-ms7758-dev2x", "msi-ms7758-dev2-dev3", "msi-ms7758-DEV2", "x-msi-ms7758-dev2",
-           "msi-ms7758-dev1,msi-ms7758-dev2", "msi-ms7758-dev1, msi-ms7758-dev2", "acer-swift-dev1,acer-swift-dev1"]
-    for slot in bad:
-        check(raw(sock, slot, json.dumps({"body": "hi"}).encode(), JS, path) == 403 and len(Backend.api) == sent + 1,
-              f"the slot header {slot!r} is refused")
-    c = counts(prom, ISSUES)
-    check(c[("msi-ms7758", "passed")] == 1 and c[("unknown", "refused")] == len(bad) and "msi-ms7758-dev2" not in str(c),
-          f"and counts under the fleet key, the refused ones as unknown ({c})")
+    status = raw(socks[HOST], json.dumps({"body": "hi"}).encode(), JS, path)
+    check(status == 201 and Backend.api[-1] == ("POST", path, signed({"body": "hi"}, HOST)),
+          f"{HOST} comments, signed -- {HOST} ({status} {Backend.api[-1:]})")
+    both = "/repos/o/s/issues/7/comments"
+    status = raw(socks[SLOT], json.dumps({"body": "hi"}).encode(), {**JS, "X-Pool-Slot": HOST}, both)
+    check(status == 201 and Backend.api[-1] == ("POST", both, signed({"body": "hi"}, SLOT)),
+          f"a comment on {SLOT}'s socket, with a header naming {HOST}, is signed -- {SLOT} ({status} {Backend.api[-1:]})")
+    sent = len(Backend.api)
+    for body in (f"x\n-- {HOST}", f"x\n-- {HOST.upper()}", f"-- {SLOT}", "Live: PASS (abc1234) acer"):
+        status = raw(socks[HOST], json.dumps({"body": body}).encode(), JS, path)
+        check(status == 403 and len(Backend.api) == sent, f"{HOST} commenting {body!r}, a signature or a host marker, is refused ({status})")
+    c, p, i = counts(prom), counts(prom, PULLS), counts(prom, ISSUES)
+    check(c[(HOST, "passed")] == 2 + len(HOST_BRANCHES) and c[(HOST, "refused")] == 3 + 9 and c[(SLOT, "refused")] == 10 + 5
+          and p == {(HOST, "passed"): 6, (HOST, "refused"): 6, (SLOT, "passed"): 0, (SLOT, "refused"): 1}
+          and i == {(HOST, "passed"): 1, (HOST, "refused"): 4, (SLOT, "passed"): 1, (SLOT, "refused"): 0},
+          f"and each counts under its own socket's slot, never a header's ({c} {p} {i})")
 
 
 if __name__ == "__main__":

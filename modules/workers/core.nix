@@ -65,6 +65,11 @@ let
   egressOf = w: lib.filter (s: s.for w) egressAll;
   egressed = lib.filter (w: egressOf w != [ ]) instances;
   hostSites = lib.filter (s: lib.elem s.name cfg.hostEgress) egressAll;
+  credentialRoots = [
+    "/run/secrets/"
+    "/run/agents-lane/"
+  ];
+  hostGuard = lib.optional (hostSites != [ ]) "dev-environments-firewall.service";
   egressUsed = lib.filter (s: lib.any s.for instances || lib.elem s.name cfg.hostEgress) egressAll;
   egressSecrets = lib.concatMap (
     s:
@@ -238,11 +243,6 @@ let
       missing = mkOption {
         type = types.str;
         description = "The assertion message when one of secrets is null.";
-      };
-      prepare = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-        description = "ExecStartPre commands; paths.egress.private is theirs and Caddy's.";
       };
       guest.env = mkOption {
         type = types.attrsOf types.str;
@@ -497,6 +497,10 @@ in
               message = "${i}: the name is this host's own.";
             }
             {
+              assertion = w.name != "host";
+              message = "${i}: host names the proxy's own 127.0.0.1 sites (hostEgress), which a service's site tells from an instance's by that name.";
+            }
+            {
               assertion = !lib.elem w.name otherHosts && !lib.elem "${w.name}.${cfg.prefix}" otherHosts;
               message = "${i}: networking.hosts already maps the name to another address.";
             }
@@ -631,6 +635,13 @@ in
           assertion = x.path != null;
           message = x.missing;
         }) egressSecrets
+        ++ map (x: {
+          assertion =
+            x.path == null
+            ||
+              lib.any (r: lib.hasPrefix r x.path) credentialRoots && !lib.elem ".." (lib.splitString "/" x.path);
+          message = "services.devEnvironments.egress: the proxy's credential ${x.n} is ${toString x.path}, not a file under ${lib.concatStringsSep " or " credentialRoots}: its credentials are sops secrets and the lane keys a root unit cuts from one, never a file of a home or of a user's runtime directory (ADR 0099).";
+        }) egressSecrets
         ++ [
           {
             message = "services.devEnvironments.hostEgress: names a service that is not in services.devEnvironments.egress.";
@@ -650,12 +661,13 @@ in
         dev-env-egress = {
           description = "Signs the environments' calls to the services of services.devEnvironments.egress";
           wantedBy = [ "multi-user.target" ];
+          requires = hostGuard;
+          after = hostGuard;
           onFailure = alertOn;
           environment.HOME = cfg.paths.egress.private;
           serviceConfig = {
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";
             LoadCredential = map (x: "${x.n}:${x.path}") egressSecrets;
-            ExecStartPre = lib.concatMap (s: s.prepare) egressUsed;
             InaccessiblePaths = [
               "/run/secrets.d"
               cfg.stateDir
