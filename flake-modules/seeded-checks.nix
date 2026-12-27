@@ -37,6 +37,7 @@ let
           "admin"
           "forward-auth"
           "llm-gateway"
+          "native-oidc"
           "otlp"
           "routes"
         ]
@@ -55,6 +56,9 @@ let
                   c.services.caddy.globalConfig
               );
               virtualHosts = {
+                "chat.${domain}".extraConfig = lib.mkForce (
+                  "import authentik\n" + c.services.caddy.virtualHosts."chat.${domain}".extraConfig
+                );
                 "grafana.${domain}".extraConfig = lib.mkForce "reverse_proxy ${backends.grafana}";
                 "otlp.${domain}".extraConfig = lib.mkForce "reverse_proxy ${backends.otlp}";
                 "llm-gateway.${domain}".extraConfig = lib.mkForce "reverse_proxy ${backends.llm-gateway}";

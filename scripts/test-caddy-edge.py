@@ -1,6 +1,7 @@
 """acer's Caddy edge (modules/homelab/edge.nix), as `caddy adapt` reads the deployed Caddyfile: the admin API is a
 socket only caddy may write to, every name has its route and backend, grafana passes forward auth before its
-backend with the five X-Authentik-* fields copied, otlp admits the fleet alone, llm-gateway serves /v1 only, the apex and any other name under the wildcard are 404, herman is
+backend with the five X-Authentik-* fields copied, chat is native OIDC (the LAN alone, client-sent X-Authentik-*
+deleted, no forward auth), otlp admits the fleet alone, llm-gateway serves /v1 only, the apex and any other name under the wildcard are 404, herman is
 its Nix build with the Cache-Control matrix and SPA fallback of its deploy/nginx.conf, and the metrics server is
 plain HTTP on its own port, serving Caddy's /metrics and, at /authentik/server/metrics and /authentik/worker/metrics,
 Authentik's loopback metrics listeners only, which black-pi scrapes at the fleet address; the deployed config, run on
@@ -33,6 +34,7 @@ authentik = "127.0.0.1:9000"
 backends = {
     "artex": P["artexUi"],
     "auth": authentik,
+    "chat": f"127.0.0.1:{P['assistantPort']}",
     "grafana": f"{fleet['black-pi']}:3000",
     "llm-gateway": "127.0.0.1:8081",
     "otlp": "127.0.0.1:4318",
@@ -157,6 +159,17 @@ for name, backend in backends.items():
         outpost = [m for h, m in steps if authentik in dials(h) and not is_forward_auth(h)]
         check(outpost == [({"path": ["/outpost.goauthentik.io/*"]},)],
               f"{name} sends only /outpost.goauthentik.io/* to Authentik besides forward_auth {outpost}")
+
+steps = list(flatten(routes.get("chat.sammasak.dev", {}).get("handle", [])))
+denied = [i for i, (h, m) in enumerate(steps) if h.get("handler") == "static_response" and h.get("status_code") == 403
+          and [n["remote_ip"]["ranges"] for x in m for n in x.get("not", []) if "remote_ip" in n] == [[P["lanCidr"]]]]
+stripped = [i for i, (h, m) in enumerate(steps) if h.get("handler") == "headers" and m == ()
+            and h.get("request", {}).get("delete") == ["X-Authentik-*"]]
+upstream = [i for i, (h, _) in enumerate(steps) if dials(h) == [backends["chat"]]]
+check(len(denied) == len(stripped) == len(upstream) == 1 and denied[0] < stripped[0] < upstream[0],
+      f"chat answers 403 outside {P['lanCidr']}, deletes client-sent X-Authentik-*, then proxies {denied} {stripped} {upstream}")
+check(not any(is_forward_auth(h) or authentik in dials(h) for h, _ in steps),
+      "chat signs in by Open WebUI's own OIDC: no forward_auth and no Authentik call on its route")
 
 steps = list(flatten(routes.get("otlp.sammasak.dev", {}).get("handle", [])))
 allow = set(fleet.values())

@@ -56,6 +56,7 @@ let
     header_up Host {host}
     header_up X-Forwarded-Host {host}
   '';
+  assistant = "127.0.0.1:${toString config.homelab.assistant.port}";
   artexUi = "${hosts.${listeners.artex-ui.host}.address}:${toString listeners.artex-ui.port}";
   artexRoutes = (lib.importJSON ./artex-routes.json).routes;
   artexPolicy = lib.concatStringsSep "; " [
@@ -130,6 +131,14 @@ let
         ${authentikHost}
       }
     '';
+    chat = ''
+      route {
+        @outside not remote_ip ${config.sam.fleet.lanCidr}
+        respond @outside 403
+        request_header -X-Authentik-*
+        reverse_proxy ${assistant}
+      }
+    '';
     grafana = ''
       route {
         import authentik
@@ -181,6 +190,7 @@ in
 {
   imports = [
     ./acme.nix
+    ./assistant.nix
     ./failure-pages.nix
   ];
 
@@ -316,12 +326,14 @@ in
       backends = {
         artex = artexUi;
         auth = authentik;
+        chat = assistant;
         grafana = "${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}";
         llm-gateway = "127.0.0.1:${toString listeners.gateway-api.port}";
         otlp = "127.0.0.1:${toString config.sam.fleet.otlpPort}";
         ntfy = "${hosts.${ntfy.host}.address}:${toString ntfy.port}";
       };
       fleet = otlpSources;
+      inherit (config.sam.fleet) lanCidr;
       metricsPort = listeners.edge-metrics.port;
       inherit authentikMetrics;
       planted = [ ];

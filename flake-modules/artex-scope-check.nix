@@ -67,6 +67,7 @@ let
   sites = [
     "artex"
     "auth"
+    "chat"
     "grafana"
     "herman"
     "llm-gateway"
@@ -97,6 +98,7 @@ let
   at = l: "${hosts.${l.host}.address}:${toString l.port}";
   upstream = {
     authentik = "127.0.0.1:${toString edge.homelab.authentik.port}";
+    assistant = "127.0.0.1:${toString edge.homelab.assistant.port}";
     artex-ui = at listeners.artex-ui;
     grafana = at listeners.grafana;
     gateway-api = "127.0.0.1:${toString listeners.gateway-api.port}";
@@ -401,7 +403,7 @@ in
               "github-egress"
             ]) "github-egress is never eligible: egress-proxy"
           );
-          assert expect "the seven sites are not sam.fleet.sites ${toString (eval { } { }).sam.fleet.sites}" (
+          assert expect "the eight sites are not sam.fleet.sites ${toString (eval { } { }).sam.fleet.sites}" (
             (eval { } { }).sam.fleet.sites == sites
           );
           assert expect "lib/artex-scope.nix lists other sites than sam.fleet.sites" (
