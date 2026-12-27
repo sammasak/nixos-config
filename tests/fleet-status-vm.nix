@@ -53,6 +53,7 @@ acerPkgs.testers.runNixOSTest {
       imports = [
         ../modules/homelab/assistant.nix
         ../modules/homelab/assistant-fleet.nix
+        ../modules/core/memory-budget.nix
       ];
       services.prometheus.exporters.node = {
         enable = true;
@@ -190,5 +191,11 @@ acerPkgs.testers.runNixOSTest {
           counter = acer.succeed("nft list chain inet probe out")
           assert "packets 0 " in counter, f"fleet-status-vm: a packet went to msi: {counter}"
           print("PASS: msi-ms7758 has no check and no packet went to its address")
+
+      with subtest("the tool server's memory"):
+          peak = acer.succeed("systemctl show -P MemoryPeak assistant-fleet.slice").strip()
+          oom = acer.succeed("systemctl show -P OOMScoreAdjust webhook.service").strip()
+          assert oom == "500", f"fleet-status-vm: webhook's OOMScoreAdjust is {oom}"
+          print(f"MEASURED: assistant-fleet.slice MemoryPeak {peak} bytes after every check above; webhook OOMScoreAdjust {oom}")
     '';
 }

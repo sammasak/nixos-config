@@ -26,7 +26,8 @@ let
     }
   '';
   sandbox = {
-    Slice = "system-fleetstatus.slice";
+    Slice = "assistant-fleet.slice";
+    OOMScoreAdjust = 500;
     ProtectSystem = "strict";
     ProtectHome = true;
     PrivateTmp = true;
@@ -87,6 +88,9 @@ in
   };
 
   config = {
+    sam.memory.expendable."assistant-fleet.slice" =
+      "the assistant's fleet status tool: stateless, so a kill fails one status read and the next call starts afresh; the assistant keeps answering";
+
     homelab.assistant.toolServers.fleet = {
       type = "openapi";
       url = "http://127.0.0.1:${toString cfg.port}/hooks";
@@ -130,7 +134,7 @@ in
     };
 
     systemd = {
-      slices.system-fleetstatus.sliceConfig.MemoryMax = "96M";
+      slices.assistant-fleet.sliceConfig.MemoryMax = "96M";
       services = {
         webhook.serviceConfig = sandbox // {
           IPAddressAllow = "localhost";

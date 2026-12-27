@@ -29,7 +29,7 @@ fleet's hosts that never sleep (`sam.fleet.hosts`, `sleeps = false`): lenovo-21C
 `check` is `uptime`, `failed` (`systemctl --failed`) or `generation` (`readlink /run/current-system`). Each hook only
 copies a Unix socket to its answer with `socat`; no part of the request reaches a process. Each socket starts one
 `ssh` as a DynamicUser that alone loads acer's host key (LoadCredential), may only reach that host's address, and runs
-in `system-fleetstatus.slice` (96M, taken from assistant.service's 1920M). On each target a system user
+in `assistant-fleet.slice` (96M, OOMScoreAdjust 500), an expendable slice outside acer's counted budget (`sam.memory.expendable`), so the kernel and systemd-oomd kill there first and the assistant's cap is untouched. On each target a system user
 `fleet-status-<check>` holds one key: acer's host key, already pinned in `hosts/acer-swift/ssh_known_hosts`, with
 `restrict`, `from=` acer's address and `command=` the fixed command. That is the pattern of `nix-builder` and
 `backup-pull` (`modules/core/remote-builds.nix`, `modules/homelab/authentik.nix`): no new key, no secret, no owner step.
