@@ -9,6 +9,8 @@ entries:
       name: assistant-owners
     attrs:
       name: assistant-owners
+      users:
+        - !Find [authentik_core.user, [username, sammasak]]
 
   - model: authentik_providers_oauth2.oauth2provider
     id: open-webui-provider

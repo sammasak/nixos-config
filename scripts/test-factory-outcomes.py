@@ -74,15 +74,25 @@ query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
     f = pathlib.Path(os.environ["FIXTURE_DIR"], name + "-branches.json")
-    shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "compare(" not in query
+    stripped = 'refs(refPrefix: "refs/heads/pool/"' in query
+    shape = (('refs(refPrefix: "refs/heads/", query: "pool/", first: 100, after: $after)' in query or stripped)
+             and "compare(" not in query and "$after: String" in query and "pageInfo { hasNextPage endCursor }" in query
              and re.search(r"associatedPullRequests\(first: 20\) \{ nodes \{ headRefOid \} \}", query)
              and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query))
     asked = re.findall(r"(r\d+): compare\(headRef: \"refs/heads/pool/([^\"]+)\"\) \{ aheadBy \}", query)
     fixture = json.loads(f.read_text()) if f.exists() else {}
-    if "refs(" in query and shape and fixture:
-        sys.stdout.write(json.dumps({"data": fixture["data"]}))
+    after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
+    page = int(after[0]) if after else 0
+    if "refs(" in query and shape and fixture and page < len(fixture["pages"]):
+        nodes, more = fixture["pages"][page]
+        if stripped:
+            nodes = [{**n, "name": n["name"][len("pool/"):], "associatedPullRequests": {"nodes": []}}
+                     for n in nodes if n["name"].startswith("pool/")]
+        sys.stdout.write(json.dumps({"data": {"repository": {"refs": {
+            "pageInfo": {"hasNextPage": more, "endCursor": str(page + 1)}, "nodes": nodes}}}}))
         sys.exit(0)
-    if "refs(" not in query and asked and all(b in fixture.get("ahead", {}) for _, b in asked):
+    if ("refs(" not in query and asked and len(asked) <= 100
+            and all(b in fixture.get("ahead", {}) for _, b in asked)):
         sys.stdout.write(json.dumps({"data": {"repository": {"defaultBranchRef": {
             a: {"aheadBy": fixture["ahead"][b]} for a, b in asked}}}}))
         sys.exit(0)
@@ -214,6 +224,65 @@ def load(path):
     return mod
 
 
+OLD_LIMITS = {("ready", ""): 15, ("running", ""): 75, ("running", "size:xs"): 45, ("running", "size:s"): 75,
+              ("running", "size:m"): 120, ("review", ""): 45, ("fix", ""): 60, ("mergeable", ""): 30,
+              ("merged_not_live", ""): 90, ("hold", ""): 7 * 24 * 60}
+OLD_STATES = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
+
+
+def variant(exe, name, old, new):
+    """The exporter loaded from a copy of its directory and the factory-machine module, NAME's OLD made NEW."""
+    here = pathlib.Path(exe).resolve().parent
+    keep, path = {k: sys.modules[k] for k in ("factory_outcomes", "factory_machine")}, sys.path[:]
+    with tempfile.TemporaryDirectory() as t:
+        for f in (*here.glob("*.*"), *(here.parent / "factory-machine").glob("*.*")):
+            shutil.copyfile(f, pathlib.Path(t) / f.name)
+        text = (pathlib.Path(t) / name).read_text()
+        assert text.count(old) == 1, f"mutant anchor {old!r} is not unique in {name}"
+        (pathlib.Path(t) / name).write_text(text.replace(old, new))
+        del sys.modules["factory_machine"]
+        try:
+            return load(str(pathlib.Path(t) / "factory_outcomes.py"))
+        finally:
+            sys.modules.update(keep)
+            sys.path[:] = path
+
+
+def off_table(fo, names, machine="work-item"):
+    known = {s.name for s in fo.TABLE.states if s.machine == machine}
+    return sorted(set(names) - known - {a for m, a, _ in fo.TABLE.aliases if m == machine})
+
+
+def check_table(fo, exe):
+    check(fo.LIMITS == OLD_LIMITS and fo.ITEM_STATES == OLD_STATES,
+          f"the limits and item states built from the table are the old literal ones ({fo.LIMITS}, {fo.ITEM_STATES})")
+    for name, old, new in (("table.json", '"ready", "picker", 15]', '"ready", "picker", 20]'),
+                           ("table.json", '"size:m", 120]', '"size:m", 100]'),
+                           ("factory_outcomes.py", "e.state == EDGE", "e.state == e.next")):
+        bad = variant(exe, name, old, new)
+        check((bad.LIMITS, bad.ITEM_STATES) != (OLD_LIMITS, OLD_STATES),
+              f"mutant: {name} with {new} changes an emitted limit or state ({bad.LIMITS}, {bad.ITEM_STATES})")
+
+
+def check_emitted(fo, tmp):
+    found = {"work-item": set(), "slot": set()}
+    for f in (f for f in tmp.rglob("*.prom") if f.is_file()):
+        for name, st in re.findall(r'^(factory_state_\w+|factory_slots)\{[^}]*\bstate="([^"]*)"', f.read_text(), re.M):
+            found["slot" if name == "factory_slots" else "work-item"].add(st)
+    for f in (f for f in tmp.rglob("*.json") if f.is_file()):
+        data = None
+        with contextlib.suppress(ValueError):
+            data = json.loads(f.read_text())
+        if isinstance(data, dict) and isinstance(data.get("items"), dict):
+            found["work-item"] |= {v[1] for v in data["items"].values()}
+    off = {m: off_table(fo, names, m) for m, names in found.items()}
+    check(set(fo.ITEM_STATES) <= found["work-item"] and set(fo.SLOT_STATES) <= found["slot"]
+          and off == {"work-item": [], "slot": []},
+          f"every item and slot state the runs wrote is a table state or alias ({found}, {off})")
+    renamed = {m: off_table(fo, {"reviewing" if s == "review" else s for s in names}, m) for m, names in found.items()}
+    check(renamed["work-item"] == ["reviewing"], f"mutant: a written state reviewing is no table state ({renamed})")
+
+
 def git(d, *argv):
     return subprocess.run(["git", "-C", str(d), *argv], check=True, capture_output=True, text=True,
                           env={**os.environ, **GIT_ENV}).stdout.strip()
@@ -339,6 +408,12 @@ def check_states(fo, exe):
           f"a second verdict on the same side of 9 on the head keeps the state's start at the first, so no second "
           f"breach and no dwell; crossing 9 starts it anew ({again.counters})")
     current = fo.items("r", tl, [(p, s) for (p, _), s in zip(prs, got)])
+    check(off_table(fo, [it.state for it in current.values()]) == [],
+          f"every item state over these PRs and issues is a table state ({current})")
+    bad = variant(exe, "factory_outcomes.py", 'return "review", max(', 'return "reviewing", max(')
+    wrong = [bad.pr_state(p, v, p["number"] == 23) for p, v in prs]
+    check(off_table(fo, [s[0] for s in wrong if s]) == ["reviewing"],
+          f"mutant: a pr_state of reviewing is no table state ({wrong})")
     by = {s: sorted(k for k, it in current.items() if it.state == s) for s in fo.ITEM_STATES}
     check(by == {"ready": ["r#1"], "running": ["r#2", "r#3", "r#5"], "hold": ["r#4"], "review": ["r#6"],
                  "fix": ["r!21"], "mergeable": ["r!22"], "merged_not_live": ["r!23"]}
@@ -482,48 +557,66 @@ def check_assignment(fo):
 
 
 def check_branches(exe, tmp):
-    """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR whose
-    head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its tip and
-    one not ahead do not; a repository
-    with none writes 0 and 0; one whose refs or compare query fails writes neither and marks <repo>-branches failed;
-    100 refs with more behind them are truncated."""
+    """#2091 and #2250, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR
+    whose head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its
+    tip and one not ahead do not; a repository with none writes 0 and 0; one whose refs or compare query fails writes
+    neither and marks <repo>-branches failed; refs are read under refs/heads/ with query pool/ (under refs/heads/pool/
+    the fake, like GitHub, finds no PR) and kept only when named pool/, page by page to the last, so branches on later pages count,
+    the oldest may sit on the last page, compare is asked at most 100 refs a query and a failed later batch marks the
+    source failed; truncated is 1 only when --max-pages stopped the read short."""
     fx = tmp / "branches-fx"
     fx.mkdir()
 
-    def ref(name, at, prs, ahead):
-        return {"name": name, "target": {"oid": f"{name}-tip", "committedDate": at},
+    def ref(name, at, prs, ahead, top="pool/"):
+        return {"name": top + name, "target": {"oid": f"{name}-tip", "committedDate": at},
                 "associatedPullRequests": {"nodes": [{"headRefOid": h} for h in prs]}}, ahead
 
-    def write(repo, refs, more=False):
-        data = {"refs": {"pageInfo": {"hasNextPage": more}, "nodes": [n for n, _ in refs]}}
-        ahead = {n["name"]: a for n, a in refs
+    def write(repo, refs, empty_tail=False):
+        chunks = [[n for n, _ in refs[k:k + 100]] for k in range(0, len(refs), 100)] or [[]]
+        pages = [[c, k + 1 < len(chunks) or empty_tail] for k, c in enumerate(chunks)] + ([[[], False]] if empty_tail else [])
+        ahead = {n["name"][len("pool/"):]: a for n, a in refs
                  if a is not None and n["target"]["oid"] not in {p["headRefOid"] for p in n["associatedPullRequests"]["nodes"]}}
-        (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}, "ahead": ahead}))
+        (fx / f"{repo}-branches.json").write_text(json.dumps({"pages": pages, "ahead": ahead}))
+
+    def many(repo, n, at="2026-12-21T11:00:00Z", prs=False):
+        return [ref(f"{repo}-{k}", at, [f"{repo}-{k}-tip"] if prs and k % 2 else [], 1) for k in range(n)]
 
     write("skills", [ref("skills-1", "2026-12-21T07:00:00Z", [], 2), ref("skills-2", "2026-12-21T11:00:00Z", [], 1),
                      ref("skills-3", "2026-12-20T12:00:00Z", ["old", "skills-3-tip"], 3),
                      ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
-                     ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
-    write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)], more=True)
+                     ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1),
+                     ref("skills-8", "2026-12-01T10:00:00Z", [], None, top="fix/spool/")])
+    write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)])
     write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
+    write("wide", many("wide", 249) + [ref("wide-last", "2026-12-20T12:00:00Z", [], 1)])
+    write("exact", many("exact", 199, prs=True) + [ref("exact-last", "2026-12-21T02:00:00Z", [], 4)], empty_tail=True)
+    write("capped", many("capped", 300) + [ref("capped-last", "2026-12-01T12:00:00Z", [], 1)])
+    write("split", many("split", 150) + [ref("split-bad", "2026-12-21T09:00:00Z", [], None)])
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
-    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config,paddock",
+    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out,
+            "skills,herman,nixos-config,paddock,wide,exact,capped,split", "--max-pages", "3",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
     failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
-    want = {key("factory_pool_branches_without_pr", repo="skills"): 3,
-            key("factory_pool_branch_without_pr_oldest_seconds", repo="skills"): 5 * 3600,
-            key("factory_pool_branches_without_pr", repo="herman"): 0,
-            key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
-            key(failed, source="skills-branches"): 0, key(truncated, source="skills-branches"): 0,
-            key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
-            key(failed, source="nixos-config-branches"): 1, key(failed, source="paddock-branches"): 1}
+    count, oldest = "factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"
+    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600,
+            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0,
+            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600,
+            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600,
+            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600,
+            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped")},
+            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact")},
+            key(truncated, source="capped-branches"): 1,
+            **{key(failed, source=f"{repo}-branches"): 1 for repo in ("nixos-config", "paddock", "split")}}
     check(r.returncode == 0 and got == want,
-          f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
-          f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
-          f"failed refs query and paddock's failed compare query write no series and mark it failed ({got}, {r.stderr[-300:]})")
+          f"pool branches without a PR, read under refs/heads/ where GitHub finds their PRs: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR, one "
+          f"not ahead and a fix/spool/ ref the query also matches left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
+          f"oldest from the last page and are not truncated; exact's two full pages and an empty third read whole; capped's "
+          f"fourth page past --max-pages 3 is left out and truncated; nixos-config's failed refs query, paddock's failed "
+          f"compare query and split's failed second compare batch write no series and mark it failed "
+          f"({sorted(set(got.items()) ^ set(want.items()))}, {r.stderr[-300:]})")
 
 
 def check_state_file(fo, tmp):
@@ -1198,15 +1291,19 @@ def check_hostless(fo, tmp):
 
 
 def check_markers(fo, tmp):
-    """emit(): a Live: FAIL or a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host makes
-    it live there, at the line's time, and a pass of its own Live-check in the host's .live record at the entry's time;
-    neither on another host, for another PR or as a fail does. The merge stays merged_not_live while it awaits a host."""
+    """emit(): a text-only `none` PASS settles a recent nixos-config merge; a PASS naming a host makes it live there, at
+    the line's time, and a pass of its own Live-check in the host's .live record at the entry's time; neither on another
+    host, for another PR or as a fail does. A Live: FAIL line and a .live fail are readings too: both sources merge by
+    time per host, the newest wins, and a host whose newest reading is a fail awaits live (failed_live) even when its
+    files owe it nothing or it is not scheduled, that host only (#2137). The merge stays merged_not_live while it awaits
+    a host."""
     targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
                "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True},
                "lenovo": {"node": "lenovo", "probes": ["b"], "scheduled": False}}
     entry = lambda result, at=1797830000: {"sha": "abcdef1" + "0" * 33, "check": "x", "result": result, "at": at}
     got = {}
-    for name, body, checks in [
+    hostless = {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "docs/x.md"}]}
+    for name, body, checks, *files in [
             ("none", "", {}), ("fail", "Live: FAIL (abcdef1) acer-swift curl", {}),
             ("text-only", "Live: PASS (abcdef1) none text-only", {}), ("host", "Live: PASS (abcdef1) acer-swift curl", {}),
             ("quoted", "> Live: PASS (abcdef1) acer-swift curl", {}),
@@ -1220,9 +1317,26 @@ def check_markers(fo, tmp):
             ("pass-then-fail", [("10:00", "Live: PASS (abcdef1) acer-swift curl"), ("10:30", "Live: FAIL (abcdef1) acer-swift curl"),
                                 ("10:40", "Live: PASS (abcdef1) black-pi curl")], {}),
             ("fail-then-pass", [("10:00", "Live: PASS (abcdef1) acer-swift a"), ("10:30", "Live: FAIL (abcdef1) acer-swift b"),
-                                ("10:40", "Live: PASS (abcdef1) acer-swift c"), ("10:50", "Live: PASS (abcdef1) acer-swift d")], {})]:
+                                ("10:40", "Live: PASS (abcdef1) acer-swift c"), ("10:50", "Live: PASS (abcdef1) acer-swift d")], {}),
+            ("fail-alone", "Live: FAIL (abcdef1) acer-swift curl", {}, hostless),
+            ("record-fail-alone", "", {"black-pi": {"1": entry("fail", 1797847200)}}, hostless),
+            ("record-then-fail", "Live: FAIL (abcdef1) black-pi curl", {"black-pi": {"1": entry("pass", 1797846000)}}),
+            ("fail-then-record", [("10:00", "Live: FAIL (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("pass", 1797849600)}}),
+            ("record-fail-then-pass", [("10:30", "Live: PASS (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("fail", 1797847200)}}),
+            ("pass-then-record-fail", [("10:00", "Live: PASS (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("fail", 1797849000)}}),
+            ("same-time", [("10:00", "Live: PASS (abcdef1) acer-swift curl")],
+             {"acer-swift": {"1": entry("fail", 1797847200)}}, hostless),
+            ("fail-other-pass", [("10:00", "Live: FAIL (abcdef1) acer-swift curl"), ("10:30", "Live: PASS (abcdef1) black-pi curl")],
+             {}, hostless),
+            ("fail-unscheduled", "Live: FAIL (abcdef1) lenovo curl", {}, hostless),
+            ("fail-pass-fail", [("10:00", "Live: FAIL (abcdef1) acer-swift a"), ("10:30", "Live: PASS (abcdef1) acer-swift b"),
+                                ("10:40", "Live: FAIL (abcdef1) acer-swift c")], {}, hostless),
+            ("fail-then-none", [("10:00", "Live: FAIL (abcdef1) acer-swift curl"), ("10:30", "Live: PASS (abcdef1) none text-only")], {})]:
         pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
-              "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
+              "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "", **({"files": files[0]} if files else {}),
               "comments": {"nodes": [{"body": t, "createdAt": f"2026-12-21T{at}:00Z"} for at, t in
                                      (body if isinstance(body, list) else [("10:00", body)] if body else [])]}}
         out = fo.Out()
@@ -1233,18 +1347,39 @@ def check_markers(fo, tmp):
         got[name] = (hosts("factory_pr_awaiting_live_timestamp_seconds"), hosts("factory_pr_verified_live_timestamp_seconds"),
                      st and st[0])
     a, b, at = "acer-swift@1797843600", "black-pi@1797843600", "@1797847200"
-    want = {"none": ([a, b], [], "merged_not_live"), "fail": ([], [], None), "text-only": ([], [], None),
+    want = {"none": ([a, b], [], "merged_not_live"), "fail": ([a, b], [], "merged_not_live"), "text-only": ([], [], None),
             "host": ([b], ["acer-swift" + at], "merged_not_live"), "quoted": ([a, b], [], "merged_not_live"),
             "both": ([], ["acer-swift" + at, "black-pi" + at], None),
             "record": ([a], ["black-pi@1797830000"], "merged_not_live"),
             "record-earlier": ([a], ["black-pi@1797829000"], "merged_not_live"),
             "record-fail": ([a, b], [], "merged_not_live"), "record-other": ([a, b], [], "merged_not_live"),
             "record-odd": ([a, b], [], "merged_not_live"),
-            "pass-then-fail": ([a], ["black-pi@1797849600"], "merged_not_live"), "fail-then-pass": ([b], ["acer-swift@1797849600"], "merged_not_live")}
-    check(got == want, f"a recent merge awaits live on each scheduled host without its own reading there; a FAIL or a "
-          f"`none` PASS settles it, a PASS line or a Live-check pass makes it live on that host only, the earlier of "
+            "pass-then-fail": ([a], ["black-pi@1797849600"], "merged_not_live"), "fail-then-pass": ([b], ["acer-swift@1797849600"], "merged_not_live"),
+            "fail-alone": ([a], [], "merged_not_live"), "record-fail-alone": ([b], [], "merged_not_live"),
+            "record-then-fail": ([a, b], [], "merged_not_live"),
+            "fail-then-record": ([b], ["acer-swift@1797849600"], "merged_not_live"),
+            "record-fail-then-pass": ([b], ["acer-swift@1797849000"], "merged_not_live"),
+            "pass-then-record-fail": ([a, b], [], "merged_not_live"), "same-time": ([a], [], "merged_not_live"),
+            "fail-other-pass": ([a], ["black-pi@1797849000"], "merged_not_live"),
+            "fail-unscheduled": (["lenovo@1797843600"], [], "merged_not_live"), "fail-pass-fail": ([a], [], "merged_not_live"),
+            "fail-then-none": ([a], [], "merged_not_live")}
+    check(got == want, f"a recent merge awaits live on each scheduled host without its own reading there; a `none` PASS "
+          f"settles it, a FAIL line or a .live fail newest on a host keeps it awaiting there and only there, owed, "
+          f"scheduled or not, the two sources merged by time, a fail winning a tie, a PASS line or a Live-check pass makes it live on that host only, the earlier of "
           f"the two its stamp; a quoted line, a fail, another PR's entry or an odd entry do not, nor a PASS a later FAIL on "
           f"that host overrides; the first PASS after it is the stamp ({got})")
+    pr = {"number": 1, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED",
+          "mergeCommit": {"oid": "abcdef1" + "0" * 33}, "body": "",
+          "comments": {"nodes": [{"body": "Live: FAIL (abcdef1) acer-swift curl", "createdAt": "2026-12-21T10:00:00Z"}]}}
+    kept = {}
+    for name, state, since in [("same", fo.State({}, set(), same={"nixos-config#1@acer-swift", "nixos-config#1@black-pi"}), 0.0),
+                               ("before-cut", fo.State({}, set()), fo.epoch("2026-12-21T09:30:00Z"))]:
+        out = fo.Out()
+        fo.emit(out, "nixos-config", pr, {}, tmp, state, fo.epoch("2026-12-21T00:00:00Z"), fo.Loop(targets, {}, since))
+        kept[name] = sorted(r.split('host="')[1].split('"')[0] for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []))
+    check(kept == {"same": ["acer-swift"], "before-cut": ["acer-swift"]}, f"a host whose newest reading is a FAIL awaits "
+          f"live even when its deploy kept the previous toplevel or the merge is before --await-since; the other host "
+          f"those exempt does not ({kept})")
 
 
 def check_loop(exe, fo, tmp, src, shas):
@@ -1513,6 +1648,7 @@ def main():
     check_parsers(fo)
     check_states(fo, exe)
     check_assignment(fo)
+    check_table(fo, exe)
     listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
     check(listed.returncode == 0 and listed.stdout.splitlines() == list(fo.METRICS),
           f"--list prints every metric it can write, one per line, for the dashboards check ({listed.returncode}, "
@@ -1538,6 +1674,7 @@ def main():
         check_clone_paths(fo, tmp, src)
         check_default_deadline(exe, fo, tmp)
         check_write_atomic(exe, tmp)
+        check_emitted(fo, tmp)
         if len(sys.argv) > 3:
             pathlib.Path(sys.argv[3]).write_text(written_labels(tmp))
     finish()

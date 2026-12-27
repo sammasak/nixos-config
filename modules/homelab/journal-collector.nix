@@ -47,6 +47,7 @@ let
     "gate-step"
     "instructions"
     "offload"
+    "transition"
   ];
   isAlertTopic = lib.concatMapStringsSep " " (t: "(eq .topic ${builtins.toJSON t})") alertTopics;
   ntfyReceipt = lib.optionalString config.services.ntfy-sh.enable ''

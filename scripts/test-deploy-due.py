@@ -166,8 +166,14 @@ elif name == "nix":
 elif name == "systemd-cat":
     if os.environ.get("FAKE_JOURNAL_FAIL"):
         sys.exit(1)
-    with open(os.environ["FAKE_JOURNAL"], "a") as f:
-        f.write(" ".join(args) + "|" + sys.stdin.read())
+    line = " ".join(args) + "|" + sys.stdin.read()
+    if "--identifier=platform-transition" in args:
+        for path in (os.environ["FAKE_MOVES"], os.environ["FAKE_MOVES"] + ".all"):
+            with open(path, "a") as f:
+                f.write(line)
+    else:
+        with open(os.environ["FAKE_JOURNAL"], "a") as f:
+            f.write(line)
 '''
 
 
@@ -241,6 +247,7 @@ def main():
                                               ["c1-1:a2V5"], **over}))
             return str(t / name)
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal),
+                "FAKE_MOVES": str(t / "moves"), "DEPLOY_DUE_CGROUP": str(t / "cgroup"),
                 "FAKE_NIX": str(t / "nix-argv"), "FAKE_GRAPH": graph("graph.json"), "FAKE_REBOOTED": str(t / "rebooted"),
                 "FAKE_EVAL": json.dumps([SYSTEMD, KERNEL]), "FAKE_LINKS": f"{SYSTEMD} {KERNEL}"}
         common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
@@ -248,6 +255,19 @@ def main():
         def run(*argv, **env):
             r = subprocess.run([due_exe, *argv], env={**base, **env}, capture_output=True, text=True, check=False)
             return r.returncode, r.stderr
+
+        def moves():
+            f = t / "moves"
+            lines = f.read_text().splitlines() if f.exists() else []
+            f.unlink(missing_ok=True)
+            return [dict(kv.split("=", 1) for kv in line.split("|", 1)[1].split()) for line in lines
+                    if line.startswith("--identifier=platform-transition --level-prefix=false|")]
+
+        def moved(got, err, frm, event, to, item):
+            want = {"machine": "delivery", "from": frm, "to": to, "event": event, "item": item, "by": "timer",
+                    "result": "transition"}
+            line = "factory-transition " + " ".join(f"{k}={v}" for k, v in want.items())
+            return len(got) == 1 and got[0] == want and err.count("factory-transition ") == 1 and line in err
 
         red = json.dumps({"head": HEAD, "result": "fail"})
         rc, err = run(*common, "acer-swift", FAKE_STATE=red)
@@ -386,10 +406,18 @@ def main():
         check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists()
               and (state / "acer-swift.rev").exists(),
               f"--record: a failed record fails the call and writes no sha, keeping the rev, so the next run retries ({rc}, {err!r})")
+        got = moves()
+        check(got == [] and "factory-transition" not in err,
+              f"--record whose deploy record fails fires no delivery move ({got}, {err!r})")
         (state / "acer-swift.boot").write_text("staged\n")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_HEAD=OTHER)
         recs = journal.read_text().splitlines() if journal.exists() else []
-        check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
+        staged_moves = moves()
+        check(moved(staged_moves, err, "merged", "deployed", "staged", f"acer-swift@{HEAD}")
+              and err.startswith("factory-transition "),
+              f"--record of a staged deploy fires one merged deployed if mode_boot -> staged, and no live move "
+              f"({staged_moves}, {err!r})")
+        check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
               and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot live=none") and not CONST.search(recs[0])
               and not (state / "acer-swift.rev").exists()
@@ -409,9 +437,13 @@ def main():
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         journal.unlink()
         (state / "msi-ms7758.drv").write_text(f"{OTHER} /nix/store/t-top.drv\n")
+        moves()
         rc, err = run(*common, "--record", "msi-ms7758", FAKE_START_USEC="1")
         check(rc == 0 and journal.read_text().strip().endswith("heavy_builds=unknown mode=switch live=none"),
               f"--record with no count from --run says heavy_builds=unknown ({rc}, {journal.read_text()!r})")
+        got = moves()
+        check(moved(got, err, "merged", "deployed", "deployed", f"msi-ms7758@{HEAD}"),
+              f"--record of a live switch with no live check fires one merged deployed -> deployed ({got}, {err!r})")
         top = state / "msi-ms7758.top"
         check(top.exists() and top.read_text().split()[:2] == [HEAD, "unknown"]
               and not (state / "msi-ms7758.drv").exists(),
@@ -449,9 +481,15 @@ def main():
         (state / "asus-b460m.rev").write_text(HEAD + "\n")
         for result, want in (("exit-code", 1), ("timeout", 1), ("exec-condition", 0), ("success", 0)):
             journal.unlink(missing_ok=True)
+            moves()
             rc, err = run("--state", str(state), "--record-failure", "asus-b460m", FAKE_START_USEC="1",
                           SERVICE_RESULT=result)
             recs = journal.read_text().splitlines() if journal.exists() else []
+            got = moves()
+            check(moved(got, err, "merged", "failed", "deploy_failed", f"asus-b460m@{HEAD}") if want
+                  else got == [] and "factory-transition" not in err,
+                  f"--record-failure with SERVICE_RESULT={result}: {want} merged failed -> deploy_failed move(s) "
+                  f"({got}, {err!r})")
             check(rc == 0 and len(recs) == want
                   and all("node=asus-b460m result=fail " in r and f"reason={result} " in r and f" sha={HEAD[:7]}" in r
                           and not CONST.search(r) for r in recs),
@@ -461,13 +499,31 @@ def main():
         journal.unlink(missing_ok=True)
         rc, err = run("--state", str(state), "--record-failure", "asus-b460m", SERVICE_RESULT="exit-code")
         recs = journal.read_text().splitlines() if journal.exists() else []
+        got = moves()
+        check(moved(got, err, "merged", "failed", "deploy_failed", "asus-b460m@unknown"),
+              f"--record-failure with no rev: its move names the rev unknown ({got}, {err!r})")
         check(rc == 0 and len(recs) == 1 and recs[0].endswith("sha=unknown"),
               f"--record-failure with no rev: one result=fail record, sha=unknown ({rc}, {recs}, {err!r})")
 
         rc, err = run("--canary", "deploy-acer-swift.service", FAKE_FAILED="deploy-acer-swift.service")
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
+        got = moves()
+        check(moved(got, err, "merged", "canary_held", "merged", "unknown@unknown"),
+              f"a failed canary outside a deploy-HOST.service cgroup: one canary_held move, host unknown ({got}, {err!r})")
         rc, err = run("--canary", "deploy-acer-swift.service")
         check(rc == 0, f"a canary that is not failed: due ({rc}, {err!r})")
+        got = moves()
+        check(got == [] and "factory-transition" not in err, f"a canary that is not failed fires nothing ({got})")
+        (t / "cgroup").write_text("0::/system.slice/deploy-lenovo.service\n")
+        (state / "lenovo.rev").write_text(HEAD + "\n")
+        rc, err = run("--state", str(state), "--canary", "deploy-acer-swift.service",
+                      FAKE_FAILED="deploy-acer-swift.service")
+        got = moves()
+        check(rc == 1 and moved(got, err, "merged", "canary_held", "merged", f"lenovo@{HEAD}"),
+              f"a failed canary held in deploy-lenovo.service: one merged canary_held -> merged for lenovo's rev "
+              f"({rc}, {got}, {err!r})")
+        (t / "cgroup").unlink()
+        (state / "lenovo.rev").unlink()
         streak = t / "streak"
         rc, err = run("--first-failure", "acer-swift", "--state", str(streak), FAKE_START_USEC="0")
         check(rc == 0, f"--first-failure: no good deploy and no page since boot: page ({rc}, {err!r})")
@@ -566,17 +622,42 @@ def main():
               f"--pending reads the kernel and systemd links, through deploy-rs's activatable wrapper ({asked!r})")
         rc, err, kept = pend(f"{KERNEL} {OLD_SYSTEMD} {KERNEL} {SYSTEMD}")
         check(rc == 0 and kept, f"--pending: only systemd differs: pending ({rc}, {err!r})")
+        got = moves()
+        check(got == [] and "factory-transition" not in err, f"--pending while still pending fires nothing ({got})")
         rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL} {SYSTEMD}")
         check(rc == 1 and not kept and "no reboot pending" in err,
               f"--pending: it booted the staged kernel and systemd (a reboot or a wake), though /run/booted-system is not "
               f"the activatable profile: no reboot, the .boot goes ({rc}, {kept})")
+        got = moves()
+        check(moved(got, err, "staged", "rebooted", "deployed", f"acer-swift@{HEAD}"),
+              f"--pending removing the .boot fires one staged rebooted -> deployed for the recorded sha ({got}, {err!r})")
+        (state / "acer-swift.boot").unlink(missing_ok=True)
+        rc, err = run("--state", str(state), "--pending", "acer-swift", "--target", "acer-swift",
+                      FAKE_LINKS=f"{KERNEL} {SYSTEMD} {KERNEL} {SYSTEMD}")
+        got = moves()
+        check(rc == 1 and got == [] and "factory-transition" not in err,
+              f"--pending with no .boot to remove fires no rebooted ({rc}, {got}, {err!r})")
+        bare = t / "bin-bare"
+        bare.mkdir()
+        for n in ("ssh", "systemctl", "systemd-cat"):
+            (bare / n).symlink_to(bins / n)
+        rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL} {SYSTEMD}", PATH=f"{bare}:/usr/bin:/bin")
+        got = moves()
+        check(rc == 1 and not kept and got == [] and "no reboot pending" in err and "Traceback" not in err
+              and "factory-transition machine=delivery from=staged to=deployed event=rebooted" in err
+              and "could not run platform-record" in err,
+              f"--pending in the reboot unit, whose PATH has no platform-record: the move on stderr, the .boot gone, "
+              f"no traceback ({rc}, {kept}, {got}, {err!r})")
         rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL}")
         check(rc == 1 and kept, f"--pending: half a reading: no reboot, the .boot stays ({rc}, {kept}, {err!r})")
+        got = moves()
+        check(got == [] and "factory-transition" not in err, f"--pending on half a reading fires nothing ({got})")
         rc, err = run("--pending", "acer-swift")
         check(rc == 2 and "--target" in err, f"--pending without --target is a usage error ({rc}, {err!r})")
         check(not (t / "rebooted").exists(), "--pending and --idle never reboot")
         def health(host="asus-b460m", **env):
             journal.unlink(missing_ok=True)
+            moves()
             rc, err = run("--state", str(state), "--healthy", host, **env)
             recs = journal.read_text().splitlines() if journal.exists() else []
             return rc, err, recs
@@ -635,6 +716,19 @@ def main():
         rc, err, recs = health(FAKE_SSH_RC="255")
         check(rc == 1 and len(recs) == 1 and "reason=unreadable" in recs[0] and not CONST.search(recs[0]),
               f"--healthy: state unreadable: skipped, not deployed blind ({rc}, {recs}, {err!r})")
+        got = moves()
+        check(moved(got, err, "merged", "skipped", "merged", "asus-b460m@unknown"),
+              f"--healthy's skip with no rev fires one merged skipped -> merged, rev unknown ({got}, {err!r})")
+        (state / "asus-b460m.rev").write_text(HEAD + "\n")
+        rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS="relay.service loaded failed failed Relay")
+        got = moves()
+        check(rc == 1 and moved(got, err, "merged", "skipped", "merged", f"asus-b460m@{HEAD}"),
+              f"--healthy's skip fires one merged skipped -> merged for the due rev ({rc}, {got}, {err!r})")
+        rc, err, recs = health(FAKE_UNITS="")
+        got = moves()
+        check(rc == 0 and got == [] and "factory-transition" not in err,
+              f"--healthy with nothing to skip fires nothing ({rc}, {got}, {err!r})")
+        (state / "asus-b460m.rev").unlink()
 
         lstate, ran = t / "live", t / "live-ran"
         checks = {}
@@ -652,6 +746,11 @@ def main():
                   "14": "no line, though it says Live-check: good inline", "15": "Live-check: absent",
                   "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good",
                   "20": "Live-check: good", "21": "Live-check: good", "22": "Live-check: good"}
+
+        def lived(got, err, event, to):
+            item = f"lenovo@{HEAD}"
+            return (len(got) == 2 and moved(got[:1], err.split("\n", 1)[0] + "\n", "merged", "deployed", "deployed", item)
+                    and moved(got[1:], err.split("\n", 1)[1], "deployed", event, to, item))
 
         def checked(old=OTHER, boot=False, **env):
             shutil.rmtree(lstate, ignore_errors=True)
@@ -707,21 +806,32 @@ def main():
               and [a[1] for a in asked[1:]] == ["repos/o/r/pulls/18"] and journal.read_text().strip().endswith("live=pass"),
               f"--live: a squash subject ending (#N) alone: its body read, its check run, --record says live=pass "
               f"(#2037) ({got}, {asked}, {journal.read_text()!r})")
+        moves()
         rc, err, got, nixed, asked = checked()
         journal.unlink(missing_ok=True)
         rc, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(rc == 0 and journal.read_text().strip().endswith("live=fail"),
               f"--record: a failed live check of this rev says live=fail ({rc}, {journal.read_text()!r})")
+        got = moves()
+        check(lived(got, err, "live_fail", "failed_live"),
+              f"--record with live=fail fires merged deployed, then deployed live_fail -> failed_live ({got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #11 from sammasak/pool/x-11"))
         journal.unlink(missing_ok=True)
-        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check("factory-transition" not in err and moves() == [], f"--live itself fires no move ({err!r})")
+        _, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(rc == 0 and got["11"]["result"] == "pass" and journal.read_text().strip().endswith("live=pass"),
               f"--live: a passing check alone: pass, and --record says live=pass ({got}, {journal.read_text()!r})")
+        got = moves()
+        check(lived(got, err, "live_pass", "live"),
+              f"--record with live=pass fires merged deployed, then deployed live_pass -> live ({got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #13 from sammasak/pool/x-13"))
         journal.unlink(missing_ok=True)
-        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        _, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(journal.read_text().strip().endswith("live=unknown"),
               f"--record: an unbuildable check alone says live=unknown, never pass ({journal.read_text()!r})")
+        got = moves()
+        check(lived(got, err, "live_unknown", "deployed"),
+              f"--record with live=unknown fires merged deployed, then deployed live_unknown -> deployed ({got}, {err!r})")
         (lstate / "lenovo.live").write_text(json.dumps({
             "5": {"sha": OTHER, "check": "bad", "result": "fail", "at": 1},
             "11": {"sha": HEAD, "check": "good", "result": "pass", "at": 2}}))
@@ -769,6 +879,14 @@ def main():
         check(rc == 0 and not (t / "live-ran").exists() and [a for a in nixed if a[0] == "build"] == []
               and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err,
               f"--live: a rev staged for the next boot runs no check, each named PR unknown ({rc}, {got}, {err!r})")
+        journal.unlink(missing_ok=True)
+        moves()
+        _, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        got = moves()
+        check(journal.read_text().strip().endswith("mode=boot live=unknown")
+              and moved(got, err, "merged", "deployed", "staged", f"lenovo@{HEAD}"),
+              f"--record of a staged deploy whose live checks are unknown fires merged deployed if mode_boot -> staged "
+              f"alone, no live move from a state it is not in ({got}, {err!r})")
         for old, why in ((None, "no earlier sha"), (HEAD, "the same sha")):
             rc, err, got, nixed, asked = checked(old=old)
             check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and asked == [] and "no live checks" in err,
@@ -778,6 +896,17 @@ def main():
 
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
+        every = (t / "moves.all").read_text().splitlines() if (t / "moves.all").exists() else []
+        seen = {(m["from"], m["event"], m["to"]) for m in
+                (dict(kv.split("=", 1) for kv in line.split("|", 1)[1].split()) for line in every)}
+        check(len(every) > 10 and not any("result=unmatched" in line for line in every)
+              and all("result=transition" in line for line in every),
+              f"no delivery move over the whole run is result=unmatched ({len(every)} moves)")
+        want = {("merged", "deployed", "staged"), ("merged", "deployed", "deployed"), ("merged", "failed", "deploy_failed"),
+                ("merged", "skipped", "merged"), ("merged", "canary_held", "merged"), ("deployed", "live_pass", "live"),
+                ("deployed", "live_fail", "failed_live"), ("deployed", "live_unknown", "deployed"),
+                ("staged", "rebooted", "deployed")}
+        check(seen == want, f"the run fires each delivery move of the timer, and only those ({sorted(seen ^ want)})")
     finish()
 
 

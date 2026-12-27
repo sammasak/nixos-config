@@ -27,11 +27,21 @@ let
     ENABLE_SIGNUP = "False";
     ENABLE_LOGIN_FORM = "False";
     ENABLE_PASSWORD_AUTH = "False";
+    ENABLE_LDAP = "False";
+    WEBUI_AUTH = "True";
     ENABLE_INITIAL_ADMIN_SIGNUP = "False";
     ENABLE_API_KEYS = "False";
     ENABLE_COMMUNITY_SHARING = "False";
     ENABLE_ADMIN_CHAT_ACCESS = "False";
+    ENABLE_BEARER_SESSIONS = "False";
     DEFAULT_USER_ROLE = "pending";
+    WEBUI_ADMIN_EMAIL = "bootstrap@assistant.invalid";
+    WEBUI_ADMIN_NAME = "Bootstrap, never signs in";
+    WEBUI_ADMIN_PASSWORD = "unused-password-sign-in-is-off";
+    ENABLE_OAUTH_ROLE_MANAGEMENT = "True";
+    OAUTH_ROLES_CLAIM = "groups";
+    OAUTH_ADMIN_ROLES = "assistant-owners";
+    OAUTH_ALLOWED_ROLES = "";
     ENABLE_OAUTH_SIGNUP = "True";
     OAUTH_MERGE_ACCOUNTS_BY_EMAIL = "False";
     OAUTH_PROVIDER_NAME = "Authentik";
@@ -52,7 +62,10 @@ let
     || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
 in
 {
-  imports = [ ./sqlite-backup.nix ];
+  imports = [
+    ./sqlite-backup.nix
+    ./assistant-port.nix
+  ];
 
   options.homelab.assistant = {
     enable = lib.mkEnableOption "Open WebUI as assistant.service, on loopback only, with its own user, state and runtime directories";
@@ -167,6 +180,12 @@ in
         message = "homelab.assistant: assistant.service's environment overrides a pinned Open WebUI setting: ${
           toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
         }.";
+      }
+      {
+        assertion =
+          env.WEBUI_ADMIN_PASSWORD or "" == ""
+          || env.ENABLE_PASSWORD_AUTH or "" == "False" && env.ENABLE_LOGIN_FORM or "" == "False";
+        message = "homelab.assistant: the bootstrap admin, which holds Open WebUI's first-user slot, has WEBUI_ADMIN_PASSWORD as a literal anyone can read in this repository, so ENABLE_PASSWORD_AUTH and ENABLE_LOGIN_FORM must stay \"False\", or anyone could sign in with it as admin.";
       }
       {
         assertion = !lib.any forbidden (lib.attrNames env);

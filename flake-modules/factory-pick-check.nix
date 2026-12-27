@@ -63,6 +63,7 @@ in
               cp ${../pkgs/factory-machine/table.json} pkgs/factory-machine/table.json
               cp ${../scripts/gate_probe.py} scripts/gate_probe.py
               cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
+              cp ${../pkgs/factory-machine/factory_machine.py} pkgs/factory-machine/factory_machine.py
               python3 scripts/test-factory-pick.py ${
                 lib.getExe (pkgs.callPackage ../pkgs/factory-pick/package.nix { })
               } --unit ${pkgs.writeText "factory-pick-execstart" lenovo.systemd.user.services.factory-pick.serviceConfig.ExecStart} --github-hosts ${lib.escapeShellArg githubHosts} --skills ${inputs.skills} --waits ${pkgs.writeText "factory-pick-waits.json" waits}

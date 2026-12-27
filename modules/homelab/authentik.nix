@@ -1,4 +1,4 @@
-# Authentik on this host, from nixpkgs' package (unit layout after nix-community/authentik-nix's module.nix): Caddy
+# Authentik on this host, from pkgs/authentik, nixpkgs' package carried at 2026.5.10 (unit layout after nix-community/authentik-nix's module.nix): Caddy
 # (edge.nix) reaches the server and its embedded outpost on loopback; its database and role are in the host's
 # PostgreSQL (postgresql.nix), by peer over the socket. The units start only on a restored database: an empty one
 # would come up as a fresh install with an open akadmin setup flow. Restore: pg_restore of a latest.dump (here or
@@ -11,8 +11,15 @@
 }:
 let
   pkg = pkgs.authentik;
-  # migrate reports, and the cut-over notes, name this version; a nixpkgs bump that moves it fails the build here
-  version = "2026.5.6";
+  # the carried copy's version; nixpkgs' own package at or past its fix level fails the build here (ADR 0103)
+  version = "2026.5.10";
+  nixpkgsVersion =
+    (pkgs.callPackage "${pkgs.path}/pkgs/by-name/au/authentik/package.nix" { }).version;
+  nixpkgsCaughtUp =
+    lib.versionAtLeast nixpkgsVersion "2026.8.7"
+    || (
+      lib.versions.majorMinor nixpkgsVersion == "2026.5" && lib.versionAtLeast nixpkgsVersion version
+    );
   py = builtins.head pkg.worker.buildInputs;
   # Blueprint cleanup must not delete consumed task parents before their first log insert.
   django = py.pkgs.authentik-django.overridePythonAttrs (old: {
@@ -449,7 +456,11 @@ in
       }
       {
         assertion = pkg.version == version;
-        message = "modules/homelab/authentik.nix: nixpkgs moved authentik to ${pkg.version}; the module and the cut-over notes are for ${version}. Bump `version` on purpose, after reading the release notes.";
+        message = "modules/homelab/authentik.nix: pkgs.authentik is ${pkg.version}, the module and the cut-over notes are for ${version}. Bump `version` on purpose, after reading the release notes.";
+      }
+      {
+        assertion = !nixpkgsCaughtUp;
+        message = "modules/homelab/authentik.nix: nixpkgs now carries authentik ${nixpkgsVersion}, at or past the fix level of the carried ${version} (2026.8.7, or ${version} in 2026.5). Delete pkgs/authentik and its line in flake-modules/overlays.nix, this assertion and nixpkgsVersion, set `version` to ${nixpkgsVersion}, and run the authentik-restore-rehearsal from ${version} (ADR 0103).";
       }
       {
         assertion = lib.all (l: lib.hasPrefix "127.0.0.1:" l) (

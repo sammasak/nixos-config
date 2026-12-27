@@ -1,7 +1,8 @@
 """acer's Caddy edge (modules/homelab/edge.nix), as `caddy adapt` reads the rendered Caddyfile, routes taken in order as
 Caddy matches them: the admin API is a socket only caddy may write to; every served name is matched by exactly one
 route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; artex, auth and
-grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik; grafana passes
+grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik, and artex and grafana 400 to a
+request target holding a raw # or no leading / before forward auth copies it to Authentik; grafana passes
 forward auth before its backend with the five X-Authentik-* fields; chat is native OIDC: the LAN alone, client-sent
 X-Authentik-* deleted, then its backend, with no forward auth or Authentik call; otlp admits the fleet alone;
 llm-gateway serves /v1 only; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to
@@ -19,6 +20,7 @@ from typing import Any
 OWNER = "modules/homelab/test-caddy-edge.py"
 HEADERS = {"X-Authentik-Username", "X-Authentik-Groups", "X-Authentik-Email", "X-Authentik-Name", "X-Authentik-Uid"}
 CHECKS = {"path": ["/outpost.goauthentik.io/auth/*"]}
+REQUEST_URI = "{http.request.uri}"
 METRICS_PATHS = {("/metrics",), ("/authentik/server/metrics",), ("/authentik/worker/metrics",)}
 failed = 0
 
@@ -125,6 +127,15 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
         reached = [i for i, (h, _) in enumerate(steps) if authentik in dials(h) and not is_forward_auth(h)]
         if len(refused) != 1 or not reached or refused[0] > reached[0]:
             found.add("outpost-checks")
+    for name in ("artex", "grafana"):
+        steps = list(flatten(route(name).get("handle", [])))
+        refused = [i for i, (h, m) in enumerate(steps)
+                   if (h.get("handler"), h.get("status_code")) == ("static_response", 400) and len(m) == 1
+                   and set(m[0]) == {"vars_regexp"} and set(m[0]["vars_regexp"]) == {REQUEST_URI}
+                   and m[0]["vars_regexp"][REQUEST_URI].get("pattern") == "^[^/]|[#]"]
+        reached = [i for i, (h, _) in enumerate(steps) if authentik in dials(h)]
+        if len(refused) != 1 or not reached or refused[0] > reached[0]:
+            found.add("outpost-checks")
     steps = list(flatten(route("chat").get("handle", [])))
     proxied = [i for i, (h, _) in enumerate(steps) if backends["chat"] in dials(h)]
     guard = [i for i, (h, m) in enumerate(steps) if h.get("handler") == "static_response" and h.get("status_code") == 403
@@ -174,6 +185,7 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
          "metrics"),
         ("outpost-checks-reach-authentik", text.replace("respond /outpost.goauthentik.io/auth/* 404\n", "", 1),
          "outpost-checks"),
+        ("raw-fragment-reaches-authentik", text.replace("respond @fragment 400\n", "", 1), "outpost-checks"),
     ]
 
 
