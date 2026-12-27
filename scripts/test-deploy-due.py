@@ -820,8 +820,10 @@ def main():
         rc, err, got, nixed, asked = checked()
         journal.unlink(missing_ok=True)
         rc, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
-        check(rc == 0 and journal.read_text().strip().endswith("live=fail"),
-              f"--record: a failed live check of this rev says live=fail ({rc}, {journal.read_text()!r})")
+        check(rc == 0 and journal.read_text().strip().endswith("live=fail")
+              and f" sha={HEAD[:7]} prev={OTHER[:7]} " in journal.read_text(),
+              f"--record: a failed live check of this rev says live=fail, and prev is the sha held before it, "
+              f"the batch's start ({rc}, {journal.read_text()!r})")
         got = moves()
         check(lived(got, err, "live_fail", "failed_live"),
               f"--record with live=fail fires merged deployed, then deployed live_fail -> failed_live ({got}, {err!r})")
