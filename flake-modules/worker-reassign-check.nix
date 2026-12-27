@@ -269,7 +269,7 @@ in
                 || fail "the free chain removed job 1's transcript, which nav-metrics-guest reads"
               [ -f $src/.local/state/claude-hooks/shunt.log ] || fail "the free chain removed the hook log, which shunt-metrics reads"
               [ -d $src/.cache/nix ] || fail "the free chain removed the nix cache's mount point"
-              tar --zstd -tf $snap | grep -q '\.claude/projects/-home-lukas-work-t1-repo/s\.jsonl$' \
+              tar --zstd -tf $snap | grep '\.claude/projects/-home-lukas-work-t1-repo/s\.jsonl$' > /dev/null \
                 || fail "the snapshot of job 1 lost its session directory"
               echo "PASS: the free chain leaves nothing of job 1 outside work/ (~/.claude/CLAUDE.md, a project memory, a fish conf.d snippet, ~/.gitconfig.local, ~/.cache/prek, a directory x.jsonl/ and a symlink l.jsonl in a project), keeps ~/.cache/nix, the regular transcripts and the hook log, and job 1's snapshot still holds its session"
 
