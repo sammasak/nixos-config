@@ -77,7 +77,7 @@ through `platform-record transition`: --healthy's skip is merged skipped, a held
 its deploy-HOST.service cgroup, unknown outside one), --record merged deployed (guard mode_boot when staged) and, for a
 live deploy with live checks, deployed live_pass, live_fail or live_unknown, --record-failure merged failed, and
 --pending's removal of STATE/HOST.boot staged rebooted (REV from STATE/HOST.sha). A retry after a failed deploy is
-counted from merged too. A record the journal refuses changes no exit.
+counted from merged too. A record the journal refuses, or no platform-record on PATH, changes no exit.
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
     before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` first-parent subjects
     from the deployed rev in `gh api` compare from STATE/HOST.sha to STATE/HOST.rev (nothing without an earlier sha or
@@ -154,7 +154,10 @@ def moved(host: str, rev: str, state: str, event: str, *holds: str) -> None:
         factory_machine.fire("delivery", state, event, holds, item=f"{host}@{rev}", by="timer")
     sys.stderr.write(line.getvalue())
     sys.stderr.flush()
-    subprocess.run(["platform-record", "transition", *line.getvalue().split()[1:]], check=False)
+    try:
+        subprocess.run(["platform-record", "transition", *line.getvalue().split()[1:]], check=False)
+    except OSError as e:
+        say(f"could not run platform-record: {e!r}: the transition is only on stderr")
 
 
 def main_head(repo: str) -> str | None:

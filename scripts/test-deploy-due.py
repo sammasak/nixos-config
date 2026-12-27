@@ -637,6 +637,17 @@ def main():
         got = moves()
         check(rc == 1 and got == [] and "factory-transition" not in err,
               f"--pending with no .boot to remove fires no rebooted ({rc}, {got}, {err!r})")
+        bare = t / "bin-bare"
+        bare.mkdir()
+        for n in ("ssh", "systemctl", "systemd-cat"):
+            (bare / n).symlink_to(bins / n)
+        rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL} {SYSTEMD}", PATH=f"{bare}:/usr/bin:/bin")
+        got = moves()
+        check(rc == 1 and not kept and got == [] and "no reboot pending" in err and "Traceback" not in err
+              and "factory-transition machine=delivery from=staged to=deployed event=rebooted" in err
+              and "could not run platform-record" in err,
+              f"--pending in the reboot unit, whose PATH has no platform-record: the move on stderr, the .boot gone, "
+              f"no traceback ({rc}, {kept}, {got}, {err!r})")
         rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL}")
         check(rc == 1 and kept, f"--pending: half a reading: no reboot, the .boot stays ({rc}, {kept}, {err!r})")
         got = moves()
@@ -868,6 +879,14 @@ def main():
         check(rc == 0 and not (t / "live-ran").exists() and [a for a in nixed if a[0] == "build"] == []
               and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err,
               f"--live: a rev staged for the next boot runs no check, each named PR unknown ({rc}, {got}, {err!r})")
+        journal.unlink(missing_ok=True)
+        moves()
+        _, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        got = moves()
+        check(journal.read_text().strip().endswith("mode=boot live=unknown")
+              and moved(got, err, "merged", "deployed", "staged", f"lenovo@{HEAD}"),
+              f"--record of a staged deploy whose live checks are unknown fires merged deployed if mode_boot -> staged "
+              f"alone, no live move from a state it is not in ({got}, {err!r})")
         for old, why in ((None, "no earlier sha"), (HEAD, "the same sha")):
             rc, err, got, nixed, asked = checked(old=old)
             check(rc == 0 and set(got) == {"9", "12"} and nixed == [] and asked == [] and "no live checks" in err,
