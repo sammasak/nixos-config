@@ -74,15 +74,25 @@ query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
     f = pathlib.Path(os.environ["FIXTURE_DIR"], name + "-branches.json")
-    shape = ('refs(refPrefix: "refs/heads/pool/", first: 100)' in query and "compare(" not in query
+    stripped = 'refs(refPrefix: "refs/heads/pool/"' in query
+    shape = (('refs(refPrefix: "refs/heads/", query: "pool/", first: 100, after: $after)' in query or stripped)
+             and "compare(" not in query and "$after: String" in query and "pageInfo { hasNextPage endCursor }" in query
              and re.search(r"associatedPullRequests\(first: 20\) \{ nodes \{ headRefOid \} \}", query)
              and re.search(r"target \{ \.\.\. on Commit \{ oid committedDate \} \}", query))
     asked = re.findall(r"(r\d+): compare\(headRef: \"refs/heads/pool/([^\"]+)\"\) \{ aheadBy \}", query)
     fixture = json.loads(f.read_text()) if f.exists() else {}
-    if "refs(" in query and shape and fixture:
-        sys.stdout.write(json.dumps({"data": fixture["data"]}))
+    after = [a.split("=", 1)[1] for a in args if a.startswith("after=")]
+    page = int(after[0]) if after else 0
+    if "refs(" in query and shape and fixture and page < len(fixture["pages"]):
+        nodes, more = fixture["pages"][page]
+        if stripped:
+            nodes = [{**n, "name": n["name"][len("pool/"):], "associatedPullRequests": {"nodes": []}}
+                     for n in nodes if n["name"].startswith("pool/")]
+        sys.stdout.write(json.dumps({"data": {"repository": {"refs": {
+            "pageInfo": {"hasNextPage": more, "endCursor": str(page + 1)}, "nodes": nodes}}}}))
         sys.exit(0)
-    if "refs(" not in query and asked and all(b in fixture.get("ahead", {}) for _, b in asked):
+    if ("refs(" not in query and asked and len(asked) <= 100
+            and all(b in fixture.get("ahead", {}) for _, b in asked)):
         sys.stdout.write(json.dumps({"data": {"repository": {"defaultBranchRef": {
             a: {"aheadBy": fixture["ahead"][b]} for a, b in asked}}}}))
         sys.exit(0)
@@ -547,48 +557,66 @@ def check_assignment(fo):
 
 
 def check_branches(exe, tmp):
-    """#2091, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR whose
-    head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its tip and
-    one not ahead do not; a repository
-    with none writes 0 and 0; one whose refs or compare query fails writes neither and marks <repo>-branches failed;
-    100 refs with more behind them are truncated."""
+    """#2091 and #2250, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR
+    whose head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its
+    tip and one not ahead do not; a repository with none writes 0 and 0; one whose refs or compare query fails writes
+    neither and marks <repo>-branches failed; refs are read under refs/heads/ with query pool/ (under refs/heads/pool/
+    the fake, like GitHub, finds no PR) and kept only when named pool/, page by page to the last, so branches on later pages count,
+    the oldest may sit on the last page, compare is asked at most 100 refs a query and a failed later batch marks the
+    source failed; truncated is 1 only when --max-pages stopped the read short."""
     fx = tmp / "branches-fx"
     fx.mkdir()
 
-    def ref(name, at, prs, ahead):
-        return {"name": name, "target": {"oid": f"{name}-tip", "committedDate": at},
+    def ref(name, at, prs, ahead, top="pool/"):
+        return {"name": top + name, "target": {"oid": f"{name}-tip", "committedDate": at},
                 "associatedPullRequests": {"nodes": [{"headRefOid": h} for h in prs]}}, ahead
 
-    def write(repo, refs, more=False):
-        data = {"refs": {"pageInfo": {"hasNextPage": more}, "nodes": [n for n, _ in refs]}}
-        ahead = {n["name"]: a for n, a in refs
+    def write(repo, refs, empty_tail=False):
+        chunks = [[n for n, _ in refs[k:k + 100]] for k in range(0, len(refs), 100)] or [[]]
+        pages = [[c, k + 1 < len(chunks) or empty_tail] for k, c in enumerate(chunks)] + ([[[], False]] if empty_tail else [])
+        ahead = {n["name"][len("pool/"):]: a for n, a in refs
                  if a is not None and n["target"]["oid"] not in {p["headRefOid"] for p in n["associatedPullRequests"]["nodes"]}}
-        (fx / f"{repo}-branches.json").write_text(json.dumps({"data": {"repository": data}, "ahead": ahead}))
+        (fx / f"{repo}-branches.json").write_text(json.dumps({"pages": pages, "ahead": ahead}))
+
+    def many(repo, n, at="2026-12-21T11:00:00Z", prs=False):
+        return [ref(f"{repo}-{k}", at, [f"{repo}-{k}-tip"] if prs and k % 2 else [], 1) for k in range(n)]
 
     write("skills", [ref("skills-1", "2026-12-21T07:00:00Z", [], 2), ref("skills-2", "2026-12-21T11:00:00Z", [], 1),
                      ref("skills-3", "2026-12-20T12:00:00Z", ["old", "skills-3-tip"], 3),
                      ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
-                     ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1)])
-    write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)], more=True)
+                     ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1),
+                     ref("skills-8", "2026-12-01T10:00:00Z", [], None, top="fix/spool/")])
+    write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)])
     write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
+    write("wide", many("wide", 249) + [ref("wide-last", "2026-12-20T12:00:00Z", [], 1)])
+    write("exact", many("exact", 199, prs=True) + [ref("exact-last", "2026-12-21T02:00:00Z", [], 4)], empty_tail=True)
+    write("capped", many("capped", 300) + [ref("capped-last", "2026-12-01T12:00:00Z", [], 1)])
+    write("split", many("split", 150) + [ref("split-bad", "2026-12-21T09:00:00Z", [], None)])
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
-    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "skills,herman,nixos-config,paddock",
+    r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out,
+            "skills,herman,nixos-config,paddock,wide,exact,capped,split", "--max-pages", "3",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
     failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
-    want = {key("factory_pool_branches_without_pr", repo="skills"): 3,
-            key("factory_pool_branch_without_pr_oldest_seconds", repo="skills"): 5 * 3600,
-            key("factory_pool_branches_without_pr", repo="herman"): 0,
-            key("factory_pool_branch_without_pr_oldest_seconds", repo="herman"): 0,
-            key(failed, source="skills-branches"): 0, key(truncated, source="skills-branches"): 0,
-            key(failed, source="herman-branches"): 0, key(truncated, source="herman-branches"): 1,
-            key(failed, source="nixos-config-branches"): 1, key(failed, source="paddock-branches"): 1}
+    count, oldest = "factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"
+    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600,
+            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0,
+            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600,
+            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600,
+            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600,
+            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped")},
+            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact")},
+            key(truncated, source="capped-branches"): 1,
+            **{key(failed, source=f"{repo}-branches"): 1 for repo in ("nixos-config", "paddock", "split")}}
     check(r.returncode == 0 and got == want,
-          f"pool branches without a PR: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR and one "
-          f"not ahead left out; herman's only branch has a PR (0, 0) and its 100 refs are cut (truncated); nixos-config's "
-          f"failed refs query and paddock's failed compare query write no series and mark it failed ({got}, {r.stderr[-300:]})")
+          f"pool branches without a PR, read under refs/heads/ where GitHub finds their PRs: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR, one "
+          f"not ahead and a fix/spool/ ref the query also matches left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
+          f"oldest from the last page and are not truncated; exact's two full pages and an empty third read whole; capped's "
+          f"fourth page past --max-pages 3 is left out and truncated; nixos-config's failed refs query, paddock's failed "
+          f"compare query and split's failed second compare batch write no series and mark it failed "
+          f"({sorted(set(got.items()) ^ set(want.items()))}, {r.stderr[-300:]})")
 
 
 def check_state_file(fo, tmp):
