@@ -9,6 +9,7 @@ it, the carry of a proof when main moves, a conflict handed to a fix and an unco
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
+import ast
 import json
 import os
 import pathlib
@@ -1944,11 +1945,12 @@ def check_transitions(tmp):
            "work": {"acer-swift/dev1": 3}, "herdr": live}
     stop = {"issues": {"o/r": [issue(20, 1, "agent:pool-running", HOLD)]}, "herdr": live, "work": {"acer-swift/dev1": 3},
             "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(91))]}}
-    for what, world in [("a fix claim on a PR", fix), ("an implement claim on a held issue", stop)]:
+    for what, world, item in [("a fix claim on a PR", fix, [("work-item", "fix", "fix", "timeout")]),
+                              ("an implement claim on a held issue", stop, [])]:
         r = tick(world)
-        check(r.rc == 0 and "body=Timeout: acer-swift-dev1" in str(r.ghwrites()) and not edges(r, "work-item")
+        check(r.rc == 0 and "body=Timeout: acer-swift-dev1" in str(r.ghwrites()) and edges(r, "work-item") == item
               and edges(r, "slot")[:1] == [("slot", "working", "exiting", "timeout")],
-              f"{what} timed out: the slot lines and no work-item line ({edges(r)}, {r.ghwrites()}, {r.err[-300:]})")
+              f"{what} timed out: the slot lines and work-item lines {item} ({edges(r)}, {r.ghwrites()}, {r.err[-300:]})")
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
     refused = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
                "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 0},
@@ -1960,10 +1962,10 @@ def check_transitions(tmp):
           f"({edges(r)}, {r.err[-300:]})")
     path.unlink(missing_ok=True)
     r = tick({**refused, "work": {"acer-swift/dev1": 3}})
-    check(r.rc == 0 and edges(r) == [("slot", "exiting", "closing", "pane_exited"), ("slot", "closing", "stuck", "stuck")]
-          and counted(path).get(series("slot", "exiting", "pane_exited", "closing")) == 1
+    check(r.rc == 0 and edges(r) == [("slot", "dead", "closing", "timeout"), ("slot", "closing", "stuck", "stuck")]
+          and counted(path).get(series("slot", "dead", "timeout", "closing")) == 1
           and counted(path).get(series("slot", "closing", "stuck", "stuck")) == 1,
-          f"a refused last unit above 0 entries: the snapshot's exiting to closing, then closing to stuck once and no "
+          f"a refused last unit above 0 entries, its pane gone unreaped: the snapshot's dead to closing, then closing to stuck once and no "
           f"free ({edges(r)}, {r.err[-300:]})")
     r = tick({**refused, "work": {"acer-swift/dev1": 3}, "fail": {"ssh": ["start worker-snapshot-"]}})
     check(r.rc == 0 and "body=Stuck: acer-swift-dev1" in str(r.ghwrites()) and edges(r) == [],
@@ -1992,6 +1994,104 @@ def check_transitions(tmp):
     r = run(tmp, implement, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and edges(r) == want and sorted(p.name for p in tmp.glob("*.prom")) == ["factory.prom"],
           f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
+
+
+def check_edges_tagged(tmp):
+    source = pathlib.Path(EXE).resolve().read_text()
+    bare = [node.lineno for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Dict)
+            and any(isinstance(k, ast.Constant) and k.value == "do" and isinstance(v, ast.Constant)
+                    and v.value in ("label", "unlabel", "merge") for k, v in zip(node.keys, node.values))
+            and not any(isinstance(k, ast.Constant) and k.value == "edge" for k in node.keys)]
+    check(not bare, f"every label, unlabel and merge step literal carries an edge key (lines {bare})")
+
+
+def check_rows(tmp):
+    rows = json.loads(TABLE.read_text())["rows"]
+    picker = {(r[1], r[2], r[4]) for r in rows if r[0] == "work-item" and r[5] == "picker"}
+    path = tmp / "factory-rows.prom"
+    live = {"acer-swift": herdr(dev1="w1:p1")}
+    three = [slot("dev1"), slot("dev2"), slot("pi1")]
+    dead = [claim(1, "dev1", "triage"), claim(2, "dev2", "triage"), claim(3, "pi1", "triage")]
+    linked = {"pulls": {"o/r": [pull(21, 2, body="Closes #20")]}}
+
+    def on_issue(labels, *comments, **world):
+        return {"issues": {"o/r": [issue(20, 1, *labels)]}, "comments": {"o/r#20": list(comments)}, **world}
+
+    def on_pull(grade, *comments, **world):
+        graded = reviewed(comment(1, f"Grade: {grade}/10 (head {HEAD[:7]})")) if grade else []
+        return {"issues": {"o/r": [issue(20, 1)]}, **linked, "comments": {"o/r#21": [*graded, *comments]}, **world}
+
+    fixes = [x for k in range(3) for x in (claim(20 + 2 * k, "dev1", "fix"),
+                                           comment(21 + 2 * k, "Done: acer-swift-dev1\nNext: review"))]
+    reviews = [claim(20 + k, s, "review") for k, s in enumerate(("dev1", "dev2", "pi1"))]
+    nixos = "sammasak/nixos-config"
+    prove = {"issues": {nixos: [issue(20, 1, "agent:pool-running")]},
+             "pulls": {nixos: [pull(21, 2, ref="pool/nixos-config-20")]},
+             "comments": {f"{nixos}#21": reviewed(comment(1, f"Grade: 9/10 (head {HEAD[:7]})"))}}
+    done = f"Done: PR #21 (head {HEAD})"
+    cases = [
+        (("unlinked", "unlinked", "unlinked"), {"issues": {"o/r": [issue(20, 1)]},
+                                                "pulls": {"o/r": [pull(31, 1, ref="pool/x")]}}, [], ()),
+        (("untriaged", "close", "ready"), on_issue((), claim(5, "dev1", "triage"), comment(6, "Triage: ready")), None, ()),
+        (("untriaged", "close", "hold"), on_issue((), claim(5, "dev1", "triage"), comment(6, "Triage: blocked")), None, ()),
+        (("untriaged", "unparsed", "hold"), on_issue((), claim(5, "dev1", "triage"), comment(6, "Triage: maybe")),
+         None, ()),
+        (("untriaged", "hold", "hold"), on_issue((), *dead), three, ()),
+        (("ready", "implement", "running"), on_issue(("agent:pool-ready",)), None, ()),
+        (("ready", "hold", "hold"), on_issue(("agent:pool-ready",), *dead), three, ()),
+        (("running", "close", "review"), on_issue(("agent:pool-running",), claim(5, "dev1", "implement"),
+                                                   comment(6, done), **linked), None, ()),
+        (("running", "close", "hold"), on_issue(("agent:pool-running",), claim(5, "dev1", "implement"),
+                                                 comment(6, "Done: acer-swift-dev1\nNext: hold")), None, ()),
+        (("running", "close", "untriaged"), on_issue(("agent:pool-running",), claim(5, "dev1", "implement"),
+                                                      comment(6, "Done: none")), None, ()),
+        (("running", "timeout", "ready"), on_issue(("agent:pool-running",), claim(5, "dev1", "implement", at=ago(91)),
+                                                    herdr=live, work={"acer-swift/dev1": 3}), None, ()),
+        (("running", "ready", "ready"), on_issue(("agent:pool-running",), claim(5, "dev1", "implement")), None, ()),
+        (("running", "unparsed", "hold"), on_issue(("agent:pool-running",), claim(5, "dev1", "implement"),
+                                                    comment(6, "Done: maybe")), None, ()),
+        (("running", "hold", "hold"), on_issue(("agent:pool-running",),
+                                               *[claim(1 + k, s, "implement") for k, s in enumerate(("dev1", "dev2", "pi1"))]),
+         three, ()),
+        (("review", "unparsed", "hold"), on_pull(0, claim(5, "dev1", "review"), comment(6, "Done: maybe")), None, ()),
+        (("review", "hold", "hold"), on_pull(0, *reviews), three, ()),
+        (("fix", "park", "hold"), on_pull(0, *[c for k in (1, 2, 3) for c in reviewed(
+            comment(k, f"Grade: 5/10 (head {HEAD[:7]})"))]), None, ()),
+        (("fix", "unparsed", "hold"), on_pull(6, claim(20, "dev1", "fix"), comment(21, "Done: maybe")), None, ()),
+        (("fix", "timeout", "fix"), on_pull(6, claim(20, "dev1", "fix", at=ago(91)), herdr=live,
+                                            work={"acer-swift/dev1": 3}), None, ()),
+        (("fix", "hold", "hold"), on_pull(6, *fixes), None, ()),
+        (("mergeable", "unparsed", "hold"), on_pull(9, claim(20, "dev1", "review"), comment(21, "Done: maybe")),
+         None, ()),
+        (("mergeable", "hold", "hold"), on_pull(9, *reviews), three, ()),
+        (("mergeable", "prove", "mergeable"), prove, None, ("--repo", nixos, "--prove", "acer-swift", "--merge")),
+    ]
+    covered = set()
+    for want, world, slots, repo in cases:
+        path.unlink(missing_ok=True)
+        r = run(tmp, world, slots=[slot("dev1")] if slots is None else slots,
+                args=(*(repo or ("--repo", "o/r")), "--apply", "--transitions", str(path)))
+        fired = [(m["from"], m["event"], m["to"]) for m in moves(r) if m["machine"] == "work-item"]
+        unmatched = [m for m in moves(r) if m["result"] != "transition"]
+        covered.add(want)
+        check(r.rc == 0 and fired == [want] and not unmatched and "factory_unmatched_total{" not in (
+            path.read_text() if path.exists() else ""),
+              f"the picker row {want} fires once and nothing unmatched ({fired}, {unmatched}, {r.err[-300:]})")
+    check(covered == picker, f"one case per picker-owned work-item row ({sorted(picker - covered)})")
+    implemented = [claim(5, "dev1", "implement"), comment(6, done)]
+    for what, extra, want in [
+            ("a prior Stuck: line: the slot is in stuck, no slot line", [comment(7, "Stuck: acer-swift-dev1\nUnit: x")],
+             []),
+            ("no reap this tick (the pane is gone): dead to closing, then closing to free", [],
+             [("slot", "dead", "closing", "timeout"), ("slot", "closing", "free", "free")])]:
+        path.unlink(missing_ok=True)
+        r = run(tmp, on_issue((), *implemented, *extra, **linked, work={"acer-swift/dev1": 3}), slots=[slot("dev1")],
+                args=(*APPLY, "--transitions", str(path)))
+        check(r.rc == 0 and ("POST", "repos/o/r/issues/20/comments", "body=Freed: acer-swift-dev1") in r.ghwrites()
+              and edges(r, "slot") == want and not [m for m in moves(r) if m["result"] != "transition"]
+              and "factory_unmatched_total{" not in (path.read_text() if path.exists() else ""),
+              f"a full free with {what} ({edges(r)}, {r.ghwrites()}, {r.err[-300:]})")
+    path.unlink(missing_ok=True)
 
 
 def check_unit(tmp, path, github_hosts):
@@ -2100,7 +2200,7 @@ def main():
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
-                     check_transitions):
+                     check_transitions, check_edges_tagged, check_rows):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

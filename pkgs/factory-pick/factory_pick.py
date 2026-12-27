@@ -310,17 +310,18 @@ def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> i
     return sum(i > c.id and b.split("\n", 1)[0] in {f"{k}: {c.slot}" for k in kinds} for i, b in it.comments)
 
 
-def free(ctx: Step, slot: str, task: str, full: bool) -> list[Step]:
+def free(ctx: Step, slot: str, task: str, full: bool, reaped: bool = True, stuck: bool = False) -> list[Step]:
     idle = f"container-idle-restart-{slot}.service"
     units = ((f"worker-snapshot-{slot}@{task}.service", 360), (f"worker-reset@{slot}.service", 660),
              (f"worker-reset-keep@{slot}.service", 60), (idle, 90))[0 if full else 3:]
     steps: list[Step] = [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
                          {**ctx, "do": "emptied", "unit": idle}]
-    if full:
-        steps[0]["edge"] = ["slot", "exiting", "pane_exited"]
+    if full and not stuck:
         steps[1:] = [{**st, "stuck": True} for st in steps[1:]]
+    if not stuck and (full or not reaped):
+        steps[0]["edge"] = ["slot", "exiting", "pane_exited"] if reaped else ["slot", "dead", "timeout"]
     return [*steps, {**ctx, "do": "comment", "body": f"Freed: {ctx['slot']}",
-                     "edge": ["slot", "closing" if full else "exiting", "free"]}]
+                     **({} if stuck else {"edge": ["slot", "closing" if full or not reaped else "exiting", "free"]})}]
 
 
 def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str | None:
@@ -332,7 +333,9 @@ def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str
               and (until < math.inf or m.group(2) == c.item.sha))), None)
 
 
-def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
+def close(c: Claim, until: float = math.inf, issue: Item | None = None,
+          opened: bool = False) -> tuple[list[str], list[str], str, str] | None:
+    from factory_machine import step
     body = closing(c, until, issue)
     if body is None:
         return None
@@ -341,17 +344,21 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
         m = TRIAGE.fullmatch(lines[0])
         if m is None:
             raise Failed(f"{c.item.key}: closing comment {lines[0]!r} names no triage class")
-        cls = m.group(1)
-        return [cls] if cls in ("duplicate", "wontfix") else [READY] if cls == "ready" else [HOLD, cls], [], cls
-    if DONE_PR.fullmatch(lines[0]):
-        return [], [RUNNING] if c.job == "implement" else [], "review"
-    if lines[0] == "Done: none":
-        return [], [RUNNING] if c.job == "implement" else [], "none"
+        cls, guard = m.group(1), "triage_ready" if m.group(1) == "ready" else ""
+        to = step("work-item", "untriaged", "close", guard)[0]
+        return [READY] if to == "ready" else [cls] if cls in ("duplicate", "wontfix") else [HOLD, cls], [], cls, guard
     m = NEXT.fullmatch(lines[1])
-    if lines[0] != f"Done: {c.slot}" or m is None:
+    if DONE_PR.fullmatch(lines[0]):
+        nxt, guard = "review", "done_pr" if opened else ""
+    elif lines[0] == "Done: none":
+        nxt, guard = "none", ""
+    elif lines[0] != f"Done: {c.slot}" or m is None:
         raise Failed(f"{c.item.key}: closing comment {lines[:2]} is not Done: {c.slot} with a known Next:")
-    nxt = m.group(1)
-    return {"hold": [HOLD], "parked": [PARKED]}.get(nxt, []), [RUNNING] if c.job == "implement" else [], nxt
+    else:
+        nxt, guard = m.group(1), "next_hold" if m.group(1) in ("hold", "parked") else ""
+    to = step("work-item", "running", "close", guard)[0]
+    return ([PARKED if nxt == "parked" else HOLD] if to == "hold" else []), [RUNNING] if c.job == "implement" else [], \
+        nxt, guard
 
 
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
@@ -477,9 +484,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 log(f"{it.key}: " + ("GitHub reports a conflict, refused and handed to a fix" if it.mergeable is False
                                      else "GitHub has not computed its mergeability, unknown this tick"))
                 return None if it.mergeable is None else "fix"
-            state, desc = it.proof or ("", "")
+            status, desc = it.proof or ("", "")
             m = PROOF.fullmatch(desc)
-            passed = bool(m) and state == "success" and not desc.startswith("UNKNOWN")
+            passed = bool(m) and status == "success" and not desc.startswith("UNKNOWN")
             fresh, files, made = bool(m and it.main.startswith(m.group(1))), it.files or [], implemented(it)
             why = [w for w, bad in [("no Evidence: line", not on_head[-1][1]), ("a short head", not on_head[-1][2]),
                                     ("not signed by its review slot", not on_head[-1][3]),
@@ -505,6 +512,20 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             return None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
+    def state(it: Item) -> str:
+        if it.labels & STOP:
+            return "hold"
+        if not it.pr:
+            if RUNNING in it.labels:
+                return "running"
+            if it.key in prs:
+                return state(prs[it.key][-1])
+            return "ready" if READY in it.labels else "untriaged"
+        if it.key not in linked:
+            return "unlinked"
+        on_head = [g for g, head, *_ in grades(it) if it.sha.startswith(head)]
+        return "review" if not on_head else "mergeable" if on_head[-1] >= 9 else "fix"
+
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False) -> list[Step]:
         s = named.get(c.slot)
         h, entries = (hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))) if s else (None, None)
@@ -514,7 +535,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             return []
         name, n = it.repo.split("/")[1], str(linked.get(it.key, it).number)
         if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
-            return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}", entries > 0)
+            return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}", entries > 0, reaped,
+                        marked(it, c, ("Stuck",)) > 0)
         log(f"{c.slot}: {it.key}'s host, slot or task {name}-{n} is no plain name, not freed")
         return []
 
@@ -523,7 +545,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for it in items:
         c = latest(it)
         try:
-            got = close(c, issue=linked.get(it.key)) if c else None
+            got = close(c, issue=linked.get(it.key), opened=it.key in prs) if c else None
         except Failed as e:
             bad.add(it.key)
             if c is None:
@@ -533,8 +555,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
             if steps:
                 log(f"{e}; held, not reaped")
-            steps += [{**ctx, "do": "label", "label": HOLD}] if HOLD not in it.labels else []
-            steps += [{**ctx, "do": "unlabel", "label": RUNNING}] if RUNNING in it.labels else []
+            was = state(it)
+            writes: list[Step] = [{**ctx, "do": "label", "label": HOLD, "edge": None}] if HOLD not in it.labels else []
+            writes += [{**ctx, "do": "unlabel", "label": RUNNING, "edge": None}] if RUNNING in it.labels else []
+            if writes and was != "hold":
+                writes[-1]["edge"] = ["work-item", was, "unparsed"]
+            steps += writes
             it.labels = (it.labels | {HOLD}) - {RUNNING}
             steps += release(it, c, ctx)
             if steps:
@@ -543,9 +569,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         dead = fruitless(it)
         if len(dead) >= BOUND and not it.labels & STOP:
             log(f"{it.key}: {len(dead)} claims ended with no result, held")
+            was = state(it)
             it.labels.add(HOLD)
             ctx = {"slot": "", "job": "hold", "item": it.key}
-            groups.append([{**ctx, "do": "label", "label": HOLD},
+            groups.append([{**ctx, "do": "label", "label": HOLD, "edge": ["work-item", was, "hold"]},
                            {**ctx, "do": "comment", "body": f"Held: {len(dead)} claims ended with no result\n"
                                                             f"Slots: {', '.join(d.slot for d, _ in dead)}" + "".join(
                                f"\n- {d.slot} {d.job}: " + (" / ".join(
@@ -554,25 +581,24 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                for d, said in dead)}])
         timeout = bool(c and got is None and expired(c))
         if timeout:
-            got = [] if it.labels & STOP or RUNNING not in it.labels else [READY], [RUNNING], "timeout"
+            got = [] if it.labels & STOP or RUNNING not in it.labels else [READY], [RUNNING], "timeout", ""
         if c is None or got is None:
             continue
         adds, removes = [lb for lb in got[0] if lb not in it.labels], [lb for lb in got[1] if lb in it.labels]
         labels = (it.labels | set(adds)) - set(removes)
         it.labels = it.labels if timeout else labels
         ctx = {"slot": c.slot, "job": "timeout" if timeout else "close", "item": it.key}
-        swap: list[Step] = [{**ctx, "do": "label", "label": lb} for lb in adds]
-        swap += [{**ctx, "do": "unlabel", "label": lb} for lb in removes]
+        swap: list[Step] = [{**ctx, "do": "label", "label": lb, "edge": None} for lb in adds]
+        swap += [{**ctx, "do": "unlabel", "label": lb, "edge": None} for lb in removes]
         if timeout and adds:
             swap[-1]["edge"] = ["work-item", "running", "timeout"]
         elif not timeout and swap and c.job in ("implement", "triage"):
-            guard = {"ready": "triage_ready", "review": "done_pr" if it.key in prs else "", "hold": "next_hold",
-                     "parked": "next_hold"}.get(got[2], "")
-            swap[-1]["edge"] = ["work-item", "running" if c.job == "implement" else "untriaged", "close", guard]
+            swap[-1]["edge"] = ["work-item", "running" if c.job == "implement" else "untriaged", "close", got[3]]
         steps = [] if timeout else swap
         if timeout and not marked(it, c, ("Timeout",)):
             log(f"{c.slot}: {it.key}'s {c.job} claim is over {TIMEOUT // 60} min old with no Done:, timed out")
-            steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}"})
+            steps.append({**ctx, "do": "comment", "body": f"Timeout: {c.slot}",
+                          **({"edge": ["work-item", "fix", "timeout"]} if c.job == "fix" and state(it) == "fix" else {})})
         s, last = named.get(c.slot), max((x for x in claims if x.slot == c.slot), key=lambda x: x.id)
         h = hosts.get(s["host"]) if s else None
         reaped = False
@@ -599,7 +625,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                   key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
     for _, it in (c for c in pool if c[0] == "ready"):
         log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, back to {READY}")
-        groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY},
+        groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY, "edge": None},
                        {"do": "unlabel", "job": "ready", "item": it.key, "label": RUNNING,
                         "edge": ["work-item", "running", "ready"]}])
     for _, it in (c for c in pool if c[0] == "park"):
@@ -621,7 +647,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                    f"{made and made.group(1)}") + f", merged into main {it.main}")
         groups.append([{**ctx, "do": "merge", "sha": it.sha, "main": it.main, "labels": sorted(it.labels),
                         "issue": linked[it.key].number, "issue_labels": sorted(linked[it.key].labels),
-                        "proof": list(it.proof or ("", "")), "graded": counted_at},
+                        "proof": list(it.proof or ("", "")), "graded": counted_at, "edge": None},
                        {**ctx, "do": "comment", "body": body}])
     groups += [[{"slot": "", "job": "unlinked", "item": it.key, "do": "comment",
                  "body": f"Unlinked: no open issue\nAdd Refs #N to the PR body, or name the branch "
@@ -636,8 +662,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         sid, h = f"{s['host']}-{s['slot']}", hosts.get(s["host"])
         if h is None or sid in busy or sid in freeing or work is None:
             continue
-        if (state := h.machines.get(s["slot"])) != "running":
-            log(f"{sid}: machine {s['slot']} is not running ({state}), skipped")
+        if (up := h.machines.get(s["slot"])) != "running":
+            log(f"{sid}: machine {s['slot']} is not running ({up}), skipped")
             continue
         entries = work.get((s["host"], s["slot"]))
         if entries is None:
@@ -663,7 +689,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         command = (TRIAGE_LAUNCH if kind == "triage" else LAUNCH).format(
             agent=agent, user=USER, slot=s["slot"], cmd=CMD[agent], repo=it.repo,
             flag="--review " if kind == "review" else "", n=linked[it.key].number if it.pr else it.number, m=it.number)
-        swapped: list[Step] = [{**ctx, "do": "label", "label": RUNNING},
+        swapped: list[Step] = [{**ctx, "do": "label", "label": RUNNING, "edge": None},
                                {**ctx, "do": "unlabel", "label": READY, "edge": ["work-item", "ready", "implement"]}]
         groups.append([{**ctx, "do": "comment", "body": body},
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
@@ -686,7 +712,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane,
                         "command": PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host,
                                                 sha=proof.sha, main=proof.main)},
-                       {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}"}])
+                       {**ctx, "do": "comment", "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}",
+                        "edge": ["work-item", state(proof), "prove"]}])
     return groups
 
 
@@ -865,7 +892,7 @@ def main() -> int:
                         factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
                                              by="picker", prom=a.transitions)
                     break
-                if "edge" in step:
+                if step.get("edge"):
                     machine, state, event, *holds = step["edge"]
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions)
