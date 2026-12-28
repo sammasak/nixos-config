@@ -12,6 +12,7 @@ let
   runtime = "/run/assistant";
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
+  model = config.sam.fleet.hosts.asus-b460m.power;
   secretPath = types.nullOr (types.strMatching "/.+");
   whisper = pkgs.linkFarm "faster-whisper-small" (
     lib.mapAttrsToList
@@ -34,6 +35,16 @@ let
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_BANNERS = builtins.toJSON [
+      {
+        id = "night";
+        type = "info";
+        title = "Night";
+        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+        dismissible = true;
+        timestamp = 0;
+      }
+    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
@@ -70,39 +81,37 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON (
-      {
-        capabilities = {
-          builtin_tools = false;
-          file_context = true;
-        };
-      }
-      // lib.optionalAttrs (cfg.toolServers != { }) {
-        toolIds = lib.mapAttrsToList toolId cfg.toolServers;
-      }
-    );
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "False";
-    ENABLE_NOTES = "False";
-    ENABLE_CANVAS = "False";
-    ENABLE_ARTIFACTS = "False";
-    ENABLE_CALENDAR = "False";
-    ENABLE_AUTOMATIONS = "False";
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
-    ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
-    ENABLE_TETHER = "False";
+    ENABLE_TETHER = "True";
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
     ENABLE_SUBAGENTS = "False";
-    ENABLE_WEB_SEARCH = "False";
-    WEB_SEARCH_ENGINE = "";
     ENABLE_SEARCH_QUERY_GENERATION = "False";
     ENABLE_IMAGE_GENERATION = "False";
     ENABLE_IMAGE_EDIT = "False";
@@ -114,17 +123,20 @@ let
     AUDIO_STT_ENGINE = "";
     WHISPER_MODEL = "${whisper}";
     WHISPER_COMPUTE_TYPE = "int8";
-    AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
-  toolId = name: s: if s.type == "mcp" then "server:mcp:${name}" else "server:${name}";
   connection =
     name: s:
     {
       inherit (s) type url path;
       auth_type = "none";
       key = "";
-      config.enable = true;
+      config = {
+        enable = true;
+      }
+      // lib.optionalAttrs (s.functions != [ ]) {
+        function_name_filter_list = lib.concatStringsSep "," s.functions;
+      };
       info = {
         id = name;
         inherit (s) name description;
@@ -139,12 +151,15 @@ let
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
+    || (
+      builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name && env.${name} != ""
+    );
 in
 {
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-tools.nix
   ];
 
   options.homelab.assistant = {
@@ -166,7 +181,7 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access).";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected (no toolIds in DEFAULT_MODEL_METADATA), the admin picks one per chat. Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
       type = types.attrsOf (
         types.submodule {
           options = {
@@ -199,6 +214,11 @@ in
               type = types.str;
               default = "";
               description = "The description the admin menu shows.";
+            };
+            functions = mkOption {
+              type = types.listOf (types.strMatching "[a-z_]+");
+              default = [ ];
+              description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
             };
           };
         }
@@ -248,7 +268,7 @@ in
         UMask = "0077";
         Restart = "on-failure";
         RestartSec = 5;
-        MemoryMax = "1824M";
+        MemoryMax = "1920M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

@@ -53,6 +53,7 @@ acerPkgs.testers.runNixOSTest {
       imports = [
         ../modules/homelab/assistant.nix
         ../modules/homelab/assistant-fleet.nix
+        ../modules/core/memory-budget.nix
       ];
       services.prometheus.exporters.node = {
         enable = true;
@@ -103,7 +104,7 @@ acerPkgs.testers.runNixOSTest {
       for m in (acer, lenovo):
           m.wait_for_unit("sshd.service")
       acer.wait_for_unit("webhook.service")
-      acer.wait_for_unit("fleet-status-port-firewall.service")
+      acer.wait_for_unit("assistant-port-firewall.service")
       acer.succeed(
           "nft add table inet probe",
           "nft add chain inet probe out '{ type filter hook output priority 0; }'",
@@ -116,7 +117,7 @@ acerPkgs.testers.runNixOSTest {
           for check, command in CHECKS.items():
               user = f"fleet-status-{check}"
               for line in lines:
-                  got = acer.execute(f"{SSH} {user}@{LENOVO} {shlex.quote(line)} 2>&1 </dev/null")[1]
+                  got = acer.execute(f"{SSH} -- {user}@{LENOVO} {shlex.quote(line)} 2>&1 </dev/null")[1]
                   status, _ = lenovo.execute("test -e /tmp/pwned")
                   assert status != 0, f"fleet-status-vm: a command outside the allow-list ran: {user} {line!r} {got!r}"
                   want = lenovo.succeed(f"runuser -u {user} -- bash -c {shlex.quote(command)} 2>&1")
@@ -164,6 +165,16 @@ acerPkgs.testers.runNixOSTest {
           assert code == "404", f"fleet-status-vm: an unknown check answered: {code}"
           print("PASS: uptime, failed and generation answer; a query string changes nothing; an unknown check is 404")
 
+      with subtest("a read that fails leaves no failed unit"):
+          status, out = tool("black-pi-uptime")
+          assert status == 0 and "load average" not in out, f"fleet-status-vm: a host that is not there answered: {status} {out!r}"
+          acer.wait_until_fails("systemctl list-units --all --no-legend 'fleet-status-black-pi-uptime@*' | grep -q .", timeout=60)
+          failed = acer.succeed("systemctl list-units --state=failed --no-legend --plain").strip()
+          state = acer.execute("systemctl is-system-running")[1].strip()
+          assert "fleet-status" not in failed and state != "degraded", (
+              f"fleet-status-vm: a failed read left a failed unit: {state} {failed!r}")
+          print(f"PASS: the read of an unreachable host returned {out.strip()[:80]!r} and left no failed unit; system is {state}")
+
       with subtest("the tool port refuses a non-assistant local user"):
           status, out = tool("lenovo-21CB001PMX-uptime", user="owner")
           assert status == 7, f"fleet-status-vm: a non-assistant user reached the tool port: {status} {out}"
@@ -174,6 +185,8 @@ acerPkgs.testers.runNixOSTest {
               return lenovo.succeed(
                   f"runuser -u {user} -- find / \\( -path /proc -o -path /sys -o -path /nix \\) -prune -o -writable -print 2>/dev/null | sort || true"
               )
+          for check in CHECKS:
+              lenovo.wait_until_fails(f"test -e /run/user/$(id -u fleet-status-{check})", timeout=60)
           baseline = writable("nobody")
           for user in ("fleet-status-uptime", "fleet-status-failed", "fleet-status-generation"):
               out = lenovo.succeed(f"sudo -l -U {user} 2>&1 || true")
@@ -190,5 +203,11 @@ acerPkgs.testers.runNixOSTest {
           counter = acer.succeed("nft list chain inet probe out")
           assert "packets 0 " in counter, f"fleet-status-vm: a packet went to msi: {counter}"
           print("PASS: msi-ms7758 has no check and no packet went to its address")
+
+      with subtest("the tool server's memory"):
+          peak = acer.succeed("systemctl show -P MemoryPeak assistant-fleet.slice").strip()
+          oom = acer.succeed("systemctl show -P OOMScoreAdjust webhook.service").strip()
+          assert oom == "500", f"fleet-status-vm: webhook's OOMScoreAdjust is {oom}"
+          print(f"MEASURED: assistant-fleet.slice MemoryPeak {peak} bytes after every check above; webhook OOMScoreAdjust {oom}")
     '';
 }

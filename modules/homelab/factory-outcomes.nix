@@ -17,7 +17,9 @@ let
     lib.genAttrs (lib.attrNames table) (h: {
       node = fleetName h;
       probes = lib.attrNames (lib.filterAttrs (_: e: e.host == fleetName h) probed);
-      scheduled = lib.elem h deployed;
+      scheduled =
+        lib.elem h deployed
+        || fleetName h == config.sam.fleet.deployer && config.homelab.deployUnits.deployerCalendar != null;
     })
   );
   probes = pkgs.writeText "factory-outcomes-probes.json" (builtins.toJSON targets);
@@ -45,6 +47,7 @@ in
     path = [
       pkgs.gh
       pkgs.git
+      config.systemd.package
     ];
     environment = {
       HOME = "/home/${user}";
