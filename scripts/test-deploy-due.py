@@ -11,9 +11,10 @@ unit switch-to-configuration counts as failed (an auto-restart after a non-zero 
 no record carries the constant rolled_back, units_restarted or failed_units (#1927); --record-failure writes one
 result=fail record with the rev's sha and prev, the last good deploy's, for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
 --live on a fake gh (merge subjects, PR bodies) and a fixture liveChecks: a Live-check exiting 0 is pass, 1 fail and no
-pass, an unbuildable one unknown; a PR without a whole Live-check line or with a hostile name gets the batch's entry,
+pass, an unbuildable one unknown; a PR without a line starting Live-check: gets the batch's entry,
 the worst of every check of the host run once (pass, fail, unknown for a name nix is never handed, none without
-checks, unknown while staged, #2320), a name not in liveChecks.HOST or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
+checks, unknown while staged, #2320), a name not in liveChecks.HOST, a Live-check: line that does not parse (a hostile
+name, a capital, a placeholder) or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
 staged boot runs nothing and is unknown; a failed gh or evaluation leaves an unknown run entry, no earlier sha records
 nothing, all exit 0; --record says live=fail, unknown, pass or none (#1972).
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
@@ -796,13 +797,14 @@ def main():
             checks[prog] = str(t / prog)
         fixture = {"good": ["ok-check", checks["ok-check"]], "bad": ["bad-check", checks["bad-check"]],
                    "broken": ["ok-check", None]}
-        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in range(11, 18)),
+        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in (*range(11, 18), 23, 24)),
                            "fix: squashed (#18)", "Merge branch 'main' into pool/x", "names (#20) mid-subject",
                            "fix: no space(#21)x", "fix: no space(#21)", side=("branch work cites its issue (#22)",))
         bodies = {"11": "Summary\r\nLive-check: good\r\n", "12": "Live-check: bad", "13": "Live-check:\tbroken ",
                   "14": "no line, though it says Live-check: good inline", "15": "Live-check: absent",
                   "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good",
-                  "20": "Live-check: good", "21": "Live-check: good", "22": "Live-check: good"}
+                  "20": "Live-check: good", "21": "Live-check: good", "22": "Live-check: good",
+                  "23": "Summary\nLive-check: Verify_service\n", "24": "Live-check:"}
 
         def lived(got, err, event, to):
             item = f"lenovo@{HEAD}"
@@ -836,13 +838,15 @@ def main():
         results = {pr: (e["result"], e["check"]) for pr, e in got.items() if e["sha"] == HEAD}
         check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken"),
                                       "15": ("unknown", ""), "18": ("pass", "good"), "14": ("fail", "batch"),
-                                      "16": ("fail", "batch"), "17": ("fail", "batch")}
+                                      "16": ("unknown", ""), "17": ("unknown", ""), "23": ("unknown", ""),
+                                      "24": ("unknown", "")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
               f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; a PR without a "
-              f"whole Live-check line or with a hostile name gets the batch's worst, fail (#2320); a squash subject read like a merge, a PR branch's own "
+              f"line starting Live-check: gets the batch's worst, fail (#2320), one whose line does not parse (hostile, "
+              f"capitalised, empty) is unknown, never the batch's pass; a squash subject read like a merge, a PR branch's own "
               f"commit not (#2037); a name not in "
               f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18"},
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18", "23", "24"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
         check((t / "live-ran").read_text().split() == ["localhost"] * 5,
               f"--live runs each built check with the target as its one argument, each named one and the batch's "
@@ -859,7 +863,7 @@ def main():
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
               f"--live never hands a hostile or absent name to nix ({nixed})")
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
-              and sorted(a[1] for a in asked[1:]) == [f"repos/o/r/pulls/{n}" for n in range(11, 19)],
+              and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), 23, 24)),
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
         journal.unlink(missing_ok=True)
@@ -974,8 +978,8 @@ def main():
               f"--live: a rev whose liveChecks do not evaluate leaves an unknown run entry, exit 0 ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(boot=True)
         check(rc == 0 and not (t / "live-ran").exists() and [a for a in nixed if a[0] == "build"] == []
-              and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err
-              and all(got[pr] == {**got[pr], "check": "batch", "result": "unknown"} for pr in ("14", "16", "17")),
+              and {got[pr]["result"] for pr in ("11", "12", "13", "15", "16", "17", "23", "24")} == {"unknown"}
+              and "next boot" in err and got["14"] == {**got["14"], "check": "batch", "result": "unknown"},
               f"--live: a rev staged for the next boot runs no check, each named PR unknown ({rc}, {got}, {err!r})")
         journal.unlink(missing_ok=True)
         moves()
