@@ -722,20 +722,20 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         if on:
             tail = h.tails.get(on[0], [])[:2]
-            task = f"{tail[0].partition('/')[2]}-{tail[1]}" if len(tail) == 2 else ""
+            entry = f"{tail[0].partition('/')[2]}-{tail[1]}" if len(tail) == 2 else ""
             named_left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
             stuck = sum(i > prior.id and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments)
             if len(on) != 1 or freed_at or stuck >= 2 or not tail or tail[0] != prior.item.repo \
-                    or named_left != [task] or not (TASK.fullmatch(task) and NAME.fullmatch(s["slot"])):
+                    or named_left != [entry] or not (TASK.fullmatch(entry) and NAME.fullmatch(s["slot"])):
                 log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes still in its session running {tail}, "
                     f"named entries {named_left}, after its last claim on the closed {prior.item.key}, not reaped")
                 continue
             log(f"{sid}: its last claim on {prior.item.key} closed with its pane {on[0]} still in the session of "
-                f"{tail[0]}#{tail[1]}: reaped, task {task} freed")
+                f"{tail[0]}#{tail[1]}: reaped, task {entry} freed")
             groups.append([{"slot": sid, "job": "free", "item": prior.item.key, "do": "reap", "host": s["host"],
                             "pane": on[0], "wait": EXIT_SEC, "edge": ["slot", "working", "close"]},
                            *free({"slot": sid, "job": "free", "item": prior.item.key, "host": s["host"]}, s["slot"],
-                                 task, True)])
+                                 entry, True)])
             continue
         since = max(prior.id, freed_at)
         seen = max(((i, m) for i, b in prior.item.comments
