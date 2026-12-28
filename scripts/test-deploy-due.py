@@ -759,7 +759,7 @@ def main():
             return (len(got) == 2 and moved(got[:1], err.split("\n", 1)[0] + "\n", "merged", "deployed", "deployed", item)
                     and moved(got[1:], err.split("\n", 1)[1], "deployed", event, to, item))
 
-        def checked(old=OTHER, boot=False, **env):
+        def checked(old=OTHER, boot=False, verified=None, **env):
             shutil.rmtree(lstate, ignore_errors=True)
             lstate.mkdir()
             if boot:
@@ -769,6 +769,8 @@ def main():
             (lstate / "lenovo.rev").write_text(HEAD + "\n")
             if old:
                 (lstate / "lenovo.sha").write_text(old + "\n")
+            if verified:
+                (lstate / "lenovo.verified").write_text(verified + "\n")
             (lstate / "lenovo.live").write_text(json.dumps({
                 "9": {"sha": OTHER, "check": "good", "result": "pass", "at": 1},
                 "12": {"sha": OTHER, "check": "bad", "result": "pass", "at": 1}}))
@@ -824,6 +826,8 @@ def main():
               and f" sha={HEAD[:7]} prev={OTHER[:7]} " in journal.read_text(),
               f"--record: a failed live check of this rev says live=fail, and prev is the sha held before it, "
               f"the batch's start ({rc}, {journal.read_text()!r})")
+        check(not (lstate / "lenovo.verified").exists() and (lstate / "lenovo.sha").read_text().strip() == HEAD,
+              f"--record with live=fail moves HOST.sha but writes no HOST.verified, so the batch stays owed (#2320)")
         got = moves()
         check(lived(got, err, "live_fail", "failed_live"),
               f"--record with live=fail fires merged deployed, then deployed live_fail -> failed_live ({got}, {err!r})")
@@ -833,6 +837,8 @@ def main():
         _, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(rc == 0 and got["11"]["result"] == "pass" and journal.read_text().strip().endswith("live=pass"),
               f"--live: a passing check alone: pass, and --record says live=pass ({got}, {journal.read_text()!r})")
+        check((lstate / "lenovo.verified").read_text().strip() == HEAD,
+              f"--record with live=pass writes the rev to HOST.verified, the next range's start (#2320)")
         got = moves()
         check(lived(got, err, "live_pass", "live"),
               f"--record with live=pass fires merged deployed, then deployed live_pass -> live ({got}, {err!r})")
@@ -878,6 +884,19 @@ def main():
             check(rc == 0 and got.get("14", {}).get("check") == "batch" and got["14"]["result"] == want
                   and "fork_metrics" not in json.dumps(nixed),
                   f"--live: a PR naming no check with {why}: the batch says {want} ({rc}, {got.get('14')}, {nixed})")
+        third = "c" * 40
+        rc, err, got, nixed, asked = checked(verified=third, FAKE_GH_SUBJECTS=compare(
+            "Merge pull request #11 from sammasak/pool/x-11"))
+        check(rc == 0 and asked and asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{third}...{HEAD}"],
+              f"--live reads the range from HOST.verified, not HOST.sha, so a batch that read fail or unknown is read "
+              f"again with the next ({asked[:1]})")
+        for boot_left in (True,):
+            rc, err, got, nixed, asked = checked(boot=boot_left, FAKE_GH_SUBJECTS=compare(
+                "Merge pull request #11 from sammasak/pool/x-11"))
+            journal.unlink(missing_ok=True)
+            run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+            check(not (lstate / "lenovo.verified").exists(),
+                  f"--record of a staged deploy writes no HOST.verified, even with every check passing ({got})")
         unknown_run = {"sha": HEAD, "check": "", "result": "unknown"}
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
         check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
