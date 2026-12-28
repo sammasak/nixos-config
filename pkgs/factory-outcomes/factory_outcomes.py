@@ -911,16 +911,16 @@ def journal(since: float) -> list[str] | None:
         return None
 
 
-def batches(clone: pathlib.Path, lines: list[str], since: float) -> dict[str, list[Batch]]:
+def batches(clone: pathlib.Path, lines: list[str]) -> dict[str, list[Batch]]:
     """Host -> its deployed batches in time order, from the platform-deploy records (`node=H result=ok sha=S prev=P
-    mode=M live=L`, nixos-config#2320): reach is the first-parent commits of S since `since`, span those not in P's
+    mode=M live=L`, nixos-config#2320): reach is the first-parent commits of S, span those not in P's
     (every one when P is none); a record that is not ok, or whose S or P the clone lacks, is left out."""
     found: dict[str, list[Batch]] = {}
     seen: dict[str, frozenset[str] | None] = {}
 
     def revs(sha: str) -> frozenset[str] | None:
         if sha not in seen:
-            r = git(clone, "rev-list", "--first-parent", f"--max-age={int(since)}", sha) if has(clone, sha) else None
+            r = git(clone, "rev-list", "--first-parent", sha) if has(clone, sha) else None
             seen[sha] = frozenset(r.stdout.split()) if r and r.returncode == 0 else None
         return seen[sha]
 
@@ -1112,7 +1112,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = journal(epoch(a.await_since))
     out.add("factory_outcomes_source_failed", 0 if lines is not None else 1, source="deploy-journal")
     loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)), epoch(a.await_since),
-                batches(clone, lines or [], epoch(a.await_since) - 86400))
+                batches(clone, lines or []))
     merged: list[tuple[str, str, float, list[str]]] = []
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():

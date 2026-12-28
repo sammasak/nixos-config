@@ -1905,7 +1905,7 @@ def check_batches(fo, src, shas):
         f"{at} node={node} result={result} seconds=9 sha={sha} prev={prev} heavy_builds=0 mode={mode} live={live}")
 
     def owed(lines):
-        loop = fo.Loop(targets, {}, 0.0, fo.batches(src, lines, 0.0))
+        loop = fo.Loop(targets, {}, 0.0, fo.batches(src, lines))
         got = {}
         for n, m in ((2, c2), (3, c3), (4, c4)):
             out = fo.Out()
@@ -1932,7 +1932,7 @@ def check_batches(fo, src, shas):
                  owed([rec(1797850000, c4, c1, "pass", result="fail"), rec(1797850000, "f" * 40, c1, "pass"),
                        rec(1797850000, c4, "e" * 7, "pass"), "1797850000 node=acer-swift"]),
                  ({"acer-swift": [2, 3, 4], "black-pi": [2, 3, 4]}, {"acer-swift": 1, "black-pi": 1}))}
-    spans = fo.batches(src, [rec(1797850000, c3, "none", "unknown", mode="boot")], 0.0)
+    spans = fo.batches(src, [rec(1797850000, c3, "none", "unknown", mode="boot")])
     check(all(g == w for g, w in cases.values()) and spans["acer-swift"][0].span >= {c1, c2, c3}
           and c4 not in spans["acer-swift"][0].reach,
           f"deploy batches clear or owe their merges as one row per batch ("
