@@ -123,7 +123,6 @@ let
     AUDIO_STT_ENGINE = "";
     WHISPER_MODEL = "${whisper}";
     WHISPER_COMPUTE_TYPE = "int8";
-    AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
   connection =
