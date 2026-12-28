@@ -18,7 +18,8 @@ the current main (a carry included) and names `hosts=n/m` with every host's topl
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, and, under the WIP limit or
 while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not yet
-counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. The WIP
+counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. An item
+labelled hotfix, or linked to one, goes first in every queue: triage, implement, review, fix, prove and merge. The WIP
 count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
 distinct awaiting PRs with a host. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it
 waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build (#2073). Dry run
@@ -47,6 +48,7 @@ USER = "lukas"
 POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 MANUAL = "agent:no-auto-merge"
+HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
 PROVEN = {f"{AUTHOR}/herman", f"{AUTHOR}/nixos-config"}
@@ -696,7 +698,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if timeout:
                 bad.add(it.key)
     pool = sorted(((k, it) for it in items if it.key not in bad and (k := job(it))),
-                  key=lambda c: (not c[1].pr, repos.index(c[1].repo), c[1].created, c[1].number))
+                  key=lambda c: (not any(HOTFIX in x.labels for x in group(c[1])), not c[1].pr,
+                                 repos.index(c[1].repo), c[1].created, c[1].number))
     for _, it in (c for c in pool if c[0] == "ready"):
         log(f"{it.key} is {RUNNING} with no open linked PR and no busy slot, back to {READY}")
         groups.append([{"do": "label", "job": "ready", "item": it.key, "label": READY},
