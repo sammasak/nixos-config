@@ -733,9 +733,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             named_left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
             stuck = sum(i > prior.id and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments)
             ref = re.fullmatch(rf"pool/{re.escape(prior.item.repo.split('/')[1])}-([0-9]+)", prior.item.ref)
-            own = {str(prior.item.number), *([ref.group(1)] if ref else []), *LINK.findall(prior.item.body)}
+            named_by = {str(prior.item.number), *([ref.group(1)] if ref else []), *LINK.findall(prior.item.body)}
             if len(on) != 1 or freed_at or stuck >= 2 or not tail or tail[0] != prior.item.repo \
-                    or tail[1] not in own or named_left != [entry] or sid in reaping \
+                    or tail[1] not in named_by or named_left != [entry] or sid in reaping \
                     or not (TASK.fullmatch(entry) and NAME.fullmatch(s["slot"])):
                 log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes still in its session running {tail}, "
                     f"named entries {named_left}, after its last claim on the closed {prior.item.key}, not reaped")
