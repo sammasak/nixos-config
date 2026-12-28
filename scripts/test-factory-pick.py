@@ -164,10 +164,10 @@ def reviewed(c, sid="pi2"):
             comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src=""):
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8"):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s"}
+                           f"tree=0123456789ab 612s{hosts}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -1870,7 +1870,7 @@ def check_merge(tmp):
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
-            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s) made on main {MAIN[:12]}, "
+            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
@@ -1947,6 +1947,11 @@ def check_merge(tmp):
             ("a 9/10 followed by an 8/10 on the head",
              ready(comments=[*reviewed(comment(1, EVIDENCED)), *reviewed(comment(2, EVIDENCED.replace("9/10", "8/10")))]),
              None, None),
+            ("a proof naming no hosts", ready(statuses=[status(hosts="")]), None, "not every host's toplevel"),
+            ("a proof with 7 of 8 hosts evaluated", ready(statuses=[status(hosts=" hosts=7/8")]), None,
+             "not every host's toplevel"),
+            ("a proof with a host term not at its end", ready(statuses=[{**status(), "description": status()[
+                "description"] + " x"}]), None, "no success proof"),
             ("no proof", ready(statuses=[]), None, "no success proof"),
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
