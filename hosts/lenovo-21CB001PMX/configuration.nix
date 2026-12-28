@@ -156,12 +156,13 @@
   homelab = {
     deployUnits = {
       enable = true;
+      deployerCalendar = "*-*-* 09..19:07/15";
       hosts = {
-        acer-swift.calendar = "*-*-* 08..19:50";
-        msi-ms7758.calendar = "Mon-Fri 09..16:10";
-        asus-b460m.calendar = "Mon-Fri 09..16:50";
+        acer-swift.calendar = "*-*-* 09..19:00/15";
+        msi-ms7758.calendar = "Mon-Fri 09..16:10/15";
+        asus-b460m.calendar = "Mon-Fri 09..16:05/15";
         black-pi = {
-          calendar = "*-*-* 09..19:30";
+          calendar = "*-*-* 09..19:02/15";
           needs = [ "msi-ms7758" ];
           needsOnlyToBuild = true;
         };
