@@ -34,7 +34,7 @@ in
     poweroff.enable = lib.mkOption {
       type = lib.types.bool;
       default = own != null && entry.alwaysOnUntilOwnerSays == null;
-      description = "This host's scheduled poweroff and Wake-on-LAN (upstream's networking.interfaces.<nic>.wakeOnLan) from its fleet power window.";
+      description = "This host's scheduled poweroff from its fleet power window. Wake-on-LAN (upstream's networking.interfaces.<nic>.wakeOnLan) is armed whenever the host has a window, this off included, so the NIC stays armed across a poweroff after this is turned back on by a live switch (#2316).";
     };
     quiet.enable = lib.mkOption {
       type = lib.types.bool;
@@ -80,7 +80,7 @@ in
           message = "modules/core/power-schedule.nix: two power-window hosts share the unit prefix of their names (${toString prefixes}).";
         }
       ]
-      ++ lib.optional (own != null && cfg.poweroff.enable) {
+      ++ lib.optional (own != null) {
         assertion =
           (config.systemd.network.links."40-${own.interface}".linkConfig.WakeOnLan or null) == "magic";
         message = "${host} has a power window on ${own.interface} (modules/core/fleet.nix), so it needs networking.interfaces.${own.interface}.wakeOnLan.enable (WakeOnLan=magic in its 40-${own.interface}.link, which udev applies), or no wake reaches it.";
@@ -145,8 +145,11 @@ in
       };
     })
 
-    (mkIf (own != null && cfg.poweroff.enable) {
+    (mkIf (own != null) {
       networking.interfaces.${own.interface}.wakeOnLan.enable = true;
+    })
+
+    (mkIf (own != null && cfg.poweroff.enable) {
       systemd = {
         services = {
           "${prefix host}-scheduled-shutdown" = {
