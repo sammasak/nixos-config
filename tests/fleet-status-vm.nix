@@ -165,6 +165,16 @@ acerPkgs.testers.runNixOSTest {
           assert code == "404", f"fleet-status-vm: an unknown check answered: {code}"
           print("PASS: uptime, failed and generation answer; a query string changes nothing; an unknown check is 404")
 
+      with subtest("a read that fails leaves no failed unit"):
+          status, out = tool("black-pi-uptime")
+          assert status == 0 and "load average" not in out, f"fleet-status-vm: a host that is not there answered: {status} {out!r}"
+          acer.wait_until_fails("systemctl list-units --all --no-legend 'fleet-status-black-pi-uptime@*' | grep -q .", timeout=60)
+          failed = acer.succeed("systemctl list-units --state=failed --no-legend --plain").strip()
+          state = acer.execute("systemctl is-system-running")[1].strip()
+          assert "fleet-status" not in failed and state != "degraded", (
+              f"fleet-status-vm: a failed read left a failed unit: {state} {failed!r}")
+          print(f"PASS: the read of an unreachable host returned {out.strip()[:80]!r} and left no failed unit; system is {state}")
+
       with subtest("the tool port refuses a non-assistant local user"):
           status, out = tool("lenovo-21CB001PMX-uptime", user="owner")
           assert status == 7, f"fleet-status-vm: a non-assistant user reached the tool port: {status} {out}"
