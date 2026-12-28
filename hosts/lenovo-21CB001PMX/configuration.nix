@@ -20,6 +20,7 @@
     ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/fork-metrics.nix
+    ../../modules/homelab/fork-sync.nix
     ../../modules/homelab/factory-outcomes.nix
     ../../modules/homelab/factory-pick.nix
     ../../modules/homelab/herdr-metrics.nix
