@@ -135,7 +135,7 @@ the table for web search, image generation, subagents, Google Drive and code exe
 
 Notes, read-only (ADR 0105 slice 1): nixpkgs' `mcp-server-filesystem` 2.6.0 runs as `mcp-server-filesystem
 --transport streamable-http --read-only <dir>` on 127.0.0.1:8098 (`/mcp`), a `DynamicUser` with `IPAddressDeny=any`
-and `IPAddressAllow=localhost`, no state directory, in its own expendable `assistant-notes.slice` at 128M with OOMScoreAdjust 500, outside acer's counted
+and `IPAddressAllow=localhost`, no state directory, in its own expendable `assistant-notes.slice` at 144M (peak 109.6 MiB in `assistant-notes-vm`, × 1.3, rounded up to 16M) with OOMScoreAdjust 500, outside acer's counted
 budget, so assistant.service keeps its 1920M (node peaked at 103 MiB resident in a local probe). `<dir>` is built at each deploy: one directory per source with the Markdown under `docs/` and the
 top-level `.md` files of llm-gateway, factum, herman, pi-harness, nix-audit, skills and devenv-platform (their pinned
 revisions), and nixos-config's `docs/` plus README.md, vision.md and goals.md. Forks (paddock, paddock-serve) and ARTEX

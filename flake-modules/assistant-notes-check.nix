@@ -72,7 +72,7 @@ in
               && map (b: b.id) (builtins.fromJSON (env acer.config).WEBUI_BANNERS) == [ "night" ]
               && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1920M"
               && acer.config.sam.memory.expendable ? "assistant-notes.slice"
-              && acer.config.systemd.slices.assistant-notes.sliceConfig.MemoryMax == "128M"
+              && acer.config.systemd.slices.assistant-notes.sliceConfig.MemoryMax == "144M"
               && unit.Slice == "assistant-notes.slice"
               && unit.OOMScoreAdjust == 500
               && !unit ? MemoryMax

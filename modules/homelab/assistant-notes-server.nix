@@ -33,7 +33,7 @@ in
     sam.memory.expendable."assistant-notes.slice" =
       "the assistant's notes tool: stateless and read-only, so a kill fails one notes read and the unit restarts; the assistant keeps answering";
 
-    systemd.slices.assistant-notes.sliceConfig.MemoryMax = "128M";
+    systemd.slices.assistant-notes.sliceConfig.MemoryMax = "144M";
 
     systemd.services.assistant-notes = {
       description = "mcp-server-filesystem, read-only, over the assistant's notes on loopback";

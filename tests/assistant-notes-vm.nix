@@ -232,7 +232,7 @@ acerPkgs.testers.runNixOSTest {
           machine.succeed("systemctl start assistant-notes.service")
           machine.wait_for_open_port(NOTES_PORT)
 
-      with subtest("acceptance 4: a second account, role user, gets no notes tool"):
+      with subtest("acceptance 4: a second account, role user, gets no notes tool: none listed, the connection refused per call, no notes in its chat"):
           stranger = json.loads(machine.succeed(f"assistant-vm-signin stranger {PORT}"))["token"]
           status, text = api("GET", "/api/v1/users/", owner)
           users = json.loads(text)["users"] if status == 200 else []
@@ -242,11 +242,17 @@ acerPkgs.testers.runNixOSTest {
           status, text = api("GET", "/api/v1/tools/", stranger)
           assert status != 200 or "server:mcp:notes" not in [t["id"] for t in json.loads(text)], (
               f"assistant-notes-vm: a role-user account lists the notes tool: {status} {text}")
+          status, text = api("GET", "/api/v1/tools/id/server:mcp:notes/specs", owner)
+          assert status == 200 and "read_text_file" in [s["name"] for s in json.loads(text)["specs"]], (
+              f"assistant-notes-vm: the owner's per-connection call does not reach the notes server: {status} {text}")
           since = machine.succeed("date +%s").strip()
+          status, text = api("GET", "/api/v1/tools/id/server:mcp:notes/specs", stranger)
+          assert status == 404 and "read_text_file" not in text, (
+              f"assistant-notes-vm: a role-user account reached the notes server: {status} {text}")
+          machine.wait_until_succeeds(
+              f"journalctl -u assistant.service --since @{since} | grep -q 'Access denied to MCP server notes for user {sid}'", timeout=60)
           status, text = chat(stranger)
           print(f"assistant-notes-vm: the role-user chat: {status} {text[:300]}")
           assert "remember" not in text.lower(), f"assistant-notes-vm: a role-user reply holds notes content: {text}"
-          if status == 200:
-              machine.wait_until_succeeds(f"journalctl -u assistant.service --since @{since} | grep -q 'Access denied to MCP server notes'", timeout=60)
     '';
 }

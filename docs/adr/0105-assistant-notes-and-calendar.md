@@ -49,8 +49,9 @@ call. Each deploy rebuilds it. GitHub issues are not in slice 1.
 
 It is served by `mcp-server-filesystem --transport streamable-http --read-only <dir>` as a DynamicUser unit on a new
 loopback listener, with `IPAddressDeny=any`, `IPAddressAllow=localhost`, `ProtectSystem=strict`, `ProtectHome=true`,
-`PrivateTmp`, `PrivateDevices`, no capabilities, no state directory, and a MemoryMax of 128M taken from
-assistant.service's cap (1920M to 1792M), so the budget's sum does not move. An nftables rule in the pattern of
+`PrivateTmp`, `PrivateDevices`, no capabilities, no state directory, and its own expendable slice at
+144M with OOMScoreAdjust 500, outside the counted budget, so assistant.service keeps its 1920M (as built; the first draft
+took 128M from assistant.service's cap). An nftables rule in the pattern of
 modules/homelab/assistant-port.nix lets only root and the `assistant` user open that port. Open WebUI gets one
 pinned `TOOL_SERVER_CONNECTIONS` entry: type `mcp`, id `notes`, `auth_type` `none`, `forward_cookies` false, no
 `access_grants`, `function_name_filter_list` `list_directory,search_files,read_text_file`; and `toolIds`
