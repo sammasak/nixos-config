@@ -44,16 +44,27 @@ let
     )
   );
   voice = "en_US-ljspeech-medium";
+  pinned = {
+    AUDIO_TTS_ENGINE = "openai";
+    AUDIO_TTS_OPENAI_API_BASE_URL = "http://127.0.0.1:${toString port}/v1";
+    AUDIO_TTS_OPENAI_API_KEY = "";
+    AUDIO_TTS_MODEL = "piper";
+    AUDIO_TTS_VOICE = voice;
+    AUDIO_TTS_SPLIT_ON = "punctuation";
+  };
+  env = config.systemd.services.assistant.environment;
 in
 {
   options.homelab.assistant.speech.port = mkOption {
     type = types.port;
     default = 8114;
     readOnly = true;
-    description = "The loopback port of assistant-speech.service, the piper server behind Open WebUI's openai text to speech engine.";
+    description = "The loopback port of assistant-speech.service, the piper server behind Open WebUI's openai text to speech engine, which only root and the assistant user open (modules/homelab/assistant-port.nix).";
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.assistant.backendPorts = [ port ];
+
     sam.memory.expendable."assistant-speech.slice" =
       "the assistant's text to speech: stateless, so a kill fails one spoken reply and the unit restarts; the assistant keeps answering";
 
@@ -62,18 +73,12 @@ in
       services = {
         assistant = {
           path = [ pkgs.ffmpeg-headless ];
-          environment = {
-            AUDIO_TTS_ENGINE = "openai";
-            AUDIO_TTS_OPENAI_API_BASE_URL = "http://127.0.0.1:${toString port}/v1";
-            AUDIO_TTS_OPENAI_API_KEY = "";
-            AUDIO_TTS_MODEL = "piper";
-            AUDIO_TTS_VOICE = voice;
-            AUDIO_TTS_SPLIT_ON = "punctuation";
-          };
+          environment = pinned;
         };
         assistant-speech = {
           description = "Piper text to speech for the assistant, OpenAI's speech API on loopback";
           wantedBy = [ "multi-user.target" ];
+          after = [ "assistant-port-firewall.service" ];
           before = [ "assistant.service" ];
           serviceConfig = {
             ExecStart = lib.escapeShellArgs [
@@ -123,5 +128,14 @@ in
         };
       };
     };
+
+    assertions = [
+      {
+        assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
+        message = "modules/homelab/assistant-speech.nix: assistant.service's environment overrides a pinned Open WebUI setting: ${
+          toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
+        }; speech comes from assistant-speech.service on loopback, with an empty key.";
+      }
+    ];
   };
 }

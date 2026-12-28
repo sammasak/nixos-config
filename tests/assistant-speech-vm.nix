@@ -165,6 +165,10 @@ acerPkgs.testers.runNixOSTest (
           print(f"assistant-speech-vm: Swedish {swedish}, MemoryPeak {peak // 1048576} MiB")
           assert plausible(swedish), f"assistant-speech-vm: speech failed in Swedish: {swedish}"
           assert peak < cap, f"assistant-speech-vm: the speech unit peaked at its cap: {peak} of {cap}"
+          slice_peak = int(show("assistant-speech.slice", "MemoryPeak")["MemoryPeak"])
+          assistant_peak = int(show("assistant.service", "MemoryPeak")["MemoryPeak"])
+          print(f"READING assistant-speech.slice MemoryPeak {slice_peak // 1048576} MiB of {cap // 1048576} MiB after two sentences")
+          print(f"READING assistant.service MemoryPeak {assistant_peak // 1048576} MiB with speech used")
 
       with subtest("the declared engine and both voices show, and only a signed-in admin is served"):
           status, text = api("GET", "/api/config", owner)
