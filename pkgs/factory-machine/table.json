@@ -16,7 +16,7 @@
   ["slot", "off", "coordinator", 15],
   ["slot", "exiting", "picker", 15],
   ["slot", "working", "slot", 90],
-  ["slot", "stuck", "coordinator", 30],
+  ["slot", "stuck", "coordinator", 15],
   ["slot", "closing", "picker", 33],
   ["slot", "dead", "picker", 90],
   ["slot", "free", "picker", 15],
