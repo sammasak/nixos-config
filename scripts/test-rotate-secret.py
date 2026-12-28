@@ -20,10 +20,12 @@ SAMPLES = {
     "claude": "sk-ant-oat01-" + "a1_B-" * 20,
     "cloudflare": "Cf0" * 14,
     "github": "github_pat_" + "Z9_" * 20,
+    "github-assistant": "github_pat_" + "Q7_" * 20,
     "tailscale": "tskey-auth-k1A2b3C4d5-" + "x" * 30,
     "wifi": "c0rrect horse!#%&()~",
 }
 WRONG = {"claude": "sk-ant-api03-xyz", "cloudflare": "short", "github": "gho_" + "a" * 36,
+         "github-assistant": "ghp_" + "a" * 36,
          "tailscale": "tskey-client-abc123456789", "wifi": "has$dollar1"}
 
 
@@ -61,6 +63,16 @@ args = sys.argv[1:]
 store["calls"].append([os.getcwd(), *args[:2]])
 if args[0] == "--decrypt":
     sys.stdout.write(store["values"][args[3] + args[2]])
+elif args[0] == "encrypt":
+    file, tmp = args[args.index("--output") + 1], args[-1]
+    assert args[args.index("--filename-override") + 1] == file and not os.path.exists(file)
+    store["tmp"] = [tmp, oct(os.stat(tmp).st_mode & 0o777)]
+    doc, index = json.load(open(tmp)), ""
+    while isinstance(doc, dict):
+        (key, doc), = doc.items()
+        index += '["' + key + '"]'
+    store["values"][file + index] = doc + os.environ.get("FAKE_SOPS_CORRUPT", "")
+    open(file, "w").write("encrypted")
 elif args[0] == "set":
     _, _, file, index, tmp = args
     store["tmp"] = [tmp, oct(os.stat(tmp).st_mode & 0o777)]
@@ -109,6 +121,10 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ.update(PATH=f"{root / 'bin'}:{os.environ['PATH']}", FAKE_SOPS_STORE=str(store),
                       XDG_RUNTIME_DIR=str(root / "run"))
     rs.SECRETS = root / "secrets"
+    for name, r in rs.ROTATIONS.items():
+        (rs.SECRETS / r.file).parent.mkdir(parents=True, exist_ok=True)
+        if name != "github-assistant":
+            (rs.SECRETS / r.file).touch()
 
     def run(name: str, value: str, tty: bool = True, ntfy: str = NTFY, corrupt: str = "") -> tuple[int, str, dict]:
         store.write_text(json.dumps({"calls": [], "values": {
@@ -125,7 +141,7 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.stdin = stdin
         return rc, out.getvalue() + err.getvalue(), json.loads(store.read_text())
 
-    for name in ("wifi", "github", "tailscale"):
+    for name in ("wifi", "github", "tailscale", "github-assistant"):
         value = SAMPLES[name]
         rc, said, state = run(name, value)
         r = rs.ROTATIONS[name]
@@ -140,6 +156,13 @@ with tempfile.TemporaryDirectory() as tmp:
               (True, "0o600", False))
         check(f"{name}: sops ran from secrets/ with the value only in a file",
               all(c[0] == str(root / "secrets") and value not in json.dumps(c) for c in state["calls"]), True)
+        check(f"{name}: sops verbs", [c[1] for c in state["calls"]],
+              ["encrypt", "--decrypt"] if name == "github-assistant" else
+              ["--decrypt", "set", "--decrypt"] if name == "wifi" else ["set", "--decrypt"])
+    rc, said, state = run("github-assistant", SAMPLES["github-assistant"])
+    check("github-assistant: once the file is in the tree, a rotation sets it",
+          (rc, [c[1] for c in state["calls"]], (rs.SECRETS / "github/assistant-read.yaml").read_text()),
+          (0, ["set", "--decrypt"], "encrypted"))
     check("nothing left in XDG_RUNTIME_DIR", os.listdir(root / "run"), [])
 
     rc, said, state = run("tailscale", WRONG["tailscale"])

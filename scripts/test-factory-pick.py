@@ -195,14 +195,16 @@ class Prometheus(BaseHTTPRequestHandler):
     def do_GET(self):
         world = json.loads(pathlib.Path(type(self).world).read_text())
         name = parse_qs(urlparse(self.path).query).get("query", [""])[0]
-        work = world.get("work" if name == "worker_work_entries" else "locked", {})
+        work = world.get({"worker_work_entries": "work", "worker_work_entry_info": "named"}.get(name, "locked"), {})
         if work == "down":
             self.send_response(500)
             self.end_headers()
             return
-        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node",
-                              "node": k.split("/")[0], "slot": k.split("/")[1]}, "value": [1797940800.5, str(v)]}
-                  for k, v in work.items()] if isinstance(work, dict) else []
+        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node", "node": k.split("/")[0],
+                              "slot": k.split("/")[1], **({"entry": e} if e is not None else {})},
+                   "value": [1797940800.5, "1" if e is not None else str(v)]}
+                  for k, v in work.items() for e in (v if isinstance(v, list) else [None])
+                  ] if isinstance(work, dict) else []
         body = b"garbage" if work == "garbage" else json.dumps(
             {"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
         self.send_response(200)
@@ -1106,9 +1108,43 @@ def check_wip(tmp):
             ("0 at 07:00", prom(last=NOW_TS - 5 * 3600), "2026-12-22T07:00:00+00:00", picked),
             ("missing", False, NOW, limited), ("stale", prom(last=NOW_TS - 21 * 60), NOW, limited),
             ("without a last run", prom(last=None), NOW, limited), ("with a NaN last run", prom(last="NaN"), NOW, limited),
-            ("with an infinite last run", prom(last="+Inf"), NOW, limited)]:
+            ("with an infinite last run", prom(last="+Inf"), NOW, limited),
+            ("1 batch over two awaiting PRs", two + "factory_wip_batches_total 1\n", NOW, picked),
+            ("2 batches over one awaiting PR", one + "factory_wip_batches_total 2\n", NOW, limited),
+            ("0 batches", two + 'factory_wip_batches{host="acer-swift"} 0\nfactory_wip_batches_total 0\n', NOW, picked),
+            ("per-host batches with no total, by the PR count", one + 'factory_wip_batches{host="acer-swift"} 3\n', NOW,
+             picked),
+            ("a NaN batch total", one + "factory_wip_batches_total NaN\n", NOW, limited),
+            ("a negative batch total", one + "factory_wip_batches_total -1\n", NOW, limited),
+            ("a fractional batch total", one + "factory_wip_batches_total 0.5\n", NOW, limited),
+            ("a batch total with a failed source", one + 'factory_wip_batches_total 0\n'
+             'factory_outcomes_source_failed{source="nixos-config"} 1\n', NOW, limited)]:
         r = run(tmp, world, slots=slots, wip=wip, now=now)
         check(r.rc == 0 and r.claims() == want, f"WIP {what}: {r.claims()} ({r.err[-200:]})")
+
+
+def check_window(tmp):
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2)]},
+             "herdr": {"acer-swift": herdr(), "msi-ms7758": herdr()}}
+    slots = [{**slot("dev1", host="msi-ms7758"), "window": win}]
+    for what, now, last, want in [
+            ("inside its window", NOW, NOW_TS, [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("91 min before its off time", "2026-12-22T19:29:00+00:00", NOW_TS + 7 * 3600 + 29 * 60,
+             [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("60 min before its off time, read but given no new job", "2026-12-22T20:00:00+00:00",
+             NOW_TS + 8 * 3600, []),
+            ("15 min before its off time, no longer read", "2026-12-22T20:45:00+00:00", NOW_TS + 8 * 3600 + 45 * 60,
+             None),
+            ("10 min after its wake, still booting", "2026-12-22T08:40:00+00:00", NOW_TS - 3 * 3600 - 20 * 60, None),
+            ("after its off time", "2026-12-22T21:30:00+00:00", NOW_TS + 9 * 3600 + 30 * 60, None),
+            ("on a Saturday", "2026-12-26T12:00:00+00:00", NOW_TS + 4 * 86400, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
+              f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
 
 
 def check_failures(tmp):
@@ -1403,6 +1439,26 @@ def check_free(tmp):
           f"a work dir left by a session on another open item after the slot's open claim was freed, its pane reaped "
           f"and gone (acer dev1, #2285 and #2297, 27 Dec): the chain for the Unmatched: pane's task r-7, then Freed: "
           f"(#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    alone = {**gone, "comments": {"o/r#20": [*done, comment(7, "Freed: acer-swift-dev1")]},
+             "named": {"acer-swift/dev1": ["nixos-config-2302"]}}
+    r = run(tmp, alone, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == [start("worker-snapshot-dev1@nixos-config-2302.service"), *FREE[1:]]
+          and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a work dir left after the slot's claim was freed, with no pane and no Unmatched:, holding one entry that "
+          f"worker_work_entry_info names (acer dev1 and dev2, 28 Dec): the chain for that entry's task, then Freed: "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, named in [("two entries", {"acer-swift/dev1": ["r-7", "r-8"]}), ("a name with no task number",
+                                                                              {"acer-swift/dev1": ["scratch"]}),
+                        ("no named entry", {})]:
+        r = run(tmp, {**alone, "named": named, "work": {"acer-swift/dev1": len(named.get("acer-swift/dev1", [1]))}},
+                slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.units() and not r.ghwrites() and "not freed" in r.err,
+              f"a work dir after a freed claim with no Unmatched: and {what}: no unit, no comment ({r.rc}, "
+              f"{r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**alone, "named": "down"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.units() and "no work entry is named" in r.err,
+          f"a failing worker_work_entry_info query names nothing and fails no tick ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     for what, comments in [
             ("no Unmatched: pane after its Freed:", [*done, comment(7, "Freed: acer-swift-dev1")]),
             ("an Unmatched: pane only before its Freed:", [*done, comment(7, "Unmatched: acer-swift-dev1\nPane: o/r#7"),
@@ -1451,6 +1507,55 @@ def check_free(tmp):
               and "Freed: acer-swift-dev1" not in str([w for w in r.ghwrites() if "/20/" in w[1]]),
               f"a leftover work dir with {what}: no snapshot or reset, no Freed: on #20 ({r.rc}, {r.mutations()}, "
               f"{r.err[-300:]})")
+    review = [claim(5, "dev1", "review"), comment(6, "Done: none\n\n-- acer-swift-dev1")]
+    live = {"issues": {"o/r": [issue(30, 2, "agent:pool-ready")]},
+            "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Stacked\n\nCloses #20"), "state": "closed"}]},
+            "comments": {"o/r#21": review}, "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-20"]},
+            "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r = run(tmp, live, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites() == [freed_on(21)]
+          and not r.claims() and "reaped, task r-20 freed" in r.err,
+          f"a review claim whose PR merged before its Done:, its pane still in the session of o/r#20 and one work "
+          f"entry r-20 (acer dev2, #2313, 28 Dec): /exit, then snapshot, reset, keep, idle-restart and Freed: on the "
+          f"PR ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running")]},
+             "comments": {"o/r#21": review, "o/r#7": [claim(2, "dev1", "implement"),
+                                                      comment(3, "Timeout: acer-swift-dev1"),
+                                                      comment(4, "Freed: acer-swift-dev1")]}}
+    r = run(tmp, stale, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites()[-1:] == [freed_on(21)]
+          and "/7/comments" not in str(r.ghwrites()) and "reaped, task r-20 freed" in r.err,
+          f"the same with an older timed-out and freed claim of the slot on an open issue (#2139): the closed PR's newer "
+          f"claim is the slot's last, so it is reaped and freed on the PR, nothing on #7 ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
+    expired = {**stale, "comments": {**stale["comments"], "o/r#7": [claim(2, "dev1", "implement", at=ago(200)),
+                                                                     comment(3, "Timeout: acer-swift-dev1", at=ago(100)),
+                                                                     comment(4, "Freed: acer-swift-dev1", at=ago(95))]}}
+    r = run(tmp, expired, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites().count(EXIT) <= 1,
+          f"the same with the open issue's stale claim past its timeout: one /exit of the pane in the tick, not one from "
+          f"the timeout and one from the closed claim ({r.rc}, {r.herdrwrites()}, {r.err[-300:]})")
+    for what, override in [
+            ("a work entry of another task", {"named": {"acer-swift/dev1": ["r-7"]}}),
+            ("a pane and entry of a task the closed PR does not name", {"named": {"acer-swift/dev1": ["r-25"]},
+                                                                         "herdr": {"acer-swift": {**herdr(), "procs": {
+                **herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "25"))}}}}),
+            ("no named work entry", {"named": {}}),
+            ("a pane of another repository", {"herdr": {"acer-swift": {**herdr(), "procs": {
+                **herdr()["procs"], "w1:p1": proc("dev1", tail=("o/s", "20"))}}}}),
+            ("two panes in its session", {"herdr": {"acer-swift": {**herdr(dev1="w1:p1"), "procs": {
+                **herdr()["procs"], "w1:p1": proc("dev1"), "w3:p1": proc("dev1")}}}}),
+            ("a Freed: after its claim", {"comments": {"o/r#21": [*review, comment(7, "Freed: acer-swift-dev1")]}})]:
+        r = run(tmp, {**live, **override}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.herdrwrites() and not r.units() and not r.ghwrites()
+              and "acer-swift-dev1: 1 entries in its work dir" in r.err,
+              f"a closed claim's pane still in its session with {what}: no /exit, unit or comment, and one line names "
+              f"the slot ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "comments": {}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.mutations() and "acer-swift-dev1: 1 entries in its work dir, 1 panes in its session, "
+                                               "no open claim" in r.err,
+          f"a stuck slot whose pane runs with no claim anywhere is named on its own line, not skipped silently "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
 
 
 def ago(minutes):
@@ -1829,16 +1934,17 @@ PROTECTED_FILES = [
     "scripts/glue-ratchet/pkgs/worker-start/worker_start.py.allow", "modules/core/users.nix",
     "modules/core/deploy-target.nix", "modules/core/remote-builds.nix", "modules/core/network.nix", "modules/core/fleet.nix",
     "lib/users.nix", "devenv.nix", "devenv.lock", "devenv.yaml", "hosts/acer-swift/ssh_known_hosts",
-    "scripts/glue-ratchet/modules/core/x.py.allow", "scripts/lint_ratchet.py", "scripts/glue-ratchet/scripts/y.py.allow"]
+    "scripts/glue-ratchet/modules/core/x.py.allow", "scripts/lint_ratchet.py", "scripts/glue-ratchet/scripts/y.py.allow",
+    ".sops.yaml", "secrets/.sops.yaml"]
 
 
 def check_merge(tmp):
     args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply")
-    merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--merge", "--match-head-commit", HEAD]
+    merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
             f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s) made on main {MAIN[:12]}, "
-            f"merged into main {MAIN}")
+            f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
         return run(tmp, world, slots=[], wip=wip, args=a)
@@ -1925,6 +2031,10 @@ def check_merge(tmp):
             ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None, None),
             ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None, None),
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
+            ("the kill switch label on the PR", ready(pr_labels=("agent:no-auto-merge",)), None,
+             "the agent:no-auto-merge label"),
+            ("the kill switch label on the linked issue", ready(issue_labels=("agent:no-auto-merge",)), None,
+             "the agent:no-auto-merge label"),
             ("an unlinked PR", {**ready(), "pulls": {MERGE_REPO: [pull(21, 2, ref="feature/x")]}}, None, None),
             ("a self-graded PR", self_graded, None, None),
             ("an implementer's PR on a branch naming another issue, graded by that implementer", other, None,
@@ -2237,11 +2347,13 @@ def check_unit(tmp, path, github_hosts):
     check(all(s["host"] in github_hosts for s in slots),
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
-    want = [slot(d, ["implement", "review", "fix"], host="acer-swift") for d in ("dev1", "dev2")]
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
+            for h, w in (("acer-swift", None), ("msi-ms7758", win)) for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer, implement, review and fix, no Pi slot, no asus slot, no msi slot "
-          f"while msi keeps its power window; a host that leaves the always-on set drops out, which fails closed ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer around the clock and on msi inside its power window, implement, "
+          f"review and fix, no Pi slot, no asus slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -2258,11 +2370,12 @@ def check_unit(tmp, path, github_hosts):
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
     got = {item: sid for sid, item, _ in r.claims()[:2]}
-    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 2
-          and {job for _, _, job in r.claims()} == {"implement"}
-          and len(set(got.values())) == 2,
-          f"the unit's own command implements herman's two ready issues on the two slots before the older "
-          f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 3
+          and r.claims()[2][1] == "sammasak/nixos-config#4" and {job for _, _, job in r.claims()} == {"implement"}
+          and len({sid for sid, _, _ in r.claims()}) == 3,
+          f"the unit's own command implements herman's two ready issues before the older nixos-config one, on three of "
+          f"its four slots (msi inside its window), and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
              "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
              "comments": {"sammasak/nixos-config#8": [claim(1, "dev1", "implement"),
@@ -2332,7 +2445,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
                      check_transitions):
             test(tmp)

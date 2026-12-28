@@ -11,8 +11,9 @@ unit switch-to-configuration counts as failed (an auto-restart after a non-zero 
 no record carries the constant rolled_back, units_restarted or failed_units (#1927); --record-failure writes one
 result=fail record with the rev's sha and prev, the last good deploy's, for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
 --live on a fake gh (merge subjects, PR bodies) and a fixture liveChecks: a Live-check exiting 0 is pass, 1 fail and no
-pass, an unbuildable one unknown; a PR without a whole Live-check line, a squash subject or a hostile name gets no
-entry, a name not in liveChecks.HOST or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
+pass, an unbuildable one unknown; a PR without a whole Live-check line or with a hostile name gets the batch's entry,
+the worst of every check of the host run once (pass, fail, unknown for a name nix is never handed, none without
+checks, unknown while staged, #2320), a name not in liveChecks.HOST or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
 staged boot runs nothing and is unknown; a failed gh or evaluation leaves an unknown run entry, no earlier sha records
 nothing, all exit 0; --record says live=fail, unknown, pass or none (#1972).
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
@@ -21,7 +22,8 @@ target or a cache has, signed by a trusted key, are not counted, nor is anything
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
 its own substituters and keys, never the target's; a failing cache makes the count unknown; every cache answers
 Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
---refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
+--refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs asks the builder window and its
+nodes only above 0 heavy builds or unknown, and leaves a known count that --run reuses.
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
@@ -62,6 +64,8 @@ if name == "git":
     print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
 elif name == "ssh":
     if args[-1] == "true":
+        with open(os.environ["FAKE_NIX"] + ".reach", "a") as f:
+            f.write(args[-2] + "\n")
         sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
     if args[-1].startswith("machinectl list"):
         with open(os.environ["FAKE_NIX"] + ".idle", "w") as f:
@@ -105,6 +109,8 @@ elif name == "machinectl":
     sys.stdout.write(os.environ.get("FAKE_MACHINES", ""))
     sys.exit(int(os.environ.get("FAKE_MACHINECTL_RC", "0")))
 elif name == "systemctl":
+    if args[:2] == ["is-active", "--quiet"]:
+        sys.exit(0 if args[2] in os.environ.get("FAKE_ACTIVE_UNITS", "").split() else 3)
     if args[:3] == ["show", "-P", "ActiveState"]:
         print(os.environ.get("FAKE_ACTIVE", "inactive"))
         sys.exit(0)
@@ -152,7 +158,9 @@ elif name == "nix":
     if args[0] == "eval" and os.environ.get("FAKE_VIEW_FAIL"):
         print("error: attribute 'toplevel' missing", file=sys.stderr)
         sys.exit(1)
-    if args[0] == "eval":
+    if args[0] == "eval" and args[-1].endswith("profiles.system.path.outPath"):
+        print("/nix/store/" + graph.get("profile", "0p-profile"))
+    elif args[0] == "eval":
         print(json.dumps({"drv": "/nix/store/" + graph["top"], "caches": graph["caches"], "keys": graph["keys"]}))
     elif args[:2] == ["config", "show"]:
         print(" ".join(graph["local_" + args[2].replace("-", "_")]))
@@ -397,8 +405,51 @@ def main():
         rc, err, ran, heavy = refuse([], FAKE_VIEW_FAIL="1")
         check(had and rc == 0 and ran and heavy == "unknown" and not (state / "lenovo.drv").exists(),
               f"a view that does not evaluate: the count is unknown and no STATE/HOST.drv is left ({had}, {rc}, {err!r})")
+
+        def needed(*extra, **env):
+            (state / "lenovo.rev").write_text(HEAD + "\n")
+            for f in ("nix-argv.reach", "nix-argv.calls"):
+                (t / f).unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--target", "lenovo", *extra,
+                          "--unit", "nix-builder-window.service", "--node", "msi-ms7758", "--", str(bins / "nix"), **env)
+            reach = (t / "nix-argv.reach").read_text().split() if (t / "nix-argv.reach").exists() else []
+            f = t / "nix-argv.calls"
+            calls = [c for c, _ in map(json.loads, f.read_text().splitlines())] if f.exists() else []
+            return rc, err, reach, calls
+
+        built = graph("needs-built.json", local_store=["0a-a", "0b-b", "0p-profile"])
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=built)
+        check(rc == 0 and reach == [] and "is built: no builder needed" in err
+              and [c[0] for c in calls] == ["eval", "path-info"]
+              and calls[0][-1] == f"{flake}?rev={HEAD}#deploy.nodes.lenovo.profiles.system.path.outPath"
+              and not any(a.startswith("ssh-ng://") for a in calls[1]),
+              f"--needs with the deploy profile at the due rev in this store: exit 0, neither the window nor msi asked, "
+              f"so black-pi deploys a built closure while msi is off (#2320) ({rc}, {reach}, {calls}, {err!r})")
+        light = graph("needs-light.json", target=["0a-a", "0b-b", "0c-c"])
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light)
+        check(rc == 1 and reach == [] and "would build and nix-builder-window.service is not active" in err,
+              f"--needs with every heavy build cached but the profile not built here: the toplevel and the light "
+              f"derivations still build, so a closed window skips and msi is never contacted ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light,
+                                       FAKE_ACTIVE_UNITS="nix-builder-window.service")
+        check(rc == 0 and reach == ["deploy@msi-ms7758"],
+              f"--needs, not built, window open: msi asked once and answering, exit 0 ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light,
+                                       FAKE_ACTIVE_UNITS="nix-builder-window.service", FAKE_SSH_RC="255")
+        check(rc == 1 and reach == ["deploy@msi-ms7758"] and "msi-ms7758 down or asleep" in err,
+              f"--needs, not built, msi not answering: skipped ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=built, FAKE_VIEW_FAIL="1")
+        check(rc == 1 and reach == [] and "could not tell whether lenovo" in err,
+              f"--needs whose profile does not evaluate is not built: the window closed skips it ({rc}, {err!r})")
+        on_target = graph("needs-target.json", target=["0p-profile"])
+        rc, err, reach, calls = needed(FAKE_GRAPH=on_target)
+        check(rc == 0 and reach == [] and len(calls) == 2 and "ssh-ng://deploy@lenovo" in calls[1],
+              f"--needs without --build-on local asks the target's store over ssh-ng ({rc}, {calls}, {err!r})")
+        rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--", str(bins / "nix"))
+        check(rc == 2 and "--needs needs --flake BASE, --target TARGET and nix after --" in err,
+              f"--needs without its target is a usage error ({rc})")
         (state / "lenovo.rev").unlink()
-        (state / "lenovo.heavy").unlink()
+        (state / "lenovo.heavy").unlink(missing_ok=True)
         rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
         check(rc == 1 and "no rev in" in err and not (state / "asus-b460m.sha").exists(),
               f"--record without a rev from the due check refuses and writes no sha ({rc}, {err!r})")
@@ -758,7 +809,7 @@ def main():
             return (len(got) == 2 and moved(got[:1], err.split("\n", 1)[0] + "\n", "merged", "deployed", "deployed", item)
                     and moved(got[1:], err.split("\n", 1)[1], "deployed", event, to, item))
 
-        def checked(old=OTHER, boot=False, **env):
+        def checked(old=OTHER, boot=False, verified=None, **env):
             shutil.rmtree(lstate, ignore_errors=True)
             lstate.mkdir()
             if boot:
@@ -768,6 +819,8 @@ def main():
             (lstate / "lenovo.rev").write_text(HEAD + "\n")
             if old:
                 (lstate / "lenovo.sha").write_text(old + "\n")
+            if verified:
+                (lstate / "lenovo.verified").write_text(verified + "\n")
             (lstate / "lenovo.live").write_text(json.dumps({
                 "9": {"sha": OTHER, "check": "good", "result": "pass", "at": 1},
                 "12": {"sha": OTHER, "check": "bad", "result": "pass", "at": 1}}))
@@ -782,22 +835,25 @@ def main():
         rc, err, got, nixed, asked = checked()
         results = {pr: (e["result"], e["check"]) for pr, e in got.items() if e["sha"] == HEAD}
         check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken"),
-                                      "15": ("unknown", ""), "18": ("pass", "good")}
+                                      "15": ("unknown", ""), "18": ("pass", "good"), "14": ("fail", "batch"),
+                                      "16": ("fail", "batch"), "17": ("fail", "batch")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
-              f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; no entry for a PR "
-              f"without a whole Live-check line or a hostile name; a squash subject read like a merge, a PR branch's own "
+              f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; a PR without a "
+              f"whole Live-check line or with a hostile name gets the batch's worst, fail (#2320); a squash subject read like a merge, a PR branch's own "
               f"commit not (#2037); a name not in "
               f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "15", "18"},
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
-        check((t / "live-ran").read_text().split() == ["localhost"] * 3,
-              f"--live runs each built check with the target as its one argument ({(t / 'live-ran').read_text()!r})")
+        check((t / "live-ran").read_text().split() == ["localhost"] * 5,
+              f"--live runs each built check with the target as its one argument, each named one and the batch's "
+              f"buildable two once ({(t / 'live-ran').read_text()!r})")
         evals = [a for a in nixed if a[0] == "eval"]
         builds = sorted(a[-1] for a in nixed if a[0] == "build")
         check(len(evals) == 1 and evals[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#liveChecks"]
-              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "broken", "good", "good")]
+              and builds == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in ("bad", "bad", "broken", "broken", "good", "good", "good")]
               and all(a[:3] == ["build", "--no-link", "--print-out-paths"] for a in nixed if a[0] == "build"),
               f"--live: one evaluation of the deployed rev's liveChecks, then a build of each named check found there "
+              f"and of every check once for the batch "
               f"({nixed})")
         sent = json.dumps([nixed, asked])
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
@@ -816,8 +872,12 @@ def main():
         rc, err, got, nixed, asked = checked()
         journal.unlink(missing_ok=True)
         rc, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
-        check(rc == 0 and journal.read_text().strip().endswith("live=fail"),
-              f"--record: a failed live check of this rev says live=fail ({rc}, {journal.read_text()!r})")
+        check(rc == 0 and journal.read_text().strip().endswith("live=fail")
+              and f" sha={HEAD[:7]} prev={OTHER[:7]} " in journal.read_text(),
+              f"--record: a failed live check of this rev says live=fail, and prev is the sha held before it, "
+              f"the batch's start ({rc}, {journal.read_text()!r})")
+        check(not (lstate / "lenovo.verified").exists() and (lstate / "lenovo.sha").read_text().strip() == HEAD,
+              f"--record with live=fail moves HOST.sha but writes no HOST.verified, so the batch stays owed (#2320)")
         got = moves()
         check(lived(got, err, "live_fail", "failed_live"),
               f"--record with live=fail fires merged deployed, then deployed live_fail -> failed_live ({got}, {err!r})")
@@ -827,6 +887,8 @@ def main():
         _, err = run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
         check(rc == 0 and got["11"]["result"] == "pass" and journal.read_text().strip().endswith("live=pass"),
               f"--live: a passing check alone: pass, and --record says live=pass ({got}, {journal.read_text()!r})")
+        check((lstate / "lenovo.verified").read_text().strip() == HEAD,
+              f"--record with live=pass writes the rev to HOST.verified, the next range's start (#2320)")
         got = moves()
         check(lived(got, err, "live_pass", "live"),
               f"--record with live=pass fires merged deployed, then deployed live_pass -> live ({got}, {err!r})")
@@ -856,6 +918,35 @@ def main():
                                              DEPLOY_DUE_LIVE_TIMEOUT="1")
         check(rc == 0 and got["19"]["result"] == "fail" and "ran past 1 s" in err and time.monotonic() - started < 20,
               f"--live: a check running past the timeout is fail ({rc}, {got}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #14 from sammasak/pool/x-14"),
+                                             FAKE_LIVE=json.dumps({}))
+        check(rc == 0 and "14" not in got and [a for a in nixed if a[0] == "build"] == [],
+              f"--live: a PR naming no check on a host with no liveChecks gets no batch entry, nothing built "
+              f"({rc}, {got}, {nixed})")
+        one = compare("Merge pull request #14 from sammasak/pool/x-14")
+        good = ["ok-check", checks["ok-check"]]
+        for live_set, want, why in (({"good": good}, "pass", "every check passing"),
+                                    ({"good": good, "fork_metrics": good}, "unknown",
+                                     "a check whose name nix is never handed, beside a passing one"),
+                                    ({"good": good, "broken": ["ok-check", None]}, "unknown",
+                                     "an unbuildable check beside a passing one")):
+            rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=one, FAKE_LIVE=json.dumps(live_set))
+            check(rc == 0 and got.get("14", {}).get("check") == "batch" and got["14"]["result"] == want
+                  and "fork_metrics" not in json.dumps(nixed),
+                  f"--live: a PR naming no check with {why}: the batch says {want} ({rc}, {got.get('14')}, {nixed})")
+        third = "c" * 40
+        rc, err, got, nixed, asked = checked(verified=third, FAKE_GH_SUBJECTS=compare(
+            "Merge pull request #11 from sammasak/pool/x-11"))
+        check(rc == 0 and asked and asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{third}...{HEAD}"],
+              f"--live reads the range from HOST.verified, not HOST.sha, so a batch that read fail or unknown is read "
+              f"again with the next ({asked[:1]})")
+        checked(boot=True)
+        (lstate / "lenovo.live").write_text(json.dumps({"11": {"sha": HEAD, "check": "good", "result": "pass", "at": 2}}))
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(journal.read_text().strip().endswith("mode=boot live=pass") and not (lstate / "lenovo.verified").exists(),
+              f"--record of a staged deploy writes no HOST.verified, even with every check passing "
+              f"({journal.read_text()!r})")
         unknown_run = {"sha": HEAD, "check": "", "result": "unknown"}
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
         check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
@@ -883,7 +974,8 @@ def main():
               f"--live: a rev whose liveChecks do not evaluate leaves an unknown run entry, exit 0 ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(boot=True)
         check(rc == 0 and not (t / "live-ran").exists() and [a for a in nixed if a[0] == "build"] == []
-              and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err,
+              and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err
+              and all(got[pr] == {**got[pr], "check": "batch", "result": "unknown"} for pr in ("14", "16", "17")),
               f"--live: a rev staged for the next boot runs no check, each named PR unknown ({rc}, {got}, {err!r})")
         journal.unlink(missing_ok=True)
         moves()

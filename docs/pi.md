@@ -94,12 +94,17 @@ off (one extra model call each per answer); title generation stays (one call of 
 notes, canvas, artifacts, calendar, automations and the code interpreter are off too, so turning built-in tools back on
 for one model brings back only the always-on ones. With built-in tools off, a file attached to a browser chat
 reaches the model only through the capability `file_context`, which is on (without it 0.14.3 drops the file
-silently). The embedding model cannot load here (`OFFLINE_MODE`, nothing cached), so `BYPASS_EMBEDDING_AND_RETRIEVAL`
-is on: an upload's text is extracted on acer (plain text, PDF through pypdf) and goes into the prompt whole, so a
-large file costs its full length in tokens; retrieval query generation is off, as its queries would go unused.
-Knowledge attached to a model is not used under native function calling: a Knowledge collection (#2279) needs that
-model's `builtin_tools` capability on, or legacy function calling, or a tool server, and is pasted whole while the
-bypass is on.
+silently). Embeddings and retrieval are on (`modules/homelab/assistant-knowledge.nix`, #2325): the embedding model is a
+store path served on loopback, so nothing downloads. An upload's text is extracted on acer (plain text, PDF through
+pypdf) and embedded; a file of up to 50000 characters still goes into the prompt whole (the package's
+`FULL_TEXT_THRESHOLD`), a larger one or a Knowledge collection by its best chunks (`RETRIEVAL_FULL_CONTEXT=False`).
+Retrieval query generation is off: the user's message is the query. Every chat runs native function calling with
+built-in tools off (#2365). Upstream 0.14.3 then skips model Knowledge, folder files and the forced web search; a
+three-line commit on the fork's `homelab` branch (`open_webui.utils.middleware`), which `pkgs/open-webui/default.nix`
+builds since #2368, runs all three when built-in tools are off. So a Knowledge collection (#2279) attached to a model
+is retrieved into the one model call of each message, and one picked in a chat with `#` is retrieved like an attached
+file. Only the web search path of that commit has a test (`assistant-search-vm`); model Knowledge and folder files
+inside a chat are not read live yet.
 
 Every setting in Open WebUI's admin menu comes from `modules/homelab/assistant.nix` (#2297). With
 `ENABLE_PERSISTENT_CONFIG=False` and `ENABLE_OAUTH_PERSISTENT_CONFIG=False`, 0.14.3 reads each key of `config.py`'s
@@ -122,16 +127,45 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Models | Defaults for every model pinned (`DEFAULT_MODEL_METADATA`); a per-model override is a database row, see below |
 | Subagents | Off (`ENABLE_SUBAGENTS=False`): each subagent is more calls on the one self-hosted model |
 | Analytics | On, the package default: it reads the local chat database, no egress |
-| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`); one connected, the fleet status server below (`TOOL_SERVER_CONNECTIONS` from `homelab.assistant.toolServers`, sorted by id; its type allows only loopback, no auth sent, no cookies and no `access_grants`, so admin-only), attached to every chat by `toolIds` in `DEFAULT_MODEL_METADATA`; Python tools off (`ENABLE_TOOLS=False`, as Functions) |
+| Integrations | Tool servers allowed (`ENABLE_TOOL_SERVERS=True`); each connection is a `homelab.assistant.toolServers` entry its server's module adds, rendered sorted by id into `TOOL_SERVER_CONNECTIONS` (its type allows only loopback, no auth sent, no cookies and no `access_grants`, so admin-only), not preselected for any chat (no `toolIds` in `DEFAULT_MODEL_METADATA`; the admin picks a server per chat in the composer), admitted at its port only for root and the assistant user (`modules/homelab/assistant-port.nix`), and runs as its own unit in an expendable slice with its own MemoryMax and OOMScoreAdjust 500, outside acer's counted budget, so assistant.service keeps its 1920M. Connected: the fleet status server below; GitHub (`modules/homelab/assistant-github.nix`) only once the owner's token file exists, below; Notes (`modules/homelab/assistant-notes-server.nix`, slice 1 of `docs/adr/0105-assistant-notes-and-calendar.md`), below. Python tools off (`ENABLE_TOOLS=False`, as Functions). Every chat runs native function calling (`DEFAULT_MODEL_PARAMS`, pinned in `modules/homelab/assistant-search.nix`, #2365): a chat with a server selected is one model call plus one per tool round, the tool specs riding in every call and round, at most 8 rounds per message (`CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS`); the approval mode default never asks. The loop runs in the browser's streamed chat flow; the chat API without it gets the `tool_calls` back. Legacy, before, cost a second model call with a server attached and ran one tool round only, which is why no server is preselected (#2362; readings in Web Search) |
 | Machines | Machines menu off in the declared environment (`MACHINE_CONNECTIONS=[]`) because it is an unrestricted shell with file writes (0.14.3's Open Terminal), replaced by the fixed `fleet_status` tool (`docs/adr/0107-assistant-fleet-status.md`); as with every setting here, an admin could still add a Machine in the running process (admin-only endpoints) and it is gone at the next restart. The tool `fleet_status(host, check)` runs one of three fixed checks, `uptime` (uptime and load), `failed` (`systemctl --failed`) and `generation` (`readlink /run/current-system`), on `lenovo-21CB001PMX`, `acer-swift` or `black-pi`, the fleet's hosts that never sleep, over SSH with acer's host key to a `fleet-status-<check>` user whose key has `restrict`, `from=` acer and that fixed `command=` (`modules/homelab/fleet-status.nix`, `modules/homelab/assistant-fleet.nix`). msi-ms7758 and asus-b460m are not wired and never contacted. No journal, no unit status, no deploy records, no shell |
-| Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings bypassed (`BYPASS_EMBEDDING_AND_RETRIEVAL`), Knowledge not usable offline (ADR 0105); Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
-| Web Search | Off (`ENABLE_WEB_SEARCH=False`, `WEB_SEARCH_ENGINE=""`): every engine but SearXNG is a hosted API with a key; SearXNG is a NixOS module, but a new always-on service that queries public engines from acer does not fit acer's memory budget today |
+| Documents | Text extraction in process (`CONTENT_EXTRACTION_ENGINE=""`: plain text, PDF through pypdf), embeddings from llama-cpp.service on loopback (`modules/homelab/assistant-knowledge.nix`, #2325: `BYPASS_EMBEDDING_AND_RETRIEVAL=False`, `EMBEDDING_ENGINE=openai`, `EMBEDDING_OPENAI_API_BASE_URL` on port 8116, `EMBEDDING_OPENAI_API_KEY` empty) with intfloat/multilingual-e5-small as a Q8_0 GGUF fetched by hash (`EMBEDDING_QUERY_PREFIX="query: "`, `EMBEDDING_CONTENT_PREFIX="passage: "`, as e5 expects), vectors in Chroma (`VECTOR_DB=chroma`); no reranker and no hybrid search (`RERANKING_MODEL=""`, `ENABLE_HYBRID_SEARCH=False`); nothing leaves acer (Knowledge, below); Tika, Docling, Mistral OCR and the other engines off (each needs its own server or a hosted key); Google Drive and OneDrive off (`ENABLE_GOOGLE_DRIVE_INTEGRATION`, `ENABLE_ONEDRIVE_INTEGRATION`: hosted) |
+| Web Search | On, admins only, through a local SearXNG (`modules/homelab/assistant-search.nix`): `ENABLE_WEB_SEARCH=True`, `WEB_SEARCH_ENGINE=searxng`, `SEARXNG_QUERY_URL=http://127.0.0.1:8888/search`, 3 results (`WEB_SEARCH_RESULT_COUNT`), snippets only (`BYPASS_WEB_SEARCH_WEB_LOADER=True`: acer fetches no result page) and no embedding (`BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=True`: #2325's embeddings are not used for results); the user-role permission off (`USER_PERMISSIONS_FEATURES_WEB_SEARCH=False`). In 0.14.3, forced web search runs only under legacy function calling (`open_webui.utils.middleware`, about lines 2806 to 2808). The native path offers search only as a built-in tool, and `builtin_tools=false` turns that off. #2326 therefore set `function_calling=legacy` for every chat; the fork's `homelab` commit (above) also runs the forced search when built-in tools are off, so since #2365 `DEFAULT_MODEL_PARAMS` sets `function_calling=native` and a search is still one model call carrying the results (`assistant-search-vm`; `assistant-search-vm-unpatched-seed`, on upstream's v0.14.3 tag, must fail). Read live on acer on 28 Dec: under legacy at 545d601, a plain message 1 model call and 1.47 s to first content (1.55 s before legacy), the same with the fleet status server attached 2 calls and 7.86 s, past the limit fixed in advance (double, or over 5 s), so #2362 preselects no server (`DEFAULT_MODEL_METADATA` carries no `toolIds`, pinned by `assistant-prompt-assertion`), after which a plain message took 1 call and 1.26 s (963b9ee); under native at a3bde7b, a plain message 1 call and 1.14 s, search on 1 call carrying the results (468 prompt tokens, 15.3 s to first content), and a browser chat with notes selected ran two `list_directory` rounds in one message and named real ADR files, where legacy stopped after one round. Context compaction runs inside the request. Search query generation stays off, so the search itself sends the user's message as the query with no extra call. SearXNG is `services.searx` (searx.service, `DynamicUser`, in `assistant-search.slice`, MemoryMax 160M, expendable outside acer's counted budget at `OOMScoreAdjust=500`), JSON format on, on 127.0.0.1:8888 only, opened only by root and the assistant user (nftables), engines Bing, Seznam and Mwmbl (#2364), all enabled by name, so one blocked engine leaves two. DuckDuckGo and keyless Brave are removed: measured from acer's address on 28 Dec, DuckDuckGo answered with a CAPTCHA on 10 of 10 queries, and Brave answered too many requests on the first and was suspended for the other nine. Relevance is weak and Swedish poor (Seznam is a Czech index, Mwmbl's is small, Bing answered 7 of 10). An engine that fails is skipped for 30 s, one that answers with a CAPTCHA for an hour and one that rate-limits or denies for 10 min; Open WebUI sends no timeout of its own, so SearXNG's 4 s engine timeout bounds a search, and `assistant-search-vm` fails unless exactly those three general engines are enabled; its secret key random per boot in a root-only `/run` file (no sops). **Leaves the LAN, accepted by the owner:** every query goes from acer to Microsoft (Bing), Seznam (Czechia) and Mwmbl, none to DuckDuckGo or Brave; with the web loader bypassed no result page is fetched. `assistant-search-vm` proves it offline with a stub engine |
 | Code Execution | On in the browser (`ENABLE_CODE_EXECUTION=True`, `CODE_EXECUTION_ENGINE=pyodide`): Pyodide and its wheels ship in the open-webui-frontend store path, so it runs on the phone at no server cost; unproven live. The code interpreter stays off (#2278) |
-| Interface | The package's defaults; banners and prompt suggestions saved here last until a restart |
+| Interface | The package's defaults, plus one pinned banner (`WEBUI_BANNERS`, ADR 0105): the model's host powers off at night, taken from asus's `power` entry in `modules/core/fleet.nix`; banners and prompt suggestions saved here last until a restart |
 | Audio | Speech to text in process: the local Whisper engine (`AUDIO_STT_ENGINE=""`) with faster-whisper from the package and `WHISPER_MODEL` set to a store path, Systran/faster-whisper-small at a pinned revision, fetched by hash (`WHISPER_COMPUTE_TYPE=int8`), so `HF_HUB_OFFLINE` stays on and nothing downloads; text to speech: the browser's own voices (`AUDIO_TTS_ENGINE=""`), nothing server side; realtime voice off (`AUDIO_REALTIME_ENABLED=False`: OpenAI's hosted API) |
 | Images & Videos | Off (`ENABLE_IMAGE_GENERATION`, `ENABLE_IMAGE_EDIT`, `ENABLE_IMAGE_PROMPT_GENERATION`, `ENABLE_VIDEO_GENERATION`): the engines are OpenAI and Gemini (hosted keys) or AUTOMATIC1111 and ComfyUI (a GPU acer lacks) |
 | Pipelines | Off: a pipelines server would be a second connection, and the only one is the gateway |
 | Database | Export and import, the package defaults; an imported config lands in memory only, as above |
+
+Notes, read-only (ADR 0105 slice 1): nixpkgs' `mcp-server-filesystem` 2.6.0 runs as `mcp-server-filesystem
+--transport streamable-http --read-only <dir>` on 127.0.0.1:8098 (`/mcp`), a `DynamicUser` with `IPAddressDeny=any`
+and `IPAddressAllow=localhost`, no state directory, in its own expendable `assistant-notes.slice` at 144M (peak 109.6 MiB in `assistant-notes-vm`, × 1.3, rounded up to 16M) with OOMScoreAdjust 500, outside acer's counted
+budget, so assistant.service keeps its 1920M (node peaked at 103 MiB resident in a local probe). `<dir>` is built at each deploy: one directory per source with the Markdown under `docs/` and the
+top-level `.md` files of llm-gateway, factum, herman, pi-harness, nix-audit, skills and devenv-platform (their pinned
+revisions), and nixos-config's `docs/` plus README.md, vision.md and goals.md. Forks (paddock, paddock-serve) are left out,
+and so is every path naming ARTEX (`docs/artex/`, ADR 0100), which stays the owner's call; other docs that mention
+ARTEX in passing are in. Three tools reach the model (`list_directory`, `search_files`, `read_text_file`); `search_files`
+matches names, not content. Private input docs enter acer's store, readable by any local account.
+
+GitHub, read-only (#2305): nixpkgs' `github-mcp-server` 1.14.0 runs as `github-mcp-server stdio --read-only
+--lockdown-mode --toolsets=issues,pull_requests,repos` under nixpkgs' `mcp-proxy` 0.13.0, which serves it on
+127.0.0.1:8096 at `/servers/github/mcp`. Its HTTP mode takes the GitHub token from each request's `Authorization`
+header, so Open WebUI would have to hold it; in stdio mode the server reads `GITHUB_PERSONAL_ACCESS_TOKEN`, and
+mcp-proxy's named server config gives that variable to the child alone. That config is a root-only sops template from
+secrets/github/assistant-read.yaml, loaded as the unit's credential (`LoadCredential`), never in the store, in a unit
+environment or readable by the assistant user. The unit is a `DynamicUser` with `IPAddressDeny` on the private, LAN,
+tailnet and link-local ranges and `IPAddressAllow` for loopback and the LAN resolver only: the address filter cannot
+name api.github.com, so public addresses stay open, and the binary's only host is api.github.com. Only root and the
+assistant user open its port (`modules/homelab/assistant-port.nix`). Of its 22 read-only tools five reach the model
+(`get_file_contents`, `issue_read`, `list_issues`, `list_pull_requests`, `pull_request_read`; about 2400 tokens of
+schema per request). Its 128M cap (mcp-proxy and the Go server peaked at 66 and 25 MiB resident in a local probe) is its own `assistant-github.slice`, expendable (`sam.memory.expendable`, OOMScoreAdjust 500) and outside acer's counted budget, so the kernel and systemd-oomd kill there first and assistant.service keeps its 1920M. Until
+the owner runs `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret github-assistant'` and the file is committed
+and deployed, acer declares no server, connection, port or secret. A stopped server or a dead token costs only the
+tools: the chat logs `Failed to connect to MCP server 'github'` or the call returns an error, and the reply comes.
+Issue and pull request text is untrusted input to the model (lockdown mode hides public items by authors without push
+access, a filter, not a boundary): with read-only tools only, the worst an injected instruction can do is disclose
+what the tools read inside the owner's own chat. Re-examine this before any write-capable tool is connected.
 
 What can still drift, as rows outside the `config` table that persistent config does not cover: per-model overrides
 and custom models (the `model` table: a model's system prompt, parameters and capabilities beat
@@ -152,6 +186,29 @@ three times faster and lighter, but much weaker in Swedish; it is a four-hash ch
 the phone. The microphone needs a secure context, which chat.sammasak.dev is; the edge's chat route sets no CSP,
 Permissions-Policy or body limit. The unit has no ffmpeg: faster-whisper decodes the browser's WebM or MP4 itself,
 and only a recording over Open WebUI's 20 MB limit (many minutes) would need ffmpeg to compress it, and fails.
+
+Knowledge (#2325) embeds outside assistant.service: the owner writes Swedish, and both multilingual models compared
+are 470.6 MB of fp32 weights (about 449 MiB in process), which on top of voice's 1685 MiB `MemoryPeak` does not fit
+the assistant's 1920M `MemoryMax`. The model is intfloat/multilingual-e5-small (MIT, 118M parameters, 94 languages, Swedish among
+them), as a Q8_0 GGUF (132 MB on disk) from janusz-bit/multilingual-e5-small-gguf at a pinned revision, fetched by
+hash. intfloat publishes no GGUF, so it was checked once against intfloat's own `model.safetensors` at revision
+614241f6: its F32 tensors are byte-identical, its Q8_0 tensors dequantize to the official values within Q8_0
+rounding (worst error 0.0041), and its vocabulary matches but for the mask token. The upstream `services.llama-cpp`
+module runs `llama-server --embedding --pooling mean` with it on 127.0.0.1:8116 (`DynamicUser`, `IPAddressDeny=any`
+but localhost, no devices; only root and the assistant user open the port, through `homelab.assistant.backendPorts`
+and `modules/homelab/assistant-port.nix`), in `assistant-embeddings.slice` with its own `MemoryMax` of 384M, expendable
+(`sam.memory.expendable`, `OOMScoreAdjust=500`): it holds no state, so a kill fails one upload or query and the unit
+restarts. The user role gets no Knowledge workspace and no chat upload (`USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS=False`,
+`USER_PERMISSIONS_CHAT_FILE_UPLOAD=False`); 0.14.3 enforces the first on the server, the second only in the interface
+and its built-in file tools, not on `/api/v1/files/`. A reranker is off: the smallest multilingual one,
+BAAI/bge-reranker-v2-m3, is 568M parameters (about 2.3 GB) and a second pass per query. Chroma's vectors are not in
+the nightly backup: after a restore, the admin's Knowledge reindex rebuilds them from the uploads. `assistant-vm`
+creates a Knowledge collection as the owner, uploads one document of two English paragraphs and one Swedish, and with
+no network asks in Swedish for the English spare-key paragraph and in English for the Swedish bicycle one, k=1 each
+(a pending user gets 401), once after boot and once after voice; it fails if either unit reaches its cap or saw an OOM
+kill. `assistant-vm-knowledge-seed` points llama-server at a missing model file and must fail. Live on acer at df93bec:
+a probe file uploaded and processed, and retrieval returned its text for an English question and the same question in
+Swedish; llama-cpp.service peaked at 144 MiB. Not read live: a Knowledge collection used inside a chat answer.
 
 Its stored OAuth session row (the Authentik tokens) is deleted at the first chat: the provider issues no refresh token,
 and Open WebUI refreshes any token within 5 minutes of expiry, which a 5 minute access token always is. That is

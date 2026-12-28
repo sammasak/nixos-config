@@ -117,7 +117,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
-  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+  the WIP limit (2 by day, 1 in the fleet's night) of deployed batches awaiting live, `factory_wip_batches_total`, or,
+  while the textfile lacks that series, of PRs awaiting live; or when it is missing, stale or not finite, or the batch
+  total is no count.
 - **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
   in flight (a latest claim on a slot outside `--slots` counts as in flight: the pass cannot see it); an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
@@ -176,7 +178,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   for a PR of its `pool/<repo>-<N>` branch or first `Closes #N`, and `Freed:` or `Stuck:` on that item; a last claim
   stuck twice, or none found, is logged and left (#2298). A slot whose last claim, on an open or a closed item, already has its
   `Freed:` takes the chain too when an `Unmatched:` after that `Freed:` names the pane's item, for that item's task
-  (a session started after the free and reaped, acer dev1, 27 Dec); with none it is logged and left. A reap whose pane still runs its session 30 s
+  (a session started after the free and reaped, acer dev1, 27 Dec), or with no such `Unmatched:`, when `~/work` holds one
+entry and worker-metrics' `worker_work_entry_info` names it `<name>-<N>`, for that task (a session started by hand
+after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A reap whose pane still runs its session 30 s
   after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
