@@ -890,13 +890,13 @@ def main():
         check(rc == 0 and asked and asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{third}...{HEAD}"],
               f"--live reads the range from HOST.verified, not HOST.sha, so a batch that read fail or unknown is read "
               f"again with the next ({asked[:1]})")
-        for boot_left in (True,):
-            rc, err, got, nixed, asked = checked(boot=boot_left, FAKE_GH_SUBJECTS=compare(
-                "Merge pull request #11 from sammasak/pool/x-11"))
-            journal.unlink(missing_ok=True)
-            run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
-            check(not (lstate / "lenovo.verified").exists(),
-                  f"--record of a staged deploy writes no HOST.verified, even with every check passing ({got})")
+        checked(boot=True)
+        (lstate / "lenovo.live").write_text(json.dumps({"11": {"sha": HEAD, "check": "good", "result": "pass", "at": 2}}))
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(journal.read_text().strip().endswith("mode=boot live=pass") and not (lstate / "lenovo.verified").exists(),
+              f"--record of a staged deploy writes no HOST.verified, even with every check passing "
+              f"({journal.read_text()!r})")
         unknown_run = {"sha": HEAD, "check": "", "result": "unknown"}
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="compare/")
         check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
