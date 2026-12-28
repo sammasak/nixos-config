@@ -118,7 +118,6 @@ in
         description = "The assistant's Machines connection to ${h}";
         wantedBy = [ "sockets.target" ];
         listenStreams = [ "127.0.0.1:${toString ports.${h}}" ];
-        after = [ "assistant-port-firewall.service" ];
         socketConfig = {
           Accept = true;
           MaxConnections = 6;
