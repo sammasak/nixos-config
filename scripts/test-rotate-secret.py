@@ -25,7 +25,7 @@ SAMPLES = {
     "tailscale": "tskey-auth-k1A2b3C4d5-" + "x" * 30,
     "wifi": "c0rrect horse!#%&()~",
 }
-WRONG = {"brave-search": "short", "claude": "sk-ant-api03-xyz", "cloudflare": "short", "github": "gho_" + "a" * 36,
+WRONG = {"brave-search": "https://api-dashboard.search.brave.com/app/keys", "claude": "sk-ant-api03-xyz", "cloudflare": "short", "github": "gho_" + "a" * 36,
          "github-assistant": "ghp_" + "a" * 36,
          "tailscale": "tskey-client-abc123456789", "wifi": "has$dollar1"}
 

@@ -16,6 +16,15 @@ let
     envFiles = lib.toList c.systemd.services.searx-init.serviceConfig.EnvironmentFile;
     failed = failed c;
   };
+  keyFile = builtins.pathExists ../secrets/homelab/brave-search.yaml;
+  braveOn = [
+    {
+      name = "braveapi";
+      disabled = false;
+      inactive = false;
+      api_key = "$BRAVE_API_KEY";
+    }
+  ];
   absentOk =
     f:
     f.keepOnly == keyless
@@ -26,24 +35,27 @@ let
   presentOk =
     f:
     f.keepOnly == keyless ++ [ "braveapi" ]
-    &&
-      f.brave == [
-        {
-          name = "braveapi";
-          disabled = false;
-          inactive = false;
-          api_key = "$BRAVE_API_KEY";
-        }
-      ]
+    && f.brave == braveOn
     &&
       f.envFiles == [
         "/run/assistant-search.env"
         fixture
       ]
     && f.failed == [ ];
-  absent = facts acer.config;
+  liveOk =
+    f:
+    if keyFile then
+      f.keepOnly == keyless ++ [ "braveapi" ]
+      && f.brave == braveOn
+      && f.secret
+      && lib.length f.envFiles == 2
+      && lib.head f.envFiles == "/run/assistant-search.env"
+      && f.failed == [ ]
+    else
+      absentOk f;
+  live = facts acer.config;
   present = facts (extend {
-    homelab.assistant.search.braveKeyFile = fixture;
+    homelab.assistant.search.braveKeyFile = lib.mkForce fixture;
   });
   leaked = facts (extend {
     services.searx.settings.use_default_settings.engines.keep_only = lib.mkForce (
@@ -51,7 +63,7 @@ let
     );
   });
   stored = facts (extend {
-    homelab.assistant.search.braveKeyFile = "${builtins.storeDir}/brave.env";
+    homelab.assistant.search.braveKeyFile = lib.mkForce "${builtins.storeDir}/brave.env";
   });
 in
 {
@@ -60,8 +72,13 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         assistant-search-brave-eval =
-          assert lib.assertMsg (absentOk absent)
-            "assistant-search-brave-eval: acer without secrets/homelab/brave-search.yaml is not exactly the keyless engines with no secret: ${builtins.toJSON absent}";
+          assert lib.assertMsg (liveOk live)
+            "assistant-search-brave-eval: acer ${
+              if keyFile then
+                "with secrets/homelab/brave-search.yaml does not enable braveapi with its secret and env file"
+              else
+                "without secrets/homelab/brave-search.yaml is not exactly the keyless engines with no secret"
+            }: ${builtins.toJSON live}";
           assert lib.assertMsg (presentOk present)
             "assistant-search-brave-eval: with a key file acer does not enable braveapi with the key substituted at runtime only: ${builtins.toJSON present}";
           assert lib.assertMsg (

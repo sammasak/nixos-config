@@ -59,6 +59,7 @@ flake-modules/assistant-github-check.nix ../secrets/github/assistant-read.yaml
 CLAUDE.md homelab/brave-search.yaml
 modules/homelab/assistant-secrets.nix ../../secrets/homelab/brave-search.yaml
 flake-modules/assistant-search-brave-check.nix secrets/homelab/brave-search.yaml
+flake-modules/assistant-search-brave-check.nix ../secrets/homelab/brave-search.yaml
 # Open WebUI's OIDC client secret and session key, encrypted after its rule and gated consumers land (#2174)
 CLAUDE.md homelab/assistant.yaml
 modules/homelab/authentik.nix ../../secrets/homelab/assistant.yaml
