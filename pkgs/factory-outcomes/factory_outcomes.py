@@ -1012,7 +1012,8 @@ def wraps(pr: dict[str, Any]) -> bool:
 
 
 def reviewing(comments: list[dict[str, Any]]) -> bool:
-    """Whether a review claim (Slot: <slot> / Job: review) has no Done: and no Timeout: <slot> after it (#2397)."""
+    """Whether a review claim (Slot: <slot> / Job: review) has no later Done: (any slot's) nor Timeout: <slot>
+    (#2397)."""
     claimed: set[str] = set()
     for c in comments:
         body = c.get("body") or ""

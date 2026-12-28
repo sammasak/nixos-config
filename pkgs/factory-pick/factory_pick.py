@@ -12,10 +12,11 @@ tick, with --match-head-commit after re-reading head, labels, state, main, its n
 reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
 whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, with no grade under 9
 on that head in or after its comment or in any of its PR reviews or review comments, with no review claim
-that has no Done: or Timeout: of its slot after it (read again before the merge, #2397), with an Evidence: line naming a
-command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in exec-pool-push-filter's `--
-<slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on
-the current main (a carry included) and names `hosts=n/m` with every host's toplevel drvPath evaluated (#2352), that
+without a later Done: (any slot's, as closing reads it) or Timeout: of its slot (read again before the merge,
+#2397), with an Evidence: line naming a command and its result (`<command> -> <result>` or `<command>: <result>`)
+and ends in exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest
+prove/pr-plus-main status on that head is success on the current main (a carry included) and names `hosts=n/m`
+with every host's toplevel drvPath evaluated (#2352), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, and, under the WIP limit or
 while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not yet
@@ -206,7 +207,7 @@ def failing(comments: list[tuple[int, str]], sha: str, after: int) -> bool:
 
 
 def reviewing(comments: list[tuple[int, str]]) -> bool:
-    """Whether a review claim has no Done: and no Timeout: of its slot after it (#2397)."""
+    """Whether a review claim has no later Done: (any slot's, as closing reads it) nor Timeout: of its slot (#2397)."""
     claimed: set[str] = set()
     for _, body in sorted(comments):
         first = body.split("\n", 1)[0].rstrip()

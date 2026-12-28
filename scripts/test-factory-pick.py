@@ -1996,6 +1996,9 @@ def check_merge(tmp):
           f"and mergeable is merged with --match-head-commit after the PR, its issue and main are read again, then the "
           f"merge comment names the grade, the proof and main ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
     opened = [*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review")]
+    r = go(ready(comments=[*opened[:-1], claim(95, "dev2", "fix")]))
+    check(r.rc == 0 and r.merges() == [merge] and "an open review claim" not in r.err,
+          f"a 9/10 PR with an open fix claim and no review claim is merged ({r.rc}, {r.merges()}, {r.err[-300:]})")
     for what, end in [("its Done:", "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1"),
                       ("the picker's Timeout:", "Timeout: acer-swift-pi1")]:
         r = go(ready(comments=[*opened, comment(96, end)]))
