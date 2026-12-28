@@ -1,7 +1,6 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
-  servers = acer.config.homelab.assistant.toolServers;
   failed =
     env:
     map (a: a.message) (
@@ -21,19 +20,12 @@ let
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
-    DEFAULT_MODEL_METADATA = builtins.toJSON (
-      {
-        capabilities = {
-          builtin_tools = false;
-          file_context = true;
-        };
-      }
-      // lib.optionalAttrs (servers != { }) {
-        toolIds = lib.mapAttrsToList (
-          id: s: if s.type == "mcp" then "server:mcp:${id}" else "server:${id}"
-        ) servers;
-      }
-    );
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";

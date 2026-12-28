@@ -31,7 +31,7 @@ Facts that decide the mechanism:
   lines 150 to 178), checked again on every call (`open_webui.utils.tools`, `connect_mcp_server`, line 252).
   `config.function_name_filter_list` trims the tools sent to the model (same function, lines 288 to 295). A model's
   `meta.toolIds` attach a tool to every browser chat (`open_webui.utils.middleware` lines 2451 to 2453, 3078 to 3079),
-  so `DEFAULT_MODEL_METADATA` can carry it.
+  so `DEFAULT_MODEL_METADATA` could carry it; since 28 Dec it carries none, see the Web Search row of `docs/pi.md`.
 - nixpkgs carries `mcp-server-filesystem` 2.6.0 (the official modelcontextprotocol server). It serves Streamable HTTP
   on `HOST` (default 127.0.0.1) and `PORT` at `/mcp`, rejects non-localhost Origins, takes its directories on the
   command line only (no client Roots over HTTP), and `--read-only` serves only its ten read-only tools. Its
@@ -53,8 +53,9 @@ loopback listener, with `IPAddressDeny=any`, `IPAddressAllow=localhost`, `Protec
 assistant.service's cap (1920M to 1792M), so the budget's sum does not move. An nftables rule in the pattern of
 modules/homelab/assistant-port.nix lets only root and the `assistant` user open that port. Open WebUI gets one
 pinned `TOOL_SERVER_CONNECTIONS` entry: type `mcp`, id `notes`, `auth_type` `none`, `forward_cookies` false, no
-`access_grants`, `function_name_filter_list` `list_directory,search_files,read_text_file`; and `toolIds`
-`["server:mcp:notes"]` joins the capability in `DEFAULT_MODEL_METADATA`. An assertion beside the pinned one fails
+`access_grants`, `function_name_filter_list` `list_directory,search_files,read_text_file`. The server is not
+preselected: under legacy function calling a preselected server costs every message a second model call (measured
+7.86 s against 1.47 s to first content), so the admin selects notes per chat. An assertion beside the pinned one fails
 evaluation if a connection gains `access_grants`, a forwarding auth type (`session`, `system_oauth`) or cookies.
 Expected added input: the three tool schemas, about 700 tokens per request.
 
