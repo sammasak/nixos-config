@@ -47,7 +47,16 @@ in
               { pkgs, ... }:
               {
                 systemd.services.assistant.serviceConfig.ExecStart = lib.mkForce "${
-                  lib.getExe (pkgs.openWebui.overridePythonAttrs { patches = [ ]; })
+                  lib.getExe (
+                    pkgs.openWebui.overridePythonAttrs {
+                      src = pkgs.fetchFromGitHub {
+                        owner = "open-webui";
+                        repo = "open-webui";
+                        tag = "v0.14.3";
+                        hash = "sha256-GQe3ETy15YefcNu089zRIjszoBKFA+9jK5j6guLluqg=";
+                      };
+                    }
+                  )
                 } serve --host 127.0.0.1 --port 8095";
               }
             )).config.rawTestDerivation;
