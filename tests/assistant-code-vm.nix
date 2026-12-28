@@ -109,6 +109,7 @@ acerPkgs.testers.runNixOSTest {
       homelab.assistant = {
         enable = true;
         secretsFile = "/run/assistant-vm.env";
+        jupyter.enable = true;
       };
       environment.systemPackages = [ signin ];
       networking.hosts."127.0.0.1" = [ idp ];
@@ -233,7 +234,7 @@ acerPkgs.testers.runNixOSTest {
           tasks = machine.succeed(f"cat {cg}/pids.peak 2>/dev/null || echo unknown").strip()
           cap = int(machine.succeed("systemctl show -P MemoryMax assistant-jupyter.slice"))
           limits = machine.succeed("systemctl show -p CPUQuotaPerSecUSec -p TasksMax -p OOMScoreAdjust assistant-jupyter.service")
-          print(f"assistant-code-vm: memory.peak {memory // 2**20} MiB of {cap // 2**20} MiB, pids.peak {tasks}, {limits.split()}")
+          print(f"READING assistant-jupyter.slice MemoryPeak {memory // 2**20} MiB of MemoryMax {cap // 2**20} MiB, pids.peak {tasks}, {limits.split()}")
           assert memory < cap, f"assistant-code-vm: Jupyter reached its memory cap: {memory} of {cap}"
 
       with subtest("without the proxy Jupyter stops, and the next run starts it again"):
