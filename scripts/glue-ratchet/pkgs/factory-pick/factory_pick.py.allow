@@ -10,3 +10,4 @@ python	+8	#2298	the leftover free of a slot whose open claim was already freed, 
 python	+11	#2320	the leftover free of a slot whose claim was already freed with no Unmatched: pane, by the one work entry worker_work_entry_info names (acer dev1 and dev2, 28 Dec), and the shared Prometheus sample read (#2320)
 python	+10	#2320	the WIP count read from factory_wip_batches_total when the exporter writes it, a non-count unknown (#2320)
 python	+2	#2320	the agent:no-auto-merge kill switch and the grade's Evidence: line quoted in the picker's squash-merge comment (#2320 slice 1)
+python	+4	#2320	the sub-9 grade in a PR review or review comment refused in the tick and the merge re-read (rule 2, #2320 gap 3)
