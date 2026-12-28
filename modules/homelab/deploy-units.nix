@@ -21,11 +21,13 @@ let
     ${deployerAttr} = {
       calendar = null;
       needs = [ ];
+      needsOnlyToBuild = false;
     };
   };
   target = h: table.${h}.deploy.hostname or h;
   fleetName = h: table.${h}.hostDir or h;
   windowed = h: (fleet.hosts.${fleetName h}.power or null) != null;
+  gating = hc: lib.optionals (!hc.needsOnlyToBuild) hc.needs;
   rebooting = lib.filterAttrs (h: _: !windowed h) cfg.hosts;
   times =
     spec:
@@ -82,13 +84,13 @@ let
         || early h n power.wake at.first
         || at.last + timeout * 60 + 120 > minutes power.off
       )
-    ) ([ h ] ++ hc.needs);
+    ) ([ h ] ++ gating hc);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
   onDuty = n: (fleet.hosts.${fleetName n}.alwaysOnUntilOwnerSays or null) != null;
   everyDay =
     h: hc:
     let
-      nodes = lib.filter windowed ([ h ] ++ hc.needs);
+      nodes = lib.filter windowed ([ h ] ++ gating hc);
     in
     days hc.calendar != null && nodes != [ ] && lib.all onDuty nodes;
   onCalendar =
@@ -126,6 +128,11 @@ in
               type = lib.types.listOf lib.types.str;
               default = [ ];
               description = "Deploy nodes besides the target that the deploy needs up, such as its builder: each unreachable one skips the run, as the target does.";
+            };
+            needsOnlyToBuild = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Ask the needs only when the deploy would build: deploy-due --needs counts the heavy builds at the due rev, at 0 runs with none of them, else needs nix-builder-window active (for the fleet builder) and each one reachable; the timer need not sit inside their windows.";
             };
           };
         }
@@ -207,11 +214,36 @@ in
                 fleetName n == fleet.builder && builderWindow != null
               ) "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet nix-builder-window.service"
               ++ [ "${due} --reachable ${target n}" ]
-            ) hc.needs
-            ++ [
-              "${due} --repo ${remote} ${h}"
-              "${due} --healthy ${target h}"
-            ]
+            ) (gating hc)
+            ++ [ "${due} --repo ${remote} ${h}" ]
+            ++ lib.optional (hc.needsOnlyToBuild && hc.needs != [ ]) (
+              lib.escapeShellArgs (
+                [
+                  due
+                  "--needs"
+                  h
+                  "--flake"
+                  flake
+                  "--target"
+                  (target h)
+                  "--build-on"
+                  (if table.${h}.deploy.remoteBuild then "target" else "local")
+                ]
+                ++ lib.optionals (lib.any (n: fleetName n == fleet.builder) hc.needs && builderWindow != null) [
+                  "--unit"
+                  "nix-builder-window.service"
+                ]
+                ++ lib.concatMap (n: [
+                  "--node"
+                  (target n)
+                ]) hc.needs
+                ++ [
+                  "--"
+                  "${config.nix.package}/bin/nix"
+                ]
+              )
+            )
+            ++ [ "${due} --healthy ${target h}" ]
             ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
             ExecStart = "${due} --run ${h} --flake ${flake} --target ${target h} --build-on ${
               if table.${h}.deploy.remoteBuild then "target" else "local"

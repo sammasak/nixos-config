@@ -49,7 +49,14 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     (deploy-rs without remoteBuild) this host's, with its own (nix config show). `nix build --dry-run --store
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
     toplevel alone. That evaluation's toplevel drvPath goes to STATE/HOST.drv as "SHA DRV", none when it fails.
-    --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
+    --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown. A known count left for the
+    same SHA (STATE/HOST.drv and STATE/HOST.heavy, as --needs leaves it) is reused, not taken again.
+deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [--unit UNIT] [--node NODE]... -- PREFIX
+    the heavy builds of HOST at STATE/HOST.rev, counted as --run counts them and left for it: at 0, exit 0 without
+    asking anything more, since nothing builds and no builder is needed (#2320: black-pi deploys a built closure while
+    msi is off). Else, unknown included, exit 1 unless UNIT here is active and then each NODE answers ssh, in that
+    order, so a closed builder window never contacts its builder. A known count for that rev is reused, so a skipped
+    heavy deploy does not evaluate again at each timer tick.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -419,12 +426,38 @@ def healthy(a: argparse.Namespace) -> int:
     return 1
 
 
+def counted(a: argparse.Namespace, head: str) -> str | None:
+    drvf, heavyf = a.state / f"{a.run}.drv", a.state / f"{a.run}.heavy"
+    if not drvf.exists() or not heavyf.exists() or drvf.read_text().split()[:1] != [head]:
+        return None
+    n = heavyf.read_text().strip()
+    return None if n == "unknown" else n
+
+
+def needs(a: argparse.Namespace, prefix: list[str]) -> int:
+    head = deployed(a.state, a.run)
+    if head is None:
+        return 1
+    heavy = counted(a, head) or count(a, prefix, f"{a.flake}?rev={head}", head)
+    if heavy == "0":
+        say(f"0 heavy builds for {a.run} at {head[:12]}: no builder needed")
+        return 0
+    if a.unit and subprocess.run(["systemctl", "is-active", "--quiet", a.unit], check=False).returncode != 0:
+        say(f"{heavy} heavy builds for {a.run} and {a.unit} is not active: skipped, its builder not asked")
+        return 1
+    for node in a.node:
+        if subprocess.run([*SSH, f"deploy@{node}", "true"], check=False).returncode != 0:
+            say(f"{heavy} heavy builds for {a.run} and {node} down or asleep: skipped")
+            return 1
+    return 0
+
+
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
     flake = f"{a.flake}?rev={head}"
-    heavy = count(a, prefix, flake, head)
+    heavy = counted(a, head) or count(a, prefix, flake, head)
     say(f"{heavy} heavy builds for {a.run} on {a.target}")
     if a.refuse_heavy and heavy != "0":
         say(f"--refuse-heavy: {heavy} heavy builds, not deploying {head[:12]} to {a.run}")
@@ -617,8 +650,11 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("--live", metavar="HOST")
+    mode.add_argument("--needs", metavar="HOST")
     mode.add_argument("host", nargs="?")
-    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating")
+    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating; with --needs: "
+                   "one that must be active above 0 heavy builds")
+    p.add_argument("--node", action="append", default=[], help="with --needs: a node that must answer ssh above 0")
     p.add_argument("--flake", help="with --run or --live: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run, --live or --pending: the host deploy-rs logs in to")
     p.add_argument("--github", help="with --live: the OWNER/NAME whose PRs gh reads")
@@ -640,6 +676,11 @@ def main(argv: list[str]) -> int:
         return pending(a)
     if a.healthy:
         return healthy(a)
+    if a.needs:
+        if not a.flake or not a.target or not prefix:
+            p.error("--needs needs --flake BASE, --target TARGET and nix after --")
+        a.run = a.needs
+        return needs(a, prefix)
     if a.run:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")

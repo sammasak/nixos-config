@@ -21,7 +21,8 @@ target or a cache has, signed by a trusted key, are not counted, nor is anything
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
 its own substituters and keys, never the target's; a failing cache makes the count unknown; every cache answers
 Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
---refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
+--refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs asks the builder window and its
+nodes only above 0 heavy builds or unknown, and leaves a known count that --run reuses.
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
@@ -62,6 +63,8 @@ if name == "git":
     print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
 elif name == "ssh":
     if args[-1] == "true":
+        with open(os.environ["FAKE_NIX"] + ".reach", "a") as f:
+            f.write(args[-2] + "\n")
         sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
     if args[-1].startswith("machinectl list"):
         with open(os.environ["FAKE_NIX"] + ".idle", "w") as f:
@@ -105,6 +108,8 @@ elif name == "machinectl":
     sys.stdout.write(os.environ.get("FAKE_MACHINES", ""))
     sys.exit(int(os.environ.get("FAKE_MACHINECTL_RC", "0")))
 elif name == "systemctl":
+    if args[:2] == ["is-active", "--quiet"]:
+        sys.exit(0 if args[2] in os.environ.get("FAKE_ACTIVE_UNITS", "").split() else 3)
     if args[:3] == ["show", "-P", "ActiveState"]:
         print(os.environ.get("FAKE_ACTIVE", "inactive"))
         sys.exit(0)
@@ -397,6 +402,53 @@ def main():
         rc, err, ran, heavy = refuse([], FAKE_VIEW_FAIL="1")
         check(had and rc == 0 and ran and heavy == "unknown" and not (state / "lenovo.drv").exists(),
               f"a view that does not evaluate: the count is unknown and no STATE/HOST.drv is left ({had}, {rc}, {err!r})")
+
+        def needed(keep=False, **env):
+            (state / "lenovo.rev").write_text(HEAD + "\n")
+            if not keep:
+                for f in ("lenovo.drv", "lenovo.heavy"):
+                    (state / f).unlink(missing_ok=True)
+            for f in ("nix-argv.reach", "nix-argv.calls"):
+                (t / f).unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--target", "lenovo",
+                          "--unit", "nix-builder-window.service", "--node", "msi-ms7758", "--", str(bins / "nix"), **env)
+            reach = (t / "nix-argv.reach").read_text().split() if (t / "nix-argv.reach").exists() else []
+            heavyf = state / "lenovo.heavy"
+            return rc, err, heavyf.read_text().strip() if heavyf.exists() else None, reach
+
+        def shown():
+            f = t / "nix-argv.calls"
+            return [c for c, _ in map(json.loads, f.read_text().splitlines())
+                    if c[:2] == ["derivation", "show"]] if f.exists() else []
+        cached = graph("needs-cached.json", target=["0a-a", "0b-b", "0c-c"])
+        rc, err, heavy, reach = needed(FAKE_GRAPH=cached)
+        check(rc == 0 and heavy == "0" and reach == [] and "no builder needed" in err,
+              f"--needs at 0 heavy builds: exit 0, and neither the window nor msi is asked, so black-pi deploys a "
+              f"built closure while msi is off (#2320) ({rc}, {heavy}, {reach}, {err!r})")
+        (t / "nix-argv.calls").unlink(missing_ok=True)
+        rc, err, ran, heavy = refuse([], FAKE_GRAPH=cached)
+        check(rc == 0 and ran and heavy == "0" and shown() == [],
+              f"--run reuses the count --needs left for the same rev: no derivation is shown again ({shown()})")
+        rc, err, heavy, reach = needed()
+        check(rc == 1 and heavy == "2" and reach == [] and "nix-builder-window.service is not active" in err,
+              f"--needs above 0 with the builder window closed: skipped, and msi is never contacted "
+              f"({rc}, {heavy}, {reach}, {err!r})")
+        rc, err, heavy, reach = needed(keep=True, FAKE_ACTIVE_UNITS="nix-builder-window.service")
+        check(rc == 0 and reach == ["deploy@msi-ms7758"] and shown() == [],
+              f"--needs above 0 with the window open: msi asked once and answering, exit 0; the rev's count is "
+              f"reused, not taken again ({rc}, {reach}, {shown()}, {err!r})")
+        rc, err, heavy, reach = needed(FAKE_ACTIVE_UNITS="nix-builder-window.service", FAKE_SSH_RC="255")
+        check(rc == 1 and reach == ["deploy@msi-ms7758"] and "msi-ms7758 down or asleep" in err,
+              f"--needs above 0 with msi not answering: skipped ({rc}, {reach}, {err!r})")
+        rc, err, heavy, reach = needed(FAKE_GRAPH=broken)
+        check(rc == 1 and heavy == "unknown" and reach == [],
+              f"--needs with an unknown count needs the builder like a heavy one ({rc}, {heavy}, {err!r})")
+        rc, err, heavy, reach = needed(keep=True, FAKE_GRAPH=broken, FAKE_ACTIVE_UNITS="nix-builder-window.service")
+        check(rc == 0 and heavy == "unknown" and shown(),
+              f"an unknown count is never reused: --needs counts again ({rc}, {heavy}, {shown()})")
+        rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--", str(bins / "nix"))
+        check(rc == 2 and "--needs needs --flake BASE, --target TARGET and nix after --" in err,
+              f"--needs without its target is a usage error ({rc})")
         (state / "lenovo.rev").unlink()
         (state / "lenovo.heavy").unlink()
         rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
