@@ -40,6 +40,7 @@ let
           inherit (inputs.pi-harness) rev;
         };
         openWebui = final.callPackage ../pkgs/open-webui { };
+        openWebuiMaps = final.callPackage ../pkgs/open-webui-maps { };
         authentik = final.callPackage ../pkgs/authentik/package.nix { };
         artex = inputs.artex.packages.${final.stdenv.hostPlatform.system}.default;
         piOffload = final.callPackage ../pkgs/pi-offload/package.nix {

@@ -12,8 +12,8 @@ let
   src = fetchFromGitHub {
     owner = "sammasak";
     repo = "open-webui";
-    rev = "dd63cdd5ee1124ca10ac73bdea8fae7744dc5be5";
-    hash = "sha256-GQe3ETy15YefcNu089zRIjszoBKFA+9jK5j6guLluqg=";
+    rev = "7b38b91d774dc263613579981d9169ea4d070a71";
+    hash = "sha256-b7zdlTph30Qt9z68LCfUhUzOD7GGMv4r3rwAQMcQGq4=";
   };
 
   python3Packages' = python3Packages.overrideScope (
