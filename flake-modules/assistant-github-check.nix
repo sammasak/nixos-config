@@ -140,6 +140,16 @@ in
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-github-vm: a write tool is served" ];
         };
+        assistant-github-vm-legacy-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-github-vm-legacy-seed";
+          drv =
+            (test {
+              systemd.services.assistant.environment.DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-github-vm: a chat with a tool server selected is not one model request carrying its tools"
+          ];
+        };
       };
     };
 }

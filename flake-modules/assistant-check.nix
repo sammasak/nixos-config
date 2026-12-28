@@ -58,9 +58,12 @@ let
     WEB_SEARCH_RESULT_COUNT = "3";
     BYPASS_WEB_SEARCH_WEB_LOADER = "True";
     BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
-    DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
+    DEFAULT_MODEL_PARAMS = ''{"function_calling":"native"}'';
   };
-  wanted = promptCut // ownerChoice // friendGuard // webSearch;
+  toolLoop = {
+    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
+  };
+  wanted = promptCut // ownerChoice // friendGuard // webSearch // toolLoop;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -99,7 +102,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export) and web search through the local SearXNG: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), web search through the local SearXNG under native function calling and the tool loop cap: $facts"
               exit 1
             fi
             touch $out

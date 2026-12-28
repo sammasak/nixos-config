@@ -225,7 +225,14 @@ acerPkgs.testers.runNixOSTest {
           assert "toolIds" not in json.loads(text)["DEFAULT_MODEL_METADATA"], f"assistant-github-vm: a tool server is preselected for every chat: {text}"
           status, text = api("GET", "/api/v1/tools/", owner)
           assert status == 200 and "server:mcp:github" in [t["id"] for t in json.loads(text)], f"assistant-github-vm: the owner has no github tool: {status} {text}"
+          log = "/run/assistant-github-vm-gateway/requests.jsonl"
+          machine.succeed(f"touch {log}")
+          before = len(machine.succeed(f"cat {log}").splitlines())
           chat(owner)
+          sent = [json.loads(line) for line in machine.succeed(f"cat {log}").splitlines()[before:]]
+          assert len(sent) == 1 and sent[0]["tools"], (
+              f"assistant-github-vm: a chat with a tool server selected is not one model request carrying its tools: {sent}")
+          print(f"PASS: one model request with {len(sent[0]['tools'])} tools: {sent[0]['tools']}")
           print("MEASURED: assistant-github-vm memory", show("assistant-github.slice", "MemoryMax", "MemoryPeak"), show("assistant-github.service", "OOMScoreAdjust"), show("assistant.service", "MemoryMax", "MemoryPeak"))
           machine.succeed("systemctl stop assistant-github.service")
           since = machine.succeed("date +%s").strip()
