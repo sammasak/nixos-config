@@ -82,7 +82,7 @@ let
     paths = import ./modules/workers/heavy-lock-wrappers.nix {
       inherit (pkgs) writeShellScriptBin nix;
       flock = "${pkgs.util-linux}/bin/flock";
-      logger = "${pkgs.util-linux}/bin/logger";
+      logger = "${pkgs.coreutils}/bin/true";
     };
   };
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''

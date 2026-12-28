@@ -10,6 +10,7 @@ bullets, and row files kept off the union (a row main rewords or drops against a
 import importlib.util
 import os
 import pathlib
+import select
 import shutil
 import subprocess
 import sys
@@ -436,14 +437,15 @@ if wrappers:
                                    "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(120)",
                                    str(lock)], stdout=subprocess.PIPE, text=True)
         try:
-            expect(holder.stdout is not None and holder.stdout.readline() == "held\n", "heavy lock: the holder took it")
+            ready = holder.stdout is not None and select.select([holder.stdout], [], [], 30)[0]
+            expect(bool(ready) and holder.stdout.readline() == "held\n", "heavy lock: the holder took it within 30 s")
             plain = subprocess.run(["nix-instantiate", "--parse", "w.nix"], cwd=repo, capture_output=True, text=True,
-                                   env=held)
+                                   env=held, timeout=60)
             expect(plain.returncode == 75, f"heavy lock: a plain parse waits on the held lock: {plain.returncode}")
             r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "glue", "w.nix"], cwd=repo,
-                               capture_output=True, text=True, env=held)
-            expect(r.returncode == 0, f"heavy lock: the ratchet's parse runs while another process holds the lock: "
-                   f"{r.returncode} {r.stderr}")
+                               capture_output=True, text=True, env=held, timeout=60)
+            expect(r.returncode == 0 and "1 changed file(s) checked" in r.stdout, f"heavy lock: the ratchet's parse runs while another process holds the lock: "
+                   f"{r.returncode} {r.stdout} {r.stderr}")
         finally:
             holder.kill()
             holder.wait()
