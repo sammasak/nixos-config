@@ -124,7 +124,7 @@ in
     (lib.mkIf cfg.asus.enable asus)
     base
     (lib.mkIf cfg.piLane.enable piLane.settings)
-    (lib.mkIf cfg.assistant.enable assistant.settings)
+    (lib.mkIf cfg.assistant.enable (assistant.settings catalog))
   ];
 
   homelab.sqliteBackups.llm-gateway = {
@@ -235,8 +235,7 @@ in
     message = "homelab.llmGateway.assistant.enable requires an enabled tier-3 model on a self-hosted provider (homelab.llmGateway.asus.enable): the gateway refuses a project whose models reach nothing.";
   }
   ++ piLane.assertions piLane.settings.projects
-  ++ assistant.assertions assistant.settings.projects
-  ++ lib.optionals cfg.assistant.enable (assistant.assertions catalog.projects)
+  ++ lib.optionals cfg.assistant.enable (assistant.assertions catalog catalog.projects)
   ++ lib.optionals cfg.piLane.enable (piLane.assertions catalog.projects)
   ++ (import ./llm-gateway-asus.nix { inherit lib; }).gateway {
     inherit base;

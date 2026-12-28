@@ -149,6 +149,10 @@ in
           ${lib.boolToString (!persistent host)} || fail "${host}: a window timer is Persistent"
           if grep -q '^Conflicts=' ${close host}; then fail "${host}: the close unit conflicts with the window, so the window's 21:00 start kills it (Result=signal, a failed unit)"; fi
           grep -qxF 'ExecStart=${systemctl host} stop nix-builder-window.service' ${close host} || fail "${host}: the close unit does not stop the window, which removes its machines link"
+          for base in "2026-12-19 12:00:00" "2026-12-20 10:00:00" "2026-12-16 22:00:00"; do
+            next=$(${pkgs.systemd}/bin/systemd-analyze calendar --base-time="$base" ${lib.escapeShellArg (nixos host).timers.nix-builder-window-close.timerConfig.OnCalendar} | sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p')
+            [[ -n "$next" && ! "$next" > "$(date -d "$base 1 day" '+%F %T')" ]] || fail "${host} $TZ: the close timer leaves a window opened at $base open past a day (next close $next, #2316)"
+          done
         '';
     in
     {
@@ -167,7 +171,7 @@ in
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
+          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
           touch $out
         '';
       };

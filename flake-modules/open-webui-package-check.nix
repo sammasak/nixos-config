@@ -17,6 +17,9 @@ in
           assert lib.assertMsg (
             pkg.drvPath == (acer.pkgs.callPackage ../pkgs/open-webui { }).drvPath
           ) "open-webui-package: the overlay's openWebui is not pkgs/open-webui";
+          assert lib.assertMsg (
+            pkg.src.owner == "sammasak" && pkg.src.repo == "open-webui"
+          ) "open-webui-package: the source is not the fork sammasak/open-webui";
           assert lib.assertMsg (!pkg.meta.license.free) "open-webui-package: the licence is no longer unfree";
           assert lib.assertMsg (
             !acer.config.nixpkgs.config.allowUnfree

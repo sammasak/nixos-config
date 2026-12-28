@@ -17,8 +17,10 @@
 
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/journal-collector.nix
+    ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/fork-metrics.nix
+    ../../modules/homelab/fork-sync.nix
     ../../modules/homelab/factory-outcomes.nix
     ../../modules/homelab/factory-pick.nix
     ../../modules/homelab/herdr-metrics.nix
@@ -159,8 +161,9 @@
         msi-ms7758.calendar = "Mon-Fri 09..16:10";
         asus-b460m.calendar = "Mon-Fri 09..16:50";
         black-pi = {
-          calendar = "Mon-Fri 09..16:30";
+          calendar = "*-*-* 09..19:30";
           needs = [ "msi-ms7758" ];
+          needsOnlyToBuild = true;
         };
       };
     };

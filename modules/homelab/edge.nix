@@ -98,95 +98,157 @@ let
     }
   '';
   sites = {
-    artex = ''
-      header >Content-Security-Policy "${artexPolicy}"
-      route {
-        @outside not remote_ip ${config.sam.fleet.lanCidr}
-        respond @outside 403
-        @unclean vars_regexp {http.request.uri} ^[^?]*(%|//|/[.][.]?(/|[?]|$))
-        respond @unclean 404
-        import authentik
-        @read {
-          method GET HEAD
-          path_regexp read ${artexServed "GET"}
+    artex = {
+      icon = "status/security-high";
+      about = "ARTEX, the assessment console (ADR 0100)";
+      host = listeners.artex-ui.host;
+      caddy = ''
+        header >Content-Security-Policy "${artexPolicy}"
+        route {
+          @outside not remote_ip ${config.sam.fleet.lanCidr}
+          respond @outside 403
+          @unclean vars_regexp {http.request.uri} ^[^?]*(%|//|/[.][.]?(/|[?]|$))
+          respond @unclean 404
+          import authentik
+          @read {
+            method GET HEAD
+            path_regexp read ${artexServed "GET"}
+          }
+          @write {
+            method POST
+            path_regexp write ${artexServed "POST"}
+          }
+          @ui {
+            method GET HEAD
+            not path /api /api/*
+          }
+          vars @read artex_served 1
+          vars @write artex_served 1
+          vars @ui artex_served 1
+          @served vars artex_served 1
+          reverse_proxy @served ${artexUi}
+          respond 404
         }
-        @write {
-          method POST
-          path_regexp write ${artexServed "POST"}
+      '';
+    };
+    auth = {
+      icon = "status/dialog-password";
+      about = "Authentik, the sign-in every gated name sends you to";
+      host = config.networking.hostName;
+      caddy = ''
+        respond /outpost.goauthentik.io/auth/* 404
+        reverse_proxy ${authentik} {
+          ${authentikHost}
         }
-        @ui {
-          method GET HEAD
-          not path /api /api/*
+      '';
+    };
+    chat = {
+      icon = "actions/chat-message-new";
+      about = "Open WebUI, the assistant chat";
+      host = config.networking.hostName;
+      caddy = ''
+        route {
+          @outside not remote_ip ${config.sam.fleet.lanCidr}
+          respond @outside 403
+          request_header -X-Authentik-*
+          reverse_proxy ${assistant}
         }
-        vars @read artex_served 1
-        vars @write artex_served 1
-        vars @ui artex_served 1
-        @served vars artex_served 1
-        reverse_proxy @served ${artexUi}
-        respond 404
-      }
-    '';
-    auth = ''
-      respond /outpost.goauthentik.io/auth/* 404
-      reverse_proxy ${authentik} {
-        ${authentikHost}
-      }
-    '';
-    chat = ''
-      route {
-        @outside not remote_ip ${config.sam.fleet.lanCidr}
-        respond @outside 403
-        request_header -X-Authentik-*
-        reverse_proxy ${assistant}
-      }
-    '';
-    grafana = ''
-      route {
-        import authentik
-        reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
-      }
-    '';
-    llm-gateway = ''
-      @api path /v1 /v1/*
-      handle @api {
-        reverse_proxy 127.0.0.1:${toString listeners.gateway-api.port}
-      }
-      handle {
-        respond 404
-      }
-    '';
+      '';
+    };
+    grafana = {
+      icon = "actions/view-grid";
+      about = "Grafana, the dashboards and alerts";
+      host = listeners.grafana.host;
+      caddy = ''
+        route {
+          import authentik
+          reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
+        }
+      '';
+    };
+    llm-gateway = {
+      icon = "status/network-transmit-receive";
+      about = "The LLM gateway's /v1 API, by project key";
+      host = listeners.gateway-api.host;
+      caddy = ''
+        @api path /v1 /v1/*
+        handle @api {
+          reverse_proxy 127.0.0.1:${toString listeners.gateway-api.port}
+        }
+        handle {
+          respond 404
+        }
+      '';
+    };
     # alloy-otlp checks the bearer token itself
-    otlp = ''
-      @denied not remote_ip ${lib.concatStringsSep " " otlpSources}
-      handle @denied {
-        respond 403
-      }
-      handle {
-        reverse_proxy 127.0.0.1:${toString config.sam.fleet.otlpPort}
-      }
-    '';
-    ntfy = "reverse_proxy ${hosts.${ntfy.host}.address}:${toString ntfy.port}";
+    otlp = {
+      icon = "status/network-receive";
+      about = "OTLP intake for the harnesses' telemetry, fleet only";
+      host = config.networking.hostName;
+      caddy = ''
+        @denied not remote_ip ${lib.concatStringsSep " " otlpSources}
+        handle @denied {
+          respond 403
+        }
+        handle {
+          reverse_proxy 127.0.0.1:${toString config.sam.fleet.otlpPort}
+        }
+      '';
+    };
+    ntfy = {
+      icon = "legacy/preferences-system-notifications";
+      about = "ntfy, the fleet's push notifications";
+      inherit (ntfy) host;
+      caddy = "reverse_proxy ${hosts.${ntfy.host}.address}:${toString ntfy.port}";
+    };
     # herman's deploy/nginx.conf: hashed wasm/js/css that exist immutable and never the SPA fallback, the rest no-cache
-    herman = ''
-      root * ${pkgs.hermanWeb}
-      @hashed {
-        path *.wasm *.js *.css
-        not path /sw.js
-        file
-      }
-      header @hashed Cache-Control "public, max-age=31536000, immutable"
-      header ?Cache-Control no-cache
-      @spa {
-        not path *.wasm *.js *.css /manifest.json /favicon.ico
-        not file
-      }
-      rewrite @spa /index.html
-      encode gzip
-      file_server {
-        precompressed gzip
-      }
-    '';
+    herman = {
+      icon = "legacy/web-browser";
+      about = "herman, a static web app from its Nix build";
+      host = config.networking.hostName;
+      caddy = ''
+        root * ${pkgs.hermanWeb}
+        @hashed {
+          path *.wasm *.js *.css
+          not path /sw.js
+          file
+        }
+        header @hashed Cache-Control "public, max-age=31536000, immutable"
+        header ?Cache-Control no-cache
+        @spa {
+          not path *.wasm *.js *.css /manifest.json /favicon.ico
+          not file
+        }
+        rewrite @spa /index.html
+        encode gzip
+        file_server {
+          precompressed gzip
+        }
+      '';
+    };
   };
+  fleetHosts = lib.mapAttrs' (
+    name: h:
+    lib.nameValuePair (h.hostDir or name) {
+      inherit name;
+      inherit (h) roles;
+    }
+  ) (import ../../flake-modules/hosts.nix).configurations.nixos;
+  apexMap =
+    c:
+    import ./apex-map { inherit lib pkgs; } {
+      inherit domain sites;
+      inherit (c.sam.fleet) hosts night;
+      edge = c.networking.hostName;
+      roles = fleetHosts;
+      vhosts = lib.attrNames c.services.caddy.virtualHosts;
+      probed = c.sam.fleet.sites;
+      dashboards = map (d: import d { inherit lib; }) [
+        ./monitoring/dashboards/factory-map.nix
+        ./monitoring/dashboards/home.nix
+      ];
+      probes = lib.importJSON ./monitoring/dashboards/edge.json;
+    };
 in
 {
   imports = [
@@ -234,17 +296,28 @@ in
     '';
     virtualHosts =
       lib.mapAttrs' (
-        name: extraConfig:
+        name: site:
         lib.nameValuePair "${name}.${domain}" {
           useACMEHost = domain;
-          inherit extraConfig;
+          extraConfig = site.caddy;
         }
       ) sites
       // {
-        # a name the wildcard DNS and certificate cover but no site serves, the apex too; Caddy's own answer would be an
+        # a name the wildcard DNS and certificate cover but no site serves; Caddy's own answer would be an
         # empty 200. The default log name would carry the literal `*`
+        ${domain} = {
+          useACMEHost = domain;
+          extraConfig = ''
+            route {
+              @outside not remote_ip ${config.sam.fleet.lanCidr}
+              respond @outside 403
+              import authentik
+              root * ${apexMap config}
+              file_server
+            }
+          '';
+        };
         "*.${domain}" = {
-          serverAliases = [ domain ];
           useACMEHost = domain;
           logFormat = "output file ${config.services.caddy.logDir}/access-unserved.log";
           extraConfig = "respond 404";
@@ -340,30 +413,66 @@ in
       inherit (config.sam.fleet) lanCidr;
       metricsPort = listeners.edge-metrics.port;
       inherit authentikMetrics;
+      apexRoot = "${apexMap config}";
       planted = [ ];
     })
   ];
 
-  sam.checks.edge-inside-names =
-    pkgs.runCommand "edge-inside-names-check" { nativeBuildInputs = [ pkgs.python3 ]; }
-      ''
-        python3 -I ${./test-edge.py} ${
-          pkgs.writeText "edge-inside-names-facts.json" (
-            builtins.toJSON {
-              inherit (config.sam.fleet) zone;
-              failing = {
-                host = failedAssertions config;
-                edgeSite =
-                  failedAssertions
-                    (extendModules {
-                      modules = [
-                        { services.caddy.virtualHosts."loki.${config.sam.fleet.zone}".extraConfig = "respond 200"; }
-                      ];
-                    }).config;
-              };
-            }
-          )
-        }
+  sam.checks = {
+    edge-inside-names =
+      pkgs.runCommand "edge-inside-names-check" { nativeBuildInputs = [ pkgs.python3 ]; }
+        ''
+          python3 -I ${./test-edge.py} ${
+            pkgs.writeText "edge-inside-names-facts.json" (
+              builtins.toJSON {
+                inherit (config.sam.fleet) zone;
+                failing = {
+                  host = failedAssertions config;
+                  edgeSite =
+                    failedAssertions
+                      (extendModules {
+                        modules = [
+                          { services.caddy.virtualHosts."loki.${config.sam.fleet.zone}".extraConfig = "respond 200"; }
+                        ];
+                      }).config;
+                };
+              }
+            )
+          }
+          touch $out
+        '';
+    apex-map =
+      let
+        declared =
+          c:
+          lib.filter (n: n != domain && !lib.hasInfix "*" n && !lib.hasInfix "://" n) (
+            lib.attrNames c.services.caddy.virtualHosts
+          );
+        planted =
+          (extendModules {
+            modules = [
+              {
+                services.caddy.virtualHosts."planted.${domain}" = {
+                  useACMEHost = domain;
+                  extraConfig = "respond 200";
+                };
+              }
+            ];
+          }).config;
+        lists = c: ''
+          ${lib.concatMapStrings (n: ''
+            grep -qF 'href="https://${n}/"' ${apexMap c}/index.html || { echo "${apexMap c}/index.html misses ${n}"; exit 1; }
+          '') (declared c)}
+        '';
+      in
+      pkgs.runCommandLocal "apex-map-check" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+        ${lists config}
+        ${lists planted}
+        cp ${./apex-map/plan.js} plan.js
+        cp ${./apex-map/test-plan.js} test-plan.js
+        echo '{"type": "module"}' > package.json
+        node --test test-plan.js
         touch $out
       '';
+  };
 }

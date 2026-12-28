@@ -52,6 +52,13 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
     toplevel alone. That evaluation's toplevel drvPath goes to STATE/HOST.drv as "SHA DRV", none when it fails.
     --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
+deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [--unit UNIT] [--node NODE]... -- PREFIX
+    exit 0 without asking anything more when the building store (as for --run) already holds the output of
+    deploy.nodes.HOST.profiles.system.path at STATE/HOST.rev, deploy-rs's activatable wrapper of the toplevel: then
+    nothing builds, light derivations included, and no builder is needed (#2320: black-pi deploys a built closure
+    while msi is off). Else, an unreadable store or evaluation included, exit 1 unless UNIT here is active and then each
+    NODE answers ssh, in that order, so a closed builder window never contacts its builder. PREFIX is the lane's flock
+    and nix, as with --run, so the query never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -63,16 +70,19 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     runs since its boot: after the count it deploys nothing and exits 0, so --live and --record follow. An unreadable
     link on either side exits 1 and deploys nothing.
 deploy-due --repo URL --record HOST
-    one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
-    wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
+    one platform `deploy` record (result=ok; prev, the first 7 of STATE/HOST.sha before it, none without one, so
+    prev..sha is the batch it deployed, as in --healthy's and --record-failure's records; seconds since
+    deploy-HOST.service's ExecStart began, so the deploy lane's wait counts and its conditions do not) for the rev
+    --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
     exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
     mode=switch, and live: fail, unknown or pass, the worst of the STATE/HOST.live entries for that rev, none
     without one. Before the sha, STATE/HOST.top gets "REV DRV PREV PREVDRV": DRV from STATE/HOST.drv when that names
     this rev and a store .drv, else unknown, and PREV, PREVDRV the sha STATE/HOST.sha held (kept as it is when that
-    was this rev already) and the drvPath the old
-    STATE/HOST.top gave that sha, unknown when it gave none; STATE/HOST.drv goes with STATE/HOST.heavy.
+    was this rev already) and the drvPath the old STATE/HOST.top gave that sha, unknown when it gave none;
+    STATE/HOST.drv goes with STATE/HOST.heavy. Only a live switch whose live is pass also writes the rev to
+    STATE/HOST.verified, the start of the next --live range.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
@@ -94,10 +104,15 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of BASE?rev=REV#liveChecks.HOST names the checks there,
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
-    "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); a PR
-    without a line gets no entry; one whose body is unread or whose NAME is not there is unknown, and so is every one
-    while STATE/HOST.boot exists (the rev runs only after a reboot); a "run" entry for the rev, unknown, is written
-    first and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown.
+    "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
+    whose body is unread or whose NAME is not there is unknown, and so is every one while STATE/HOST.boot exists (the
+    rev runs only after a reboot). Each PR of the range without a line gets one batch entry, check "batch": every
+    liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
+    whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
+    with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
+    and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown. The
+    range starts at STATE/HOST.verified, the last rev --record saw pass, else at STATE/HOST.sha: a batch that read
+    fail, unknown or none, or ran staged, is read again with the next one, never cleared by moving past it.
     Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
     a deploy."""
 
@@ -289,6 +304,11 @@ def seconds(unit: str) -> str:
     return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
 
 
+def last_good(state: pathlib.Path, host: str) -> str:
+    was = rev_in(state / f"{host}.sha")
+    return "none" if was == "unknown" else was[:7]
+
+
 def write(state: pathlib.Path, name: str, sha: str) -> None:
     state.mkdir(parents=True, exist_ok=True)
     (state / f".{name}").write_text(sha + "\n")
@@ -441,9 +461,35 @@ def healthy(a: argparse.Namespace) -> int:
     revf = a.state / f"{host}.rev"
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
-                    f"sha={sha}"], check=False)
+                    f"sha={sha}", f"prev={last_good(a.state, host)}"], check=False)
     moved(host, rev_in(revf), "merged", "skipped")
     return 1
+
+
+def needs(a: argparse.Namespace, prefix: list[str]) -> int:
+    head = deployed(a.state, a.run)
+    if head is None:
+        return 1
+    store = [] if a.build_on == "local" else ["--store", f"ssh-ng://deploy@{a.target}"]
+    try:
+        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path.outPath"
+        path = nix(prefix, "eval", "--raw", node).strip()
+        built = path in present(prefix, store, [path])
+    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
+        say(f"could not tell whether {a.run} at {head[:12]} is built: {detail}")
+        built = False
+    if built:
+        say(f"{a.run} at {head[:12]} is built: no builder needed")
+        return 0
+    if a.unit and subprocess.run(["systemctl", "is-active", "--quiet", a.unit], check=False).returncode != 0:
+        say(f"{a.run} at {head[:12]} would build and {a.unit} is not active: skipped, its builder not asked")
+        return 1
+    for node in a.node:
+        if subprocess.run([*SSH, f"deploy@{node}", "true"], check=False).returncode != 0:
+            say(f"{a.run} at {head[:12]} would build and {node} down or asleep: skipped")
+            return 1
+    return 0
 
 
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
@@ -506,8 +552,7 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
             checks[pr] = None
             continue
         line = LIVE_LINE.search(body)
-        if line:
-            checks[pr] = line[1]
+        checks[pr] = line[1] if line else ""
     return checks
 
 
@@ -542,14 +587,14 @@ def entries(state: pathlib.Path, host: str) -> dict[str, object]:
 
 
 def live(a: argparse.Namespace, prefix: list[str]) -> int:
-    host, shaf = a.live, a.state / f"{a.live}.sha"
+    host, shaf, verf = a.live, a.state / f"{a.live}.sha", a.state / f"{a.live}.verified"
     new = deployed(a.state, host)
     staged, bootedf = (a.state / f"{host}.boot").exists(), a.state / f"{host}.booted"
     owed = None if staged or new is None else preboot(bootedf)
     if owed:
         bootedf.unlink(missing_ok=True)
         say(f"{host} booted its staged deploy: live checks from its pre-boot sha {owed[:12]}")
-    old = owed or (shaf.read_text().strip() if shaf.exists() else "")
+    old = rev_in(verf) if rev_in(verf) != "unknown" else owed or (shaf.read_text().strip() if shaf.exists() else "")
     if new is None or not re.fullmatch(r"[0-9a-f]{40}", old) or old == new:
         say(f"no earlier good deploy of {host} before this rev: no live checks")
         return 0
@@ -561,10 +606,12 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         say(f"could not list the PRs from {old[:12]} to {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
     flake = f"{a.flake}?rev={new}"
+    bare = [pr for pr, name in checks.items() if name == ""]
+    checks = {pr: name for pr, name in checks.items() if name != ""}
     try:
         programs = json.loads(nix(prefix, "eval", "--json", f"{flake}#liveChecks", "--apply",
                                   f"l: builtins.mapAttrs (_: d: d.meta.mainProgram or null) "
-                                  f"(l.{json.dumps(host)} or {{ }})")) if checks else {}
+                                  f"(l.{json.dumps(host)} or {{ }})")) if checks or bare else {}
     except (subprocess.CalledProcessError, OSError, ValueError) as e:
         say(f"could not evaluate liveChecks.{host} at {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
@@ -578,7 +625,15 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),
                        "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
                        if known and not staged else "unknown"}
-    say(f"{len(results)} live checks of {len(checks)} named for {host} at {new[:12]}")
+    if bare and isinstance(programs, dict) and programs:
+        ran = {"unknown"} if staged else {verdict(prefix, f"{flake}#liveChecks.{host}.{name}", program, a.target)
+                                          if LIVE_NAME.fullmatch(name) else "unknown"
+                                          for name, program in sorted(programs.items())}
+        batch = next((r for r in ("fail", "unknown", "pass") if r in ran), "unknown")
+        say(f"the batch's {len(programs)} checks of liveChecks.{host} at {new[:12]}: {batch} for #{', #'.join(bare)}")
+        results |= {pr: {"sha": new, "check": "batch", "at": int(time.time()), "result": batch} for pr in bare}
+    say(f"{len(results)} live entries for {host} at {new[:12]}: {len(checks)} PRs naming a check, {len(bare)} "
+        f"read by the batch")
     got = {**entries(a.state, host), **results}
     got.pop("run", None)
     write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))
@@ -599,7 +654,8 @@ def record(a: argparse.Namespace) -> int:
     boot, checked = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
-                          f"heavy_builds={heavy}", f"mode={'boot' if boot else 'switch'}", f"live={checked}"],
+                          f"prev={last_good(a.state, a.record)}", f"heavy_builds={heavy}",
+                          f"mode={'boot' if boot else 'switch'}", f"live={checked}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
@@ -615,6 +671,8 @@ def record(a: argparse.Namespace) -> int:
     if was != head:
         write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'} {was} {prev or 'unknown'}")
     write(a.state, f"{a.record}.sha", head)
+    if checked == "pass" and not boot:
+        write(a.state, f"{a.record}.verified", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
     drvf.unlink(missing_ok=True)
@@ -633,7 +691,8 @@ def record_failure(a: argparse.Namespace) -> int:
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     say(f"deploy-{host}.service ended with {result}: recording result=fail for {sha}")
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=fail", f"reason={result}",
-                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}"], check=False)
+                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}", f"prev={last_good(a.state, host)}"],
+                   check=False)
     moved(host, rev_in(revf), "merged", "failed")
     return 0
 
@@ -656,8 +715,12 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("--live", metavar="HOST")
+    mode.add_argument("--needs", metavar="HOST")
     mode.add_argument("host", nargs="?")
-    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating")
+    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating; with --needs: "
+                   "one that must be active when HOST's deploy would build")
+    p.add_argument("--node", action="append", default=[],
+                   help="with --needs: a node that must answer ssh when HOST's deploy would build")
     p.add_argument("--flake", help="with --run or --live: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run, --live or --pending: the host deploy-rs logs in to")
     p.add_argument("--github", help="with --live: the OWNER/NAME whose PRs gh reads")
@@ -679,6 +742,11 @@ def main(argv: list[str]) -> int:
         return pending(a)
     if a.healthy:
         return healthy(a)
+    if a.needs:
+        if not a.flake or not a.target or not prefix:
+            p.error("--needs needs --flake BASE, --target TARGET and nix after --")
+        a.run = a.needs
+        return needs(a, prefix)
     if a.run:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")

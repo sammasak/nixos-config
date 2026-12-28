@@ -12,14 +12,42 @@ let
   runtime = "/run/assistant";
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
+  model = config.sam.fleet.hosts.asus-b460m.power;
   secretPath = types.nullOr (types.strMatching "/.+");
+  whisper = pkgs.linkFarm "faster-whisper-small" (
+    lib.mapAttrsToList
+      (name: hash: {
+        inherit name;
+        path = pkgs.fetchurl {
+          url = "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/${name}";
+          inherit hash;
+        };
+      })
+      {
+        "config.json" = "sha256-tVSWrHlAp65H0sAeq0Dt/YcB/uwSKdnM47QAFDg/uCg=";
+        "model.bin" = "sha256-PjBZIVBtiHKBYCPkwnPnXSQZ+4myTal7T+e84UFw1nE=";
+        "tokenizer.json" = "sha256-+3tjGR6bsEUILHn9dCoxBqEsmVE6sw30oNR/pstv0Ks=";
+        "vocabulary.txt" = "sha256-NM4/4cUEECez+NQpEicJk/mG28S7NM8n+VHjSh5FORM=";
+      }
+  );
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_BANNERS = builtins.toJSON [
+      {
+        id = "night";
+        type = "info";
+        title = "Night";
+        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+        dismissible = true;
+        timestamp = 0;
+      }
+    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
+    ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
     OFFLINE_MODE = "True";
     ENABLE_OLLAMA_API = "False";
     ENABLE_OPENAI_API = "True";
@@ -53,13 +81,81 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
+    ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
+    ENABLE_FOLLOW_UP_GENERATION = "False";
+    ENABLE_TAGS_GENERATION = "False";
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
+    ENABLE_CODE_INTERPRETER = "False";
+    ENABLE_CODE_EXECUTION = "True";
+    CODE_EXECUTION_ENGINE = "pyodide";
+    ENABLE_TOOLS = "False";
+    ENABLE_FUNCTIONS = "False";
+    ENABLE_TOOL_SERVERS = "True";
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
+    MACHINE_CONNECTIONS = "[]";
+    ENABLE_TETHER = "True";
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
+    ENABLE_SUBAGENTS = "False";
+    ENABLE_SEARCH_QUERY_GENERATION = "False";
+    ENABLE_IMAGE_GENERATION = "False";
+    ENABLE_IMAGE_EDIT = "False";
+    ENABLE_IMAGE_PROMPT_GENERATION = "False";
+    ENABLE_VIDEO_GENERATION = "False";
+    ENABLE_GOOGLE_DRIVE_INTEGRATION = "False";
+    ENABLE_ONEDRIVE_INTEGRATION = "False";
+    CONTENT_EXTRACTION_ENGINE = "";
+    AUDIO_STT_ENGINE = "";
+    WHISPER_MODEL = "${whisper}";
+    WHISPER_COMPUTE_TYPE = "int8";
+    AUDIO_TTS_ENGINE = "";
+    AUDIO_REALTIME_ENABLED = "False";
   };
+  connection =
+    name: s:
+    {
+      inherit (s) type url path;
+      auth_type = "none";
+      key = "";
+      config = {
+        enable = true;
+      }
+      // lib.optionalAttrs (s.functions != [ ]) {
+        function_name_filter_list = lib.concatStringsSep "," s.functions;
+      };
+      info = {
+        id = name;
+        inherit (s) name description;
+      };
+    }
+    // lib.optionalAttrs (s.spec != null) {
+      spec_type = "json";
+      inherit (s) spec;
+    };
   env = config.systemd.services.assistant.environment;
   forbidden =
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
+    || (
+      builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name && env.${name} != ""
+    );
 in
 {
   imports = [
@@ -83,6 +179,51 @@ in
       type = secretPath;
       default = null;
       description = "An environment file outside the store, read by systemd, with OPENAI_API_KEY set to the llm-gateway's assistant project key; without it no model answers.";
+    };
+    toolServers = mkOption {
+      default = { };
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected (no toolIds in DEFAULT_MODEL_METADATA), the admin picks one per chat. Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            type = mkOption {
+              type = types.enum [
+                "openapi"
+                "mcp"
+              ];
+              description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
+            };
+            url = mkOption {
+              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
+              description = "The server's base URL, on loopback.";
+            };
+            path = mkOption {
+              type = types.str;
+              default = "";
+              description = "The OpenAPI spec's path under url, when spec is null.";
+            };
+            spec = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "The OpenAPI spec as JSON, sent inline (spec_type json); null: fetched from url and path.";
+            };
+            name = mkOption {
+              type = types.str;
+              description = "The name the admin menu shows.";
+            };
+            description = mkOption {
+              type = types.str;
+              default = "";
+              description = "The description the admin menu shows.";
+            };
+            functions = mkOption {
+              type = types.listOf (types.strMatching "[a-z_]+");
+              default = [ ];
+              description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
+            };
+          };
+        }
+      );
     };
   };
 

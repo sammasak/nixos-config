@@ -36,6 +36,12 @@ let
           target = siteUrl s + e.path or "";
         }
       ) config.sam.fleet.sites
+      ++ [
+        {
+          module = "https_302_auth";
+          target = "https://${config.sam.fleet.domain}";
+        }
+      ]
     )
   );
   probeJob = job_name: static_configs: {
