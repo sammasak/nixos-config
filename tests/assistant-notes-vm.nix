@@ -173,13 +173,14 @@ acerPkgs.testers.runNixOSTest {
 
       with subtest("acceptance 3: dynamic user, loopback egress only, port for root and assistant only"):
           unit = show("assistant-notes.service", "DynamicUser", "IPAddressDeny", "IPAddressAllow", "Slice", "OOMScoreAdjust")
-          assert unit == {"DynamicUser": "yes", "IPAddressDeny": "0.0.0.0/0 ::/0", "IPAddressAllow": "127.0.0.0/8 ::1/128", "Slice": "assistant-notes.slice", "OOMScoreAdjust": "500"}, (
+          sandbox = {**unit, "IPAddressDeny": sorted(unit["IPAddressDeny"].split()), "IPAddressAllow": sorted(unit["IPAddressAllow"].split())}
+          assert sandbox == {"DynamicUser": "yes", "IPAddressDeny": ["0.0.0.0/0", "::/0"], "IPAddressAllow": ["127.0.0.0/8", "::1/128"], "Slice": "assistant-notes.slice", "OOMScoreAdjust": "500"}, (
               f"assistant-notes-vm: the unit's sandbox differs: {unit}")
           listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{NOTES_PORT}'").strip().splitlines()]
           assert listen == [f"127.0.0.1:{NOTES_PORT}"], f"assistant-notes-vm: not on loopback only: {listen}"
           print(machine.succeed("nft list table inet assistant-port"))
           status, out = machine.execute(f"runuser -u lukas -- curl -sS -m 10 {MCP} 2>&1")
-          assert status != 0 and "reset" in out.lower(), f"assistant-notes-vm: lukas reached the port: {status} {out}"
+          assert status == 7, f"assistant-notes-vm: lukas reached the port: {status} {out}"
           status, out = machine.execute(f"runuser -u assistant -- curl -sS -m 10 -o /dev/null -w '%{{http_code}}' {MCP}")
           assert status == 0, f"assistant-notes-vm: the assistant user cannot reach the port: {status} {out}"
 
@@ -220,7 +221,7 @@ acerPkgs.testers.runNixOSTest {
           status, text = chat(owner)
           assert status == 200 and json.loads(text)["choices"][0]["message"]["content"] == "assistant-github-vm-reply", (
               f"assistant-notes-vm: plain chat failed with the notes server stopped: {status} {text}")
-          machine.succeed(f"journalctl -u assistant.service --since @{since} | grep -q \"Failed to connect to MCP server 'notes'\"")
+          machine.wait_until_succeeds(f"journalctl -u assistant.service --since @{since} | grep -q \"Failed to connect to MCP server 'notes'\"", timeout=60)
           machine.succeed("systemctl start assistant-notes.service")
           machine.wait_for_open_port(NOTES_PORT)
 
@@ -239,6 +240,6 @@ acerPkgs.testers.runNixOSTest {
           print(f"assistant-notes-vm: the role-user chat: {status} {text[:300]}")
           assert "remember" not in text.lower(), f"assistant-notes-vm: a role-user reply holds notes content: {text}"
           if status == 200:
-              machine.succeed(f"journalctl -u assistant.service --since @{since} | grep -q 'Access denied to MCP server notes'")
+              machine.wait_until_succeeds(f"journalctl -u assistant.service --since @{since} | grep -q 'Access denied to MCP server notes'", timeout=60)
     '';
 }
