@@ -114,7 +114,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   panel, gone in Grafana 14) and the `canvasPanelPanZoom` toggle, both set in `grafana.nix`.
 - The factory map's last row, "Transition failures, 24 h" (#2324), has one stat per transition failure of 27 Dec,
   numbered as that issue's table: the worst breach in 24 h of the condition its alert watches, 0 (green) when there
-  was none. Row 1 is FactoryReviewUnclaimed, row 7 FactoryReadyUnclaimed.
+  was none. Row 1 is FactoryReviewUnclaimed, 4 HerdrPaneBlocked, 5 the deploy failure page, 7 FactoryReadyUnclaimed,
+  8 FactoryHeavyLockWait.
 - The front door (#2057) is `home.nix`, "Start here": what the system is in words, six tiles for what is wrong now,
   the path of one change with the items at each step, one row per project, the hosts' last 24 h and the alerts
   firing. `project.nix` is the page behind each project row, one template for every repository

@@ -6,6 +6,11 @@
 }:
 let
   port = 8888;
+  engines = [
+    "bing"
+    "seznam"
+    "mwmbl"
+  ];
   secret = "/run/assistant-search.env";
   nft = lib.getExe pkgs.nftables;
   table = pkgs.writeText "assistant-search-port.nft" ''
@@ -26,7 +31,8 @@ let
     BYPASS_WEB_SEARCH_WEB_LOADER = "True";
     BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
     USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
-    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "legacy"; };
+    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "native"; };
+    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
   };
   env = config.systemd.services.assistant.environment;
   overridden = lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned);
@@ -46,21 +52,11 @@ in
       enable = true;
       environmentFile = secret;
       settings = {
-        use_default_settings.engines.keep_only = [
-          "duckduckgo"
-          "brave"
-          "bing"
-        ];
-        engines = [
-          {
-            name = "brave";
-            disabled = false;
-          }
-          {
-            name = "bing";
-            disabled = false;
-          }
-        ];
+        use_default_settings.engines.keep_only = engines;
+        engines = map (name: {
+          inherit name;
+          disabled = false;
+        }) engines;
         outgoing = {
           request_timeout = 4.0;
           max_request_timeout = 6.0;

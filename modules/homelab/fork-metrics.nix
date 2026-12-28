@@ -12,6 +12,7 @@ let
   runForks = lib.mapAttrs (_: f: { inherit (f) parent patchBranch; }) (
     lib.filterAttrs (_: f: f.run) (import ../../lib/forks.nix).forks
   );
+  forksFile = pkgs.writeText "forks.json" (builtins.toJSON runForks);
 in
 {
   imports = [ ./monitoring/node-exporter.nix ];
@@ -32,7 +33,7 @@ in
         "-I"
         "${../../scripts/fork-metrics.py}"
         "--forks"
-        "${pkgs.writeText "forks.json" (builtins.toJSON runForks)}"
+        "${forksFile}"
         "--owner"
         config.sam.userConfig.git.userName
         "--out"
@@ -49,6 +50,16 @@ in
       ProtectHome = "read-only";
       PrivateTmp = true;
       NoNewPrivileges = true;
+    };
+  };
+  systemd.services.fork-metrics-refresh = {
+    description = "Collect fork drift at boot and whenever the fork list changes, so a newly listed fork has its series";
+    wantedBy = [ "multi-user.target" ];
+    restartTriggers = [ forksFile ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${lib.getExe' config.systemd.package "systemctl"} start --no-block fork-metrics.service";
     };
   };
   systemd.timers.fork-metrics = {

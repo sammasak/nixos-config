@@ -75,6 +75,8 @@ python3Packages'.buildPythonApplication (finalAttrs: {
 
   build-system = with python3Packages; [ hatchling ];
 
+  patches = [ ./native-function-calling.patch ];
+
   postPatch = ''
     substituteInPlace pyproject.toml \
       --replace-fail ', build = "open_webui/frontend"' ""
