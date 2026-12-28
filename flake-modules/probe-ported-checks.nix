@@ -267,22 +267,8 @@ let
           sleepingWaker = failing (extend "msi-ms7758" [ { sam.powerSchedule.waker.enable = true; } ]);
           noWol = failing (
             extend "asus-b460m" [
+              { sam.fleet.hosts.asus-b460m.alwaysOnUntilOwnerSays = lib.mkForce "2026-12-21"; }
               ({ lib, ... }: { networking.interfaces.eno1.wakeOnLan.enable = lib.mkForce false; })
-              {
-                disabledModules = [ fleetModule ];
-                imports = [
-                  (
-                    args:
-                    let
-                      m = import fleetModule args;
-                    in
-                    m
-                    // {
-                      config = lib.recursiveUpdate m.config { sam.fleet.hosts.asus-b460m.alwaysOnUntilOwnerSays = null; };
-                    }
-                  )
-                ];
-              }
             ]
           );
           quietNoPstate = failing (

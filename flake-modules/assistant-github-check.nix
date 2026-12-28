@@ -82,7 +82,7 @@ in
                     };
                   }
                 ]
-              && onFacts.attached
+              && !onFacts.attached
               && onFacts.assistantMax == "1920M"
               && onFacts.expendable
               && on.systemd.slices.assistant-github.sliceConfig.MemoryMax == "128M"
