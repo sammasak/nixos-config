@@ -6,11 +6,13 @@ flake-check due --repo URL --state DIR
     --builders) it was green with hosts deferred and the builder window is now open; 1 skips (ExecCondition), and says
     why on stderr when git ls-remote failed. That last run gates only the deferred hosts, on the same head.
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--in-window HOST...
-                   --builders FILE] [--lock FILE [--lock-wait S]]
-    one `systemd-run --wait --collect` unit at a time, the flock on FILE (the heavy-work lock) taken once, before
-    the first unit, and held until the run ends (nixos-config#2073: taken per unit, each unit queued again behind every
-    waiter), its wait in the first unit's gate-step record's wait_seconds (a wait past S, 21600 by default, is step
-    result=lock-timeout and a red gate), each in heavy.slice under MemoryMax=7G and no swap, as NAME:
+                   --builders FILE] [--lock FILE [--lock-wait S] [--lock-yield Y]]
+    one `systemd-run --wait --collect` unit at a time, the flock on FILE (the heavy-work lock) taken before the first
+    unit and held across units (nixos-config#2073: taken per unit, each unit queued again behind every waiter) until
+    it has been held Y seconds, 600 by default: then, between two units, it is let go for a second, so a waiter that
+    queued meanwhile runs, and taken again before the next unit (nixos-config#2324 row 14: held 104 min, eight jobs
+    starved); each take's wait goes to that unit's gate-step record's wait_seconds (a wait past S, 21600 by default,
+    is step result=lock-timeout and a red gate), each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
     is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
     PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
@@ -53,7 +55,10 @@ DEFERRED = 3
 LOCK_WAIT = 21600
 LOCK_TIMEOUT = -signal.SIGALRM
 Lock = tuple[str, int]
+LOCK_YIELD = 600
+YIELD_GAP = 1.0
 HELD: list[int] = []
+HELD_SINCE: list[float] = []
 
 
 @dataclass
@@ -143,7 +148,20 @@ def take(lock: Lock | None) -> float:
     fcntl.flock(fd, fcntl.LOCK_EX)
     signal.alarm(0)
     HELD.append(fd)
+    HELD_SINCE[:] = [time.monotonic()]
     return time.monotonic() - began
+
+
+def give_way(after: int) -> None:
+    """Let the lock go for YIELD_GAP seconds once it has been held `after` seconds, so a waiter takes it; the next
+    take() queues for it again."""
+    if not HELD or time.monotonic() - HELD_SINCE[0] < after:
+        return
+    fd = HELD.pop()
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+    say(f"held the lock {after} s or more: letting waiters run before the next unit")
+    time.sleep(YIELD_GAP)
 
 
 def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
@@ -175,7 +193,7 @@ def record(owner: pwd.struct_passwd | None, kind: str, **fields: str) -> None:
 
 
 def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str], in_window: list[str],
-        builders: str | None, lock: Lock | None) -> int:
+        builders: str | None, lock: Lock | None, lock_yield: int = LOCK_YIELD) -> int:
     state_file, tree = state_dir / "state.json", state_dir / "tree"
     owner = pwd.getpwnam(user) if os.geteuid() == 0 else None
     head = main_head(repo)
@@ -218,6 +236,7 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     printed: dict[tuple[str, str], list[str]] = {}
     deferred: list[str] = []
     for unit in units:
+        give_way(lock_yield)
         t = time.monotonic()
         out, waited = systemd_run(unit, user, tree, True, lock)
         print(out.stdout, end="", flush=True)
@@ -314,6 +333,7 @@ def main(argv: list[str]) -> int:
             s.add_argument("--in-window", action="append", default=[])
             s.add_argument("--lock")
             s.add_argument("--lock-wait", type=int, default=LOCK_WAIT)
+            s.add_argument("--lock-yield", type=int, default=LOCK_YIELD)
             s.add_argument("--builders")
         if cmd == "prepare":
             s.add_argument("--head", required=True)
@@ -327,7 +347,7 @@ def main(argv: list[str]) -> int:
         return 0 if due(load(a.state / "state.json"), main_head(a.repo), window_open(a.builders)) else 1
     if a.cmd == "run":
         lock = (a.lock, a.lock_wait) if a.lock else None
-        return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders, lock)
+        return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders, lock, a.lock_yield)
     if a.cmd == "prepare":
         return prepare(a.repo, a.state, a.head)
     return host(a.tree, a.host, a.system, a.builders)
