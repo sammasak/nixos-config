@@ -472,6 +472,27 @@
         "type": "github"
       }
     },
+    "open-webui": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798466545,
+        "narHash": "sha256-LkCIbSitwi7GSaxEACZc+SoZEy+qLGpHQbTcmrUeCtE=",
+        "owner": "sammasak",
+        "repo": "open-webui",
+        "rev": "84eee025b35ccf446d0164677fabcf540cef2d39",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sammasak",
+        "ref": "homelab",
+        "repo": "open-webui",
+        "type": "github"
+      }
+    },
     "paddock": {
       "inputs": {
         "nixpkgs": "nixpkgs_2",
@@ -544,6 +565,7 @@
         "nix-index-database": "nix-index-database",
         "nixpkgs": "nixpkgs",
         "nur": "nur",
+        "open-webui": "open-webui",
         "paddock": "paddock",
         "paddock-serve": "paddock-serve",
         "pi-harness": "pi-harness",
