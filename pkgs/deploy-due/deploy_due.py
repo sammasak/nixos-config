@@ -75,7 +75,8 @@ deploy-due --repo URL --record HOST
     mode=switch, and live: fail, unknown or pass, the worst of the STATE/HOST.live entries for that rev, none
     without one. Before the sha, STATE/HOST.top gets "REV DRV PREV PREVDRV": DRV from STATE/HOST.drv when that names
     this rev and a store .drv, else unknown, and PREV, PREVDRV the sha STATE/HOST.sha held and the drvPath the old
-    STATE/HOST.top gave that sha, unknown when it gave none; STATE/HOST.drv goes with STATE/HOST.heavy.
+    STATE/HOST.top gave that sha, unknown when it gave none; STATE/HOST.drv goes with STATE/HOST.heavy. Only a live
+    switch whose live is pass also writes the rev to STATE/HOST.verified, the start of the next --live range.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
@@ -100,7 +101,9 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
     whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
     with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
-    and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown.
+    and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown. The
+    range starts at STATE/HOST.verified, the last rev --record saw pass, else at STATE/HOST.sha: a batch that read
+    fail, unknown or none, or ran staged, is read again with the next one, never cleared by moving past it.
     Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
     a deploy."""
 
@@ -551,9 +554,9 @@ def entries(state: pathlib.Path, host: str) -> dict[str, object]:
 
 
 def live(a: argparse.Namespace, prefix: list[str]) -> int:
-    host, shaf = a.live, a.state / f"{a.live}.sha"
+    host, shaf, verf = a.live, a.state / f"{a.live}.sha", a.state / f"{a.live}.verified"
     new = deployed(a.state, host)
-    old = shaf.read_text().strip() if shaf.exists() else ""
+    old = rev_in(verf) if rev_in(verf) != "unknown" else shaf.read_text().strip() if shaf.exists() else ""
     if new is None or not re.fullmatch(r"[0-9a-f]{40}", old) or old == new:
         say(f"no earlier good deploy of {host} before this rev: no live checks")
         return 0
@@ -630,6 +633,8 @@ def record(a: argparse.Namespace) -> int:
     prev = had[1] if len(had) >= 2 and had[0] == was and re.fullmatch(r"/nix/store/[^ ]+\.drv", had[1]) else ""
     write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'} {was} {prev or 'unknown'}")
     write(a.state, f"{a.record}.sha", head)
+    if checked == "pass" and not boot:
+        write(a.state, f"{a.record}.verified", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
     drvf.unlink(missing_ok=True)
