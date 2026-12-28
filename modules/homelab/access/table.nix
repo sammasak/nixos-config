@@ -59,7 +59,7 @@
       eligible = false;
       name = "Home";
       icon = "home";
-      description = "The launcher itself; the exact apex has no route of its own yet and the wildcard answers 404.";
+      description = "The launcher itself, not served yet: until #2199 the exact apex serves edge.nix's operator map behind the domain gate.";
       path = "/";
     };
   };

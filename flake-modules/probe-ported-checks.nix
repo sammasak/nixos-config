@@ -27,6 +27,7 @@ let
       inherit (acer.services.caddy) configFile enableReload;
       sites = {
         herman = "${hosts.acer-swift.pkgs.hermanWeb}";
+        apex = (lib.findFirst (d: d.name == "caddy-edge-check") { } acer.system.checks).facts.apexRoot;
       };
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;

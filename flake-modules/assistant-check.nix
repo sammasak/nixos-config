@@ -38,14 +38,24 @@ let
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "False";
-    ENABLE_NOTES = "False";
-    ENABLE_CANVAS = "False";
-    ENABLE_ARTIFACTS = "False";
-    ENABLE_CALENDAR = "False";
-    ENABLE_AUTOMATIONS = "False";
     ENABLE_CODE_INTERPRETER = "False";
   };
+  ownerChoice = {
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
+    ENABLE_TETHER = "True";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
+  };
+  wanted = promptCut // ownerChoice;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -55,7 +65,7 @@ let
       pinned = pinnedMessage n (failed {
         ${n} = "seed";
       });
-    }) promptCut;
+    }) wanted;
   acerEnv = acer.config.systemd.services.assistant.environment;
   flippedEnv =
     (acer.extendModules {
@@ -80,11 +90,11 @@ in
           {
             nativeBuildInputs = [ pkgs.jq ];
             facts = builtins.toJSON (promptFacts env);
-            want = builtins.toJSON promptCut;
+            want = builtins.toJSON wanted;
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, and every feature the owner switched on (the 28 Dec admin export): $facts"
               exit 1
             fi
             touch $out
@@ -146,6 +156,18 @@ in
               systemd.services.assistant.environment.ENABLE_PERSISTENT_CONFIG = lib.mkForce "True";
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: an admin write reached the database" ];
+        };
+        assistant-vm-whisper-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-whisper-seed";
+          drv =
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.WHISPER_MODEL = lib.mkForce "small";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-vm: speech to text failed offline"
+            "outgoing traffic has been disabled"
+          ];
         };
       };
     };
