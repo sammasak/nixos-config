@@ -20,6 +20,7 @@ in
   imports = [
     ./assistant.nix
     ./assistant-github.nix
+    ./assistant-notes-server.nix
   ];
 
   config = lib.mkIf cfg.enable (

@@ -51,6 +51,7 @@ acerPkgs.testers.runNixOSTest {
         ../modules/core/fleet.nix
         ../modules/homelab/assistant.nix
         (import ../modules/homelab/assistant-notes.nix { })
+        ../modules/homelab/assistant-notes-server.nix
         ../modules/core/memory-budget.nix
         seed
       ];
@@ -95,10 +96,7 @@ acerPkgs.testers.runNixOSTest {
         enable = true;
         inherit port;
         secretsFile = "/run/assistant-vm.env";
-        notes = {
-          enable = true;
-          directory = notes;
-        };
+        notes.directory = notes;
       };
       environment.systemPackages = [ signin ];
       networking.hosts."127.0.0.1" = [ idp ];
