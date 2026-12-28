@@ -176,7 +176,9 @@ in
           name = "assistant-vm-knowledge-seed";
           drv =
             (test {
-              services.llama-cpp.settings.model = lib.mkForce "/var/empty/multilingual-e5-small.gguf";
+              services.llama-cpp.settings = lib.mkForce (
+                acer.config.services.llama-cpp.settings // { model = "/var/empty/multilingual-e5-small.gguf"; }
+              );
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [
             "assistant-vm: knowledge retrieval failed offline: the embedding server"
