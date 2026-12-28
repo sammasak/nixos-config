@@ -305,6 +305,12 @@ with tempfile.TemporaryDirectory() as tmp:
           {s: rows.get(f'worker_work_entries{{slot="{s}"}}') for s in ("dev1", "dev4", "empty", "nowork", "pi1", "alias", "broken")},
           {"dev1": str(len(os.listdir(work1))), "dev4": "1", "empty": "0", "nowork": "0", "pi1": None, "alias": None,
            "broken": None})
+    named = {s: sorted(k.split('entry="')[1][:-2] for k in rows if k.startswith(f'worker_work_entry_info{{slot="{s}",'))
+             for s in ("dev1", "dev4", "empty", "pi1", "alias", "crowd")}
+    check("worker_work_entry_info names each plain-named entry in home/work, a stopped slot's too, at most 32 in name"
+          " order; an empty work dir or a symlinked home or home/work names none (nixos-config acer dev1 and dev2, 28 Dec)",
+          named, {"dev1": sorted(os.listdir(work1)), "dev4": ["stopped-3"], "empty": [], "pi1": [], "alias": [],
+                  "crowd": sorted(os.listdir(crowd))[:32]})
     check("worker_kept_bytes and worker_kept_archives sum and count the regular files directly in snapshots/kept, one"
           " host series each with no slot label; a symlink to a file and a subdirectory's files are not counted",
           [rows.get(m) for m in ("worker_kept_bytes", "worker_kept_archives")], ["1234", "2"])
