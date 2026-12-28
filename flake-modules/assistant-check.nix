@@ -1,6 +1,7 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
+  servers = acer.config.homelab.assistant.toolServers;
   failed =
     env:
     map (a: a.message) (
@@ -20,18 +21,56 @@ let
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
-    DEFAULT_MODEL_METADATA = ''{"capabilities":{"builtin_tools":false,"file_context":true}}'';
+    DEFAULT_MODEL_METADATA = builtins.toJSON (
+      {
+        capabilities = {
+          builtin_tools = false;
+          file_context = true;
+        };
+      }
+      // lib.optionalAttrs (servers != { }) {
+        toolIds = lib.mapAttrsToList (
+          id: s: if s.type == "mcp" then "server:mcp:${id}" else "server:${id}"
+        ) servers;
+      }
+    );
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "False";
-    ENABLE_NOTES = "False";
-    ENABLE_CANVAS = "False";
-    ENABLE_ARTIFACTS = "False";
-    ENABLE_CALENDAR = "False";
-    ENABLE_AUTOMATIONS = "False";
     ENABLE_CODE_INTERPRETER = "False";
   };
+  ownerChoice = {
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
+    ENABLE_TETHER = "True";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
+  };
+  friendGuard = {
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+  };
+  retrieval = {
+    BYPASS_EMBEDDING_AND_RETRIEVAL = "False";
+    VECTOR_DB = "chroma";
+    EMBEDDING_ENGINE = "openai";
+    EMBEDDING_MODEL = "multilingual-e5-small";
+    EMBEDDING_OPENAI_API_BASE_URL = "http://127.0.0.1:8116/v1";
+    EMBEDDING_OPENAI_API_KEY = "";
+    EMBEDDING_QUERY_PREFIX = "query: ";
+    EMBEDDING_CONTENT_PREFIX = "passage: ";
+    RERANKING_MODEL = "";
+    ENABLE_HYBRID_SEARCH = "False";
+    RETRIEVAL_FULL_CONTEXT = "False";
+  };
+  wanted = promptCut // ownerChoice // friendGuard // retrieval;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -41,7 +80,7 @@ let
       pinned = pinnedMessage n (failed {
         ${n} = "seed";
       });
-    }) promptCut;
+    }) wanted;
   acerEnv = acer.config.systemd.services.assistant.environment;
   flippedEnv =
     (acer.extendModules {
@@ -66,11 +105,11 @@ in
           {
             nativeBuildInputs = [ pkgs.jq ];
             facts = builtins.toJSON (promptFacts env);
-            want = builtins.toJSON promptCut;
+            want = builtins.toJSON wanted;
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, and every feature the owner switched on (the 28 Dec admin export), and every retrieval setting of assistant-knowledge.nix: $facts"
               exit 1
             fi
             touch $out

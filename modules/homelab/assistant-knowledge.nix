@@ -81,7 +81,7 @@ in
     assertions = [
       {
         assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
-        message = "modules/homelab/assistant-knowledge.nix: assistant.service's environment overrides a pinned retrieval setting: ${
+        message = "modules/homelab/assistant-knowledge.nix: assistant.service's environment overrides a pinned Open WebUI setting: ${
           toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
         }; embeddings come from llama-cpp.service on loopback, with no key.";
       }
