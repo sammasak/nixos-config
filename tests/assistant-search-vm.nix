@@ -7,6 +7,7 @@ let
   search = 8888;
   stubPort = 8899;
   stubLink = "https://stub.invalid/nixos";
+  snippet = "assistant-search-vm stub snippet";
   idp = "auth.sammasak.dev";
   people = {
     owner = {
@@ -30,7 +31,7 @@ let
         {
           url = stubLink;
           title = "Stub result";
-          content = "assistant-search-vm stub snippet";
+          content = snippet;
         }
       ];
     }
@@ -49,77 +50,92 @@ let
   signin = acerPkgs.writers.writePython3Bin "assistant-vm-signin" {
     flakeIgnore = [ "E501" ];
   } (builtins.readFile ./assistant-vm-signin.py);
+  gateway = acerPkgs.writers.writePython3 "assistant-github-vm-gateway" {
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./assistant-github-vm-gateway.py);
 in
 acerPkgs.testers.runNixOSTest {
   name = "assistant-search-vm";
   globalTimeout = 1500;
 
-  nodes.machine = {
-    imports = [
-      ../modules/core/fleet.nix
-      ../modules/homelab/assistant.nix
-      ../modules/homelab/assistant-search.nix
-      ../modules/core/memory-budget.nix
-      seed
-    ];
-    virtualisation = {
-      memorySize = 3072;
-      cores = 2;
-      diskSize = 4096;
-    };
-    services.prometheus.exporters.node = {
-      enable = true;
-      extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
-    };
-    services.searx.settings.engines = [
-      {
-        name = "assistant-search-stub";
-        engine = "json_engine";
-        shortcut = "stub";
-        enable_http = true;
-        categories = [ "general" ];
-        search_url = "http://127.0.0.1:${toString stubPort}/results.json?q={query}";
-        results_query = "results";
-        url_query = "url";
-        title_query = "title";
-        content_query = "content";
-      }
-    ];
-    systemd = {
-      tmpfiles.rules = [
-        "d /run/node-exporter-textfile 0755 root root -"
-        "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+  nodes.machine =
+    { config, ... }:
+    {
+      imports = [
+        ../modules/core/fleet.nix
+        ../modules/homelab/assistant.nix
+        ../modules/homelab/assistant-search.nix
+        ../modules/core/memory-budget.nix
+        seed
       ];
-      services = {
-        assistant = {
-          after = [ "assistant-vm-idp.service" ];
-          requires = [ "assistant-vm-idp.service" ];
-          environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
-        };
-        assistant-vm-idp = {
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${acerPkgs.writeText "people.json" (builtins.toJSON people)}";
-        };
-        assistant-search-stub = {
-          wantedBy = [ "multi-user.target" ];
-          before = [ "searx.service" ];
-          serviceConfig.ExecStart = "${acerPkgs.lib.getExe acerPkgs.python3} -m http.server --bind 127.0.0.1 --directory ${stub} ${toString stubPort}";
+      virtualisation = {
+        memorySize = 3072;
+        cores = 2;
+        diskSize = 4096;
+      };
+      services.prometheus.exporters.node = {
+        enable = true;
+        extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+      };
+      services.searx.settings.engines = [
+        {
+          name = "assistant-search-stub";
+          engine = "json_engine";
+          shortcut = "stub";
+          enable_http = true;
+          categories = [ "general" ];
+          search_url = "http://127.0.0.1:${toString stubPort}/results.json?q={query}";
+          results_query = "results";
+          url_query = "url";
+          title_query = "title";
+          content_query = "content";
+        }
+      ];
+      systemd = {
+        tmpfiles.rules = [
+          "d /run/node-exporter-textfile 0755 root root -"
+          "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+        ];
+        services = {
+          assistant = {
+            after = [
+              "assistant-vm-idp.service"
+              "assistant-search-vm-gateway.service"
+            ];
+            requires = [ "assistant-vm-idp.service" ];
+            environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+          };
+          assistant-vm-idp = {
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${acerPkgs.writeText "people.json" (builtins.toJSON people)}";
+          };
+          assistant-search-vm-gateway = {
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              ExecStart = "${gateway} ${toString config.sam.fleet.listeners.gateway-api.port} /run/assistant-search-vm-gateway/requests.jsonl '${snippet}'";
+              RuntimeDirectory = "assistant-search-vm-gateway";
+            };
+          };
+          assistant-search-stub = {
+            wantedBy = [ "multi-user.target" ];
+            before = [ "searx.service" ];
+            serviceConfig.ExecStart = "${acerPkgs.lib.getExe acerPkgs.python3} -m http.server --bind 127.0.0.1 --directory ${stub} ${toString stubPort}";
+          };
         };
       };
+      homelab.assistant = {
+        enable = true;
+        inherit port;
+        secretsFile = "/run/assistant-vm.env";
+      };
+      environment.systemPackages = [
+        acerPkgs.sqlite
+        acerPkgs.curl
+        signin
+      ];
+      networking.hosts."127.0.0.1" = [ idp ];
+      security.pki.certificateFiles = [ "${tls}/cert.pem" ];
     };
-    homelab.assistant = {
-      enable = true;
-      inherit port;
-      secretsFile = "/run/assistant-vm.env";
-    };
-    environment.systemPackages = [
-      acerPkgs.sqlite
-      acerPkgs.curl
-      signin
-    ];
-    networking.hosts."127.0.0.1" = [ idp ];
-    security.pki.certificateFiles = [ "${tls}/cert.pem" ];
-  };
 
   testScript = ''
     import json
@@ -130,6 +146,7 @@ acerPkgs.testers.runNixOSTest {
     SEARCH = "http://127.0.0.1:${toString search}/search"
     STUB = "${stubLink}"
     DB = "/var/lib/assistant/data/webui.db"
+    GATEWAY_LOG = "/run/assistant-search-vm-gateway/requests.jsonl"
     ORIGIN = "https://chat.sammasak.dev"
 
 
@@ -204,7 +221,7 @@ acerPkgs.testers.runNixOSTest {
         assert status == 200 and got == want, f"assistant-search-vm: Open WebUI's web search config differs: {got}"
         status, text = api("GET", "/api/v1/configs/models/defaults", owner)
         mode = json.loads(text).get("DEFAULT_FUNCTION_CALLING")
-        assert mode == "legacy", f"assistant-search-vm: chats do not search in legacy mode: {text}"
+        assert mode == "native", f"assistant-search-vm: chats do not default to native function calling: {text}"
         print(f"PASS: {got}")
 
     with subtest("the owner's web search returns the stub result through SearXNG"):
@@ -213,6 +230,18 @@ acerPkgs.testers.runNixOSTest {
         links = [i.get("link") for i in json.loads(text)["items"]]
         assert links == [STUB], f"assistant-search-vm: the owner's web search did not return the stub result: {links}"
         print(f"PASS: owner searched, got {links}")
+
+    with subtest("a chat with web search on under native function calling makes one model request carrying the results"):
+        machine.succeed(f"touch {GATEWAY_LOG}")
+        before = len(machine.succeed(f"cat {GATEWAY_LOG}").splitlines())
+        status, text = api("POST", "/api/chat/completions", owner, {
+            "model": "fake", "stream": False, "features": {"web_search": True},
+            "messages": [{"role": "user", "content": "nixos"}]})
+        assert status == 200, f"assistant-search-vm: a chat with web search on failed: {status} {text[:300]}"
+        sent = [json.loads(line) for line in machine.succeed(f"cat {GATEWAY_LOG}").splitlines()[before:]]
+        assert len(sent) == 1 and sent[0]["marked"], (
+            f"assistant-search-vm: a web search under native function calling did not reach the model as one request with its results: {sent}")
+        print(f"PASS: one model request with the stub snippet: {sent}")
 
     with subtest("a pending or user-role account cannot search"):
         status, _ = api("POST", "/api/v1/retrieval/process/web/search", stranger, {"queries": ["nixos"]})

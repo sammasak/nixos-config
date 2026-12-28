@@ -40,6 +40,30 @@ in
             "assistant-search-vm: the enabled general engines are not exactly the declared three"
           ];
         };
+        assistant-search-vm-unpatched-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-search-vm-unpatched-seed";
+          drv =
+            (test (
+              { pkgs, ... }:
+              {
+                systemd.services.assistant.serviceConfig.ExecStart = lib.mkForce "${
+                  lib.getExe (
+                    pkgs.openWebui.overridePythonAttrs {
+                      src = pkgs.fetchFromGitHub {
+                        owner = "open-webui";
+                        repo = "open-webui";
+                        tag = "v0.14.3";
+                        hash = "sha256-GQe3ETy15YefcNu089zRIjszoBKFA+9jK5j6guLluqg=";
+                      };
+                    }
+                  )
+                } serve --host 127.0.0.1 --port 8095";
+              }
+            )).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-search-vm: a web search under native function calling did not reach the model as one request with its results"
+          ];
+        };
       };
     };
 }
