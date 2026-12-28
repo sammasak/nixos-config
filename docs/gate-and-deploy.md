@@ -34,7 +34,7 @@ devenv generates (`.envrc` does it on cd); without one, the main checkout's.
 ## The full gate
 
 `flake-check.timer` on acer (`modules/homelab/flake-check.nix`, every 8 h, 05:20, 13:20 and 21:20, so a result lands before the morning deploys and the last weekday ones) gates origin/main when it has
-moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock, taken once for the whole run (#2073). asus's and
+moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock, held across units (#2073) until it has been held 10 min, then let go for a second between two units so a waiter runs, and taken again (`--lock-yield`, #2324). asus's and
 black-pi's toplevels (`homelab.flakeCheck.inWindowHosts`) build only while msi's builder window is open; outside it one
 that would build on acer is recorded `result=deferred` (not red; `green_deferred`, the gate record's `deferred=`). FlakeCheckRed,
 FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just
