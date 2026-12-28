@@ -949,13 +949,13 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, locked, rc = None, None, 1
-    names: dict[tuple[str, str], set[str]] = {}
+    entry_names: dict[tuple[str, str], set[str]] = {}
     try:
         for key, labels, _ in samples(a.prometheus, "worker_work_entry_info") if work is not None else []:
-            names.setdefault(key, set()).add(str(labels.get("entry", "")))
+            entry_names.setdefault(key, set()).add(str(labels.get("entry", "")))
     except Failed as e:
         log(f"{e}; no work entry is named this tick")
-        names = {}
+        entry_names = {}
     claimed = {m.group(1) for it in items for _, b in it.comments if (m := CLAIM.fullmatch(b))}
     left = {sid for s in slots if len(got) == len(a.repo) and (h := hosts.get(s["host"])) and not h.runs.get(s["slot"])
             and (work or {}).get((s["host"], s["slot"])) and not (locked or {}).get((s["host"], s["slot"]))
@@ -969,7 +969,7 @@ def main() -> int:
             ended = []
             break
     groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
-                  counted[1] if counted else -math.inf, a.merge, ended, names)
+                  counted[1] if counted else -math.inf, a.merge, ended, entry_names)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
