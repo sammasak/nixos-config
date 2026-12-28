@@ -13,7 +13,8 @@ result=fail record with the rev's sha and prev, the last good deploy's, for a fa
 --live on a fake gh (merge subjects, PR bodies) and a fixture liveChecks: a Live-check exiting 0 is pass, 1 fail and no
 pass, an unbuildable one unknown; a PR without a line starting Live-check: gets the batch's entry,
 the worst of every check of the host run once (pass, fail, unknown for a name nix is never handed, none without
-checks, unknown while staged, #2320), a name not in liveChecks.HOST, a Live-check: line that does not parse (a hostile
+checks, unknown while staged, #2320), a name declared on another host only gets the batch's entry, or none on a
+host with no checks (#2404), a name declared on no host, a Live-check: line that does not parse (a hostile
 name, a capital, a placeholder) or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
 staged boot runs nothing and is unknown; a failed gh or evaluation leaves an unknown run entry, no earlier sha records
 nothing, all exit 0; --record says live=fail, unknown, pass or none (#1972).
@@ -142,7 +143,8 @@ elif name == "nix" and any("#liveChecks" in a for a in args):
         print("error: flake does not provide attribute 'liveChecks'", file=sys.stderr)
         sys.exit(1)
     if args[0] == "eval":
-        print(json.dumps({n: prog for n, (prog, _) in live.items()}))
+        print(json.dumps([{n: prog for n, (prog, _) in live.items()},
+                          [*live, *json.loads(os.environ.get("FAKE_LIVE_ELSEWHERE", "[]"))]]))
     elif live[args[-1].rsplit(".", 1)[1]][1] is None:
         print("error: builder for '/nix/store/x-broken.drv' failed with exit code 1", file=sys.stderr)
         sys.exit(1)
@@ -938,6 +940,23 @@ def main():
             check(rc == 0 and got.get("14", {}).get("check") == "batch" and got["14"]["result"] == want
                   and "fork_metrics" not in json.dumps(nixed),
                   f"--live: a PR naming no check with {why}: the batch says {want} ({rc}, {got.get('14')}, {nixed})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #15 from sammasak/pool/x-15"),
+                                             FAKE_LIVE=json.dumps({"good": good}), FAKE_LIVE_ELSEWHERE='["absent"]')
+        check(rc == 0 and got.get("15", {}).get("check") == "batch" and got["15"]["result"] == "pass"
+              and "absent" not in json.dumps(nixed) and "another host" in err,
+              f"--live: a PR naming a check declared on another host only reads this host's batch, pass (#2404) "
+              f"({rc}, {got.get('15')}, {nixed}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #15 from sammasak/pool/x-15"),
+                                             FAKE_LIVE=json.dumps({}), FAKE_LIVE_ELSEWHERE='["absent"]')
+        check(rc == 0 and "15" not in got and [a for a in nixed if a[0] == "build"] == [],
+              f"--live: a PR naming another host's check on a host with no liveChecks owes nothing there (#2404) "
+              f"({rc}, {got}, {nixed})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #15 from sammasak/pool/x-15"),
+                                             FAKE_LIVE=json.dumps({"good": good}), FAKE_LIVE_ELSEWHERE='["other"]')
+        check(rc == 0 and got.get("15") == {**got.get("15", {}), "check": "", "result": "unknown"}
+              and "not in liveChecks.lenovo" in err,
+              f"--live: a PR naming a check declared on no host is unknown, never the batch's pass (#2404) "
+              f"({rc}, {got.get('15')}, {err!r})")
         third = "c" * 40
         rc, err, got, nixed, asked = checked(verified=third, FAKE_GH_SUBJECTS=compare(
             "Merge pull request #11 from sammasak/pool/x-11"))
