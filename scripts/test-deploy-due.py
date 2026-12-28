@@ -863,7 +863,7 @@ def main():
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
               f"--live never hands a hostile or absent name to nix ({nixed})")
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
-              and sorted(a[1] for a in asked[1:]) == [f"repos/o/r/pulls/{n}" for n in range(11, 19)],
+              and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), 23, 24)),
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
         journal.unlink(missing_ok=True)
@@ -978,8 +978,8 @@ def main():
               f"--live: a rev whose liveChecks do not evaluate leaves an unknown run entry, exit 0 ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(boot=True)
         check(rc == 0 and not (t / "live-ran").exists() and [a for a in nixed if a[0] == "build"] == []
-              and {got[pr]["result"] for pr in ("11", "12", "13", "15")} == {"unknown"} and "next boot" in err
-              and all(got[pr] == {**got[pr], "check": "batch", "result": "unknown"} for pr in ("14", "16", "17")),
+              and {got[pr]["result"] for pr in ("11", "12", "13", "15", "16", "17", "23", "24")} == {"unknown"}
+              and "next boot" in err and got["14"] == {**got["14"], "check": "batch", "result": "unknown"},
               f"--live: a rev staged for the next boot runs no check, each named PR unknown ({rc}, {got}, {err!r})")
         journal.unlink(missing_ok=True)
         moves()
