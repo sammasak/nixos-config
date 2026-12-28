@@ -13,7 +13,6 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import shlex
 import subprocess
 import sys
@@ -90,10 +89,6 @@ elif TOOL == "gh":
         served(route, next(i for i in world.get("issues", {}).get(repo, []) if str(i["number"]) == parts[4]))
     elif parts[3] == "commits" and parts[5:] == ["statuses"]:
         pages(world.get("statuses", {}).get(parts[4], []), query, route)
-    elif parts[3] == "commits" and len(parts) == 5:
-        served(route, world["commits"][parts[4]])
-    elif parts[3] == "compare" and len(parts) == 5:
-        served(route, world["compare"][parts[4]])
     else:
         sys.exit(2)
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
@@ -1817,134 +1812,6 @@ PROTECTED_FILES = [
     ".sops.yaml", "secrets/.sops.yaml"]
 
 
-NEW_HEAD = "c0ffee0123456789c0ffee0123456789c0ffee01"
-MAIN_MERGE_CMD = (
-    "bash -c 'd=$(mktemp -d); r=1; b=\"Main-merge-failed: $3\"; if git clone -q \"git@github.com:sammasak/$0.git\" "
-    "\"$d/src\" && cd \"$d/src\" && git fetch -q origin \"refs/heads/$2\" && [ \"$(git rev-parse FETCH_HEAD)\" = \"$3\" ] "
-    "&& git checkout -q --detach \"$3\" && git merge -q --no-edit origin/main && [ \"$(git rev-parse HEAD^1)\" = \"$3\" ] "
-    "&& git rev-parse -q --verify HEAD^2 >/dev/null && [ -z \"$(git show --remerge-diff --format= HEAD)\" ] "
-    "&& git push -q origin \"HEAD:refs/heads/$2\"; then b=\"Main-merged: $(git rev-parse HEAD) (from $3)\\nMain: "
-    "$(git rev-parse HEAD^2)\"; r=0; fi; cd /; rm -rf \"$d\"; gh api --silent -X POST "
-    "\"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$b\")\"; exit $r' "
-    f"nixos-config 21 pool/nixos-config-20 {HEAD}")
-
-
-def carried(parents=(HEAD, OLD_MAIN), status_="ahead", merged=None, extra=(), pr=None):
-    w = ready(statuses=[], pr={"head": {"ref": "pool/nixos-config-20", "sha": NEW_HEAD}, **(pr or {})})
-    w["pulls"][MERGE_REPO][0]["head"] = {"ref": "pool/nixos-config-20", "sha": NEW_HEAD}
-    w["comments"][f"{MERGE_REPO}#21"] = [
-        *reviewed(comment(1, EVIDENCED)), comment(95, f"Main-merge: acer-swift (head {HEAD})\nMain: {OLD_MAIN}"),
-        comment(96, merged if merged is not None else f"Main-merged: {NEW_HEAD} (from {HEAD})\nMain: {OLD_MAIN}"),
-        comment(97, f"Prove: acer-swift (head {NEW_HEAD})\nMain: {MAIN}"), *extra]
-    w["statuses"] = {NEW_HEAD: [status()]}
-    w["commits"] = {NEW_HEAD: {"sha": NEW_HEAD, "parents": [{"sha": x} for x in parents]}}
-    w["compare"] = {f"{parents[-1]}...{MAIN}": {"status": status_}}
-    return w
-
-
-def check_carried(tmp):
-    args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply")
-    merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", NEW_HEAD]
-    r = run(tmp, carried(), slots=[], args=args)
-    body = r.ghwrites()[0][2] if r.ghwrites() else ""
-    check(r.rc == 0 and r.merges() == [merge] and body.startswith(f"body=Picker merge (#2101): head {NEW_HEAD}, graded 9/10")
-          and f"head {HEAD}, carried over the picker's main merge {NEW_HEAD} (first parent {HEAD}, second parent {OLD_MAIN} "
-              f"an ancestor of main {MAIN[:12]}" in body and "remerge-diff" in body,
-          f"a 9/10 on the graded head carried over the picker's clean main merge, proved on the new head and current main, "
-          f"is merged on the new head and the comment names the three carry facts ({r.rc}, {r.merges()}, {body}, {r.err[-300:]})")
-    for what, w in [
-            ("a merge whose first parent is not the graded head", carried(parents=(OLD_HEAD, OLD_MAIN))),
-            ("parents in the other order", carried(parents=(OLD_MAIN, HEAD))),
-            ("a single-parent head", carried(parents=(HEAD,))),
-            ("a second parent off main", carried(status_="diverged")),
-            ("a second parent ahead of main", carried(status_="behind")),
-            ("a Main-merged: signed by a slot", carried(merged=f"Main-merged: {NEW_HEAD} (from {HEAD})\nMain: {OLD_MAIN}"
-                                                               "\n\n-- acer-swift-dev1")),
-            ("a Main-merged: by another user", {**carried(), "comments": {**carried()["comments"], f"{MERGE_REPO}#21": [
-                *carried()["comments"][f"{MERGE_REPO}#21"][:4],
-                comment(96, f"Main-merged: {NEW_HEAD} (from {HEAD})\nMain: {OLD_MAIN}", user="stranger"),
-                *carried()["comments"][f"{MERGE_REPO}#21"][5:]]}}),
-            ("a Main-merged: naming another head", carried(merged=f"Main-merged: {OLD_HEAD} (from {HEAD})\nMain: {OLD_MAIN}")),
-            ("a later 4/10 on the new head", carried(extra=[comment(98, f"Grade: 4/10 (head {NEW_HEAD})")])),
-            ("a later 4/10 on the graded head", carried(extra=[comment(98, f"Grade: 4/10 (head {HEAD})")]))]:
-        r = run(tmp, w, slots=[], args=args)
-        check(r.rc == 0 and "Traceback" not in r.err and r.merges() == [] and not [p for p in r.plan if p["job"] == "merge"],
-              f"{what}: the grade is not carried, no merge ({r.rc}, {r.merges()}, {r.err[-300:]})")
-    r = run(tmp, carried(pr={"mergeable": False}), slots=[slot("dev1")], args=args[:-1])
-    check(r.claims() == [("acer-swift-dev1", f"{MERGE_REPO}#21", "fix")] and "after its one main merge" in r.err
-          and not [p for p in r.plan if p["job"] == "mainmerge"],
-          f"a carried head GitHub still calls conflicting goes to a fix, no second main merge ({r.claims()}, {r.err[-300:]})")
-    w = carried()
-    w["statuses"] = {}
-    w["comments"][f"{MERGE_REPO}#21"] = w["comments"][f"{MERGE_REPO}#21"][:-1]
-    r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
-    check(r.claims() == [("acer-swift-prove", f"{MERGE_REPO}#21", "prove")] and not r.merges(),
-          f"a carried head with no proof yet is proved, not reviewed again ({r.claims()}, {r.err[-300:]})")
-
-
-def check_main_merge_shell(tmp):
-    root = tmp / "mm"
-    shutil.rmtree(root, ignore_errors=True)
-    origin, work = root / "o" / "nixos-config.git", root / "w"
-    env = {**os.environ, "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": f"url.file://{root}/o/.insteadOf",
-           "GIT_CONFIG_VALUE_0": "git@github.com:sammasak/", "GIT_CONFIG_KEY_1": "init.defaultBranch",
-           "GIT_CONFIG_VALUE_1": "main", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
-           "FP_WORLD": str(tmp / "world.json"), "FP_LOG": str(tmp / "calls.jsonl"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
-    (tmp / "world.json").write_text("{}")
-
-    def git(*a, cwd=work):
-        return subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
-
-    def commit(path, text, append=False):
-        f = work / path
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text((f.read_text() if append else "") + text)
-        git("add", "-A")
-        git("commit", "-q", "-m", path)
-        return git("rev-parse", "HEAD")
-
-    def attempt(branch_edit, main_edit, sha=None):
-        shutil.rmtree(root, ignore_errors=True)
-        origin.mkdir(parents=True)
-        git("init", "-q", "--bare", str(origin), cwd=root)
-        work.mkdir()
-        git("init", "-q")
-        git("remote", "add", "origin", "git@github.com:sammasak/nixos-config.git")
-        (work / ".gitattributes").write_text("docs/monitoring.md merge=union\n")
-        commit("docs/monitoring.md", "a\n")
-        base = commit("a.txt", "one\n")
-        git("push", "-q", "origin", "HEAD:refs/heads/main")
-        git("checkout", "-q", "-b", "pool/nixos-config-20")
-        head = commit(*branch_edit)
-        git("push", "-q", "origin", "HEAD:refs/heads/pool/nixos-config-20")
-        git("checkout", "-q", "--detach", base)
-        main = commit(*main_edit)
-        git("push", "-q", "origin", "HEAD:refs/heads/main")
-        (tmp / "calls.jsonl").write_text("")
-        cmd = MAIN_MERGE_CMD.replace(HEAD, sha or head)
-        done = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=60)
-        tip = git("rev-parse", "refs/heads/pool/nixos-config-20", cwd=origin)
-        posts = [json.loads(line) for line in (tmp / "calls.jsonl").read_text().splitlines()]
-        bodies = [c[c.index("-f") + 1] for c in posts if c[0] == "gh" and "-f" in c]
-        return done, head, main, tip, git("rev-list", "--parents", "-n1", tip, cwd=origin).split()[1:], bodies
-
-    done, head, main, tip, parents, bodies = attempt(("b.txt", "two\n"), ("c.txt", "three\n"))
-    check(done.returncode == 0 and parents == [head, main] and bodies == [f"body=Main-merged: {tip} (from {head})\nMain: {main}"],
-          f"a clean main merge is pushed on the branch with the graded head as first parent and main as second, and "
-          f"Main-merged: names it ({done.returncode}, {parents}, {bodies}, {done.stderr[-300:]})")
-    done, head, main, tip, parents, bodies = attempt(("docs/monitoring.md", "b\n", True), ("docs/monitoring.md", "c\n", True))
-    check(done.returncode == 0 and parents == [head, main] and bodies == [f"body=Main-merged: {tip} (from {head})\nMain: {main}"],
-          f"two appends to a union-merged file merge clean with an empty remerge-diff ({done.returncode}, {parents}, "
-          f"{bodies}, {done.stderr[-300:]})")
-    done, head, main, tip, parents, bodies = attempt(("a.txt", "branch\n"), ("a.txt", "main\n"))
-    check(done.returncode == 1 and tip == head and bodies == [f"body=Main-merge-failed: {head}"],
-          f"a textual conflict pushes nothing and posts Main-merge-failed: ({done.returncode}, {tip}, {bodies})")
-    done, head, main, tip, parents, bodies = attempt(("b.txt", "two\n"), ("c.txt", "three\n"), sha=OLD_HEAD)
-    check(done.returncode == 1 and tip == head and bodies == [f"body=Main-merge-failed: {OLD_HEAD}"],
-          f"a branch that moved off the graded head pushes nothing ({done.returncode}, {tip}, {bodies})")
-
-
 def check_merge(tmp):
     args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply")
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
@@ -2134,43 +2001,11 @@ def check_merge(tmp):
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
           f"a proof carried onto the current main merges a head still behind main, with no re-grade, and the merge "
           f"comment names the carry ({r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
-    tried = comment(95, f"Main-merge: acer-swift (head {HEAD})\nMain: {MAIN}")
-    for what, pr in [("GitHub reports a conflict", {"mergeable": False}), ("GitHub calls it dirty", {"mergeable_state": "dirty"})]:
+    for what, pr, why in [("GitHub reports a conflict", {"mergeable": False}, "GitHub reports a conflict"),
+                          ("GitHub calls it dirty", {"mergeable_state": "dirty"}, "GitHub reports a conflict")]:
         r = run(tmp, ready(pr=pr), slots=[slot("dev1")], args=args[:-1])
-        check(not r.merges() and r.claims() == [("acer-swift-prove", f"{MERGE_REPO}#21", "mainmerge")] and [
-                  (p["job"], p["do"]) for p in r.plan] == [
-                  ("mainmerge", "launch"), ("mainmerge", "comment")] and r.plan[0]["command"] == MAIN_MERGE_CMD
-              and r.plan[1]["body"] == tried["body"] and "one main merge by the picker" in r.err,
-              f"{what} on a 9/10 head: one main merge in the prove pane, no fix yet ({r.plan}, {r.err[-300:]})")
-    for what, comments, why in [
-            ("its main merge failed", [comment(96, f"Main-merge-failed: {HEAD}")], "its main merge failed"),
-            ("its main merge started over 20 min ago with no result", [{**tried, "created_at": ago(21)}],
-             "did not report"),
-            ("its main merge was tried on an older main", [{**tried, "body": tried["body"].replace(MAIN, OLD_MAIN),
-                                                            "created_at": ago(21)}], "did not report")]:
-        w = ready(pr={"mergeable": False})
-        w["comments"][f"{MERGE_REPO}#21"] += comments
-        r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
-        check(not r.merges() and r.claims() == [("acer-swift-dev1", f"{MERGE_REPO}#21", "fix")] and why in r.err
-              and not [p for p in r.plan if p["job"] == "mainmerge"],
-              f"a conflict whose {what}: handed to a fix, no second main merge ({r.claims()}, {r.err[-300:]})")
-    w = ready(pr={"mergeable": False})
-    w["comments"][f"{MERGE_REPO}#21"] += [{**tried, "created_at": ago(5)}]
-    r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
-    check(r.plan == [] and "its main merge runs" in r.err,
-          f"a conflict whose main merge started 5 min ago waits for its result ({r.plan}, {r.err[-300:]})")
-    w = ready(pr={"mergeable": False})
-    w["pulls"][MERGE_REPO][0]["head"]["ref"] = "pool/x;rm -rf ~"
-    w["pulls"][MERGE_REPO][0]["body"] = "Refs #20"
-    r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
-    check(not [p for p in r.plan if p["job"] == "mainmerge"] and "no plain ref" in r.err,
-          f"a conflicting PR whose branch is no plain ref gets no main merge ({r.plan}, {r.err[-300:]})")
-    w = ready(pr={"mergeable": False}, issue_labels=("agent:pool-hold",))
-    r = run(tmp, w, slots=[slot("dev1")], args=args[:-1])
-    check(r.plan == [], f"a held conflicting PR gets no main merge ({r.plan})")
-    r = run(tmp, ready(pr={"mergeable": False}), slots=[slot("dev1")], args=("--repo", MERGE_REPO, "--prove", "acer-swift"))
-    check(not [p for p in r.plan if p["job"] == "mainmerge"],
-          f"without --merge a conflicting PR gets no main merge ({r.plan})")
+        check(not r.merges() and r.claims() == [("acer-swift-dev1", f"{MERGE_REPO}#21", "fix")] and why in r.err,
+              f"{what}: refused as a conflict and handed to a fix ({r.claims()}, {r.err[-300:]})")
     for what, statuses in [("with a proof", None), ("with no proof", [])]:
         r = run(tmp, ready(pr={"mergeable": None}, statuses=statuses), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [] and "not computed" in r.err,
@@ -2480,7 +2315,7 @@ def main():
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
-                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge, check_carried, check_main_merge_shell,
+                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
                      check_transitions):
             test(tmp)
         if a.unit:
