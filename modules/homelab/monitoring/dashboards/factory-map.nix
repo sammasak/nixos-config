@@ -434,7 +434,7 @@ let
           row = 1;
           title = "Stuck";
           next = "Coordinator runs worker-reset";
-          limit = "30 min";
+          limit = "15 min";
           count = "stuck slots";
           status = "stuck alarm";
           rows = [
