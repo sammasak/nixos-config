@@ -55,6 +55,7 @@ docs/pi.md secrets/github/assistant-read.yaml
 modules/homelab/assistant-secrets.nix ../../secrets/github/assistant-read.yaml
 modules/homelab/assistant-github.nix secrets/github/assistant-read.yaml
 flake-modules/assistant-github-check.nix secrets/github/assistant-read.yaml
+flake-modules/assistant-github-check.nix ../secrets/github/assistant-read.yaml
 # Open WebUI's OIDC client secret and session key, encrypted after its rule and gated consumers land (#2174)
 CLAUDE.md homelab/assistant.yaml
 modules/homelab/authentik.nix ../../secrets/homelab/assistant.yaml
