@@ -58,7 +58,19 @@ let
   friendGuard = {
     USER_PERMISSIONS_FEATURES_TETHER = "False";
   };
-  wanted = promptCut // ownerChoice // friendGuard;
+  toolSandbox = {
+    ENABLE_TOOLS = "True";
+    ENABLE_TOOL_SANDBOX = "True";
+    TOOL_SANDBOX_ENGINE = "monty";
+    ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS = "False";
+    ENABLE_LOCAL_WEB_FETCH = "False";
+    USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS = "False";
+    USER_PERMISSIONS_WORKSPACE_TOOLS_IMPORT = "False";
+    USER_PERMISSIONS_WORKSPACE_TOOLS_EXPORT = "False";
+    USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_SHARING = "False";
+    USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_PUBLIC_SHARING = "False";
+  };
+  wanted = promptCut // ownerChoice // friendGuard // toolSandbox;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -97,7 +109,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, and every feature the owner switched on (the 28 Dec admin export): $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), and the tool sandbox: $facts"
               exit 1
             fi
             touch $out

@@ -22,9 +22,9 @@ in
     assertions = [
       {
         assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
-        message = "modules/homelab/assistant-tools.nix: assistant.service's environment overrides a tool sandbox pin (${
+        message = "modules/homelab/assistant-tools.nix: assistant.service's environment overrides a pinned Open WebUI setting: ${
           toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
-        }); a workspace tool runs only in the Monty sandbox, written by an admin.";
+        }; a workspace tool runs only in the Monty sandbox, written by an admin.";
       }
       {
         assertion = env.ENABLE_FUNCTIONS or null == "False";

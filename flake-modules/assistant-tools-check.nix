@@ -40,12 +40,9 @@ in
               acer.config.systemd.services.assistant.environment.ENABLE_TOOL_SANDBOX or null == "True"
               && !fires { }
               && fires { ENABLE_FUNCTIONS = "True"; }
-              && fires { ENABLE_TOOL_SANDBOX = "False"; }
-              && fires { TOOL_SANDBOX_ENGINE = ""; }
-              && fires { USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS = "True"; }
               && fires { HTTPS_PROXY = "http://192.0.2.1:3128"; }
             )
-            "assistant-tools-assertion: acer's assistant does not pin the tool sandbox, or an assertion of modules/homelab/assistant-tools.nix does not fire when functions, the sandbox, user tool access or a proxy changes";
+            "assistant-tools-assertion: acer's assistant does not pin the tool sandbox, or an assertion of modules/homelab/assistant-tools.nix does not fire when functions turn on or a proxy is set (the sandbox pins are in assistant-prompt-assertion)";
           pkgs.writeText "assistant-tools-assertion" "ok";
       };
     };
