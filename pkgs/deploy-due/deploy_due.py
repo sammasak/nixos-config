@@ -98,7 +98,8 @@ counted from merged too. A record the journal refuses, or no platform-record on 
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
     before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` first-parent subjects
     from the deployed rev in `gh api` compare from the range start below to STATE/HOST.rev (nothing without an earlier
-    sha or with the same; a compare without the rev is unknown), each with a whole `Live-check: NAME` line in its body, NAME
+    sha or with the same; a compare without the rev is unknown), each with a whole `Live-check: NAME` line in its body,
+    NAME
     [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of BASE?rev=REV#liveChecks.HOST names the checks there,
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
@@ -111,8 +112,9 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown. The
     range starts at STATE/HOST.verified, the last rev --record saw pass, else at STATE/HOST.booted's pre-boot sha,
     else at STATE/HOST.sha: a batch that read fail, unknown or none, or ran staged, is read again with the next one,
-    never cleared by moving past it. With no STATE/HOST.boot, --live removes STATE/HOST.booted, so the PRs of a
-    staged boot get their checks once after it.
+    never cleared by moving past it. With no STATE/HOST.boot, --live removes STATE/HOST.booted once it has written
+    its entries or found no range, so the PRs of a staged boot get their checks once after it; a failed gh or
+    evaluation keeps it, and the next run is due again.
     Exit 0 but on a usage error, and the unit ignores its exit too (ExecStartPost=-): a live check never fails
     a deploy."""
 
@@ -592,11 +594,12 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     staged, bootedf = (a.state / f"{host}.boot").exists(), a.state / f"{host}.booted"
     owed = None if staged or new is None else preboot(bootedf)
     if owed:
-        bootedf.unlink(missing_ok=True)
         say(f"{host} booted its staged deploy: live checks from its pre-boot sha {owed[:12]}")
     old = rev_in(verf) if rev_in(verf) != "unknown" else owed or (shaf.read_text().strip() if shaf.exists() else "")
     if new is None or not re.fullmatch(r"[0-9a-f]{40}", old) or old == new:
         say(f"no earlier good deploy of {host} before this rev: no live checks")
+        if owed:
+            bootedf.unlink(missing_ok=True)
         return 0
     mark = {"sha": new, "check": "", "result": "unknown", "at": int(time.time())}
     write(a.state, f"{host}.live", json.dumps({**entries(a.state, host), "run": mark}, sort_keys=True))
@@ -637,6 +640,8 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     got = {**entries(a.state, host), **results}
     got.pop("run", None)
     write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))
+    if owed:
+        bootedf.unlink(missing_ok=True)
     return 0
 
 

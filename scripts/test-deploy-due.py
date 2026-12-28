@@ -1056,6 +1056,11 @@ def main():
         rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
         check(rc == 0 and not ran_rs and "since its boot" in err and text("lenovo.heavy") is not None,
               f"--run of the rev the host already booted: counted, no deploy-rs, exit 0 ({rc}, {err!r})")
+        rc, err = run("--state", str(bstate), "--live", "lenovo", "--flake", flake, "--target", "localhost",
+                      "--github", "o/r", "--", str(bins / "nix"), **{**one, "FAKE_GH_FAIL": "compare/"})
+        check(rc == 0 and "could not list the PRs" in err and text("lenovo.booted") == OTHER + "\n",
+              f"--live after the boot whose compare fails keeps STATE/HOST.booted, so the owed checks run again "
+              f"({rc}, {text('lenovo.booted')!r}, {err!r})")
         rc, err, got, asked = staged_live()
         check(rc == 0 and got["11"] == {**got["11"], "sha": HEAD, "result": "pass"} and "run" not in got
               and asked and asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
@@ -1079,6 +1084,18 @@ def main():
         check(text("lenovo.verified") == HEAD + "\n",
               f"--record after the boot, live=pass, writes the rev to STATE/HOST.verified ({text('lenovo.verified')!r})")
         (bstate / "lenovo.verified").unlink()
+        (bstate / "lenovo.booted").write_text(OTHER + "\n")
+        (bstate / "lenovo.sha").write_text(HEAD[:39] + "c\n")
+        rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
+        check(rc == 0 and ran_rs and "since its boot" not in err,
+              f"--run of a head the host does not run yet deploys it though STATE/HOST.booted is owed ({rc}, {err!r})")
+        (bstate / "lenovo.booted").write_text(OTHER + "\n")
+        (bstate / "lenovo.sha").write_text(HEAD + "\n")
+        (bstate / "lenovo.boot").write_text(f"{OTHER} -> {HEAD[:12]}: systemd and kernel a b -> c d\n")
+        rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
+        check(rc == 0 and ran_rs and "since its boot" not in err,
+              f"--run while STATE/HOST.boot is still there deploys, it does not take the booted shortcut ({rc}, {err!r})")
+        (bstate / "lenovo.booted").unlink(missing_ok=True)
         (bstate / "lenovo.boot").write_text(f"{OTHER} -> {HEAD[:12]}: systemd and kernel a b -> c d\n")
         (bstate / "lenovo.sha").write_text(HEAD[:39] + "c\n")
         rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
