@@ -202,7 +202,9 @@ in
             (
               lib.all (
                 h:
-                lib.any (lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git --follow acer-swift --github sammasak/nixos-config ${h}") (conds h)
+                lib.any (lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git --follow acer-swift --github sammasak/nixos-config ${h}") (
+                  conds h
+                )
               ) (lib.remove "acer-swift" hosts ++ [ "lenovo" ])
               && !lib.any (lib.hasInfix "--follow") (conds "acer-swift")
             );

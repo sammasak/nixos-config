@@ -39,7 +39,8 @@ deploy-due --pending HOST --target TARGET
     staged deploy waits for a reboot. When both agree it booted the staged deploy (a reboot or a wake), so
     STATE/HOST.boot goes and it exits 1; a reading without all four exits 1 and keeps it.
 deploy-due --repo URL --head HOST
-    print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
+    print main's head as `git ls-remote` gives it now: what a due check of HOST without --follow checks and hands to
+    --run.
 deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
     run PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
@@ -262,15 +263,15 @@ def followed(a: argparse.Namespace) -> str | None:
 
 def due(a: argparse.Namespace) -> int:
     head = followed(a) if a.follow else main_head(a.repo)
+    what = f"{a.follow}'s last good deploy" if a.follow else "main's head"
     if head is None:
         return 1
     sha = a.state / f"{a.host}.sha"
     if sha.exists() and sha.read_text().strip() == head:
-        what = f"{a.follow}'s last good deploy" if a.follow else "main's head"
         say(f"{a.host} already runs {what} {head[:12]}: not due")
         return 1
     if gate_red_on(a.gate_host, a.gate_state, head):
-        say(f"the scheduled gate failed on main's head {head[:12]}: not due")
+        say(f"the scheduled gate failed on {what} {head[:12]}: not due")
         return 1
     write(a.state, f"{a.host}.rev", head)
     return 0
@@ -498,7 +499,7 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     boot = pair[0] != pair[1]
     change = f"systemd and kernel {' '.join(pair[1])} -> {' '.join(pair[0])}"
     staged = f" as its next boot, reboot pending: {change}" if boot else ""
-    say(f"deploying main's head {head[:12]} to {a.run}{staged}")
+    say(f"deploying {head[:12]} to {a.run}{staged}")
     rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
                          "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
     if rc == 0 and boot:

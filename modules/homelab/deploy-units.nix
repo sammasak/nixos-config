@@ -112,7 +112,7 @@ in
     deployerCalendar = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "The OnCalendar of a timer for the deployer's own deploy-<deployer> unit, which deploys main over loopback; null, no timer, and only just deploy runs it.";
+      description = "The OnCalendar of a timer for the deployer's own deploy-<deployer> unit, which deploys acer's last good sha over loopback; null, no timer, and only just deploy runs it.";
     };
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
@@ -183,7 +183,9 @@ in
     systemd.services =
       lib.concatMapAttrs (h: hc: {
         "deploy-${h}" = {
-          description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
+          description = "Deploy ${
+            if h == "acer-swift" then "origin/main" else "acer's last good sha"
+          } to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
           restartIfChanged = false;
           environment = {
             GH_NO_UPDATE_NOTIFIER = "1";

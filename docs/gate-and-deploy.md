@@ -81,7 +81,7 @@ the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-ac
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
 `needs` does not answer ssh; black-pi asks its builder msi only when its deploy would build (`needsOnlyToBuild`:
 `deploy-due --needs` counts the heavy builds at the due rev, and above 0 or unknown needs nix-builder-window active, then
-msi answering, so a closed window never contacts msi; at 0 it deploys a built closure with msi off, #2320); main's head is already its recorded sha, or the scheduled gate
+msi answering, so a closed window never contacts msi; at 0 it deploys a built closure with msi off, #2320); the sha it would deploy (main's head, or acer's) is already its recorded sha or not ahead of it, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
 `/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
@@ -91,7 +91,7 @@ per failure streak (`homelab.failurePages`; its pager's condition `deploy-due --
 pager has run since the last good deploy's `<host>.sha`, so an hourly acer failing all day pages once, #1876) and is
 not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo, the deployer, has the same unit
-with its timer from `homelab.deployUnits.deployerCalendar` (every 15 min, 09:07 to 19:52, seven minutes after acer's; its canary holds it only while acer's unit is failed), also run by `just deploy lenovo`, which deploys main over loopback and writes its deploy record
+with its timer from `homelab.deployUnits.deployerCalendar` (every 15 min, 09:07 to 19:52, seven minutes after acer's; its canary holds it only while acer's unit is failed), also run by `just deploy lenovo`, which deploys acer's last good sha over loopback and writes its deploy record
 (a `just switch` writes none, so HostBehindMain reads lenovo from its last `just deploy`); no switch restarts a
 running deploy unit (`restartIfChanged = false`). `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
