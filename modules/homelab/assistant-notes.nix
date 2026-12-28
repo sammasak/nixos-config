@@ -45,7 +45,14 @@ in
     };
   };
 
-  config = lib.mkIf (cfg.enable && cfg.notes.enable) {
+  config = lib.mkIf cfg.notes.enable {
+    assertions = [
+      {
+        assertion = cfg.enable or false;
+        message = "homelab.assistant.notes.enable needs homelab.assistant.enable: the notes server is a tool of the assistant on the same host.";
+      }
+    ];
+
     homelab.assistant.toolServers.notes = {
       name = "Notes";
       description = "Read-only project notes: the Markdown docs and ADRs of nixos-config and the owner's pinned repositories, as of acer's last deploy";
