@@ -942,3 +942,40 @@ tests:
       - eval_time: 15m
         alertname: FactoryBranchWithoutPr
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="host"}'
+        values: '900+60x20'
+      - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="dev1"}'
+        values: '1300x20'
+      - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="pi1"}'
+        values: '0x20'
+      - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",waiter="host"}'
+        values: '900x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: FactoryHeavyLockWait
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FactoryHeavyLockWait
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: acer-swift}
+            exp_annotations:
+              summary: "A heavy-lock waiter on acer-swift has waited 21m 40s"
+              description: "For 5 min a process on acer-swift has waited over 20 min for /run/work-locks/heavy-work.lock, dev1 21m 40s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
+              query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="acer-swift"} or worker_heavy_lock_held{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: run lslocks on that host for the holder, then move a waiting review's check to another host or stop a build that can wait."
+      - eval_time: 10m
+        alertname: FactoryHeavyLockWait
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: acer-swift}
+            exp_annotations:
+              summary: "A heavy-lock waiter on acer-swift has waited 25m 0s"
+              description: "For 5 min a process on acer-swift has waited over 20 min for /run/work-locks/heavy-work.lock, dev1 21m 40s, host 25m 0s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
+              query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="acer-swift"} or worker_heavy_lock_held{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: run lslocks on that host for the holder, then move a waiting review's check to another host or stop a build that can wait."

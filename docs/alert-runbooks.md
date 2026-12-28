@@ -88,6 +88,10 @@ Fires: a service, socket, timer, target or path unit is in the failed state for 
 (cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
+A `deploy-<host>.service` on lenovo also pages at once (`homelab.failurePages`). When main broke the host's build
+(#2299, lenovo's mypy, 80 min on 27 Dec), revert the newest merge that touches the failing package (`gh pr` for that
+merge, `git revert -m 1 <merge>` on a branch, one PR) rather than fix forward under a failing deploy; the factory map's
+row 5 counts the hosts.
 
 ## FlakeCheckHostDeferred
 
@@ -335,6 +339,16 @@ Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when
 over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
 `factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
 First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
+
+## FactoryHeavyLockWait
+
+Fires: for 5 min, a process on a host has waited over 20 min for `/run/work-locks/heavy-work.lock`
+(`worker_heavy_lock_wait_seconds{waiter}` from `scripts/worker-metrics.py`; `host` is the host's own processes, a slot
+name a guest's). FactoryOverCommitted reads the same wait but is info and pages no one; this one goes to
+homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The series has no
+holder yet (asked on #2324).
+First: `lslocks | grep heavy-work` on that host for the holder's pid, `ps -o pid,etime,args -p <pid>`; then run a
+waiting review's check on another host, or stop a build that can wait.
 
 ## LocalLaneRescueHigh
 

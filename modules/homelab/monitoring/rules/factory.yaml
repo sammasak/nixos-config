@@ -177,6 +177,20 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreviewunclaimed"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
+      - alert: FactoryHeavyLockWait
+        expr: max by (job, instance, node) (worker_heavy_lock_wait_seconds{job="node-exporter"}) > 20 * 60
+        for: 5m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "A heavy-lock waiter on {{ $labels.node }} has waited {{ $value | humanizeDuration }}"
+          description: 'For 5 min a process on {{ $labels.node }} has waited over 20 min for /run/work-locks/heavy-work.lock{{ range printf "worker_heavy_lock_wait_seconds{job=\"node-exporter\",node=%q} > 1200" $labels.node | query | sortByLabel "waiter" }}, {{ .Labels.waiter }} {{ .Value | humanizeDuration }}{{ end }}: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder.'
+          query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="{{ $labels.node }}"} or worker_heavy_lock_held{job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: run lslocks on that host for the holder, then move a waiting review's check to another host or stop a build that can wait."
       - alert: FactoryFleetSkew
         expr: count by (job, instance, node) (count by (job, instance, node, sha) (factory_slot_host_deployed_info{job="node-exporter"})) > 1
         for: 90m
