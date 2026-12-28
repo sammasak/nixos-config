@@ -1240,9 +1240,8 @@ def main(argv: list[str] | None = None) -> int:
     day = now.timestamp() - 86400
     for repo in sorted(pulled):
         out.add("factory_prs_merged_24h", sum(1 for r, _, t, _ in merged if r == repo and t >= day), repo=repo)
-    if a.deploy_repo in pulled:
+    if lines is not None and git_ok and a.deploy_repo in pulled:
         out.add("factory_prs_delivered_24h", sum(1 for t in loop.delivered if t >= day), repo=a.deploy_repo)
-    if lines is not None and a.deploy_repo in pulled:
         for host in sorted(hosts):
             out.add("factory_wip_batches", len(loop.owing.get(host, ())), host=host)
         out.add("factory_wip_batches_total", sum(len(v) for v in loop.owing.values()))

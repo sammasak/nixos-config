@@ -1872,8 +1872,10 @@ def check_loop(exe, fo, tmp, src, shas):
          more={"JOURNAL": "fail"}, stderr="deploy journal")
     rows = series(out.read_text())
     check(rows.get(key("factory_outcomes_source_failed", source="deploy-journal")) == 1
-          and not any(k.startswith("factory_wip_batches") for k in rows),
-          f"a failed journal read is a failed source and leaves the batch counts out, never 0 "
+          and not any(k.startswith(("factory_wip_batches", "factory_prs_delivered_24h")) for k in rows)
+          and key("factory_prs_merged_24h", repo="nixos-config") in rows,
+          f"a failed journal read is a failed source and leaves the batch and delivered counts out, never 0, and "
+          f"keeps the merged count "
           f"({ {k: v for k, v in rows.items() if 'journal' in k or 'wip' in k} })")
     a["vectors"] = {}
     kept, kept_state, kept_out = tmp / "kept-deploy", tmp / "kept-state", tmp / "kept" / "factory.prom"
