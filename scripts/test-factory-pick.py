@@ -1861,16 +1861,17 @@ PROTECTED_FILES = [
     "scripts/glue-ratchet/pkgs/worker-start/worker_start.py.allow", "modules/core/users.nix",
     "modules/core/deploy-target.nix", "modules/core/remote-builds.nix", "modules/core/network.nix", "modules/core/fleet.nix",
     "lib/users.nix", "devenv.nix", "devenv.lock", "devenv.yaml", "hosts/acer-swift/ssh_known_hosts",
-    "scripts/glue-ratchet/modules/core/x.py.allow", "scripts/lint_ratchet.py", "scripts/glue-ratchet/scripts/y.py.allow"]
+    "scripts/glue-ratchet/modules/core/x.py.allow", "scripts/lint_ratchet.py", "scripts/glue-ratchet/scripts/y.py.allow",
+    ".sops.yaml", "secrets/.sops.yaml"]
 
 
 def check_merge(tmp):
     args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply")
-    merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--merge", "--match-head-commit", HEAD]
+    merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
             f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s) made on main {MAIN[:12]}, "
-            f"merged into main {MAIN}")
+            f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
         return run(tmp, world, slots=[], wip=wip, args=a)
@@ -1957,6 +1958,10 @@ def check_merge(tmp):
             ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None, None),
             ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None, None),
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
+            ("the kill switch label on the PR", ready(pr_labels=("agent:no-auto-merge",)), None,
+             "the agent:no-auto-merge label"),
+            ("the kill switch label on the linked issue", ready(issue_labels=("agent:no-auto-merge",)), None,
+             "the agent:no-auto-merge label"),
             ("an unlinked PR", {**ready(), "pulls": {MERGE_REPO: [pull(21, 2, ref="feature/x")]}}, None, None),
             ("a self-graded PR", self_graded, None, None),
             ("an implementer's PR on a branch naming another issue, graded by that implementer", other, None,
