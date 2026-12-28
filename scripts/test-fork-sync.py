@@ -10,8 +10,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "fork-sync.py"
 SHA = "a" * 40
 
-FAKE = """#!/usr/bin/env python3
-import json, os, sys
+FAKE = """import json, os, sys
 args = sys.argv[1:]
 method, path = args[2], args[3]
 fields = [args[i + 1] for i, a in enumerate(args) if a == "-f"]
@@ -35,7 +34,7 @@ def check(name: str, got: object, want: object) -> None:
 def run(answers: dict[str, object]) -> tuple[int, str, list[list[object]]]:
     with tempfile.TemporaryDirectory() as d:
         gh = Path(d, "gh")
-        gh.write_text(FAKE)
+        gh.write_text(f"#!{sys.executable}\n" + FAKE)
         gh.chmod(0o755)
         Path(d, "answers.json").write_text(json.dumps(answers))
         Path(d, "forks.json").write_text(json.dumps({"open-webui": {"parent": "up/open-webui", "patchBranch": "homelab"}}))
