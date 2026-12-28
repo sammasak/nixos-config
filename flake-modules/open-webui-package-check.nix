@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
   pkg = acer.pkgs.openWebui;
@@ -15,11 +20,11 @@ in
             pkg.version == "0.14.3"
           ) "open-webui-package: version ${pkg.version}, not 0.14.3";
           assert lib.assertMsg (
-            pkg.drvPath == (acer.pkgs.callPackage ../pkgs/open-webui { }).drvPath
-          ) "open-webui-package: the overlay's openWebui is not pkgs/open-webui";
+            pkg.drvPath == (inputs.open-webui.overlays.default acer.pkgs { }).open-webui.drvPath
+          ) "open-webui-package: the overlay's openWebui is not the fork's package";
           assert lib.assertMsg (
-            pkg.src.owner == "sammasak" && pkg.src.repo == "open-webui"
-          ) "open-webui-package: the source is not the fork sammasak/open-webui";
+            "${pkg.src}" == "${import "${inputs.open-webui}/nix/source.nix" { inherit lib; }}"
+          ) "open-webui-package: the source is not the fork's tree";
           assert lib.assertMsg (!pkg.meta.license.free) "open-webui-package: the licence is no longer unfree";
           assert lib.assertMsg (
             !acer.config.nixpkgs.config.allowUnfree
