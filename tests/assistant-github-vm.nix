@@ -146,7 +146,9 @@ acerPkgs.testers.runNixOSTest {
           rpc(None, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
               "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "assistant-github-vm", "version": "1"}}})
           headers = machine.succeed("cat /tmp/rpc.headers")
-          sid = re.search(r"(?im)^mcp-session-id:\s*(\S+)", headers).group(1)
+          found = re.search(r"(?im)^mcp-session-id:\s*(\S+)", headers)
+          assert found, f"assistant-github-vm: no MCP session id in {headers}"
+          sid = found.group(1)
           rpc(sid, {"jsonrpc": "2.0", "method": "notifications/initialized"})
           return sid
 
