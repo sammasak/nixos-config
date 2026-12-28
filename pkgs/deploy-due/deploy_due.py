@@ -580,7 +580,7 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         say(f"could not evaluate liveChecks.{host} at {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
     bare, other = ([pr for pr, name in checks.items() if name == ""],
-                   [pr for pr, name in checks.items() if name and name in anywhere and name not in programs])
+                   [pr for pr, name in checks.items() if name in anywhere and name not in programs])
     checks = {pr: name for pr, name in checks.items() if name != "" and pr not in other}
     staged = (a.state / f"{host}.boot").exists()
     results: dict[str, object] = {}

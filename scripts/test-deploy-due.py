@@ -142,7 +142,9 @@ elif name == "nix" and any("#liveChecks" in a for a in args):
     if live is None:
         print("error: flake does not provide attribute 'liveChecks'", file=sys.stderr)
         sys.exit(1)
-    if args[0] == "eval":
+    if args[0] == "eval" and "FAKE_LIVE_RAW" in os.environ:
+        print(os.environ["FAKE_LIVE_RAW"])
+    elif args[0] == "eval":
         print(json.dumps([{n: prog for n, (prog, _) in live.items()},
                           [*live, *json.loads(os.environ.get("FAKE_LIVE_ELSEWHERE", "[]"))]]))
     elif live[args[-1].rsplit(".", 1)[1]][1] is None:
@@ -957,6 +959,14 @@ def main():
               and "not in liveChecks.lenovo" in err,
               f"--live: a PR naming a check declared on no host is unknown, never the batch's pass (#2404) "
               f"({rc}, {got.get('15')}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("Merge pull request #15 from sammasak/pool/x-15"),
+                                             FAKE_LIVE_RAW="7")
+        check(rc == 0 and got.get("run", {}).get("result") == "unknown" and "15" not in got and "could not evaluate" in err,
+              f"--live: a liveChecks evaluation that is not a pair leaves an unknown run entry, exit 0 (#2404) "
+              f"({rc}, {got}, {err!r})")
+        rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("no merge subject"))
+        check(rc == 0 and nixed == [] and set(got) == {"9", "12"},
+              f"--live: a range with no PR evaluates nothing and records nothing ({rc}, {got}, {nixed})")
         third = "c" * 40
         rc, err, got, nixed, asked = checked(verified=third, FAKE_GH_SUBJECTS=compare(
             "Merge pull request #11 from sammasak/pool/x-11"))
