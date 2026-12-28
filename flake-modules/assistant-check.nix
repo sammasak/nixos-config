@@ -20,7 +20,7 @@ let
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
-    DEFAULT_MODEL_METADATA = ''{"capabilities":{"builtin_tools":false,"file_context":true}}'';
+    DEFAULT_MODEL_METADATA = ''{"capabilities":{"builtin_tools":false,"file_context":true},"toolIds":["server:fleet"]}'';
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";

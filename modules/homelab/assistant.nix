@@ -70,12 +70,17 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON {
-      capabilities = {
-        builtin_tools = false;
-        file_context = true;
-      };
-    };
+    DEFAULT_MODEL_METADATA = builtins.toJSON (
+      {
+        capabilities = {
+          builtin_tools = false;
+          file_context = true;
+        };
+      }
+      // lib.optionalAttrs (cfg.toolServers != { }) {
+        toolIds = lib.mapAttrsToList toolId cfg.toolServers;
+      }
+    );
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
@@ -92,7 +97,7 @@ let
     ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
-    TOOL_SERVER_CONNECTIONS = "[]";
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = "[]";
     ENABLE_TETHER = "True";
     ENABLE_APPS = "True";
@@ -118,6 +123,23 @@ let
     AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
+  toolId = name: s: if s.type == "mcp" then "server:mcp:${name}" else "server:${name}";
+  connection =
+    name: s:
+    {
+      inherit (s) type url path;
+      auth_type = "none";
+      key = "";
+      config.enable = true;
+      info = {
+        id = name;
+        inherit (s) name description;
+      };
+    }
+    // lib.optionalAttrs (s.spec != null) {
+      spec_type = "json";
+      inherit (s) spec;
+    };
   env = config.systemd.services.assistant.environment;
   forbidden =
     name:
@@ -147,6 +169,46 @@ in
       type = secretPath;
       default = null;
       description = "An environment file outside the store, read by systemd, with OPENAI_API_KEY set to the llm-gateway's assistant project key; without it no model answers.";
+    };
+    toolServers = mkOption {
+      default = { };
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access).";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            type = mkOption {
+              type = types.enum [
+                "openapi"
+                "mcp"
+              ];
+              description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
+            };
+            url = mkOption {
+              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
+              description = "The server's base URL, on loopback.";
+            };
+            path = mkOption {
+              type = types.str;
+              default = "";
+              description = "The OpenAPI spec's path under url, when spec is null.";
+            };
+            spec = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "The OpenAPI spec as JSON, sent inline (spec_type json); null: fetched from url and path.";
+            };
+            name = mkOption {
+              type = types.str;
+              description = "The name the admin menu shows.";
+            };
+            description = mkOption {
+              type = types.str;
+              default = "";
+              description = "The description the admin menu shows.";
+            };
+          };
+        }
+      );
     };
   };
 
