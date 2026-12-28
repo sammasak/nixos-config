@@ -27,11 +27,11 @@ in
             (test {
               services.searx.settings.engines = lib.mkAfter [
                 {
-                  name = "brave";
+                  name = "seznam";
                   disabled = true;
                 }
                 {
-                  name = "bing";
+                  name = "mwmbl";
                   disabled = true;
                 }
               ];
