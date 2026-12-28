@@ -129,6 +129,7 @@ acerPkgs.testers.runNixOSTest {
       environment.systemPackages = [
         acerPkgs.sqlite
         acerPkgs.curl
+        acerPkgs.espeak-ng
         signin
       ];
       networking.hosts."127.0.0.1" = [ idp ];
@@ -241,10 +242,21 @@ acerPkgs.testers.runNixOSTest {
         status, text = create(stranger, "member", CONSTANT)
         assert status == 401, f"assistant-tools-vm: a user-role account created a tool: {status} {text[:300]}"
 
-    with subtest("memory"):
-        peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
+    with subtest("memory: tool calls, then a transcription and a tool call in the same process"):
         cap = int(machine.succeed("systemctl show -P MemoryMax assistant.service").strip())
+        peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
         print(f"READING: assistant.service MemoryPeak {peak} bytes ({peak // 1048576}M) after the tool calls, MemoryMax {cap // 1048576}M")
+        machine.succeed("espeak-ng -v en -w /tmp/speech.wav 'Hello, this is a test of the assistant.'")
+        out = machine.succeed(
+            f"curl -s -m 600 -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' "
+            f"-F 'file=@/tmp/speech.wav;type=audio/wav' {BASE}/api/v1/audio/transcriptions"
+        )
+        text, _, status = out.rpartition("\n")
+        assert status == "200" and "test" in text.lower(), f"assistant-tools-vm: the transcription failed: {status} {text[:300]}"
+        _, final = chat(owner, "constant")
+        assert "assistant-tools-vm-constant" in final, f"assistant-tools-vm: the tool failed after a transcription: {final[:600]}"
+        peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
+        print(f"READING: assistant.service MemoryPeak {peak} bytes ({peak // 1048576}M) after a transcription and a tool call, MemoryMax {cap // 1048576}M")
         assert peak < cap, f"assistant-tools-vm: assistant.service peaked at its cap: {peak} {cap}"
   '';
 }
