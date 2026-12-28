@@ -117,7 +117,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
-  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+  the WIP limit (2 by day, 1 in the fleet's night) of deployed batches awaiting live, `factory_wip_batches_total`, or,
+  while the textfile lacks that series, of PRs awaiting live; or when it is missing, stale or not finite, or the batch
+  total is no count.
 - **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
   in flight (a latest claim on a slot outside `--slots` counts as in flight: the pass cannot see it); an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
