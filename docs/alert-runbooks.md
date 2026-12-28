@@ -88,6 +88,10 @@ Fires: a service, socket, timer, target or path unit is in the failed state for 
 (cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
+A `deploy-<host>.service` on lenovo also pages at once (`homelab.failurePages`). When main broke the host's build
+(#2299, lenovo's mypy, 80 min on 27 Dec), revert the newest merge that touches the failing package (`gh pr` for that
+merge, `git revert -m 1 <merge>` on a branch, one PR) rather than fix forward under a failing deploy; the factory map's
+row 5 counts the hosts.
 
 ## FlakeCheckHostDeferred
 
@@ -105,6 +109,8 @@ Fires: the newest `mode=scheduled` gate record of a host in 7 days says `result=
 (`node:flake_check_gate_red:last7d`, recorded by Loki's ruler from the platform records). It clears when a later
 scheduled run passes, the retry of the same head included. The check units themselves never show as failed:
 they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
+The description names the checks with a gate failure in 24 h (`shipping_gate_step_last_failure_timestamp_seconds`,
+step `nixos-flake-check`, from lenovo's shipping metrics; #2324 row 9), and none recorded when that series is empty.
 First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
 `jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
 in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
@@ -215,8 +221,10 @@ prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The li
 
 ## FactoryPickStale
 
-Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's `--stamp` writes it
-after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 10 min old; the picker's `--stamp` writes it
+after each tick that succeeded, every 5 min, and a tick takes at most 150 s, so at least one tick failed or did not run
+(#2324 row 6: a tick exited 1 on a slow /exit for 3 ticks). In the 3 days to 28 Dec the age passed 10 min for 25
+minutes in all and never passed 15 min.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
 It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
@@ -296,7 +304,7 @@ First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^
 
 ## FactorySlotStuck
 
-Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
+Fires: for 15 min (#2324 row 2: a slot with leftover work and no pane sat 81 min), a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
 background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
@@ -331,6 +339,16 @@ Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when
 over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
 `factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
 First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
+
+## FactoryHeavyLockWait
+
+Fires: for 5 min, a process on a host has waited over 20 min for `/run/work-locks/heavy-work.lock`
+(`worker_heavy_lock_wait_seconds{waiter}` from `scripts/worker-metrics.py`; `host` is the host's own processes, a slot
+name a guest's). FactoryOverCommitted reads the same wait but is info and pages no one; this one goes to
+homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The series has no
+holder yet (asked on #2324).
+First: `lslocks | grep heavy-work` on that host for the holder's pid, `ps -o pid,etime,args -p <pid>`; then run a
+waiting review's check on another host, or stop a build that can wait.
 
 ## LocalLaneRescueHigh
 

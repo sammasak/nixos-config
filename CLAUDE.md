@@ -44,7 +44,7 @@ just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); B
 ```
 
 Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts; it
-builds through msi, so only in msi's window).
+builds through msi, so a deploy that builds runs only in msi's window; one whose closure is built runs without msi).
 naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
 brings it back.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
