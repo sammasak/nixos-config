@@ -215,7 +215,11 @@ in
               ) "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet nix-builder-window.service"
               ++ [ "${due} --reachable ${target n}" ]
             ) (gating hc)
-            ++ [ "${due} --repo ${remote} ${h}" ]
+            ++ [
+              "${due} --repo ${remote}${
+                lib.optionalString (h != "acer-swift") " --follow acer-swift --github ${cfg.repo}"
+              } ${h}"
+            ]
             ++ lib.optional (hc.needsOnlyToBuild && hc.needs != [ ]) (
               lib.escapeShellArgs (
                 [
