@@ -137,7 +137,18 @@ acerPkgs.testers.runNixOSTest {
         "enable_functions": False,
         "enable_tool_servers": True,
         "enable_code_execution": True,
-        "tether": False,
+        "tether": True,
+        "enable_memories": True,
+        "enable_notes": True,
+        "enable_canvas": True,
+        "enable_artifacts": True,
+        "enable_calendar": True,
+        "enable_automations": True,
+        "enable_apps": True,
+        "enable_channels": True,
+        "enable_comments": True,
+        "enable_tasks": True,
+        "enable_context_compaction": True,
     }
 
 
@@ -293,8 +304,7 @@ acerPkgs.testers.runNixOSTest {
     def prompt_cut(owner):
         status, text = api("GET", "/api/config", owner)
         features = json.loads(text)["features"]
-        names = ["enable_follow_up_generation", "enable_tags_generation", "enable_memories", "enable_notes",
-                 "enable_canvas", "enable_artifacts", "enable_calendar", "enable_automations"]
+        names = ["enable_follow_up_generation", "enable_tags_generation"]
         got = {n: features.get(n) for n in names + ["enable_title_generation", "enable_code_interpreter"]}
         assert status == 200 and got == {**dict.fromkeys(names, False), "enable_title_generation": True, "enable_code_interpreter": True}, (
             f"assistant-vm: a chat feature that adds prompt tokens or requests is on: {got}")

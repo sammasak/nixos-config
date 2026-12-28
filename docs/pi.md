@@ -91,8 +91,8 @@ Open WebUI's side (`modules/homelab/assistant.nix`, #2278) keeps a first chat sm
 model (`DEFAULT_MODEL_METADATA`, capability `builtin_tools`): on 0.14.3 they put 27 tool schemas into each
 browser chat, and the owner's first one-line question carried 10967 input tokens. Follow-up and tag generation are
 off (one extra model call each per answer); title generation stays (one call of about 300 tokens per new chat). Memories,
-notes, canvas, artifacts, calendar and automations are off too, so turning built-in tools back on
-for one model brings back only the always-on ones. With built-in tools off, a file attached to a browser chat
+notes, canvas, artifacts, calendar, automations and the code interpreter are on, the owner's choice (Features and
+Code Execution below); their tools reach a chat only for a model with built-in tools turned back on. With built-in tools off, a file attached to a browser chat
 reaches the model only through the capability `file_context`, which is on (without it 0.14.3 drops the file
 silently). The embedding model cannot load here (`OFFLINE_MODE`, nothing cached), so `BYPASS_EMBEDDING_AND_RETRIEVAL`
 is on: an upload's text is extracted on acer (plain text, PDF through pypdf) and goes into the prompt whole, so a
@@ -112,9 +112,9 @@ the table for web search, image generation, subagents, Google Drive and code exe
 | Admin section | State, and what pins it |
 |---------------|-------------------------|
 | General | On, from the sign-in pins: `WEBUI_URL`, `ENABLE_SIGNUP=False`, `DEFAULT_USER_ROLE=pending`, `ENABLE_API_KEYS=False`, `ENABLE_COMMUNITY_SHARING=False` |
-| Features | Memories, notes, canvas, artifacts, calendar, automations off (#2278's `ENABLE_*`); channels, teams and apps off by the package's defaults; Tether off (`ENABLE_TETHER=False`): it lets a user's own device serve models and tools through acer, which friends must not do |
+| Features | On, pinned from the owner's admin export of 28 Dec (`ENABLE_*=True`): memories, notes, canvas, artifacts, calendar, automations, apps, channels, comments, tasks, Tether and context compaction (`CONTEXT_COMPACTION_TOKEN_CAP=80000`). Memories and notes add prompt tokens when used (#2278 had them off). Tether lets a signed-in user's own device serve models and tools through acer: only the two admins sign in today, and it must be off for the user role before any friend account gets that role |
 | System Model | Title generation on (package default); follow-up, tags, retrieval and search query generation off (`ENABLE_*_GENERATION=False`): one extra model call each |
-| Users, Groups | Database rows by design: Authentik sign-in creates each user, `OAUTH_ADMIN_ROLES=assistant-owners` with `ENABLE_OAUTH_ROLE_MANAGEMENT` sets the role at every sign-in |
+| Users, Groups | Database rows by design: Authentik sign-in creates each user, `OAUTH_ADMIN_ROLES=assistant-owners` with `ENABLE_OAUTH_ROLE_MANAGEMENT` sets the role at every sign-in. The group is the owner and the coordinator's operator login `claude-coordinator`, both from the blueprint (#2150) |
 | Teams | Off, the package's `ENABLE_TEAMS` default |
 | Functions | Off (`ENABLE_FUNCTIONS=False`): a function is admin-written Python that runs inside assistant.service, and Open WebUI's plugin loader refuses to load one |
 | Authentication | Authentik OIDC only (`OAUTH_*`, `OPENID_*`); password, login form, LDAP, API keys and trusted headers off |
