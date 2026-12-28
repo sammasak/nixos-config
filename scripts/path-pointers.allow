@@ -49,6 +49,10 @@ modules/workers/default.nix secrets/codex/api-key.yaml
 CLAUDE.md github/egress.yaml
 modules/workers/default.nix ../../secrets/github/egress.yaml
 modules/workers/default.nix secrets/github/egress.yaml
+# the public half of acer's assistant-machines key, pinned once assistant-machines-key.service generated it on acer (docs/adr/0108-assistant-machines.md)
+modules/homelab/open-terminal.nix ../../hosts/acer-swift/assistant-machines.pub
+modules/homelab/open-terminal.nix hosts/acer-swift/assistant-machines.pub
+docs/adr/0108-assistant-machines.md hosts/acer-swift/assistant-machines.pub
 # the owner's read-only GitHub token for the assistant, encrypted by `just rotate-secret github-assistant` after its rule and gated consumer land (#2305)
 CLAUDE.md github/assistant-read.yaml
 docs/pi.md secrets/github/assistant-read.yaml
