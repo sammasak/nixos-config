@@ -1,7 +1,6 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
-  servers = acer.config.homelab.assistant.toolServers;
   failed =
     env:
     map (a: a.message) (
@@ -21,19 +20,12 @@ let
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
-    DEFAULT_MODEL_METADATA = builtins.toJSON (
-      {
-        capabilities = {
-          builtin_tools = false;
-          file_context = true;
-        };
-      }
-      // lib.optionalAttrs (servers != { }) {
-        toolIds = lib.mapAttrsToList (
-          id: s: if s.type == "mcp" then "server:mcp:${id}" else "server:${id}"
-        ) servers;
-      }
-    );
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
@@ -57,6 +49,16 @@ let
   };
   friendGuard = {
     USER_PERMISSIONS_FEATURES_TETHER = "False";
+    USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
+  };
+  webSearch = {
+    ENABLE_WEB_SEARCH = "True";
+    WEB_SEARCH_ENGINE = "searxng";
+    SEARXNG_QUERY_URL = "http://127.0.0.1:8888/search";
+    WEB_SEARCH_RESULT_COUNT = "3";
+    BYPASS_WEB_SEARCH_WEB_LOADER = "True";
+    BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
+    DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
   };
   toolSandbox = {
     ENABLE_TOOLS = "True";
@@ -70,7 +72,7 @@ let
     USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_SHARING = "False";
     USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_PUBLIC_SHARING = "False";
   };
-  wanted = promptCut // ownerChoice // friendGuard // toolSandbox;
+  wanted = promptCut // ownerChoice // friendGuard // webSearch // toolSandbox;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -109,7 +111,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), and the tool sandbox: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), web search through the local SearXNG and the tool sandbox: $facts"
               exit 1
             fi
             touch $out
