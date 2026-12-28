@@ -1130,15 +1130,20 @@ def check_window(tmp):
     slots = [{**slot("dev1", host="msi-ms7758"), "window": win}]
     for what, now, last, want in [
             ("inside its window", NOW, NOW_TS, [("msi-ms7758-dev1", "o/r#7", "implement")]),
-            ("60 min before its off time, implement and fix withheld", "2026-12-22T20:00:00+00:00",
-             NOW_TS + 8 * 3600, [("msi-ms7758-dev1", "o/r#8", "triage")]),
+            ("91 min before its off time", "2026-12-22T19:29:00+00:00", NOW_TS + 7 * 3600 + 29 * 60,
+             [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("60 min before its off time, read but given no new job", "2026-12-22T20:00:00+00:00",
+             NOW_TS + 8 * 3600, []),
+            ("15 min before its off time, no longer read", "2026-12-22T20:45:00+00:00", NOW_TS + 8 * 3600 + 45 * 60,
+             None),
             ("10 min after its wake, still booting", "2026-12-22T08:40:00+00:00", NOW_TS - 3 * 3600 - 20 * 60, None),
             ("after its off time", "2026-12-22T21:30:00+00:00", NOW_TS + 9 * 3600 + 30 * 60, None),
             ("on a Saturday", "2026-12-26T12:00:00+00:00", NOW_TS + 4 * 86400, None)]:
         r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
         reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
-        check(r.rc == 0 and (r.claims() == want and bool(reached) if want else not r.claims() and not reached),
-              f"a windowed slot {what}: {'claims ' + str(want) if want else 'no claim and no herdr or ssh call to the host'}"
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
               f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
 
 

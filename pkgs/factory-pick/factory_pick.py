@@ -54,6 +54,7 @@ BOUND = 3
 FRESH = 20 * 60
 TIMEOUT = 90 * 60
 WAKE_MIN = 15
+OFF_MIN = 30
 DEADLINE = 150
 EXIT_SEC = 30
 SHOWN = "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic"
@@ -366,10 +367,9 @@ def windowed(s: Step, now: datetime) -> Step | None:
     local = now.astimezone()
     minute = local.hour * 60 + local.minute
     wake, off = (int(w[k][:2]) * 60 + int(w[k][3:]) for k in ("wake", "off"))
-    if local.isoweekday() not in w["days"] or not wake + WAKE_MIN <= minute < off:
+    if local.isoweekday() not in w["days"] or not wake + WAKE_MIN <= minute < off - OFF_MIN:
         return None
-    late = (off - minute) * 60 < TIMEOUT
-    return {**s, "kinds": [k for k in s["kinds"] if k not in LIMITED]} if late else s
+    return {**s, "kinds": []} if (off - minute) * 60 < TIMEOUT else s
 
 
 def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> int:
@@ -930,8 +930,8 @@ def main() -> int:
     mode.add_argument("--apply", action="store_true", help="perform them")
     p.add_argument("--repo", action="append", required=True, type=pattern(r"[\w.-]+/[\w.-]+"), help="owner/name")
     p.add_argument("--slots", required=True,
-                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off) is read only inside "
-                        "it, implement and fix only up to 90 min before off")
+                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off) is read from 15 min "
+                        "after wake to 30 min before off, and gets no new job in the 90 min before off")
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")

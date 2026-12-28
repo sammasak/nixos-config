@@ -36,7 +36,12 @@ let
     "Sat"
     "Sun"
   ];
-  day = d: lib.lists.findFirstIndex (x: x == d) 0 weekdays + 1;
+  day =
+    d:
+    lib.lists.findFirstIndex (
+      x: x == d
+    ) (throw "modules/homelab/factory-pick.nix: `${d}` is no weekday of a power window") weekdays
+    + 1;
   days =
     spec:
     if spec == "*-*-*" then
@@ -53,15 +58,24 @@ let
       lib.concatMap (lib.splitString "-") (lib.splitString "," spec)
     );
   edge = lib.match "([A-Za-z,*-]+) ([0-2][0-9]:[0-5][0-9])";
+  parsed =
+    s:
+    let
+      m = edge s;
+    in
+    if m == null then
+      throw "modules/homelab/factory-pick.nix: power window time `${s}` is not `<days> HH:MM`"
+    else
+      m;
   window =
     h:
     if alwaysOn h then
       null
     else
       {
-        days = days (lib.head (edge h.power.wake));
-        wake = lib.last (edge h.power.wake);
-        off = lib.last (edge h.power.off);
+        days = days (lib.head (parsed h.power.wake));
+        wake = lib.last (parsed h.power.wake);
+        off = lib.last (parsed h.power.off);
       };
   windowed = lib.filter (
     m: m.label != "asus-b460m" && !alwaysOn config.sam.fleet.hosts.${m.label}
