@@ -185,6 +185,18 @@ METRICS = {
     "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --await-since and "
     "not yet live on a scheduled host its files reach, or on any host whose newest live reading is a fail.",
+    "factory_wip_batches": "Unread deploy batches owed on the host: each deployed prev..sha range holding a merge that "
+    "awaits live there, plus one for such merges no deploy has brought yet.",
+    "factory_wip_batches_total": "factory_wip_batches summed over the hosts, the rule 7 WIP count.",
+    "factory_review_head_wait_seconds": "Seconds from the commit time of the head the newest verdict names to that "
+    "verdict: how long a ready head waited for its grade.",
+    "factory_pr_merged_by": "1 per merged PR, by picker when a Picker merge comment is on it, else coordinator.",
+    "factory_pr_hand_live_markers": "Live: PASS|FAIL lines on a deploy-repository PR merged since --live-since: each "
+    "a reading posted by hand.",
+    "factory_pr_merge_to_live_seconds": "Seconds from the merge to the host's verified live reading.",
+    "factory_prs_merged_24h": "PRs of the repository merged in the 24 h before the run, of those read.",
+    "factory_prs_delivered_24h": "Deploy-repository PRs merged since --live-since whose delivery finished in the 24 h "
+    "before the run: the last verified live reading, or the merge when no host awaited it.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_pin_behind_seconds": "Age of the oldest merged PR of a repository the deploy repository's flake.lock "
@@ -808,10 +820,23 @@ class State:
 
 
 @dataclass(frozen=True)
+class Batch:
+    at: float
+    sha: str
+    live: str
+    same: bool
+    reach: frozenset[str]
+    span: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Loop:
     targets: dict[str, Any]
     checks: dict[str, dict[str, Any]]
     since: float = 0.0
+    batches: dict[str, list[Batch]] = field(default_factory=dict)
+    owing: dict[str, set[str]] = field(default_factory=dict)
+    delivered: list[float] = field(default_factory=list)
 
 
 NUM = (int, float)
@@ -880,12 +905,62 @@ def live_checks(deploy_dir: pathlib.Path, hosts: list[str]) -> dict[str, dict[st
     return found
 
 
+def journal(since: float) -> list[str] | None:
+    """The MESSAGE of each platform-deploy journal entry since `since` with its time, one "AT MESSAGE" string each;
+    None when journalctl fails or prints what is not JSON."""
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "-t", "platform-deploy", f"--since=@{int(since)}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 30))
+        if r.returncode != 0:
+            raise OSError(f"rc {r.returncode}: {r.stderr.strip()[-300:]}")
+        entries = [typed(json.loads(line), dict) for line in r.stdout.splitlines() if line.strip()]
+        return [f"{int(e['__REALTIME_TIMESTAMP']) / 1e6} {e['MESSAGE']}" for e in entries
+                if isinstance(e.get("MESSAGE"), str)]
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
+        print(f"factory-outcomes: deploy journal: {e}", file=sys.stderr)
+        return None
+
+
+def batches(clone: pathlib.Path, lines: list[str]) -> dict[str, list[Batch]]:
+    """Host -> its deployed batches in time order, from the platform-deploy records (`node=H result=ok sha=S prev=P
+    mode=M live=L`, nixos-config#2320): reach is the first-parent commits of S, span those not in P's
+    (every one when P is none); a record that is not ok, or whose S or P the clone lacks, is left out."""
+    found: dict[str, list[Batch]] = {}
+    seen: dict[str, frozenset[str] | None] = {}
+
+    def revs(sha: str) -> frozenset[str] | None:
+        if sha not in seen:
+            r = git(clone, "rev-list", "--first-parent", sha) if has(clone, sha) else None
+            seen[sha] = frozenset(r.stdout.split()) if r and r.returncode == 0 else None
+        return seen[sha]
+
+    for line in lines:
+        at, _, msg = line.partition(" ")
+        f = dict(kv.split("=", 1) for kv in msg.split() if "=" in kv)
+        if f.get("result") != "ok" or "node" not in f:
+            continue
+        reach, prev = revs(f.get("sha", "")), f.get("prev", "")
+        before = frozenset() if prev == "none" else revs(prev)
+        if reach is not None and before is not None:
+            found.setdefault(f["node"], []).append(Batch(float(at), f["sha"], f.get("live", "unknown"),
+                                                         f.get("mode") == "same", reach, reach - before))
+    return found
+
+
 def live_on(pr: dict[str, Any], markers: list[Live], host: str, loop: Loop) -> tuple[float | None, bool]:
-    """(stamp, failing) from this PR's readings on the host, its Live: PASS|FAIL lines naming the host and the pass or
-    fail of its own Live-check in the host's .live record, merged by time: the stamp is the earliest pass after the
-    newest fail, None without one; failing is whether a fail is the newest reading (a pass at the same time loses)."""
+    """(stamp, failing) from this PR's readings on the host, its Live: PASS|FAIL lines naming the host, the pass or
+    fail of its own Live-check in the host's .live record and the deployed batches (a live=pass of one whose reach has
+    the merge, a live=fail or mode=same of one whose span has it), merged by time: the stamp is the earliest pass after
+    the newest fail, None without one; failing is whether a fail is the newest reading (a pass at the same time
+    loses)."""
     entry = loop.checks.get(host, {}).get(str(pr["number"]))
     mine = [(epoch(m.at), m.result) for m in markers if m.host == host and m.at]
+    merge = ((pr.get("mergeCommit") or {}).get("oid") or "").lower()
+    for b in loop.batches.get(host, []):
+        if b.live == "pass" and merge in b.reach or b.same and b.live != "fail" and merge in b.span:
+            mine.append((b.at, "pass"))
+        elif b.live == "fail" and merge in b.span:
+            mine.append((b.at, "fail"))
     if isinstance(entry, dict) and entry.get("result") in ("pass", "fail") and isinstance(entry.get("at"), NUM) \
             and not isinstance(entry.get("at"), bool):
         mine.append((float(entry["at"]), entry["result"]))
@@ -965,6 +1040,11 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_review_reached", 1 if r.reached else 0, **lab)
         if verdicts[0].at:
             out.add("factory_review_first_grade_timestamp_seconds", epoch(verdicts[0].at), **lab)
+        dated = [(n["commit"]["oid"].lower(), n["commit"].get("committedDate"))
+                 for n in (pr.get("commits") or {}).get("nodes") or []]
+        pushed = next((d for o, d in dated if o.startswith(verdicts[-1].head) and d), None)
+        if pushed and verdicts[-1].at:
+            out.add("factory_review_head_wait_seconds", max(0.0, epoch(verdicts[-1].at) - epoch(pushed)), **lab)
     at = ready(pr, verdicts, held)
     if at is not None:
         out.add("factory_pr_ready_timestamp_seconds", at, **lab)
@@ -977,6 +1057,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if not pr.get("mergedAt") or not merge:
         return pr_state(pr, verdicts, False, before, now)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    picked = any((c.get("body") or "").startswith("Picker merge (") for c in comments)
+    out.add("factory_pr_merged_by", 1, **lab, by="picker" if picked else "coordinator")
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
         if key not in state.deployed and contained(clone, merge.lower(), sha):
@@ -987,8 +1069,9 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         stamp = state.deployed.get(key)
         if stamp is not None:
             out.add("factory_pr_deployed_timestamp_seconds", stamp, **lab, host=host)
-    recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
+    recent, awaiting, done = epoch(pr["mergedAt"]) >= live_since, False, [epoch(pr["mergedAt"])]
     if deploys is not None and recent:
+        out.add("factory_pr_hand_live_markers", len(markers), **lab)
         owed = set() if marker is not None and marker.host == "none" \
             or epoch(pr["mergedAt"]) <= loop.since else reached(pr, loop.targets)
         owed -= {h for h in owed if f"{repo}#{pr['number']}@{h}" in state.same}
@@ -996,9 +1079,15 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
             at, failing = live_on(pr, markers, host, loop)
             if at is not None:
                 out.add("factory_pr_verified_live_timestamp_seconds", at, **lab, host=host)
+                out.add("factory_pr_merge_to_live_seconds", max(0.0, at - epoch(pr["mergedAt"])), **lab, host=host)
+                done.append(at)
             elif failing or t["scheduled"] and host in owed:
                 awaiting = True
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
+                into = next((b.sha for b in loop.batches.get(host, []) if merge.lower() in b.span), "pending")
+                loop.owing.setdefault(host, set()).add(into)
+        if not awaiting:
+            loop.delivered.append(max(done))
     return pr_state(pr, verdicts, awaiting)
 
 
@@ -1042,7 +1131,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"factory-outcomes: prometheus {a.prometheus}: {e}", file=sys.stderr)
         work, tasks, cpu, waiting, whole = [], [], {}, frozenset(), False
     out.add("factory_outcomes_source_failed", 0 if whole else 1, source="prometheus")
-    loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)), epoch(a.await_since))
+    lines = journal(epoch(a.await_since))
+    out.add("factory_outcomes_source_failed", 0 if lines is not None else 1, source="deploy-journal")
+    loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)), epoch(a.await_since),
+                batches(clone, lines or []))
     merged: list[tuple[str, str, float, list[str]]] = []
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
@@ -1051,6 +1143,7 @@ def main(argv: list[str] | None = None) -> int:
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
+    pulled: set[str] = set()
     for repo in a.repos.split(","):
         timelines: dict[int, Timeline] | None = None
         cut = False
@@ -1075,6 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=repo)
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
+        pulled.add(repo)
         if repo != a.deploy_repo:
             unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
                               for n in nodes if n.get("mergedAt")]
@@ -1143,6 +1237,14 @@ def main(argv: list[str] | None = None) -> int:
         whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
+    day = now.timestamp() - 86400
+    for repo in sorted(pulled):
+        out.add("factory_prs_merged_24h", sum(1 for r, _, t, _ in merged if r == repo and t >= day), repo=repo)
+    if lines is not None and git_ok and a.deploy_repo in pulled:
+        out.add("factory_prs_delivered_24h", sum(1 for t in loop.delivered if t >= day), repo=a.deploy_repo)
+        for host in sorted(hosts):
+            out.add("factory_wip_batches", len(loop.owing.get(host, ())), host=host)
+        out.add("factory_wip_batches_total", sum(len(v) for v in loop.owing.values()))
     state.hosts |= {h for h, (sha, _) in deploys.items() if has(clone, sha)}
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
