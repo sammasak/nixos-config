@@ -77,8 +77,16 @@ let
   glueRatchet = gate "nixos-lint-glue-ratchet" ratchetInputs ''
     python3 scripts/lint_ratchet.py glue "$@"
   '';
+  heavyLockWrappers = pkgs.symlinkJoin {
+    name = "heavy-lock-wrappers";
+    paths = import ./modules/workers/heavy-lock-wrappers.nix {
+      inherit (pkgs) writeShellScriptBin nix;
+      flock = "${pkgs.util-linux}/bin/flock";
+      logger = "${pkgs.util-linux}/bin/logger";
+    };
+  };
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
-    python3 scripts/test-lint-ratchet.py
+    HEAVY_LOCK_WRAPPERS=${heavyLockWrappers}/bin python3 scripts/test-lint-ratchet.py
   '';
   removedNamesTest = gate "nixos-removed-names-test" ratchetInputs ''
     python3 -I scripts/test-removed-names.py
