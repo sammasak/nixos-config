@@ -31,7 +31,8 @@ let
     BYPASS_WEB_SEARCH_WEB_LOADER = "True";
     BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
     USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
-    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "legacy"; };
+    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "native"; };
+    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
   };
   env = config.systemd.services.assistant.environment;
   overridden = lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned);
