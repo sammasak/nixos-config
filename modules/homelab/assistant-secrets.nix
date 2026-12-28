@@ -8,6 +8,7 @@ let
   cfg = config.homelab.assistant;
   sopsFile = ../../secrets/homelab/assistant.yaml;
   githubFile = ../../secrets/github/assistant-read.yaml;
+  braveFile = ../../secrets/homelab/brave-search.yaml;
   keyDir = "/run/assistant-gateway-key";
   keyEnv = "${keyDir}/env";
   extract = pkgs.writeText "assistant-gateway-key.awk" ''
@@ -20,11 +21,30 @@ in
   imports = [
     ./assistant.nix
     ./assistant-github.nix
+    ./assistant-search.nix
     ./assistant-notes-server.nix
   ];
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
+      (lib.mkIf (builtins.pathExists braveFile) {
+        sops = {
+          secrets."brave-search/key" = {
+            sopsFile = braveFile;
+            key = "key";
+            mode = "0400";
+          };
+          templates."assistant-search-brave.env" = {
+            content = "BRAVE_API_KEY=${config.sops.placeholder."brave-search/key"}\n";
+            mode = "0400";
+            restartUnits = [
+              "searx-init.service"
+              "searx.service"
+            ];
+          };
+        };
+        homelab.assistant.search.braveKeyFile = config.sops.templates."assistant-search-brave.env".path;
+      })
       (lib.mkIf (builtins.pathExists githubFile) {
         sops = {
           secrets."assistant-github/token" = {

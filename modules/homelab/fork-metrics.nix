@@ -19,54 +19,56 @@ in
 
   services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
 
-  systemd.services.fork-metrics = {
-    description = "Fork drift against each parent's default branch, for node-exporter";
-    wants = [ "network-online.target" ];
-    after = [ "network-online.target" ];
-    path = [ pkgs.gh ];
-    environment.HOME = "/home/${user}";
-    serviceConfig = {
-      Type = "oneshot";
-      User = user;
-      ExecStart = lib.escapeShellArgs [
-        (lib.getExe pkgs.python3)
-        "-I"
-        "${../../scripts/fork-metrics.py}"
-        "--forks"
-        "${forksFile}"
-        "--owner"
-        config.sam.userConfig.git.userName
-        "--out"
-        "${dir}/fork.prom"
-        "--timeout"
-        (toString callTimeout)
-      ];
-      StateDirectory = "fork-metrics";
-      StateDirectoryMode = "0755";
-      TimeoutStartSec = 60 + 2 * callTimeout * lib.length (lib.attrNames runForks) + 60;
-      MemoryMax = "48M";
-      Nice = 10;
-      ProtectSystem = "strict";
-      ProtectHome = "read-only";
-      PrivateTmp = true;
-      NoNewPrivileges = true;
+  systemd = {
+    services.fork-metrics = {
+      description = "Fork drift against each parent's default branch, for node-exporter";
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      path = [ pkgs.gh ];
+      environment.HOME = "/home/${user}";
+      serviceConfig = {
+        Type = "oneshot";
+        User = user;
+        ExecStart = lib.escapeShellArgs [
+          (lib.getExe pkgs.python3)
+          "-I"
+          "${../../scripts/fork-metrics.py}"
+          "--forks"
+          "${forksFile}"
+          "--owner"
+          config.sam.userConfig.git.userName
+          "--out"
+          "${dir}/fork.prom"
+          "--timeout"
+          (toString callTimeout)
+        ];
+        StateDirectory = "fork-metrics";
+        StateDirectoryMode = "0755";
+        TimeoutStartSec = 60 + 2 * callTimeout * lib.length (lib.attrNames runForks) + 60;
+        MemoryMax = "48M";
+        Nice = 10;
+        ProtectSystem = "strict";
+        ProtectHome = "read-only";
+        PrivateTmp = true;
+        NoNewPrivileges = true;
+      };
     };
-  };
-  systemd.services.fork-metrics-refresh = {
-    description = "Collect fork drift at boot and whenever the fork list changes, so a newly listed fork has its series";
-    wantedBy = [ "multi-user.target" ];
-    restartTriggers = [ forksFile ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      ExecStart = "${lib.getExe' config.systemd.package "systemctl"} start --no-block fork-metrics.service";
+    services.fork-metrics-refresh = {
+      description = "Collect fork drift at boot and whenever the fork list changes, so a newly listed fork has its series";
+      wantedBy = [ "multi-user.target" ];
+      restartTriggers = [ forksFile ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${lib.getExe' config.systemd.package "systemctl"} start --no-block fork-metrics.service";
+      };
     };
-  };
-  systemd.timers.fork-metrics = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*:23";
-      Persistent = true;
+    timers.fork-metrics = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*:23";
+        Persistent = true;
+      };
     };
   };
 
