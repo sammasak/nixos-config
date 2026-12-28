@@ -127,7 +127,7 @@ in
           };
         };
         services.nix-builder-window-close = lib.mkIf (!onDuty) {
-          description = "Withdraw ${builder} as a remote builder at its power-off";
+          description = "Withdraw ${builder} as a remote builder at its power-off time, every day, so a window opened on another day (on duty, a switch) shuts that night too";
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${config.systemd.package}/bin/systemctl stop nix-builder-window.service";
@@ -150,7 +150,7 @@ in
         timers.nix-builder-window-close = lib.mkIf (!onDuty) {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = window.off;
+            OnCalendar = "*-*-* ${lib.elemAt off 1}:${lib.elemAt off 2}";
             Persistent = false;
           };
         };

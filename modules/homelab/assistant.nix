@@ -70,17 +70,12 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON (
-      {
-        capabilities = {
-          builtin_tools = false;
-          file_context = true;
-        };
-      }
-      // lib.optionalAttrs (cfg.toolServers != { }) {
-        toolIds = lib.mapAttrsToList toolId cfg.toolServers;
-      }
-    );
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
@@ -108,8 +103,6 @@ let
     ENABLE_CONTEXT_COMPACTION = "True";
     CONTEXT_COMPACTION_TOKEN_CAP = "80000";
     ENABLE_SUBAGENTS = "False";
-    ENABLE_WEB_SEARCH = "False";
-    WEB_SEARCH_ENGINE = "";
     ENABLE_SEARCH_QUERY_GENERATION = "False";
     ENABLE_IMAGE_GENERATION = "False";
     ENABLE_IMAGE_EDIT = "False";
@@ -124,14 +117,18 @@ let
     AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
-  toolId = name: s: if s.type == "mcp" then "server:mcp:${name}" else "server:${name}";
   connection =
     name: s:
     {
       inherit (s) type url path;
       auth_type = "none";
       key = "";
-      config.enable = true;
+      config = {
+        enable = true;
+      }
+      // lib.optionalAttrs (s.functions != [ ]) {
+        function_name_filter_list = lib.concatStringsSep "," s.functions;
+      };
       info = {
         id = name;
         inherit (s) name description;
@@ -173,7 +170,7 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access).";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected (no toolIds in DEFAULT_MODEL_METADATA), the admin picks one per chat. Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
       type = types.attrsOf (
         types.submodule {
           options = {
@@ -206,6 +203,11 @@ in
               type = types.str;
               default = "";
               description = "The description the admin menu shows.";
+            };
+            functions = mkOption {
+              type = types.listOf (types.strMatching "[a-z_]+");
+              default = [ ];
+              description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
             };
           };
         }
