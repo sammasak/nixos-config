@@ -185,7 +185,8 @@ acerPkgs.testers.runNixOSTest {
           assert unit["Slice"] == "assistant-github.slice" and unit["OOMScoreAdjust"] == "500", unit
           assert "192.168.0.0/16" in unit["IPAddressDeny"] and "10.0.0.0/8" in unit["IPAddressDeny"], unit
           assert "127.0.0.0/8" in unit["IPAddressAllow"], unit
-          assert "servers:" in unit["LoadCredential"], unit
+          cred = machine.succeed("systemctl cat assistant-github.service | grep '^LoadCredential='").strip()
+          assert cred == "LoadCredential=servers:/run/assistant-github.json", f"assistant-github-vm: the config is not the unit's credential: {cred}"
           machine.fail("runuser -u assistant -- cat /run/assistant-github.json")
           machine.fail("runuser -u assistant -- ls /run/credentials/assistant-github.service")
           machine.wait_for_unit("assistant.service")
