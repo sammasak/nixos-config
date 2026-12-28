@@ -15,8 +15,8 @@ comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` 
 slot, whose newest prove/pr-plus-main status on that head is success on the current main (a carry included), that GitHub
 calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that changes no
 PROTECTED file, and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the
-picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment. The WIP count is
-factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
+picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment. The WIP
+count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
 distinct awaiting PRs with a host. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it
 waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build (#2073). Dry run
 unless --apply."""
