@@ -19,7 +19,7 @@ in
         $1 == "factory_outcomes_source_failed{source=\"nixos-config\"}" && $2 == 1 { bad = 1 }
         END { exit !(last != "" && systime() - last <= 900 && !bad) }
       '';
-      acer-swift.open-webui = pkgs.writers.writePython3Bin "open-webui" { } ''
+      acer-swift.open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
         import subprocess
         import sys
 
