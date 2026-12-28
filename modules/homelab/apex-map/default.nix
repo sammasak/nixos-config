@@ -68,7 +68,8 @@ let
   powerOf =
     h:
     if h.power != null then
-      "wakes ${daily h.power.wake}, off ${daily h.power.off}" + lib.optionalString h.power.manualOff " or by hand"
+      "wakes ${daily h.power.wake}, off ${daily h.power.off}"
+      + lib.optionalString h.power.manualOff " or by hand"
     else if h.alwaysOnUntilOwnerSays != null then
       "kept on since ${h.alwaysOnUntilOwnerSays}"
     else if h.quiet != null then
