@@ -17,14 +17,10 @@ current main (a carry included), that GitHub calls mergeable (behind main is no 
 fix, an uncomputed one waits), that changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor
 its issue, and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the
 picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment, the
-grade's Evidence: line quoted. A 9/10 head GitHub calls conflicting gets, once, a main merge in the --prove pane: a
-fresh clone merges origin/main into the graded head and pushes it only when git merges clean and `git show
---remerge-diff` is empty, then posts Main-merged: (else Main-merge-failed:, which hands it to a fix as before, as
-does no result in 20 min); the grade carries to that head when its parents are the graded head and a commit the
-compare API puts on main, and the merge comment names those facts. An item labelled hotfix, or linked to one, goes
-first in every queue: triage, implement, review, fix, prove and merge. A slot whose guest has the heavy-work lock
-open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane, so it is not
-reset under its build (#2073). Dry run unless --apply."""
+grade's Evidence: line quoted. An item labelled hotfix, or linked to one, goes first in every queue: triage,
+implement, review, fix, prove and merge. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open
+above 0: it waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build
+(#2073). Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -88,10 +84,6 @@ NEXT = re.compile(r"Next: (review|hold|parked|none)")
 TRY = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)[ \t]*(?:\nMain: (\S+)[ \t]*)?(?=\n|$)")
 PANE = re.compile(r"Unmatched: (\S+)\nPane: [A-Za-z0-9][A-Za-z0-9._-]*/([A-Za-z0-9][A-Za-z0-9._-]*)"
                   r"#([1-9][0-9]{0,9})\s*")
-TRIED = re.compile(r"Main-merge: \S+ \(head ([0-9a-f]{40})\)\nMain: [0-9a-f]{40}")
-MAIN_MERGED = re.compile(r"Main-merged: ([0-9a-f]{40}) \(from ([0-9a-f]{40})\)\nMain: ([0-9a-f]{40})")
-MAIN_FAILED = re.compile(r"Main-merge-failed: ([0-9a-f]{40})")
-REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
@@ -106,15 +98,6 @@ PROVE = ("bash -c 'd=$(mktemp -d) && "
          "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
          "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
          "{repo} {n} 'Prove-retry: {host} (head {sha})\\nMain: {main}'")
-MAIN_MERGE = ("bash -c 'd=$(mktemp -d); r=1; b=\"Main-merge-failed: $3\"; "
-              "if git clone -q \"git@github.com:sammasak/$0.git\" \"$d/src\" && cd \"$d/src\" "
-              "&& git fetch -q origin \"refs/heads/$2\" && [ \"$(git rev-parse FETCH_HEAD)\" = \"$3\" ] "
-              "&& git checkout -q --detach \"$3\" && git merge -q --no-edit origin/main "
-              "&& [ \"$(git rev-parse HEAD^1)\" = \"$3\" ] && git rev-parse -q --verify HEAD^2 >/dev/null "
-              "&& [ -z \"$(git show --remerge-diff --format= HEAD)\" ] && git push -q origin \"HEAD:refs/heads/$2\"; "
-              "then b=\"Main-merged: $(git rev-parse HEAD) (from $3)\\nMain: $(git rev-parse HEAD^2)\"; r=0; fi; "
-              "cd /; rm -rf \"$d\"; gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" "
-              "-f \"body=$(printf %b \"$b\")\"; exit $r' {repo} {n} {ref} {sha}")
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -148,8 +131,6 @@ class Item:
     mergeable: bool | None = None
     current: bool = False
     files: list[str] | None = None
-    parents: list[str] | None = None
-    on_main: bool = False
 
     @property
     def key(self) -> str:
@@ -242,10 +223,8 @@ def read(repo: str) -> list[Item]:
             it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
             it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
                         for c in mine}
-            merged_to = [m for _, b in it.comments if (m := MAIN_MERGED.fullmatch(b.rstrip())) and m.group(1) == it.sha]
             if it.pr and repo in PROVEN and re.fullmatch("[0-9a-f]{40}", it.sha) and any(
-                    int(g) >= 9 and (it.sha.startswith(h) or any(m.group(2).startswith(h) for m in merged_to))
-                    for _, b in it.comments for g, h in GRADE.findall(b)):
+                    int(g) >= 9 and it.sha.startswith(h) for _, b in it.comments for g, h in GRADE.findall(b)):
                 try:
                     main = main or main_sha(repo)
                     pr = parse(["gh", "api", f"repos/{repo}/pulls/{it.number}"])
@@ -259,11 +238,6 @@ def read(repo: str) -> list[Item]:
                     it.current = pr["draft"] is False and pr["state"] == "open" and pr["head"]["sha"] == it.sha
                     it.proof = (str(proofs[0]["state"]), str(proofs[0].get("description") or "")) if proofs else None
                     it.main, it.main_at = main
-                    if merged_to:
-                        got = parse(["gh", "api", f"repos/{repo}/commits/{it.sha}"])
-                        it.parents = [str(x["sha"]) for x in got["parents"]]
-                        since = parse(["gh", "api", f"repos/{repo}/compare/{it.parents[-1]}...{it.main}"])
-                        it.on_main = since["status"] in ("ahead", "identical")
                 except (Failed, KeyError, TypeError, ValueError) as e:
                     log(f"{it.key}: its merge reads failed ({e!r}), neither proved nor merged this tick")
     except (KeyError, TypeError, ValueError) as e:
@@ -517,30 +491,6 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         except Failed:
             return True
 
-    def carried(it: Item) -> str:
-        m = next((m for _, b in reversed(it.comments)
-                  if (m := MAIN_MERGED.fullmatch(b.rstrip())) and m.group(1) == it.sha), None)
-        return m.group(2) if m and it.parents == [m.group(2), m.group(3)] and it.on_main else ""
-
-    def conflict(it: Item, sha: str) -> str | None:
-        if it.mergeable is None:
-            log(f"{it.key}: GitHub has not computed its mergeability, unknown this tick")
-            return None
-        tried = [i for i, b in it.comments if (m := TRIED.fullmatch(b.rstrip())) and m.group(1) == it.sha]
-        failed = any((m := MAIN_FAILED.fullmatch(b.rstrip())) and m.group(1) == it.sha for _, b in it.comments)
-        if sha != it.sha or failed or tried and now - it.times.get(tried[-1], -math.inf) > FRESH:
-            log(f"{it.key}: GitHub reports a conflict" + (", after its one main merge" if sha != it.sha else
-                ", its main merge failed or did not report" if tried or failed else "") + ", refused and handed to a fix")
-            return "fix"
-        if tried:
-            log(f"{it.key}: GitHub reports a conflict, its main merge runs")
-            return None
-        if not REF.fullmatch(it.ref) or ".." in it.ref:
-            log(f"{it.key}: GitHub reports a conflict, its branch {it.ref!r} is no plain ref, handed to a fix")
-            return "fix"
-        log(f"{it.key}: GitHub reports a conflict, one main merge by the picker")
-        return "mainmerge"
-
     def job(it: Item) -> str | None:
         if any(x.labels & STOP for x in group(it)) or any(running(x) for x in group(it)):
             return None
@@ -555,9 +505,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if it.key not in linked:
             return None
         graded = grades(it)
-        sha = carried(it) or it.sha
-        on_head = [(g, ev, head == sha, signed, slot, i) for g, head, ev, signed, slot, i in graded
-                   if sha.startswith(head)]
+        on_head = [(g, ev, head == it.sha, signed, slot, i) for g, head, ev, signed, slot, i in graded
+                   if it.sha.startswith(head)]
         if not on_head:
             return "review"
         if on_head[-1][0] >= 9:
@@ -568,7 +517,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             if not it.main:
                 return None
             if it.mergeable is not True:
-                return conflict(it, sha)
+                log(f"{it.key}: " + ("GitHub reports a conflict, refused and handed to a fix" if it.mergeable is False
+                                     else "GitHub has not computed its mergeability, unknown this tick"))
+                return None if it.mergeable is None else "fix"
             state, desc = it.proof or ("", "")
             m = PROOF.fullmatch(desc)
             passed = bool(m) and state == "success" and not desc.startswith("UNKNOWN")
@@ -576,8 +527,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             why = [w for w, bad in [("no Evidence: line", not on_head[-1][1]), ("a short head", not on_head[-1][2]),
                                     ("not signed by its review slot", not on_head[-1][3]),
                                     ("a later or quoted grade under 9 on its head",
-                                     failing(it.comments, it.sha, on_head[-1][5])
-                                     or failing(it.comments, sha, on_head[-1][5])),
+                                     failing(it.comments, it.sha, on_head[-1][5])),
                                     ("no implement claim on its linked issue closed by its Done: PR, left to the "
                                      "coordinator", made is None),
                                     ("graded by a slot that implemented or fixed it",
@@ -720,23 +670,18 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         merged.add(it.repo)
         ctx = {"slot": "", "job": "merge", "item": it.key}
-        sha = carried(it) or it.sha
-        grade, *_, counted_at = [g for g in grades(it) if sha.startswith(g[1])][-1]
+        grade, *_, counted_at = [g for g in grades(it) if it.sha.startswith(g[1])][-1]
         evidence = next((m.group(1) for i, b in it.comments
                          if i == counted_at and (m := re.search(r"^Evidence: (.*)$", b, re.MULTILINE))), "")
         desc = (it.proof or ("", ""))[1]
         made = PROOF.fullmatch(desc)
         body = (f"Picker merge (#2101): head {it.sha}, graded {grade}/10 with Evidence: by an independent review on "
-                + (f"head {sha}, carried over the picker's main merge {it.sha} (first parent {sha}, second parent "
-                   f"{it.parents and it.parents[-1]} an ancestor of main {it.main[:12]} by the compare API, "
-                   "`git show --remerge-diff --format=` empty by its Main-merged: job)"
-                   if sha != it.sha else "this head")
-                + f", prove/pr-plus-main success ({desc}) made on main "
+                f"this head, prove/pr-plus-main success ({desc}) made on main "
                 + (f"{made.group(2)}, carried to main {made.group(1)}" if made and made.group(2) else
                    f"{made and made.group(1)}") + f", merged into main {it.main}; evidence {evidence.strip()[:QUOTE]}")
         groups.append([{**ctx, "do": "merge", "sha": it.sha, "main": it.main, "labels": sorted(it.labels),
                         "issue": linked[it.key].number, "issue_labels": sorted(linked[it.key].labels),
-                        "proof": list(it.proof or ("", "")), "graded": counted_at, "from": sha},
+                        "proof": list(it.proof or ("", "")), "graded": counted_at},
                        {**ctx, "do": "comment", "body": body}])
     groups += [[{"slot": "", "job": "unlinked", "item": it.key, "do": "comment",
                  "body": f"Unlinked: no open issue\nAdd Refs #N to the PR body, or name the branch "
@@ -818,8 +763,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        *(swapped if kind == "implement" else [])])
     for host in prove:
         h = hosts.get(host)
-        kind, proof = next(((k, it) for k, it in pool if k in ("prove", "mainmerge") and it.key not in taken
-                            and it.repo not in merged), ("", None))
+        proof = next((it for k, it in pool if k == "prove" and it.key not in taken and it.repo not in merged), None)
         if h is None or proof is None:
             continue
         pane = h.roots.get("prove")
@@ -827,14 +771,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             log(f"{host}: prove pane {pane} runs no idle shell, {proof.key} waits")
             continue
         taken.add(proof.key)
-        ctx = {"slot": f"{host}-prove", "job": kind, "item": proof.key}
-        if kind == "mainmerge":
-            groups.append([{**ctx, "do": "launch", "host": host, "pane": pane,
-                            "command": MAIN_MERGE.format(repo=proof.repo.split("/")[1], n=proof.number,
-                                                         ref=proof.ref, sha=proof.sha)},
-                           {**ctx, "do": "comment",
-                            "body": f"Main-merge: {host} (head {proof.sha})\nMain: {proof.main}"}])
-            continue
+        ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         old = PROOF.fullmatch((proof.proof or ("", ""))[1])
         retried = tries(proof, "Prove-retry")[proof.main]
         carry = f"--carry {old.group(1)} --head {proof.sha} " if old and merging and not retried else ""
@@ -911,7 +848,7 @@ def apply(step: dict[str, Any]) -> None:
             seen = [pr["head"]["sha"], pr["state"], pr["mergeable"], pr["draft"],
                     sorted(lb["name"] for lb in pr["labels"]), linked["state"],
                     sorted(lb["name"] for lb in linked["labels"]), main_sha(repo)[0], proofs[:1],
-                    failing(said, step["sha"], step["graded"]) or failing(said, step["from"], step["graded"])]
+                    failing(said, step["sha"], step["graded"])]
         except (KeyError, TypeError, ValueError) as e:
             raise Failed(f"{step['item']}: a merge re-read without its fields ({e!r})") from e
         want = [step["sha"], "open", True, False, step["labels"], "open", step["issue_labels"], step["main"],

@@ -51,10 +51,7 @@ in
         factory-pick =
           pkgs.runCommand "factory-pick"
             {
-              nativeBuildInputs = [
-                pkgs.python3
-                pkgs.git
-              ];
+              nativeBuildInputs = [ pkgs.python3 ];
               passthru.selectedBy = [
                 ../hosts/acer-swift/configuration.nix
                 ../modules/homelab/factory-pick.nix
