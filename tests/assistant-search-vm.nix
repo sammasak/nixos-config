@@ -171,7 +171,14 @@ acerPkgs.testers.runNixOSTest {
         assert status == "200", f"assistant-search-vm: SearXNG does not answer format=json: {status} {text[:200]}"
         links = [r.get("url") for r in json.loads(text)["results"]]
         assert STUB in links, f"assistant-search-vm: SearXNG's JSON lacks the stub result: {links}"
-        print(f"PASS: format=json answers 200 with {links}")
+        print(f"PASS: format=json answers 200 with {links}; unresponsive: {json.loads(text).get('unresponsive_engines')}")
+
+    with subtest("exactly the declared general engines besides the stub are enabled"):
+        engines = json.loads(machine.succeed("curl -fsS -m 30 http://127.0.0.1:${toString search}/config"))["engines"]
+        general = sorted(e["name"] for e in engines
+                         if e["enabled"] and "general" in e["categories"] and e["name"] != "assistant-search-stub")
+        assert general == ["bing", "brave", "duckduckgo"], f"assistant-search-vm: the enabled general engines are not exactly the declared three: {general}"
+        print(f"PASS: general engines enabled: {general}")
 
     with subtest("only root and the assistant user open SearXNG's port"):
         status, out = machine.execute(f"runuser -u nobody -- curl -sS -m5 -o /dev/null '{SEARCH}?q=x' 2>&1")
