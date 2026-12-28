@@ -6,6 +6,7 @@
 }:
 let
   inherit (config.flake.nixosConfigurations.acer-swift.pkgs) openWebui;
+  inherit (config.flake.nixosConfigurations.acer-swift.config.homelab.assistant) speech;
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
 in
 {
@@ -27,6 +28,38 @@ in
         ).stdout
         assert "${openWebui}/" in out, out
       '';
+      acer-swift.assistant-speech =
+        pkgs.writers.writePython3Bin "assistant-speech" { flakeIgnore = [ "E501" ]; }
+          ''
+            import json
+            import shlex
+            import subprocess
+            import sys
+
+
+            def remote(script):
+                return subprocess.run(
+                    ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                     f"deploy@{sys.argv[1]}", script],
+                    capture_output=True, text=True, timeout=120, check=True,
+                ).stdout
+
+
+            for voice, text in {
+                "en_US-ljspeech-medium": "This is the assistant speaking.",
+                "sv_SE-nst-medium": "Det här är assistenten som talar.",
+            }.items():
+                body = json.dumps({"input": text, "voice": voice})
+                out = remote(
+                    f"sudo curl -fsS -m 60 -H 'Content-Type: application/json' -d {shlex.quote(body)} "
+                    "http://127.0.0.1:${toString speech.port}/v1/audio/speech | { head -c 4; wc -c; }"
+                )
+                assert out.startswith("RIFF") and int(out[4:]) > 20000, (voice, out[:40])
+            peak, cap = remote(
+                "systemctl show -P MemoryPeak assistant-speech.slice; systemctl show -P MemoryMax assistant-speech.slice"
+            ).split()
+            assert int(peak) < int(cap) * 9 // 10, (peak, cap)
+          '';
       lenovo = {
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
