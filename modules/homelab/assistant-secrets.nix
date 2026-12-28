@@ -7,6 +7,7 @@
 let
   cfg = config.homelab.assistant;
   sopsFile = ../../secrets/homelab/assistant.yaml;
+  githubFile = ../../secrets/github/assistant-read.yaml;
   keyDir = "/run/assistant-gateway-key";
   keyEnv = "${keyDir}/env";
   extract = pkgs.writeText "assistant-gateway-key.awk" ''
@@ -16,62 +17,84 @@ let
   '';
 in
 {
-  imports = [ ./assistant.nix ];
+  imports = [
+    ./assistant.nix
+    ./assistant-github.nix
+  ];
 
-  config = lib.mkIf cfg.enable {
-    sops = {
-      secrets =
-        lib.genAttrs
-          [
-            "assistant/oidc_client_secret"
-            "assistant/session_key"
-          ]
-          (n: {
-            inherit sopsFile;
-            key = baseNameOf n;
+  config = lib.mkIf cfg.enable (
+    lib.mkMerge [
+      (lib.mkIf (builtins.pathExists githubFile) {
+        sops = {
+          secrets."assistant-github/token" = {
+            sopsFile = githubFile;
+            key = "token";
             mode = "0400";
-          })
-        // {
-          "llm-gateway/project-keys.toml".restartUnits = [
-            "assistant-gateway-key.service"
-            "assistant.service"
-          ];
+          };
+          templates."assistant-github.json" = {
+            content = cfg.github.servers config.sops.placeholder."assistant-github/token";
+            mode = "0400";
+            restartUnits = [ "assistant-github.service" ];
+          };
         };
-      templates."assistant.env" = {
-        content = ''
-          WEBUI_SECRET_KEY=${config.sops.placeholder."assistant/session_key"}
-          OAUTH_CLIENT_SECRET=${config.sops.placeholder."assistant/oidc_client_secret"}
-        '';
-        mode = "0400";
-        restartUnits = [ "assistant.service" ];
-      };
-    };
+        homelab.assistant.github.configFile = config.sops.templates."assistant-github.json".path;
+      })
+      {
+        sops = {
+          secrets =
+            lib.genAttrs
+              [
+                "assistant/oidc_client_secret"
+                "assistant/session_key"
+              ]
+              (n: {
+                inherit sopsFile;
+                key = baseNameOf n;
+                mode = "0400";
+              })
+            // {
+              "llm-gateway/project-keys.toml".restartUnits = [
+                "assistant-gateway-key.service"
+                "assistant.service"
+              ];
+            };
+          templates."assistant.env" = {
+            content = ''
+              WEBUI_SECRET_KEY=${config.sops.placeholder."assistant/session_key"}
+              OAUTH_CLIENT_SECRET=${config.sops.placeholder."assistant/oidc_client_secret"}
+            '';
+            mode = "0400";
+            restartUnits = [ "assistant.service" ];
+          };
+        };
 
-    homelab.assistant = {
-      secretsFile = config.sops.templates."assistant.env".path;
-      gatewayKeyFile = keyEnv;
-    };
+        homelab.assistant = {
+          secretsFile = config.sops.templates."assistant.env".path;
+          gatewayKeyFile = keyEnv;
+        };
 
-    systemd.services.assistant-gateway-key = {
-      description = "Extract the llm-gateway's assistant project key for assistant.service";
-      requiredBy = [ "assistant.service" ];
-      before = [ "assistant.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${pkgs.gawk}/bin/awk -F ' = ' -v out=${keyEnv} -f ${extract} ${
-          config.sops.secrets."llm-gateway/project-keys.toml".path
-        }";
-        RuntimeDirectory = baseNameOf keyDir;
-        RuntimeDirectoryMode = "0700";
-        UMask = "0077";
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateNetwork = true;
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = "";
-      };
-    };
-  };
+        systemd.services.assistant-gateway-key = {
+          description = "Extract the llm-gateway's assistant project key for assistant.service";
+          requiredBy = [ "assistant.service" ];
+          before = [ "assistant.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.gawk}/bin/awk -F ' = ' -v out=${keyEnv} -f ${extract} ${
+              config.sops.secrets."llm-gateway/project-keys.toml".path
+            }";
+            RuntimeDirectory = baseNameOf keyDir;
+            RuntimeDirectoryMode = "0700";
+            UMask = "0077";
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            PrivateNetwork = true;
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
+          };
+        };
+      }
+    ]
+  );
 }

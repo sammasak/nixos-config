@@ -58,6 +58,7 @@ SHOWN = "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestam
 STOP_SEC, SSH_SEC, QUOTE = 90, 30, 300
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
+TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
 EVIDENCE = re.compile(r"^Evidence: \S", re.MULTILINE)
 PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=([0-9a-f]{12}) )?tree=[0-9a-f]{12} [0-9]+s")
@@ -297,16 +298,20 @@ def read_host(host: str, slots: list[str]) -> Host:
     return out
 
 
-def work_entries(url: str, name: str = "worker_work_entries") -> dict[tuple[str, str], float]:
+def samples(url: str, name: str) -> list[tuple[tuple[str, str], dict[str, Any], float]]:
     query = urllib.parse.urlencode({"query": name})
-    out: dict[tuple[str, str], float] = {}
     try:
         with urllib.request.urlopen(f"{url}/api/v1/query?{query}", timeout=20) as r:
-            for sample in json.loads(r.read())["data"]["result"]:
-                key, value = (str(sample["metric"]["node"]), str(sample["metric"]["slot"])), float(sample["value"][1])
-                out[key] = max(out[key], value) if key in out else value
+            return [((str(m["metric"]["node"]), str(m["metric"]["slot"])), m["metric"], float(m["value"][1]))
+                    for m in json.loads(r.read())["data"]["result"]]
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         raise Failed(f"prometheus {url}: {name} ({e!r})") from e
+
+
+def work_entries(url: str, name: str = "worker_work_entries") -> dict[tuple[str, str], float]:
+    out: dict[tuple[str, str], float] = {}
+    for key, _, value in samples(url, name):
+        out[key] = max(out[key], value) if key in out else value
     return out
 
 
@@ -398,7 +403,8 @@ def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple
 def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: bool,
          work: dict[tuple[str, str], float] | None, repos: list[str], now: float,
          prove: tuple[str, ...] = (), locked: dict[tuple[str, str], float] | None = None,
-         counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None) -> list[list[Step]]:
+         counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
+         entry_names: dict[tuple[str, str], set[str]] | None = None) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -704,15 +710,17 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         since = max(prior.id, freed_at)
         seen = max(((i, m) for i, b in prior.item.comments
                     if i > since and (m := PANE.fullmatch(b)) and m.group(1) == sid), key=lambda x: x[0], default=None)
-        name = seen[1].group(2) if seen else prior.item.repo.split("/")[1]
+        left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
+        dirs = TASK.fullmatch(left[0]) if freed_at and not seen and entries == 1 and len(left) == 1 else None
+        name = seen[1].group(2) if seen else dirs.group(1) if dirs else prior.item.repo.split("/")[1]
         ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", prior.item.ref)
-        n = seen[1].group(3) if seen else "" if freed_at else ref.group(1) if ref else (
+        n = seen[1].group(3) if seen else dirs.group(2) if dirs else "" if freed_at else ref.group(1) if ref else (
             next(iter(LINK.findall(prior.item.body)), "") if prior.item.pr else str(prior.item.number))
         if sum(i > since and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments) >= 2 \
                 or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
+            after = " after its Freed:, no Unmatched: pane and no one named work entry" if freed_at and not seen else ""
             log(f"{sid}: {entries:g} entries in its work dir, its last claim on {prior.item.key} names no plain "
-                f"task{' after its Freed: and no Unmatched: pane' if freed_at and not seen else ''} or is stuck twice, "
-                f"not freed")
+                f"task{after} or is stuck twice, not freed")
             continue
         log(f"{sid}: {entries:g} entries in its work dir, its last claim on {prior.item.key}"
             f"{' freed' if freed_at else ''}: task {name}-{n} freed (#2298)")
@@ -949,6 +957,13 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; every slot skipped")
         work, locked, rc = None, None, 1
+    entry_names: dict[tuple[str, str], set[str]] = {}
+    try:
+        for key, labels, _ in samples(a.prometheus, "worker_work_entry_info") if work is not None else []:
+            entry_names.setdefault(key, set()).add(str(labels.get("entry", "")))
+    except Failed as e:
+        log(f"{e}; no work entry is named this tick")
+        entry_names = {}
     claimed = {m.group(1) for it in items for _, b in it.comments if (m := CLAIM.fullmatch(b))}
     left = {sid for s in slots if len(got) == len(a.repo) and (h := hosts.get(s["host"])) and not h.runs.get(s["slot"])
             and (work or {}).get((s["host"], s["slot"])) and not (locked or {}).get((s["host"], s["slot"]))
@@ -962,7 +977,7 @@ def main() -> int:
             ended = []
             break
     groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
-                  counted[1] if counted else -math.inf, a.merge, ended)
+                  counted[1] if counted else -math.inf, a.merge, ended, entry_names)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
