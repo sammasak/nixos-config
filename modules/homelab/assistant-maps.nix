@@ -29,7 +29,7 @@ in
     systemd.slices.assistant-maps.sliceConfig.MemoryMax = "160M";
 
     systemd.services.assistant-maps = {
-      description = "Maps MCP server for the assistant on loopback; egress only to nominatim.openstreetmap.org and routing.openstreetmap.de";
+      description = "Maps MCP server for the assistant on loopback; its code calls only nominatim.openstreetmap.org and routing.openstreetmap.de";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [
