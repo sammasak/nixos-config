@@ -7,3 +7,4 @@ python	+17	#2281	the lowest whole Stage: N line of a grade, the stage:N label of
 python	+6	#2268	a merge owes a host only when a file can change its closure: a module or package one host alone imports (OWNED) owes that host; retire with the #2091 row
 python	+53	#2320	the platform-deploy journal read as deploy batches, a live=pass clearing every merge its deploy holds, a live=fail or mode=same reading its prev..sha span, and the unread batches per host for rule 7 (factory_wip_batches); retire with the #2091 row
 python	+19	#2320	the epic table series: head-to-grade wait, merged by picker or coordinator, hand Live: lines, merge to live, merged and delivered in 24 h, all only for a repository read; retire with the #2091 row
+python	+13	#2397	no ready time while a review claim on the PR has no Done: or Timeout: of its slot after it (#2381 merged under one, 28 Dec); retire with the #2091 row
