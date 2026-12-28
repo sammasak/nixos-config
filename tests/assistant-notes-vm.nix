@@ -223,7 +223,7 @@ acerPkgs.testers.runNixOSTest {
           status, text = api("GET", "/api/v1/configs/banners", owner)
           assert status == 200 and [b["id"] for b in json.loads(text)] == ["night"], f"assistant-notes-vm: no night banner: {status} {text}"
           status, text = api("GET", "/api/v1/configs/models/defaults", owner)
-          assert json.loads(text)["DEFAULT_MODEL_METADATA"]["toolIds"] == ["server:mcp:notes"], text
+          assert "toolIds" not in json.loads(text)["DEFAULT_MODEL_METADATA"], f"assistant-notes-vm: a tool server is preselected for every chat: {text}"
           status, text = api("GET", "/api/v1/tools/", owner)
           assert status == 200 and "server:mcp:notes" in [t["id"] for t in json.loads(text)], f"assistant-notes-vm: the owner has no notes tool: {status} {text}"
           status, text = chat(owner)

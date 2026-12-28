@@ -58,7 +58,7 @@ pinned `TOOL_SERVER_CONNECTIONS` entry: type `mcp`, id `notes`, `auth_type` `non
 preselected: under legacy function calling a preselected server costs every message a second model call (measured
 7.86 s against 1.47 s to first content), so the admin selects notes per chat. An assertion beside the pinned one fails
 evaluation if a connection gains `access_grants`, a forwarding auth type (`session`, `system_oauth`) or cookies.
-Expected added input: the three tool schemas, about 700 tokens per request (measured in `assistant-notes-vm`: 3,228 schema characters, about 800 tokens).
+Expected added input: the three tool schemas, about 700 tokens per request in a chat where the admin selects Notes (measured in `assistant-notes-vm`: 3,228 schema characters, about 800 tokens).
 
 Rejected: Knowledge, for the four reasons above. A custom tool server, because a packaged one exists.
 

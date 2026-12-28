@@ -68,11 +68,7 @@ in
                     };
                   }
                 ]
-              &&
-                (builtins.fromJSON (env acer.config).DEFAULT_MODEL_METADATA).toolIds == [
-                  "server:fleet"
-                  "server:mcp:notes"
-                ]
+              && !((builtins.fromJSON (env acer.config).DEFAULT_MODEL_METADATA) ? toolIds)
               && map (b: b.id) (builtins.fromJSON (env acer.config).WEBUI_BANNERS) == [ "night" ]
               && acer.config.systemd.services.assistant.serviceConfig.MemoryMax == "1920M"
               && acer.config.sam.memory.expendable ? "assistant-notes.slice"
