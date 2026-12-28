@@ -21,6 +21,23 @@ in
             .config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-search-vm: SearXNG does not answer format=json" ];
         };
+        assistant-search-vm-engines-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-search-vm-engines-seed";
+          drv =
+            (test {
+              services.searx.settings.engines = lib.mkAfter [
+                {
+                  name = "brave";
+                  disabled = true;
+                }
+                {
+                  name = "bing";
+                  disabled = true;
+                }
+              ];
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [ "assistant-search-vm: fewer than three general engines are enabled" ];
+        };
       };
     };
 }

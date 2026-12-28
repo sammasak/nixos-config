@@ -49,17 +49,46 @@ in
         use_default_settings.engines.keep_only = [
           "duckduckgo"
           "brave"
+          "bing"
+          "wikipedia"
         ];
+        engines = [
+          {
+            name = "brave";
+            disabled = false;
+          }
+          {
+            name = "bing";
+            disabled = false;
+          }
+          {
+            name = "wikipedia";
+            display_type = [ "list" ];
+          }
+        ];
+        outgoing = {
+          request_timeout = 4.0;
+          max_request_timeout = 6.0;
+        };
         server = {
           inherit port;
           bind_address = "127.0.0.1";
           limiter = false;
           image_proxy = false;
         };
-        search.formats = [
-          "html"
-          "json"
-        ];
+        search = {
+          formats = [
+            "html"
+            "json"
+          ];
+          ban_time_on_fail = 30;
+          max_ban_time_on_fail = 120;
+          suspended_times = {
+            SearxEngineAccessDenied = 600;
+            SearxEngineCaptcha = 3600;
+            SearxEngineTooManyRequests = 600;
+          };
+        };
       };
     };
 
