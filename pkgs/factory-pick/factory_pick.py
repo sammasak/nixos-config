@@ -7,20 +7,20 @@ per head graded 9 or more and main in each --prove host's idle prove pane, then 
 proof that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved
 again next tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on
 new main), one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2
-names the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR
-per repo a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof and its
-comments, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
-whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, with no grade under
-9 on that head in or after its comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>`
-signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on the
-current main (a carry included), that GitHub calls mergeable (behind main is no refusal; a conflict is handed to a
-fix, an uncomputed one waits), that changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor
-its issue, and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the
-picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment, the
-grade's Evidence: line quoted. An item labelled hotfix, or linked to one, goes first in every queue: triage,
-implement, review, fix, prove and merge. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open
-above 0: it waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build
-(#2073). Dry run unless --apply."""
+names the picker and #2352's touched-host drvPath eval is enforced; without it no merge and no carry, a head is
+proved once) it squash-merges (#2101, #2320), one PR per repo a tick, with --match-head-commit after re-reading
+head, labels, state, main, its newest proof and its comments, a linked open PR whose linked issue holds an implement
+claim closed by that slot's signed `Done: PR #<n>`, whose last grade on its exact head by a slot that neither
+implemented nor fixed it is 9 or more, with no grade under 9 on that head in or after its comment, with an Evidence:
+line and ends in exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest
+prove/pr-plus-main status on that head is success on the current main (a carry included), that GitHub calls
+mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that changes no
+PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, and, under the WIP limit or while
+factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not yet counted),
+only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. An item labelled
+hotfix, or linked to one, goes first in every queue: triage, implement, review, fix, prove and merge. A slot whose
+guest has the heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like
+one with a pane, so it is not reset under its build (#2073). Dry run unless --apply."""
 
 from __future__ import annotations
 
