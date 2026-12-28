@@ -27,7 +27,7 @@ let
     oomScoreAdjust = 500;
     dynamicUser = true;
     ipAddressDeny = "any";
-    sliceMax = "640M";
+    sliceMax = "576M";
     expendable = true;
     portGuarded = true;
     assistantMax = "1920M";

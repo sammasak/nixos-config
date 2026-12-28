@@ -69,7 +69,7 @@ in
       "the assistant's text to speech: stateless, so a kill fails one spoken reply and the unit restarts; the assistant keeps answering";
 
     systemd = {
-      slices.assistant-speech.sliceConfig.MemoryMax = "640M";
+      slices.assistant-speech.sliceConfig.MemoryMax = "576M";
       services = {
         assistant = {
           path = [ pkgs.ffmpeg-headless ];
