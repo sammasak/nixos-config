@@ -140,6 +140,7 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--prove"
           "acer-swift"
+          "--merge"
           "--stamp"
           stamp
           "--transitions"

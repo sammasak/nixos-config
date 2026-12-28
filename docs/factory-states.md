@@ -405,7 +405,7 @@ Guards:
   and `Main: <sha>`. A head is proved on a main while its `Prove:` comments for that head and main outnumber its
   `Prove-retry:` ones, so the next tick starts that proof again, in full when it was a carry.
   prove-pr.py posts status `prove/pr-plus-main` on the head. The merge path is behind the picker's `--merge`, which
-  the unit in `modules/homelab/factory-pick.nix` does not pass until rule 2 names the picker; without it a head is
+  the unit in `modules/homelab/factory-pick.nix` passes since rule 2 names the picker; without it a head is
   proved once and nothing is merged or carried. With it, when main moves past a passing proof the picker logs
   `needs proof on new main` and starts `prove-pr.py --carry <old main> --head <head>`, which carries the proof
   without rerunning the selected checks when the fetched head is that head and main changed none of the PR's files

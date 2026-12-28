@@ -2083,6 +2083,8 @@ def check_merge(tmp):
             ("a stranger's proof", ready(statuses=[status(user="stranger")]), None, "no success proof"),
             ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None,
              "no success proof"),
+            ("a repo with an open issue labelled agent:pool-pause", {**ready(), "issues": {MERGE_REPO: [
+                issue(20, 1), issue(30, 3, "agent:pool-pause")]}}, None, "its repo paused by agent:pool-pause"),
             ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None, None),
             ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None, None),
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
@@ -2472,9 +2474,10 @@ def check_unit(tmp, path, github_hosts):
           f"{r.err[-300:]})")
     world = {**ready(), "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
-    check(r.rc == 0 and "--merge" not in argv and r.merges() == [] and not [p for p in r.plan if p.get("job") == "merge"],
-          f"the unit passes no --merge until rule 2 names the picker, so it merges nothing ({r.rc}, {r.merges()}, "
-          f"{r.err[-300:]})")
+    check(r.rc == 0 and "--merge" in argv and r.merges() == [
+              ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]],
+          f"the unit passes --merge since rule 2 names the picker, so it merges a PR ready to merge ({r.rc}, "
+          f"{r.merges()}, {r.err[-300:]})")
 
 def main():
     global EXE, PROM

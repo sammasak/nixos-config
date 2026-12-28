@@ -6,7 +6,7 @@ slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and
 head graded 9 or more and main in each --prove host's idle prove pane, then post Prove: and Main: on the PR; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
 tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main),
-one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2 names the
+one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
 picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo a
 tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments and its
 reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
@@ -16,7 +16,8 @@ command and its result (`<command> -> <result>` or `<command>: <result>`) and en
 <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on
 the current main (a carry included) and names `hosts=n/m` with every host's toplevel drvPath evaluated (#2352), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
-changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, and, under the WIP limit or
+changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
+labelled agent:pool-pause, and, under the WIP limit or
 while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not yet
 counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. An item
 labelled hotfix, or linked to one, goes first in every queue: triage, implement, review, fix, prove and merge. The WIP
@@ -48,6 +49,7 @@ USER = "lukas"
 POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 MANUAL = "agent:no-auto-merge"
+PAUSE = "agent:pool-pause"
 HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
@@ -444,6 +446,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
+    paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
     for pr in (it for it in items if it.pr):
@@ -582,6 +585,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                     ("files unread", it.files is None),
                                     (f"the {MANUAL} label, left to the coordinator",
                                      any(MANUAL in x.labels for x in group(it))),
+                                    (f"its repo paused by {PAUSE}, left to the coordinator", it.repo in paused),
                                     ("a protected file", any(PROTECTED.fullmatch(f) for f in files)),
                                     ("WIP-limited, not prose-only",
                                      limited and not all(PROSE.fullmatch(f) for f in files)),
