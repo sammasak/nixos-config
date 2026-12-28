@@ -222,7 +222,7 @@ acerPkgs.testers.runNixOSTest {
           machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
           owner = json.loads(machine.succeed(f"assistant-vm-signin owner {PORT}"))["token"]
           status, text = api("GET", "/api/v1/configs/models/defaults", owner)
-          assert json.loads(text)["DEFAULT_MODEL_METADATA"]["toolIds"] == ["server:mcp:github"], text
+          assert "toolIds" not in json.loads(text)["DEFAULT_MODEL_METADATA"], f"assistant-github-vm: a tool server is preselected for every chat: {text}"
           status, text = api("GET", "/api/v1/tools/", owner)
           assert status == 200 and "server:mcp:github" in [t["id"] for t in json.loads(text)], f"assistant-github-vm: the owner has no github tool: {status} {text}"
           chat(owner)
