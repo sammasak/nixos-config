@@ -75,7 +75,9 @@ acerPkgs.testers.runNixOSTest {
     {
       imports = [
         ../modules/core/fleet.nix
+        ../modules/core/memory-budget.nix
         ../modules/homelab/assistant.nix
+        ../modules/homelab/assistant-knowledge.nix
         seed
       ];
       virtualisation = {
