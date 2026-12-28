@@ -76,11 +76,13 @@ elif TOOL == "gh":
     parts = route.split("/")
     repo = parts[1] + "/" + parts[2]
     key = f"{repo}#{parts[4]}" if len(parts) > 4 else ""
-    if method != "GET":
+    if method == "POST" and parts[5:] == ["comments"]:
+        print(json.dumps({"id": world.get("posted", 4242)}))
+    elif method != "GET":
         print("{}")
     elif parts[3:] == ["issues"]:
         prs = [{**p, "pull_request": {}} for p in world.get("pulls", {}).get(repo, [])]
-        pages(world.get("issues", {}).get(repo, []) + prs, query)
+        pages(world.get("issues", {}).get(repo, []) + prs, query, route)
     elif parts[3:] == ["pulls"]:
         pages(world.get("pulls", {}).get(repo, []), query)
     elif parts[3] == "issues" and parts[5:] == ["comments"]:
@@ -174,6 +176,11 @@ def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", h
 
 MERGE_REPO = "sammasak/nixos-config"
 EVIDENCED = f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: nix build .#checks.x86_64-linux.x: ok"
+
+
+RECORDED = {f"{MERGE_REPO}#21": [[10, "acer-swift-pi2"]]}
+REVIEWER = {**{"host": "acer-swift", "slot": "pi2", "kinds": ["review"]},
+            "window": {"days": [], "wake": "08:00", "off": "20:00"}}
 
 
 IMPLEMENTED = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})\n\n-- acer-swift-dev1"),
@@ -342,6 +349,12 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
     log.write_text("")
     sf = tmp / "slots.json"
     sf.write_text(json.dumps(slots))
+    rf = tmp / "reviews.json"
+    records = world.get("records", RECORDED)
+    if records is None:
+        rf.unlink(missing_ok=True)
+    else:
+        rf.write_text(records if isinstance(records, str) else json.dumps(records))
     wf = tmp / "factory.prom"
     if wip is False:
         wf.unlink(missing_ok=True)
@@ -351,7 +364,7 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
            "TZ": "UTC"}
     given = argv is not None
     argv = argv or [sys.executable, EXE, "--slots", str(sf), "--wip-file", str(wf), "--night", NIGHT, "--now", now,
-                    "--prometheus", PROM, *args]
+                    "--prometheus", PROM, "--reviews", str(rf), *args]
     r = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60) if given or cli else in_process(
         argv, {k: env[k] for k in ("FP_WORLD", "FP_LOG")})
     calls = [json.loads(line) for line in log.read_text().splitlines() if line]
@@ -1974,7 +1987,7 @@ def check_merge(tmp):
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
-        return run(tmp, world, slots=[], wip=wip, args=a)
+        return run(tmp, world, slots=[REVIEWER], wip=wip, args=a)
 
     def reads(r, route):
         at = r.calls.index(["gh", *merge]) if ["gh", *merge] in r.calls else len(r.calls)
@@ -2085,6 +2098,17 @@ def check_merge(tmp):
              "no success proof"),
             ("a repo with an open issue labelled agent:pool-pause", {**ready(), "issues": {MERGE_REPO: [
                 issue(20, 1), issue(30, 3, "agent:pool-pause")]}}, None, "its repo paused by agent:pool-pause"),
+            *[(f"a review claim {what}", {**ready(comments=[*reviewed(comment(1, EVIDENCED), sid), comment(
+                90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), "records": records}, None,
+               "review claim not dispatched by the picker") for what, sid, records in [
+                ("for a slot outside --slots, though recorded", "dev9", {f"{MERGE_REPO}#21": [[10, "acer-swift-dev9"]]}),
+                ("for a slot outside --slots, unrecorded", "dev9", RECORDED),
+                ("naming a configured slot the picker never dispatched to this PR", "pi2", {
+                    f"{MERGE_REPO}#21": [[11, "acer-swift-pi2"]], f"{MERGE_REPO}#22": [[10, "acer-swift-pi2"]]}),
+                ("whose record names another slot", "pi2", {f"{MERGE_REPO}#21": [[10, "acer-swift-dev1"]]}),
+                ("with no review records file", "pi2", None),
+                ("with a corrupt review records file", "pi2", "{not json"),
+                ("with review records of the wrong shape", "pi2", {f"{MERGE_REPO}#21": [["10", "acer-swift-pi2"]]})]],
             ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None, None),
             ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None, None),
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
@@ -2214,6 +2238,11 @@ def check_merge(tmp):
               and "moved since the tick's read" in r.err,
               f"{what} between the tick's read and the merge: refused, no merge comment, rc 1 ({r.rc}, {r.merges()}, "
               f"{r.ghwrites()}, {r.err[-300:]})")
+    r = go(ready(moved={f"repos/{MERGE_REPO}/issues": [2, [issue(20, 1), issue(30, 3, "agent:pool-pause")]]}))
+    check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
+          and "paused by agent:pool-pause on [30] since the tick's read" in r.err,
+          f"a pause issue opened between the tick's read and the merge: refused, no merge comment, rc 1 ({r.rc}, "
+          f"{r.merges()}, {r.err[-300:]})")
     r = go({**ready(), "fail": {"gh": ["pr merge"]}})
     check(r.rc == 1 and r.merges() == [merge] and not r.ghwrites(),
           f"a merge GitHub refuses (the head moved under --match-head-commit) posts no merge comment ({r.rc}, {r.ghwrites()}, "
@@ -2393,6 +2422,36 @@ def check_transitions(tmp):
           f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
 
 
+def check_records(tmp):
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
+             "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]},
+             "records": {"o/r#21": [[3, "acer-swift-dev1"]], "o/r#99": [[5, "acer-swift-dev2"]],
+                         "o/gone#7": [[6, "acer-swift-dev2"]]}}
+    r = run(tmp, world, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    got = json.loads((tmp / "reviews.json").read_text())
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")]
+          and got == {"o/r#21": [[3, "acer-swift-dev1"], [4242, "acer-swift-dev2"]], "o/gone#7": [[6, "acer-swift-dev2"]]},
+          f"a review claim the picker posts is recorded with its comment id and slot, a closed PR's record of a read repo "
+          f"is pruned and an unread repo's kept ({r.rc}, {r.claims()}, {got}, {r.err[-300:]})")
+    r = run(tmp, {**world, "records": None}, slots=[slot("dev2")], args=APPLY)
+    got = json.loads((tmp / "reviews.json").read_text())
+    check(r.rc == 0 and got == {"o/r#21": [[4242, "acer-swift-dev2"]]},
+          f"a missing records file is started by the first recorded review claim ({r.rc}, {got}, {r.err[-300:]})")
+    r = run(tmp, {**world, "records": "{not json"}, slots=[slot("dev2")], args=APPLY)
+    got = json.loads((tmp / "reviews.json").read_text())
+    check(r.rc == 0 and "unreadable" in r.err and got == {"o/r#21": [[4242, "acer-swift-dev2"]]},
+          f"a corrupt records file is logged, counts nothing and is replaced by the next recorded claim ({r.rc}, {got}, "
+          f"{r.err[-300:]})")
+    r = run(tmp, {**world, "records": {"o/r#21": [[k, "acer-swift-dev1"] for k in range(30)]}}, slots=[slot("dev2")],
+            args=APPLY)
+    got = json.loads((tmp / "reviews.json").read_text())
+    check(r.rc == 0 and len(got["o/r#21"]) == 20 and got["o/r#21"][-1] == [4242, "acer-swift-dev2"],
+          f"each PR keeps its last 20 records ({r.rc}, {len(got.get('o/r#21', []))}, {r.err[-300:]})")
+    r = run(tmp, {**world, "records": {}}, slots=[slot("dev2")], args=("--repo", "o/r"))
+    check(r.rc == 0 and json.loads((tmp / "reviews.json").read_text()) == {},
+          f"a dry run records nothing ({r.rc}, {r.err[-300:]})")
+
+
 def check_unit(tmp, path, github_hosts):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -2472,7 +2531,13 @@ def check_unit(tmp, path, github_hosts):
           and launches[0]["command"].endswith(f"' nixos-config 9 'Prove-retry: acer-swift (head {HEAD})\\nMain: {MAIN}'"),
           f"the unit's own command starts the proof of a PR graded 9/10 on acer ({r.rc}, {r.claims()}, {launches}, "
           f"{r.err[-300:]})")
-    world = {**ready(), "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
+    check(argv[argv.index("--reviews") + 1] == "%S/factory-pick/reviews.json",
+          f"the unit keeps its review records in its own StateDirectory on lenovo, out of every guest's reach ({argv})")
+    argv[argv.index("--reviews") + 1] = str(tmp / "unit-reviews.json")
+    (tmp / "unit-reviews.json").write_text(json.dumps({f"{MERGE_REPO}#21": [[10, "acer-swift-dev2"]]}))
+    world = {**ready(comments=[*reviewed(comment(1, EVIDENCED), "dev2"),
+                               comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+             "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
     check(r.rc == 0 and "--merge" in argv and r.merges() == [
               ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]],
@@ -2505,7 +2570,7 @@ def main():
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
-                     check_transitions):
+                     check_transitions, check_records):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

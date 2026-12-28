@@ -410,7 +410,9 @@ Guards:
   `needs proof on new main` and starts `prove-pr.py --carry <old main> --head <head>`, which carries the proof
   without rerunning the selected checks when the fetched head is that head and main changed none of the PR's files
   and no input of its selected checks, else proves in full; a failed proof is not rerun. It merges a PR whose status
-  passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, and
+  passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, inside a
+  review claim the picker posted and recorded (comment id and slot) in `~/.local/state/factory-pick/reviews.json` on
+  lenovo, the unit's StateDirectory that no guest reaches, and
   whose linked issue's implement claim closed with its `Done: PR` (#2101); the ruleset on main requires no status,
   and the exporter does not read it: MISSING.
 
