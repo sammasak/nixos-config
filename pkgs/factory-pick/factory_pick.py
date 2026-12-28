@@ -15,9 +15,11 @@ comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` 
 slot, whose newest prove/pr-plus-main status on that head is success on the current main (a carry included), that GitHub
 calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that changes no
 PROTECTED file, and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the
-picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment. A slot whose
-guest has the heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one
-with a pane, so it is not reset under its build (#2073). Dry run unless --apply."""
+picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment. The WIP
+count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
+distinct awaiting PRs with a host. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it
+waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build (#2073). Dry run
+unless --apply."""
 
 from __future__ import annotations
 
@@ -84,6 +86,7 @@ LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
+BATCHES = re.compile(r"^factory_wip_batches_total (\S+)$", re.MULTILINE)
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
@@ -329,6 +332,16 @@ def wip(path: str, now: datetime) -> tuple[int, float] | None:
     if any(v != "0" for v in SOURCE_FAILED.findall(text)):
         log(f"WIP file {path}: a source failed its read, the count is unknown")
         return None
+    batches = BATCHES.search(text)
+    try:
+        n = float(batches.group(1)) if batches else math.nan
+    except ValueError:
+        n = math.nan
+    if batches and not (math.isfinite(n) and n >= 0 and n == int(n)):
+        log(f"WIP file {path}: factory_wip_batches_total {batches.group(1)} is no count, the count is unknown")
+        return None
+    if batches:
+        return int(n), ts
     return len({(s.get("repo"), s.get("pr")) for s in (dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', m))
                                                      for m in AWAITING.findall(text)) if s.get("host")}), ts
 
