@@ -697,10 +697,7 @@ in
             assert lib.assertMsg (lib.length gates == 1)
               "deploy-units-lenovo: exactly one of lenovo's deploy units must carry the nix-builder-window gate, deploy-black-pi's; ${toString (lib.length gates)} do";
             assert lib.assertMsg
-              (
-                needs == due + 1
-                && lib.hasInfix " --unit nix-builder-window.service --node msi-ms7758 -- " step
-              )
+              (needs == due + 1 && lib.hasInfix " --unit nix-builder-window.service --node msi-ms7758 -- " step)
               "deploy-units-lenovo: lenovo's deploy-black-pi.service must run deploy-due --needs right after the due check, asking nix-builder-window.service active before it reaches msi-ms7758: lenovo builds black-pi's aarch64 derivations only through msi, which it offers as a builder only inside msi's window; --needs is at ${toString needs}, the due check at ${toString due}";
             assert lib.assertMsg (reach "black-pi" == [ "black-pi" ] && pi != null && due == pi + 1)
               "deploy-units-lenovo: lenovo's deploy-black-pi.service must check only black-pi reachable, right before the due check, and reach msi-ms7758 only through deploy-due --needs (homelab.deployUnits.hosts.black-pi.needsOnlyToBuild); it checks ${builtins.toJSON (reach "black-pi")}, the due check at ${toString due}";
