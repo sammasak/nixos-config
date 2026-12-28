@@ -4,7 +4,8 @@ and no swap, as the owner; the worktree removed only when it exists; exit 0 on a
 schema and the gate-step and gate records (mode=scheduled); a check's `same-toplevel HOST PATH` passes only when
 check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel); a failed git ls-remote skips with a
 line on stderr; the module stops the check units with the service. With --lock, the runner takes the
-heavy-work lock once and holds it until the run ends (#2073), so a review blocked meanwhile runs after the last unit,
+heavy-work lock once and holds it across units (#2073) until --lock-yield, then lets it go for a second between two
+units so a waiter runs (#2324); under the default a review blocked meanwhile runs after the last unit,
 through a failed unit too, and each gate-step record carries its wait_seconds, 0 after the first; a lock wait past
 --lock-wait records a lock-timeout step and turns the gate red; ExecStart no longer wraps the whole run in flock. An --in-window host (asus's CUDA closure) while the
 builder window's machines file is absent: built only when its dry run fetches everything, else deferred (exit 3,
@@ -227,6 +228,23 @@ def main():
         gaps = [b[0] - a[1] for a, b in zip(spans, spans[1:])]
         check(len(gaps) >= 4 and max(gaps) < 0.9,
               f"--lock: the runner no longer waits a second between units ({gaps})")
+
+        sf.unlink(missing_ok=True)
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
+                              "--lock-yield", "0", FAKE_LOCK=str(lock), FAKE_REVIEW_AFTER="check-alpha")
+        log = settled(t, log)
+        review = [e for e in log if e[0] == "review"]
+        starts = [i for i, e in enumerate(log) if e[0] == "systemd-run"]
+        spans = {e[1]: e[2:] for e in log if e[0] == "span"}
+        steps = {s["check"]: s for s in records(log, "gate-step")}
+        after = [c for c, st in steps.items() if int(st.get("wait_seconds", "0")) >= 2]
+        check(rc == 0 and len(review) == 1 and starts and log.index(review[0]) < starts[-1]
+              and not any(e[0] == "unlocked" for e in log)
+              and not any(b < review[0][2] and e > review[0][1] for b, e in spans.values())
+              and len(after) == 1 and steps[after[0]]["result"] == "pass",
+              f"--lock-yield: past it the runner lets the lock go between units, so a review queued during alpha runs "
+              f"before the next unit, no unit runs unlocked or beside the review, and the next unit's step records "
+              f"its wait ({review}, {after}, {err[-300:]!r})")
 
         sf.unlink(missing_ok=True)
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),

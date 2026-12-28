@@ -137,7 +137,18 @@ acerPkgs.testers.runNixOSTest {
         "enable_functions": False,
         "enable_tool_servers": True,
         "enable_code_execution": True,
-        "tether": False,
+        "tether": True,
+        "enable_memories": True,
+        "enable_notes": True,
+        "enable_canvas": True,
+        "enable_artifacts": True,
+        "enable_calendar": True,
+        "enable_automations": True,
+        "enable_apps": True,
+        "enable_channels": True,
+        "enable_comments": True,
+        "enable_tasks": True,
+        "enable_context_compaction": True,
     }
 
 
@@ -293,8 +304,7 @@ acerPkgs.testers.runNixOSTest {
     def prompt_cut(owner):
         status, text = api("GET", "/api/config", owner)
         features = json.loads(text)["features"]
-        names = ["enable_follow_up_generation", "enable_tags_generation", "enable_memories", "enable_notes",
-                 "enable_canvas", "enable_artifacts", "enable_calendar", "enable_automations", "enable_code_interpreter"]
+        names = ["enable_follow_up_generation", "enable_tags_generation", "enable_code_interpreter"]
         got = {n: features.get(n) for n in names + ["enable_title_generation"]}
         assert status == 200 and got == {**dict.fromkeys(names, False), "enable_title_generation": True}, (
             f"assistant-vm: a chat feature that adds prompt tokens or requests is on: {got}")
@@ -323,6 +333,9 @@ acerPkgs.testers.runNixOSTest {
         got["audio"] = {k: config["audio"][k]["engine"] for k in ("stt", "tts")}
         want = {**DECLARED, "code": "pyodide", "audio": {"stt": "", "tts": ""}}
         assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
+        status, text = api("GET", "/api/v1/users/default/permissions", owner)
+        assert status == 200 and json.loads(text)["features"]["tether"] is False, (
+            f"assistant-vm: the user role may use Tether: {status} {text}")
 
 
     def admin_write(owner):
