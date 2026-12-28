@@ -60,8 +60,9 @@ deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [
     the heavy builds of HOST at STATE/HOST.rev, counted as --run counts them and left for it: at 0, exit 0 without
     asking anything more, since nothing builds and no builder is needed (#2320: black-pi deploys a built closure while
     msi is off). Else, unknown included, exit 1 unless UNIT here is active and then each NODE answers ssh, in that
-    order, so a closed builder window never contacts its builder. A known count for that rev is reused, so a skipped
-    heavy deploy does not evaluate again at each timer tick.
+    order, so a closed builder window never contacts its builder. A count above 0 for that rev is reused, so a skipped
+    heavy deploy does not evaluate again at each timer tick; a 0 is always taken again. PREFIX is the lane's flock
+    and nix, as with --run, so the count never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -384,6 +385,7 @@ def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bo
 
 def count(a: argparse.Namespace, prefix: list[str], flake: str, head: str) -> str:
     (a.state / f"{a.run}.drv").unlink(missing_ok=True)
+    (a.state / f"{a.run}.heavy").unlink(missing_ok=True)
     try:
         view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply",
                               HOST_VIEW))
@@ -465,7 +467,8 @@ def needs(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
-    heavy = counted(a, head) or count(a, prefix, f"{a.flake}?rev={head}", head)
+    known = counted(a, head)
+    heavy = known if known not in (None, "0") else count(a, prefix, f"{a.flake}?rev={head}", head)
     if heavy == "0":
         say(f"0 heavy builds for {a.run} at {head[:12]}: no builder needed")
         return 0
