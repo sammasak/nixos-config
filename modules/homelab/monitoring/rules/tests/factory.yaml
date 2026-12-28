@@ -337,11 +337,38 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements}
             exp_annotations:
               summary: "1 picker slots are free while an issue is labelled ready"
-              description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
+              description: "For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 0 merged PR(s) awaiting a live reading; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
               query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
-              next_action: "Coordinator: read systemctl --user status factory-pick and its journal on lenovo; the picker should have claimed the ready issue."
+              next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+        values: '2x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '1x20'
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",pr="2290",host="black-pi"}'
+        values: '0x20'
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",pr="2290",host="lenovo"}'
+        values: '0x20'
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",pr="2301",host="black-pi"}'
+        values: '0x20'
+      - series: 'factory_pr_awaiting_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",pr="2302",host=""}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements}
+            exp_annotations:
+              summary: "2 picker slots are free while an issue is labelled ready"
+              description: "For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 2 merged PR(s) awaiting a live reading, black-pi 2, lenovo 1; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
+              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
 
   - interval: 1m
     input_series:
@@ -753,15 +780,43 @@ tests:
         exp_alerts: []
       - eval_time: 11m
         alertname: FactoryStateUnassigned
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: FactoryReviewUnclaimed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FactoryReviewUnclaimed
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: review}
             exp_annotations:
-              summary: "nixos-config has an unassigned review item for 1h 1m 0s"
-              description: "For 10 min the oldest nixos-config item in review has had no slot working on it for 1h 1m 0s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
-              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
+              summary: "nixos-config has a PR with no reviewer for 55m 0s"
+              description: "For 5 min the oldest open nixos-config PR with no counted grade on its head has had no review claim for 55m 0s, over 20 min, whether or not a review slot is free (#2317 waited 80 min, #2303 60 min). Start a reviewer that did not write the diff on its head."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreviewunclaimed"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=nixos-config"
-              next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
+              next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_unassigned_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '1100+10x30'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="review"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryReviewUnclaimed
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryReviewUnclaimed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: review}
+            exp_annotations:
+              summary: "skills has a PR with no reviewer for 21m 0s"
+              description: "For 5 min the oldest open skills PR with no counted grade on its head has had no review claim for 21m 0s, over 20 min, whether or not a review slot is free (#2317 waited 80 min, #2303 60 min). Start a reviewer that did not write the diff on its head."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreviewunclaimed"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=skills"
+              next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
 
   - interval: 1m
     input_series:
@@ -780,8 +835,8 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: ready}
             exp_annotations:
               summary: "skills has an unassigned ready item for 20m 0s"
-              description: "For 10 min the oldest skills item in ready has had no slot working on it for 20m 0s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
+              description: "For 10 min the oldest skills item in ready has had no slot working on it for 20m 0s, over the state's limit (ready 15 min, fix 60 min), while a picker slot that takes its job kind (implement, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|fix"} or factory_free_slots{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=ready&var-repo=skills"
               next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
@@ -838,8 +893,8 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: fix}
             exp_annotations:
               summary: "herman has an unassigned fix item for 1h 1m 40s"
-              description: "For 10 min the oldest herman item in fix has had no slot working on it for 1h 1m 40s, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
+              description: "For 10 min the oldest herman item in fix has had no slot working on it for 1h 1m 40s, over the state's limit (ready 15 min, fix 60 min), while a picker slot that takes its job kind (implement, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+              query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|fix"} or factory_free_slots{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=fix&var-repo=herman"
               next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
