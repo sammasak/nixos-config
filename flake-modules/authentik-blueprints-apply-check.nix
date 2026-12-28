@@ -121,9 +121,9 @@ in
                 cat owui.jsonl
                 exit 1
               }
-              grep -Fx '{"assistant_owners": ["sammasak"]}' owui.jsonl &&
-                grep -Fx '{"assistant_owners_after_reapply": ["sammasak"]}' owui.jsonl &&
-                grep -Fx '{"open_webui_access": {"coordinator": false, "hand-added": false, "outsider": false, "owner": true, "superuser": false}}' owui.jsonl || {
+              grep -Fx '{"assistant_owners": ["claude-coordinator", "sammasak"]}' owui.jsonl &&
+                grep -Fx '{"assistant_owners_after_reapply": ["claude-coordinator", "sammasak"]}' owui.jsonl &&
+                grep -Fx '{"open_webui_access": {"coordinator": true, "hand-added": false, "outsider": false, "owner": true, "superuser": false}}' owui.jsonl || {
                 cat owui.jsonl
                 exit 1
               }
@@ -142,13 +142,13 @@ in
               cp -r "$dir" "$TMPDIR/swapped/blueprints"
               chmod -R u+w "$TMPDIR/swapped"
               sed 's/\[username, sammasak\]/[username, claude-coordinator]/' ${openWebui} > "$TMPDIR/swapped/blueprints/custom/${openWebuiName}"
-              [ "$(grep -c 'username, claude-coordinator' "$TMPDIR/swapped/blueprints/custom/${openWebuiName}")" = 1 ] || {
-                echo "authentik-blueprints-apply: the swapped seed does not name the coordinator" >&2
+              [ "$(grep -c 'username, claude-coordinator' "$TMPDIR/swapped/blueprints/custom/${openWebuiName}")" = 2 ] || {
+                echo "authentik-blueprints-apply: the swapped seed does not name the coordinator twice" >&2
                 exit 1
               }
               if run swapped-runtime "$TMPDIR/swapped/blueprints" > swapped.jsonl; then
                 cat swapped.jsonl
-                echo "authentik-blueprints-apply: open-webui owned by the coordinator passed" >&2
+                echo "authentik-blueprints-apply: open-webui without the owner passed" >&2
                 exit 1
               fi
               grep -Fx '{"assistant_owners_wrong": ["claude-coordinator"]}' swapped.jsonl || {

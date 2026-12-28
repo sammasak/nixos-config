@@ -47,6 +47,7 @@ in
     path = [
       pkgs.gh
       pkgs.git
+      config.systemd.package
     ];
     environment = {
       HOME = "/home/${user}";
