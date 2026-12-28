@@ -25,6 +25,8 @@ let
     RERANKING_MODEL = "";
     ENABLE_HYBRID_SEARCH = "False";
     RETRIEVAL_FULL_CONTEXT = "False";
+    USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
+    USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
   };
   env = config.systemd.services.assistant.environment;
 in
@@ -33,10 +35,12 @@ in
     type = types.port;
     default = 8116;
     readOnly = true;
-    description = "The loopback port of llama-cpp.service, llama-server in embedding mode behind Open WebUI's openai embedding engine.";
+    description = "The loopback port of llama-cpp.service, llama-server in embedding mode behind Open WebUI's openai embedding engine, which only root and the assistant user open (modules/homelab/assistant-port.nix).";
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.assistant.backendPorts = [ port ];
+
     sam.memory.expendable."assistant-embeddings.slice" =
       "the assistant's embeddings: stateless, so a kill fails one upload or query and the unit restarts; chats keep answering";
 
@@ -63,6 +67,7 @@ in
         assistant.environment = pinned;
         llama-cpp = {
           description = lib.mkForce "llama.cpp embeddings for the assistant, OpenAI's embeddings API on loopback";
+          after = [ "assistant-port-firewall.service" ];
           before = [ "assistant.service" ];
           serviceConfig = {
             Slice = "assistant-embeddings.slice";

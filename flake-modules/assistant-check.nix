@@ -69,6 +69,8 @@ let
     RERANKING_MODEL = "";
     ENABLE_HYBRID_SEARCH = "False";
     RETRIEVAL_FULL_CONTEXT = "False";
+    USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
+    USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
   };
   wanted = promptCut // ownerChoice // friendGuard // retrieval;
   pinnedMessage =
@@ -182,6 +184,13 @@ in
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [
             "assistant-vm: knowledge retrieval failed offline: the embedding server"
+          ];
+        };
+        assistant-vm-embed-port-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-embed-port-seed";
+          drv = (test { homelab.assistant.backendPorts = lib.mkForce [ ]; }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-vm: a local user other than root and assistant reached the embedding server"
           ];
         };
         assistant-vm-whisper-seed = pkgs.testers.testBuildFailure' {

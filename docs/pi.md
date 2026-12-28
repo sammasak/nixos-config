@@ -181,10 +181,14 @@ hash. intfloat publishes no GGUF, so it was checked against intfloat's own `mode
 its 124 F32 tensors are byte-identical, its 73 Q8_0 tensors dequantize to the official values within Q8_0 rounding
 (300 sampled blocks each, worst error 0.0041), and its vocabulary and scores match `tokenizer.json` but for the mask
 token. The upstream `services.llama-cpp` module runs `llama-server --embedding --pooling mean` with it on
-127.0.0.1:8116 (DynamicUser, `IPAddressDeny=any` but localhost, no devices), in `assistant-embeddings.slice` with its
+127.0.0.1:8116 (DynamicUser, `IPAddressDeny=any` but localhost, no devices; only root and the assistant user open the
+port, by `modules/homelab/assistant-port.nix`'s nftables rule through `homelab.assistant.backendPorts`), in `assistant-embeddings.slice` with its
 own `MemoryMax` of 384M, expendable (`sam.memory.expendable`, `OOMScoreAdjust=500`): it holds no state, so a kill
 fails one upload or query and the unit restarts. Open WebUI sends it no key (`EMBEDDING_OPENAI_API_KEY=""`; the
-provider-key assertion admits an empty value). A reranker is off: the smallest multilingual one,
+provider-key assertion admits an empty value). The user role gets no Knowledge workspace and no chat upload
+(`USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS=False`, `USER_PERMISSIONS_CHAT_FILE_UPLOAD=False`); 0.14.3 enforces the
+first on the server (its knowledge router), the second only in the interface and its built-in file tools, not on
+`/api/v1/files/`. A reranker is off: the smallest multilingual one,
 BAAI/bge-reranker-v2-m3, is 568M parameters (about 2.3 GB) and a second pass per query. Chroma's vectors are not in
 the nightly backup: after a restore, the admin's Knowledge reindex rebuilds them from the uploads. `assistant-vm`
 creates a Knowledge collection as the owner, uploads one document of two English paragraphs and one Swedish, and with

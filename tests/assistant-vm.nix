@@ -339,6 +339,9 @@ acerPkgs.testers.runNixOSTest {
         status, text = api("GET", "/api/v1/users/default/permissions", owner)
         assert status == 200 and json.loads(text)["features"]["tether"] is False, (
             f"assistant-vm: the user role may use Tether: {status} {text}")
+        perms = json.loads(text)
+        assert perms["workspace"]["knowledge"] is False and perms["chat"]["file_upload"] is False, (
+            f"assistant-vm: the user role may open Knowledge or upload files: {text}")
 
 
     def cgroup(path, name):
@@ -365,6 +368,9 @@ acerPkgs.testers.runNixOSTest {
             raise AssertionError(f"{failed}: the embedding server on {EMBED} is not healthy: {e}")
         listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{EMBED}'").strip().splitlines()]
         assert listen == [f"127.0.0.1:{EMBED}"], f"assistant-vm: the embedding server is not on loopback only: {listen}"
+        refused, _ = machine.execute(f"runuser -u nobody -- curl -sS -o /dev/null --max-time 10 http://127.0.0.1:{EMBED}/health")
+        assert refused == 7, f"assistant-vm: a local user other than root and assistant reached the embedding server: curl exit {refused}"
+        machine.succeed(f"runuser -u assistant -- curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:{EMBED}/health")
         status, text = api("POST", "/api/v1/knowledge/create", owner, {"name": name, "description": "assistant-vm"})
         assert status == 200, f"{failed}: create {status} {text}"
         kb = json.loads(text)["id"]
