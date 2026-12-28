@@ -23,7 +23,7 @@ in
             pkg.drvPath == (inputs.open-webui.overlays.default acer.pkgs { }).open-webui.drvPath
           ) "open-webui-package: the overlay's openWebui is not the fork's package";
           assert lib.assertMsg (
-            "${pkg.src}" == "${import "${inputs.open-webui}/nix/source.nix" { inherit lib; }}"
+            "${pkg.drvAttrs.src}" == "${import "${inputs.open-webui}/nix/source.nix" { inherit lib; }}"
           ) "open-webui-package: the source is not the fork's tree";
           assert lib.assertMsg (!pkg.meta.license.free) "open-webui-package: the licence is no longer unfree";
           assert lib.assertMsg (

@@ -60,6 +60,3 @@ CLAUDE.md homelab/assistant.yaml
 modules/homelab/authentik.nix ../../secrets/homelab/assistant.yaml
 # deleted with dev-init (#1818), named in the dated modernization record as history
 docs/modernization.md flake-modules/templates.nix
-# pydantic-monty-client's disabledTestPaths, paths in the pydantic/monty source tree (#2168)
-pkgs/open-webui/pydantic-monty-client.nix tests/test_readme_examples.py
-pkgs/open-webui/pydantic-monty-client.nix tests/test_threading.py
