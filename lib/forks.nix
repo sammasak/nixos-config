@@ -10,6 +10,12 @@
       patchBranch = "homelab";
       run = true;
     };
+    open-webui = {
+      parent = "open-webui/open-webui";
+      patchBranch = "homelab";
+      run = true;
+      sync = true;
+    };
     devenv = {
       parent = "cachix/devenv";
       patchBranch = null;
