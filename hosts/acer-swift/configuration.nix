@@ -19,6 +19,7 @@ in
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
     ../../modules/homelab/assistant-secrets.nix
+    ../../modules/homelab/assistant-search.nix
     ../../modules/homelab/assistant-fleet.nix
     ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/assistant-knowledge.nix

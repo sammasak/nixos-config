@@ -56,6 +56,16 @@ let
   };
   friendGuard = {
     USER_PERMISSIONS_FEATURES_TETHER = "False";
+    USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
+  };
+  webSearch = {
+    ENABLE_WEB_SEARCH = "True";
+    WEB_SEARCH_ENGINE = "searxng";
+    SEARXNG_QUERY_URL = "http://127.0.0.1:8888/search";
+    WEB_SEARCH_RESULT_COUNT = "3";
+    BYPASS_WEB_SEARCH_WEB_LOADER = "True";
+    BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
+    DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
   };
   retrieval = {
     BYPASS_EMBEDDING_AND_RETRIEVAL = "False";
@@ -72,7 +82,7 @@ let
     USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
     USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
   };
-  wanted = promptCut // ownerChoice // friendGuard // retrieval;
+  wanted = promptCut // ownerChoice // friendGuard // webSearch // retrieval;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -111,7 +121,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, and every feature the owner switched on (the 28 Dec admin export), and every retrieval setting of assistant-knowledge.nix: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), web search through the local SearXNG and every retrieval setting of assistant-knowledge.nix: $facts"
               exit 1
             fi
             touch $out
