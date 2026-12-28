@@ -411,8 +411,9 @@ Guards:
   without rerunning the selected checks when the fetched head is that head and main changed none of the PR's files
   and no input of its selected checks, else proves in full; a failed proof is not rerun. It merges a PR whose status
   passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, inside a
-  review claim the picker posted and recorded (comment id and slot) in `~/.local/state/factory-pick/reviews.json` on
-  lenovo, the unit's StateDirectory that no guest reaches, and
+  review claim the picker posted and recorded (comment id, slot and PR head) in `~/.local/state/factory-pick/reviews.json`
+  on lenovo, the unit's StateDirectory that no guest reaches, with the grade's head, the recorded head and the PR's head
+  equal (a moved head is due a new review) and no second `Grade:` inside that claim, and
   whose linked issue's implement claim closed with its `Done: PR` (#2101); the ruleset on main requires no status,
   and the exporter does not read it: MISSING.
 

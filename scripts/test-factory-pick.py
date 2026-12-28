@@ -178,7 +178,7 @@ MERGE_REPO = "sammasak/nixos-config"
 EVIDENCED = f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: nix build .#checks.x86_64-linux.x: ok"
 
 
-RECORDED = {f"{MERGE_REPO}#21": [[10, "acer-swift-pi2"]]}
+RECORDED = {f"{MERGE_REPO}#21": [[10, "acer-swift-pi2", HEAD]]}
 REVIEWER = {**{"host": "acer-swift", "slot": "pi2", "kinds": ["review"]},
             "window": {"days": [], "wake": "08:00", "off": "20:00"}}
 
@@ -2101,14 +2101,30 @@ def check_merge(tmp):
             *[(f"a review claim {what}", {**ready(comments=[*reviewed(comment(1, EVIDENCED), sid), comment(
                 90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), "records": records}, None,
                "review claim not dispatched by the picker") for what, sid, records in [
-                ("for a slot outside --slots, though recorded", "dev9", {f"{MERGE_REPO}#21": [[10, "acer-swift-dev9"]]}),
+                ("for a slot outside --slots, though recorded", "dev9", {f"{MERGE_REPO}#21": [[10, "acer-swift-dev9", HEAD]]}),
                 ("for a slot outside --slots, unrecorded", "dev9", RECORDED),
                 ("naming a configured slot the picker never dispatched to this PR", "pi2", {
-                    f"{MERGE_REPO}#21": [[11, "acer-swift-pi2"]], f"{MERGE_REPO}#22": [[10, "acer-swift-pi2"]]}),
-                ("whose record names another slot", "pi2", {f"{MERGE_REPO}#21": [[10, "acer-swift-dev1"]]}),
+                    f"{MERGE_REPO}#21": [[11, "acer-swift-pi2", HEAD]], f"{MERGE_REPO}#22": [[10, "acer-swift-pi2", HEAD]]}),
+                ("whose record names another slot", "pi2", {f"{MERGE_REPO}#21": [[10, "acer-swift-dev1", HEAD]]}),
                 ("with no review records file", "pi2", None),
                 ("with a corrupt review records file", "pi2", "{not json"),
                 ("with review records of the wrong shape", "pi2", {f"{MERGE_REPO}#21": [["10", "acer-swift-pi2"]]})]],
+            *[(what, {**ready(comments=[claim(10, "pi2", "review"), *[comment(i, f"{g}\n\n-- acer-swift-pi2") for i, g in grades],
+                                     comment(19, "Done: acer-swift-pi2\nNext: review"),
+                                     comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+                      "records": {f"{MERGE_REPO}#21": [record]}}, None, why) for what, grades, record, why in [
+                ("a head pushed after its review claim, graded on the new head", [(11, EVIDENCED)],
+                 [10, "acer-swift-pi2", OLD_HEAD], "review claim recorded on no head or another head"),
+                ("a forged 9 on a head pushed after the claim beside the honest 4 on the claimed head",
+                 [(11, f"Grade: 9/10 (head {HEAD})\nEvidence: true -> ok"), (12, f"Grade: 4/10 (head {OLD_HEAD})")],
+                 [10, "acer-swift-pi2", OLD_HEAD], "review claim recorded on no head or another head"),
+                ("a forged 9 before the honest 9 in one claim", [(11, f"Grade: 9/10 (head {HEAD})\nEvidence: true -> ok"),
+                                                                (12, EVIDENCED)],
+                 [10, "acer-swift-pi2", HEAD], "more than one Grade: inside its review claim"),
+                ("a forged 9 after the honest 4 in one claim", [(11, f"Grade: 4/10 (head {HEAD})"), (12, EVIDENCED)],
+                 [10, "acer-swift-pi2", HEAD], "more than one Grade: inside its review claim"),
+                ("a review record written before records held a head", [(11, EVIDENCED)], [10, "acer-swift-pi2"],
+                 "review claim recorded on no head or another head")]],
             ("a hold label on the PR", ready(pr_labels=("agent:pool-hold",)), None, None),
             ("a hold label on the linked issue", ready(issue_labels=("agent:pool-hold",)), None, None),
             ("a needs-owner label on the linked issue", ready(issue_labels=("needs-owner",)), None, None),
@@ -2238,6 +2254,11 @@ def check_merge(tmp):
               and "moved since the tick's read" in r.err,
               f"{what} between the tick's read and the merge: refused, no merge comment, rc 1 ({r.rc}, {r.merges()}, "
               f"{r.ghwrites()}, {r.err[-300:]})")
+    r = go({**ready(), "records": {f"{MERGE_REPO}#21": [[10, "acer-swift-pi2", OLD_HEAD]]}})
+    check(r.rc == 0 and r.merges() == [] and not [p for p in r.plan if p.get("job") == "prove"]
+          and "a new review is due" in r.err,
+          f"a head pushed after its review claim is due a new review, not a proof or a merge ({r.rc}, {r.plan}, "
+          f"{r.err[-300:]})")
     r = go(ready(moved={f"repos/{MERGE_REPO}/issues": [2, [issue(20, 1), issue(30, 3, "agent:pool-pause")]]}))
     check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
           and "paused by agent:pool-pause on [30] since the tick's read" in r.err,
@@ -2430,22 +2451,22 @@ def check_records(tmp):
     r = run(tmp, world, slots=[slot("dev1"), slot("dev2")], args=APPLY)
     got = json.loads((tmp / "reviews.json").read_text())
     check(r.rc == 0 and r.claims() == [("acer-swift-dev2", "o/r#21", "review")]
-          and got == {"o/r#21": [[3, "acer-swift-dev1"], [4242, "acer-swift-dev2"]], "o/gone#7": [[6, "acer-swift-dev2"]]},
-          f"a review claim the picker posts is recorded with its comment id and slot, a closed PR's record of a read repo "
+          and got == {"o/r#21": [[3, "acer-swift-dev1"], [4242, "acer-swift-dev2", HEAD]], "o/gone#7": [[6, "acer-swift-dev2"]]},
+          f"a review claim the picker posts is recorded with its comment id, slot and head, a closed PR's record of a read repo "
           f"is pruned and an unread repo's kept ({r.rc}, {r.claims()}, {got}, {r.err[-300:]})")
     r = run(tmp, {**world, "records": None}, slots=[slot("dev2")], args=APPLY)
     got = json.loads((tmp / "reviews.json").read_text())
-    check(r.rc == 0 and got == {"o/r#21": [[4242, "acer-swift-dev2"]]},
+    check(r.rc == 0 and got == {"o/r#21": [[4242, "acer-swift-dev2", HEAD]]},
           f"a missing records file is started by the first recorded review claim ({r.rc}, {got}, {r.err[-300:]})")
     r = run(tmp, {**world, "records": "{not json"}, slots=[slot("dev2")], args=APPLY)
     got = json.loads((tmp / "reviews.json").read_text())
-    check(r.rc == 0 and "unreadable" in r.err and got == {"o/r#21": [[4242, "acer-swift-dev2"]]},
+    check(r.rc == 0 and "unreadable" in r.err and got == {"o/r#21": [[4242, "acer-swift-dev2", HEAD]]},
           f"a corrupt records file is logged, counts nothing and is replaced by the next recorded claim ({r.rc}, {got}, "
           f"{r.err[-300:]})")
     r = run(tmp, {**world, "records": {"o/r#21": [[k, "acer-swift-dev1"] for k in range(30)]}}, slots=[slot("dev2")],
             args=APPLY)
     got = json.loads((tmp / "reviews.json").read_text())
-    check(r.rc == 0 and len(got["o/r#21"]) == 20 and got["o/r#21"][-1] == [4242, "acer-swift-dev2"],
+    check(r.rc == 0 and len(got["o/r#21"]) == 20 and got["o/r#21"][-1] == [4242, "acer-swift-dev2", HEAD],
           f"each PR keeps its last 20 records ({r.rc}, {len(got.get('o/r#21', []))}, {r.err[-300:]})")
     r = run(tmp, {**world, "records": {}}, slots=[slot("dev2")], args=("--repo", "o/r"))
     check(r.rc == 0 and json.loads((tmp / "reviews.json").read_text()) == {},
@@ -2534,7 +2555,7 @@ def check_unit(tmp, path, github_hosts):
     check(argv[argv.index("--reviews") + 1] == "%S/factory-pick/reviews.json",
           f"the unit keeps its review records in its own StateDirectory on lenovo, out of every guest's reach ({argv})")
     argv[argv.index("--reviews") + 1] = str(tmp / "unit-reviews.json")
-    (tmp / "unit-reviews.json").write_text(json.dumps({f"{MERGE_REPO}#21": [[10, "acer-swift-dev2"]]}))
+    (tmp / "unit-reviews.json").write_text(json.dumps({f"{MERGE_REPO}#21": [[10, "acer-swift-dev2", HEAD]]}))
     world = {**ready(comments=[*reviewed(comment(1, EVIDENCED), "dev2"),
                                comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}

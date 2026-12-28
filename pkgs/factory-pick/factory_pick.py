@@ -11,8 +11,10 @@ picker; without it no merge and no carry, a head is proved once) it squash-merge
 tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments and its
 reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
 whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, inside a review claim
-whose comment id and slot the picker recorded in --reviews when it posted that claim, the slot one of --slots (a claim
-any other writer of the account posts counts for no merge; a missing or unreadable file counts none), with no grade
+whose comment id, slot and PR head the picker recorded in --reviews when it posted that claim, the slot one of --slots,
+the recorded head the grade's head and the PR's head (a moved head is due a new review), with no second Grade: inside
+that claim (a claim any other writer of the account posts counts for no merge; a missing or unreadable file or a record
+with no head counts none), with no grade
 under 9 on that head in or after its comment or in any of its PR reviews or review comments, with an Evidence: line
 naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in exec-pool-push-filter's
 `-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on
@@ -390,11 +392,12 @@ def load_records(path: pathlib.Path | None) -> dict[str, list[list[Any]]] | None
         return None
     ok = isinstance(got, dict) and all(
         isinstance(k, str) and isinstance(v, list) and all(
-            isinstance(r, list) and len(r) == 2 and type(r[0]) is int and isinstance(r[1], str) for r in v)
+            isinstance(r, list) and len(r) in (2, 3) and type(r[0]) is int and all(isinstance(x, str) for x in r[1:])
+            for r in v)
         for k, v in got.items())
     if not ok:
         return None
-    out: dict[str, list[list[Any]]] = {str(k): [[int(r[0]), str(r[1])] for r in v] for k, v in got.items()}
+    out: dict[str, list[list[Any]]] = {str(k): [[int(r[0]), *map(str, r[1:])] for r in v] for k, v in got.items()}
     return out
 
 
@@ -602,6 +605,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             passed = bool(m) and state == "success" and not desc.startswith("UNKNOWN")
             fresh, files, made = bool(m and it.main.startswith(m.group(1))), it.files or [], implemented(it)
             by = max((c for c in claims if c.item is it and c.id < on_head[-1][5]), key=lambda c: c.id, default=None)
+            kept = (dispatched or {}).get(it.key, [])
+            recorded = by is not None and by.slot in (configured or set()) and [by.id, by.slot] in [r[:2] for r in kept]
+            moved = recorded and by is not None and [by.id, by.slot, it.sha] not in kept
             why = [w for w, bad in [("no Evidence: line", not on_head[-1][1]), ("a short head", not on_head[-1][2]),
                                     ("not signed by its review slot", not on_head[-1][3]),
                                     ("a later or quoted grade under 9 on its head",
@@ -609,9 +615,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                     ("a grade under 9 on its head in a PR review", failing(it.reviewed, it.sha, 0)),
                                     ("no implement claim on its linked issue closed by its Done: PR, left to the "
                                      "coordinator", made is None),
-                                    ("review claim not dispatched by the picker", by is None
-                                     or [by.id, by.slot] not in (dispatched or {}).get(it.key, [])
-                                     or by.slot not in (configured or set())),
+                                    ("review claim not dispatched by the picker", not recorded),
+                                    ("review claim recorded on no head or another head, a new review is due", moved),
+                                    ("more than one Grade: inside its review claim",
+                                     by is not None and sum(by.id < g[5] and not any(
+                                         by.id < c.id < g[5] for c in claims if c.item is it) for g in graded) > 1),
                                     ("graded by a slot that implemented or fixed it",
                                      on_head[-1][4] in own(it) | ({made.slot} if made else set())),
                                     ("needs proof on new main", passed and not fresh),
@@ -631,6 +639,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "merge"
             log(f"{it.key}: graded {on_head[-1][0]}/10 on its head, not merged on main {it.main[:12]}: "
                 + ", ".join(why))
+            if moved:
+                return "review"
             proved = bool(m) and not passed or fresh or it.main in proved_on(it)
             return None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
@@ -879,7 +889,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             flag="--review " if kind == "review" else "", n=linked[it.key].number if it.pr else it.number, m=it.number)
         swapped: list[Step] = [{**ctx, "do": "label", "label": RUNNING},
                                {**ctx, "do": "unlabel", "label": READY, "edge": ["work-item", "ready", "implement"]}]
-        groups.append([{**ctx, "do": "comment", "body": body},
+        groups.append([{**ctx, "do": "comment", "body": body, **({"sha": it.sha} if kind == "review" else {})},
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
                         "edge": ["slot", "free", kind]},
                        *(swapped if kind == "implement" else [])])
@@ -994,7 +1004,7 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
                 if type(cid) is not int:
                     raise TypeError(f"comment id {cid!r}")
                 known = load_records(records) or {}
-                known.setdefault(step["item"], []).append([cid, step["slot"]])
+                known.setdefault(step["item"], []).append([cid, step["slot"], str(step["sha"])])
                 save_records(records, known)
             except (OSError, ValueError, KeyError, TypeError) as e:
                 log(f"{step['item']}: its review claim by {step['slot']} is not recorded in {records} ({e!r}), "
