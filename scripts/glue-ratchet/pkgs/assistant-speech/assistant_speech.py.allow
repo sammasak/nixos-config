@@ -1,1 +1,2 @@
 python	53	#2150	OpenAI's /v1/audio/speech for Open WebUI's openai TTS engine over the piper library, since nixpkgs packages no OpenAI-compatible speech server (local-ai is marked broken, wyoming-piper speaks Wyoming, piper's own http_server takes {"text"} at /synthesize); retire when nixpkgs packages one that serves piper voices, or Open WebUI gains a piper engine
+python	+5	#2150	the 413 on a missing, negative or over 64 KiB Content-Length before the read (review of #2327); retire with its base row

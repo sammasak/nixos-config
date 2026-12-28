@@ -45,6 +45,7 @@ in
     AUDIO_TTS_MODEL = "piper";
     AUDIO_TTS_VOICE = "en_US-ljspeech-medium";
     AUDIO_TTS_SPLIT_ON = "punctuation";
+    USER_PERMISSIONS_CHAT_TTS = "False";
   };
   perSystem =
     { pkgs, system, ... }:

@@ -11,6 +11,8 @@ from pathlib import Path
 
 from piper import PiperVoice
 
+LIMIT = 65536
+
 
 def load(directory: Path) -> dict[str, PiperVoice]:
     return {model.name.removesuffix(".onnx"): PiperVoice.load(model) for model in sorted(directory.glob("*.onnx"))}
@@ -47,8 +49,12 @@ def handler(voices: dict[str, PiperVoice], default: str) -> type[BaseHTTPRequest
             if self.path != "/v1/audio/speech":
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
+            length = self.headers.get("Content-Length", "")
+            if not length.isdigit() or not 0 < int(length) <= LIMIT:
+                self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
             try:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+                request = json.loads(self.rfile.read(int(length)))
                 text = str(request["input"]).strip()
                 voice = voices[str(request.get("voice") or default)]
             except (ValueError, KeyError, TypeError, AttributeError):

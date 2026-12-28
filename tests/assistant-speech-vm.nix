@@ -81,6 +81,7 @@ acerPkgs.testers.runNixOSTest (
       };
       environment.systemPackages = [
         acerPkgs.ffmpeg-headless
+        acerPkgs.sqlite
         signin
       ];
       networking.hosts."127.0.0.1" = [ idp ];
@@ -185,6 +186,20 @@ acerPkgs.testers.runNixOSTest (
           for token in (stranger, None):
               status, text = api("POST", "/api/v1/audio/speech", token, {"input": "Hello."})
               assert status == 401, f"assistant-speech-vm: a non-admin is served speech: {status} {text}"
+          machine.succeed(
+              "runuser -u assistant -- sqlite3 /var/lib/assistant/data/webui.db "
+              "\"UPDATE user SET role='user' WHERE email='stranger@example.test'\""
+          )
+          status, text = api("POST", "/api/v1/audio/speech", stranger, {"input": "Hello, member."})
+          assert status == 403, f"assistant-speech-vm: a user-role account is served speech: {status} {text}"
+
+      with subtest("the speech unit refuses a body without a length or over its limit"):
+          speech = f"http://127.0.0.1:{SPEECH}/v1/audio/speech"
+          got = [
+              machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -X POST {header} {speech}").strip()
+              for header in ("", "-H 'Content-Length: -1'", "-H 'Content-Length: 70000'")
+          ]
+          assert got == ["413", "413", "413"], f"assistant-speech-vm: the speech unit reads an unbounded body: {got}"
 
       with subtest("the spoken English reads back through speech to text, with ffmpeg on the assistant's path"):
           out = machine.succeed(

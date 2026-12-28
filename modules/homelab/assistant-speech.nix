@@ -51,6 +51,7 @@ let
     AUDIO_TTS_MODEL = "piper";
     AUDIO_TTS_VOICE = voice;
     AUDIO_TTS_SPLIT_ON = "punctuation";
+    USER_PERMISSIONS_CHAT_TTS = "False";
   };
   env = config.systemd.services.assistant.environment;
 in
