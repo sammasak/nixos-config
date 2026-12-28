@@ -698,6 +698,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                for it in items if it.pr and it.key not in linked and not it.labels & STOP
                and not any(b.startswith("Unlinked:") for _, b in it.comments)]
     emptying = {st["slot"] for g in groups for st in g if st["do"] == "emptied"}
+    reaping = {st["slot"] for g in groups for st in g if st["do"] == "reap"}
     for s in slots:
         sid, h, entries = f"{s['host']}-{s['slot']}", hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))
         if h is None or sid in emptying or not entries:
@@ -731,8 +732,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             entry = f"{tail[0].partition('/')[2]}-{tail[1]}" if len(tail) == 2 else ""
             named_left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
             stuck = sum(i > prior.id and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments)
+            ref = re.fullmatch(rf"pool/{re.escape(prior.item.repo.split('/')[1])}-([0-9]+)", prior.item.ref)
+            own = {str(prior.item.number), *([ref.group(1)] if ref else []), *LINK.findall(prior.item.body)}
             if len(on) != 1 or freed_at or stuck >= 2 or not tail or tail[0] != prior.item.repo \
-                    or named_left != [entry] or not (TASK.fullmatch(entry) and NAME.fullmatch(s["slot"])):
+                    or tail[1] not in own or named_left != [entry] or sid in reaping \
+                    or not (TASK.fullmatch(entry) and NAME.fullmatch(s["slot"])):
                 log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes still in its session running {tail}, "
                     f"named entries {named_left}, after its last claim on the closed {prior.item.key}, not reaped")
                 continue

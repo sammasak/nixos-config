@@ -1485,7 +1485,7 @@ def check_free(tmp):
               f"{r.err[-300:]})")
     review = [claim(5, "dev1", "review"), comment(6, "Done: none\n\n-- acer-swift-dev1")]
     live = {"issues": {"o/r": [issue(30, 2, "agent:pool-ready")]},
-            "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Stacked"), "state": "closed"}]},
+            "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Stacked\n\nCloses #20"), "state": "closed"}]},
             "comments": {"o/r#21": review}, "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-20"]},
             "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
     r = run(tmp, live, slots=[slot("dev1")], args=APPLY)
@@ -1504,8 +1504,18 @@ def check_free(tmp):
           f"the same with an older timed-out and freed claim of the slot on an open issue (#2139): the closed PR's newer "
           f"claim is the slot's last, so it is reaped and freed on the PR, nothing on #7 ({r.rc}, {r.mutations()}, "
           f"{r.err[-300:]})")
+    expired = {**stale, "comments": {**stale["comments"], "o/r#7": [claim(2, "dev1", "implement", at=ago(200)),
+                                                                     comment(3, "Timeout: acer-swift-dev1", at=ago(100)),
+                                                                     comment(4, "Freed: acer-swift-dev1", at=ago(95))]}}
+    r = run(tmp, expired, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites().count(EXIT) <= 1,
+          f"the same with the open issue's stale claim past its timeout: one /exit of the pane in the tick, not one from "
+          f"the timeout and one from the closed claim ({r.rc}, {r.herdrwrites()}, {r.err[-300:]})")
     for what, override in [
             ("a work entry of another task", {"named": {"acer-swift/dev1": ["r-7"]}}),
+            ("a pane and entry of a task the closed PR does not name", {"named": {"acer-swift/dev1": ["r-25"]},
+                                                                         "herdr": {"acer-swift": {**herdr(), "procs": {
+                **herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "25"))}}}}),
             ("no named work entry", {"named": {}}),
             ("a pane of another repository", {"herdr": {"acer-swift": {**herdr(), "procs": {
                 **herdr()["procs"], "w1:p1": proc("dev1", tail=("o/s", "20"))}}}}),
