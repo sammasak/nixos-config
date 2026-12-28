@@ -13,6 +13,11 @@ let
   gateName = "domain-gate.yaml";
   gate = ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml;
   openWebuiGateOpen = acer.sops.secrets ? "authentik/open_webui_oidc_client_secret";
+  googleName = "google.yaml";
+  google = ../modules/homelab/authentik/blueprints/custom/google.yaml;
+  googleGateOpen =
+    acer.sops.secrets ? "authentik/google_oauth_client_id"
+    && acer.sops.secrets ? "authentik/google_oauth_client_secret";
 in
 {
   perSystem =
@@ -116,9 +121,9 @@ in
                 cat owui.jsonl
                 exit 1
               }
-              grep -Fx '{"assistant_owners": ["sammasak"]}' owui.jsonl &&
-                grep -Fx '{"assistant_owners_after_reapply": ["sammasak"]}' owui.jsonl &&
-                grep -Fx '{"open_webui_access": {"coordinator": false, "hand-added": false, "outsider": false, "owner": true, "superuser": false}}' owui.jsonl || {
+              grep -Fx '{"assistant_owners": ["claude-coordinator", "sammasak"]}' owui.jsonl &&
+                grep -Fx '{"assistant_owners_after_reapply": ["claude-coordinator", "sammasak"]}' owui.jsonl &&
+                grep -Fx '{"open_webui_access": {"coordinator": true, "hand-added": false, "outsider": false, "owner": true, "superuser": false}}' owui.jsonl || {
                 cat owui.jsonl
                 exit 1
               }
@@ -137,13 +142,13 @@ in
               cp -r "$dir" "$TMPDIR/swapped/blueprints"
               chmod -R u+w "$TMPDIR/swapped"
               sed 's/\[username, sammasak\]/[username, claude-coordinator]/' ${openWebui} > "$TMPDIR/swapped/blueprints/custom/${openWebuiName}"
-              [ "$(grep -c 'username, claude-coordinator' "$TMPDIR/swapped/blueprints/custom/${openWebuiName}")" = 1 ] || {
-                echo "authentik-blueprints-apply: the swapped seed does not name the coordinator" >&2
+              [ "$(grep -c 'username, claude-coordinator' "$TMPDIR/swapped/blueprints/custom/${openWebuiName}")" = 2 ] || {
+                echo "authentik-blueprints-apply: the swapped seed does not name the coordinator twice" >&2
                 exit 1
               }
               if run swapped-runtime "$TMPDIR/swapped/blueprints" > swapped.jsonl; then
                 cat swapped.jsonl
-                echo "authentik-blueprints-apply: open-webui owned by the coordinator passed" >&2
+                echo "authentik-blueprints-apply: open-webui without the owner passed" >&2
                 exit 1
               fi
               grep -Fx '{"assistant_owners_wrong": ["claude-coordinator"]}' swapped.jsonl || {
@@ -183,7 +188,71 @@ in
                 cat gateless.jsonl
                 exit 1
               }
-              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl
+              if [ -e "$dir/custom/${googleName}" ]; then present=true; else present=false; fi
+              [ "$present" = ${lib.boolToString googleGateOpen} ] || {
+                echo "authentik-blueprints-apply: custom/${googleName} present=$present on acer, its secret gate open=${lib.boolToString googleGateOpen}" >&2
+                exit 1
+              }
+              if [ "$present" = true ]; then
+                grep -F '"google_source": ' tree.jsonl | jq -e '.google_source | .provider_type == "google" and .user_matching_mode == "identifier" and .identification_sources == ["google"] and .consumer_key == "isolated-google-client-id" and .consumer_secret == "isolated-google-client-secret"' > /dev/null &&
+                  grep -F '"google_new_user": ' tree.jsonl | jq -e '.google_new_user | .superuser == false and .groups == [] and .admitted_groups == [] and .access == [] and .flow == "google-source-enrollment"' > /dev/null &&
+                  grep -Fx '{"google_same_email": {"owner_connections": 0, "owner_unchanged": true, "signed_in_as": null, "twin_connections": [], "users_created": 0}}' tree.jsonl &&
+                  grep -F '"google_linked": ' tree.jsonl | jq -e '.google_linked | .linked_to == ["sammasak"] and .returning_as == "sammasak" and .other_identifier_as == null and .owner_unchanged' > /dev/null &&
+                  grep -Fx '{"google_new_user_settings": {"email": false, "name": true, "username": false}}' tree.jsonl &&
+                  grep -F '"google_mfa": ' tree.jsonl | jq -e '.google_mfa | .challenge == ["ak-stage-authenticator-validate"] and .signed_in_before_code == null and .after_wrong_code[1] == null and .after_code == ["xak-flow-redirect", "sammasak"]' > /dev/null &&
+                  grep -F '"google_source": ' tree.jsonl | jq -e '.google_source.authentication_stages[0] == [30, "default-authentication-mfa-validation", true]' > /dev/null || {
+                  cat tree.jsonl
+                  exit 1
+                }
+              else
+                grep -F '"google_absent": ' tree.jsonl || {
+                  cat tree.jsonl
+                  exit 1
+                }
+              fi
+              mkdir -p "$TMPDIR/nogoogle" "$TMPDIR/nogoogle-runtime" "$TMPDIR/emaillink" "$TMPDIR/emaillink-runtime" "$TMPDIR/admitted-runtime" "$TMPDIR/mfaskip-runtime"
+              cp -r "$dir" "$TMPDIR/nogoogle/blueprints"
+              chmod -R u+w "$TMPDIR/nogoogle"
+              rm -f "$TMPDIR/nogoogle/blueprints/custom/${googleName}"
+              run nogoogle-runtime "$TMPDIR/nogoogle/blueprints" > nogoogle.jsonl || {
+                cat nogoogle.jsonl
+                exit 1
+              }
+              grep -F '"google_absent": ' nogoogle.jsonl | jq -e '.google_absent | .oauth_sources == [] and .identification_sources == [] and .password_sign_in.user == "fixture-password"' > /dev/null || {
+                cat nogoogle.jsonl
+                exit 1
+              }
+              cp -r "$dir" "$TMPDIR/emaillink/blueprints"
+              chmod -R u+w "$TMPDIR/emaillink"
+              cp ${google} "$TMPDIR/emaillink/blueprints/custom/${googleName}"
+              if run emaillink-runtime "$TMPDIR/emaillink/blueprints" --seed google-email-link > emaillink.jsonl; then
+                cat emaillink.jsonl
+                echo "authentik-blueprints-apply: a Google source matching users by email passed" >&2
+                exit 1
+              fi
+              grep -F '"google_same_email_wrong": ' emaillink.jsonl | jq -e '.google_same_email_wrong | .signed_in_as == "sammasak" and .twin_connections == ["sammasak"]' > /dev/null || {
+                cat emaillink.jsonl
+                exit 1
+              }
+              if run admitted-runtime "$TMPDIR/emaillink/blueprints" --seed google-admitted-group > admitted.jsonl; then
+                cat admitted.jsonl
+                echo "authentik-blueprints-apply: a Google enrolment into an admitted group passed" >&2
+                exit 1
+              fi
+              grep -F '"google_new_user_wrong": ' admitted.jsonl | jq -e '.google_new_user_wrong | .admitted_groups == ["grafana-viewers"] and (.access | index("grafana") != null)' > /dev/null || {
+                cat admitted.jsonl
+                exit 1
+              }
+              if run mfaskip-runtime "$TMPDIR/emaillink/blueprints" --seed google-mfa-skip > mfaskip.jsonl; then
+                cat mfaskip.jsonl
+                echo "authentik-blueprints-apply: a Google sign-in past the MFA stage passed" >&2
+                exit 1
+              fi
+              grep -F '"google_mfa_wrong": ' mfaskip.jsonl | jq -e '.google_mfa_wrong | .flow == "default-source-authentication" and .signed_in_before_code == "sammasak"' > /dev/null || {
+                cat mfaskip.jsonl
+                exit 1
+              }
+              cat tree.jsonl seeded.jsonl linked.jsonl owui.jsonl ownerless.jsonl swapped.jsonl unbound.jsonl gateless.jsonl nogoogle.jsonl emaillink.jsonl admitted.jsonl mfaskip.jsonl
               touch "$out"
             '';
         authentik-restore-rehearsal =

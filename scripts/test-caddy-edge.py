@@ -1,7 +1,7 @@
 """acer's Caddy edge (modules/homelab/edge.nix), as `caddy adapt` reads the deployed Caddyfile: the admin API is a
 socket only caddy may write to, every name has its route and backend, grafana passes forward auth before its
 backend with the five X-Authentik-* fields copied, chat is native OIDC (the LAN alone, client-sent X-Authentik-*
-deleted, no forward auth), otlp admits the fleet alone, llm-gateway serves /v1 only, the apex and any other name under the wildcard are 404, herman is
+deleted, no forward auth), otlp admits the fleet alone, llm-gateway serves /v1 only, the apex is the map behind the LAN and forward auth, any other name under the wildcard is 404, herman is
 its Nix build with the Cache-Control matrix and SPA fallback of its deploy/nginx.conf, and the metrics server is
 plain HTTP on its own port, serving Caddy's /metrics and, at /authentik/server/metrics and /authentik/worker/metrics,
 Authentik's loopback metrics listeners only, which black-pi scrapes at the fleet address; the deployed config, run on
@@ -110,12 +110,19 @@ for server in servers.values():
                 routes[host] = route
 wildcard = "*.sammasak.dev"
 fallback = routes.pop(wildcard, None)
-check(fallback is not None and routes.pop("sammasak.dev", None) is fallback, "the apex shares the wildcard's route")
+apex = routes.get("sammasak.dev")
+check(apex is not None and apex is not fallback, "the apex has its own route, not the wildcard's 404")
 expected = {f"{name}.sammasak.dev" for name in [*backends, "herman"]}
-check(set(routes) == expected, f"exactly the edge's names have a route {sorted(set(routes) ^ expected)}")
+check(set(routes) == expected | {"sammasak.dev"}, f"exactly the edge's names have a route {sorted(set(routes) ^ expected)}")
 answer = [(h.get("handler"), h.get("status_code"), m) for h, m in flatten((fallback or {}).get("handle", []))
           if h.get("handler") != "subroute"]
-check(answer == [("static_response", 404, ())], f"the apex and any other name under the wildcard are 404 {answer}")
+check(answer == [("static_response", 404, ())], f"any other name under the wildcard is 404 {answer}")
+steps = list(flatten((apex or {}).get("handle", [])))
+kinds = [("forward_auth" if is_forward_auth(h) else h.get("handler"), h.get("status_code")) for h, _ in steps
+         if h.get("handler") == "file_server" or is_forward_auth(h) or h.get("status_code") == 403]
+check(kinds == [("static_response", 403), ("forward_auth", None), ("file_server", None)]
+      and [h.get("root") for h, _ in steps if h.get("handler") == "vars" and "root" in h] == [P["sites"]["apex"]],
+      f"the apex is the LAN alone, then forward auth, then the map's files from its Nix build {kinds}")
 order = [r for server in servers.values() for r in server["routes"]]
 check(fallback is not None and order[-1] is fallback, "the wildcard route comes after every named one, so they win")
 
