@@ -12,10 +12,10 @@ tick, with --match-head-commit after re-reading head, labels, state, main, its n
 reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
 whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, inside a review claim
 whose comment id and slot the picker recorded in --reviews when it posted that claim, the slot one of --slots (a claim
-any other writer of the account posts counts for no merge; a missing or unreadable file counts none), with no grade under 9
-on that head in or after its comment or in any of its PR reviews or review comments, with an Evidence: line naming a
-command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in exec-pool-push-filter's `--
-<slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on
+any other writer of the account posts counts for no merge; a missing or unreadable file counts none), with no grade
+under 9 on that head in or after its comment or in any of its PR reviews or review comments, with an Evidence: line
+naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in exec-pool-push-filter's
+`-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on
 the current main (a carry included) and names `hosts=n/m` with every host's toplevel drvPath evaluated (#2352), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
@@ -392,7 +392,10 @@ def load_records(path: pathlib.Path | None) -> dict[str, list[list[Any]]] | None
         isinstance(k, str) and isinstance(v, list) and all(
             isinstance(r, list) and len(r) == 2 and type(r[0]) is int and isinstance(r[1], str) for r in v)
         for k, v in got.items())
-    return got if ok else None
+    if not ok:
+        return None
+    out: dict[str, list[list[Any]]] = {str(k): [[int(r[0]), str(r[1])] for r in v] for k, v in got.items()}
+    return out
 
 
 def save_records(path: pathlib.Path, records: dict[str, list[list[Any]]]) -> None:
