@@ -310,7 +310,7 @@ batch `prev..sha`. A `live=pass` reading settles every merge that deploy holds o
 reading owes the merges in its span. A `mode=same` record settles its span. `factory_wip_batches{host}` counts the
 unread batches: each deployed range that holds a merge still awaiting live there, plus one for such merges that no
 deploy has brought yet. `factory_wip_batches_total` sums them as the rule 7 count. A failed journal read is a failed
-source (`deploy-journal`) and leaves both counts out.
+source (`deploy-journal`) and leaves both counts out, and so does a failed read of the deploy repository's PRs.
 
 The #2320 table: `factory_review_head_wait_seconds` (the commit time of the head the newest verdict names, to that
 verdict), `factory_pr_merged_by{by=picker|coordinator}` (picker when a `Picker merge` comment is on the PR),

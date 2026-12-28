@@ -1143,6 +1143,7 @@ def main(argv: list[str] | None = None) -> int:
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
+    pulled: set[str] = set()
     for repo in a.repos.split(","):
         timelines: dict[int, Timeline] | None = None
         cut = False
@@ -1167,6 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=repo)
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
+        pulled.add(repo)
         if repo != a.deploy_repo:
             unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
                               for n in nodes if n.get("mergedAt")]
@@ -1236,10 +1238,11 @@ def main(argv: list[str] | None = None) -> int:
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     day = now.timestamp() - 86400
-    for repo in sorted({r for r, *_ in merged}):
+    for repo in sorted(pulled):
         out.add("factory_prs_merged_24h", sum(1 for r, _, t, _ in merged if r == repo and t >= day), repo=repo)
-    out.add("factory_prs_delivered_24h", sum(1 for t in loop.delivered if t >= day), repo=a.deploy_repo)
-    if lines is not None:
+    if a.deploy_repo in pulled:
+        out.add("factory_prs_delivered_24h", sum(1 for t in loop.delivered if t >= day), repo=a.deploy_repo)
+    if lines is not None and a.deploy_repo in pulled:
         for host in sorted(hosts):
             out.add("factory_wip_batches", len(loop.owing.get(host, ())), host=host)
         out.add("factory_wip_batches_total", sum(len(v) for v in loop.owing.values()))

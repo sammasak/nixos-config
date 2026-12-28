@@ -1388,12 +1388,13 @@ def check_deadline(exe, tmp):
     r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5, GH_SLEEP_ISSUES=0)
     gh = [c for c in calls if c.startswith("gh") and "states[]=" not in c]
     check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 1
-          and not any('repo="nixos-config"' in k for k in rows)
+          and not any('repo="nixos-config"' in k or k.startswith("factory_wip_batches") for k in rows)
           and key(truncated, source="nixos-config") not in rows
           and gh in (["gh name=nixos-config"], ["gh name=nixos-config", "gh name=nixos-config after=c1"])
           and calls[-1:] == gh[-1:],
           f"one deadline for the whole run, not per call: two 4.5 s pages that each fit an 8 s deadline but together pass it"
-          f" leave nixos-config failed (not truncated) with no series from its first page, the second page cut at the"
+          f" leave nixos-config failed (not truncated) with no series from its first page and no batch count, the"
+          f" second page cut at the"
           f" deadline (or, on a slow start, not begun) and no call started after it ({took:.1f} s, rc {r.returncode},"
           f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
     r, took, calls, rows = timed("git", "nixos-config", 6, GIT_SLEEP=20)

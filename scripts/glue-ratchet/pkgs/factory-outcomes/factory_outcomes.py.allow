@@ -6,4 +6,4 @@ python	+17	#2144	the transitions settle observes, returned and fired through fac
 python	+17	#2281	the lowest whole Stage: N line of a grade, the stage:N label of a PR and its one closing issue read whole, a grade counted only at or above that stage, and factory_pr_stage; retire with the #2091 row
 python	+6	#2268	a merge owes a host only when a file can change its closure: a module or package one host alone imports (OWNED) owes that host; retire with the #2091 row
 python	+53	#2320	the platform-deploy journal read as deploy batches, a live=pass clearing every merge its deploy holds, a live=fail or mode=same reading its prev..sha span, and the unread batches per host for rule 7 (factory_wip_batches); retire with the #2091 row
-python	+16	#2320	the epic table series: head-to-grade wait, merged by picker or coordinator, hand Live: lines, merge to live, merged and delivered in 24 h; retire with the #2091 row
+python	+19	#2320	the epic table series: head-to-grade wait, merged by picker or coordinator, hand Live: lines, merge to live, merged and delivered in 24 h, all only for a repository read; retire with the #2091 row
