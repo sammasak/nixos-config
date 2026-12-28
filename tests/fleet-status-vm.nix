@@ -175,6 +175,8 @@ acerPkgs.testers.runNixOSTest {
               return lenovo.succeed(
                   f"runuser -u {user} -- find / \\( -path /proc -o -path /sys -o -path /nix \\) -prune -o -writable -print 2>/dev/null | sort || true"
               )
+          for check in CHECKS:
+              lenovo.wait_until_fails(f"test -e /run/user/$(id -u fleet-status-{check})", timeout=60)
           baseline = writable("nobody")
           for user in ("fleet-status-uptime", "fleet-status-failed", "fleet-status-generation"):
               out = lenovo.succeed(f"sudo -l -U {user} 2>&1 || true")
