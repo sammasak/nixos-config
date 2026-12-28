@@ -177,7 +177,9 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_pr_merged_timestamp_seconds", "factory_state_dwell_seconds_bucket", "factory_review_first_grade",
                 "factory_review_rounds", "factory_review_reached", "factory_pr_live_timestamp_seconds",
                 "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
-                "factory_wip_batches", "factory_wip_batches_total",
+                "factory_wip_batches", "factory_wip_batches_total", "factory_review_head_wait_seconds",
+                "factory_pr_merged_by", "factory_pr_hand_live_markers", "factory_pr_merge_to_live_seconds",
+                "factory_prs_merged_24h", "factory_prs_delivered_24h",
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
                 "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
@@ -1386,12 +1388,13 @@ def check_deadline(exe, tmp):
     r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5, GH_SLEEP_ISSUES=0)
     gh = [c for c in calls if c.startswith("gh") and "states[]=" not in c]
     check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 1
-          and not any('repo="nixos-config"' in k for k in rows)
+          and not any('repo="nixos-config"' in k or k.startswith("factory_wip_batches") for k in rows)
           and key(truncated, source="nixos-config") not in rows
           and gh in (["gh name=nixos-config"], ["gh name=nixos-config", "gh name=nixos-config after=c1"])
           and calls[-1:] == gh[-1:],
           f"one deadline for the whole run, not per call: two 4.5 s pages that each fit an 8 s deadline but together pass it"
-          f" leave nixos-config failed (not truncated) with no series from its first page, the second page cut at the"
+          f" leave nixos-config failed (not truncated) with no series from its first page and no batch count, the"
+          f" second page cut at the"
           f" deadline (or, on a slow start, not begun) and no call started after it ({took:.1f} s, rc {r.returncode},"
           f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
     r, took, calls, rows = timed("git", "nixos-config", 6, GIT_SLEEP=20)
@@ -1869,8 +1872,10 @@ def check_loop(exe, fo, tmp, src, shas):
          more={"JOURNAL": "fail"}, stderr="deploy journal")
     rows = series(out.read_text())
     check(rows.get(key("factory_outcomes_source_failed", source="deploy-journal")) == 1
-          and not any(k.startswith("factory_wip_batches") for k in rows),
-          f"a failed journal read is a failed source and leaves the batch counts out, never 0 "
+          and not any(k.startswith(("factory_wip_batches", "factory_prs_delivered_24h")) for k in rows)
+          and key("factory_prs_merged_24h", repo="nixos-config") in rows,
+          f"a failed journal read is a failed source and leaves the batch and delivered counts out, never 0, and "
+          f"keeps the merged count "
           f"({ {k: v for k, v in rows.items() if 'journal' in k or 'wip' in k} })")
     a["vectors"] = {}
     kept, kept_state, kept_out = tmp / "kept-deploy", tmp / "kept-state", tmp / "kept" / "factory.prom"
@@ -1937,6 +1942,53 @@ def check_batches(fo, src, shas):
           and c4 not in spans["acer-swift"][0].reach,
           f"deploy batches clear or owe their merges as one row per batch ("
           f"{ {k: v for k, v in cases.items() if v[0] != v[1]} }, {spans})")
+
+
+def check_epic(fo, src, shas):
+    """emit() for the #2320 table: the wait from the commit time of the head the newest verdict names to that verdict,
+    merged by picker on a Picker merge comment and by coordinator otherwise, a merge's hand Live: lines and the
+    seconds from merge to each verified host; a delivery finishes at its last verified reading, or at the merge when
+    nothing awaits it, and none while a host awaits it."""
+    c1, c2, c3, c4 = shas
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    loop = fo.Loop(targets, {})
+    base = {"createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED", "body": "",
+            "commits": {"nodes": [{"commit": {"oid": c1, "committedDate": "2026-12-21T08:00:00Z"}},
+                                  {"commit": {"oid": c2, "committedDate": "2026-12-21T08:10:00Z"}}]}}
+    files = lambda *p: {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": x} for x in p]}
+    say = lambda *b: {"nodes": [{"body": x, "createdAt": f"2026-12-21T{h}:00Z"} for x, h in b]}
+    prs = [{**base, "number": 1, "mergeCommit": {"oid": c3}, "files": files("modules/core/fleet.nix"),
+            "comments": say((f"Grade: 7/10 (head {c1[:8]})", "08:20"), (f"Grade: 9/10 (head {c2[:8]})", "08:40"),
+                            (f"Picker merge (#2101): head {c2}", "09:00"),
+                            (f"Live: PASS ({c3[:7]}) acer-swift curl", "09:30"),
+                            (f"Live: PASS ({c3[:7]}) black-pi curl", "10:00"))},
+           {**base, "number": 2, "mergeCommit": {"oid": c4}, "files": files("docs/x.md"),
+            "comments": say((f"Grade: 9/10 (head {c2[:8]})", "08:25"), ("Coordinator merge: x", "09:00"))},
+           {**base, "number": 3, "mergeCommit": {"oid": c4}, "files": files("modules/core/fleet.nix"),
+            "comments": say((f"Live: PASS ({c4[:7]}) acer-swift curl", "09:15"))}]
+    rows = {}
+    for pr in prs:
+        out = fo.Out()
+        fo.emit(out, "nixos-config", pr, {}, src, fo.State({}, set()), 0.0, loop)
+        rows |= series(out.text())
+    lab = lambda n: {"harness": "unknown", "model": "unknown", "pr": str(n), "repo": "nixos-config", "task": "none"}
+    want = {key("factory_review_head_wait_seconds", **lab(1)): 1800,
+            key("factory_review_head_wait_seconds", **lab(2)): 900,
+            key("factory_pr_merged_by", **lab(1), by="picker"): 1,
+            key("factory_pr_merged_by", **lab(2), by="coordinator"): 1,
+            key("factory_pr_merged_by", **lab(3), by="coordinator"): 1,
+            key("factory_pr_hand_live_markers", **lab(1)): 2, key("factory_pr_hand_live_markers", **lab(2)): 0,
+            key("factory_pr_hand_live_markers", **lab(3)): 1,
+            key("factory_pr_merge_to_live_seconds", **lab(1), host="acer-swift"): 1800,
+            key("factory_pr_merge_to_live_seconds", **lab(1), host="black-pi"): 3600,
+            key("factory_pr_merge_to_live_seconds", **lab(3), host="acer-swift"): 900}
+    got = {k: v for k, v in rows.items() if k.split("{")[0] in {n.split("{")[0] for n in want}}
+    merged = fo.epoch("2026-12-21T09:00:00Z")
+    diff = {k: (got.get(k), want.get(k)) for k in got.keys() | want.keys() if got.get(k) != want.get(k)}
+    check(got == want and sorted(loop.delivered) == [merged, merged + 3600],
+          f"the #2320 table series per PR, and deliveries at the last reading or the merge, none for #3, still owed "
+          f"on black-pi ({diff}, {loop.delivered})")
 
 
 def check_closure(fo, tmp, shas):
@@ -2119,6 +2171,7 @@ def main():
         check_loop(exe, fo, tmp, src, shas)
         check_closure(fo, tmp, shas)
         check_batches(fo, src, shas)
+        check_epic(fo, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)

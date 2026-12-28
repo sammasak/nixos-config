@@ -188,6 +188,15 @@ METRICS = {
     "factory_wip_batches": "Unread deploy batches owed on the host: each deployed prev..sha range holding a merge that "
     "awaits live there, plus one for such merges no deploy has brought yet.",
     "factory_wip_batches_total": "factory_wip_batches summed over the hosts, the rule 7 WIP count.",
+    "factory_review_head_wait_seconds": "Seconds from the commit time of the head the newest verdict names to that "
+    "verdict: how long a ready head waited for its grade.",
+    "factory_pr_merged_by": "1 per merged PR, by picker when a Picker merge comment is on it, else coordinator.",
+    "factory_pr_hand_live_markers": "Live: PASS|FAIL lines on a deploy-repository PR merged since --live-since: each "
+    "a reading posted by hand.",
+    "factory_pr_merge_to_live_seconds": "Seconds from the merge to the host's verified live reading.",
+    "factory_prs_merged_24h": "PRs of the repository merged in the 24 h before the run, of those read.",
+    "factory_prs_delivered_24h": "Deploy-repository PRs merged since --live-since whose delivery finished in the 24 h "
+    "before the run: the last verified live reading, or the merge when no host awaited it.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_pin_behind_seconds": "Age of the oldest merged PR of a repository the deploy repository's flake.lock "
@@ -827,6 +836,7 @@ class Loop:
     since: float = 0.0
     batches: dict[str, list[Batch]] = field(default_factory=dict)
     owing: dict[str, set[str]] = field(default_factory=dict)
+    delivered: list[float] = field(default_factory=list)
 
 
 NUM = (int, float)
@@ -1030,6 +1040,11 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         out.add("factory_review_reached", 1 if r.reached else 0, **lab)
         if verdicts[0].at:
             out.add("factory_review_first_grade_timestamp_seconds", epoch(verdicts[0].at), **lab)
+        dated = [(n["commit"]["oid"].lower(), n["commit"].get("committedDate"))
+                 for n in (pr.get("commits") or {}).get("nodes") or []]
+        pushed = next((d for o, d in dated if o.startswith(verdicts[-1].head) and d), None)
+        if pushed and verdicts[-1].at:
+            out.add("factory_review_head_wait_seconds", max(0.0, epoch(verdicts[-1].at) - epoch(pushed)), **lab)
     at = ready(pr, verdicts, held)
     if at is not None:
         out.add("factory_pr_ready_timestamp_seconds", at, **lab)
@@ -1042,6 +1057,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if not pr.get("mergedAt") or not merge:
         return pr_state(pr, verdicts, False, before, now)
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    picked = any((c.get("body") or "").startswith("Picker merge (") for c in comments)
+    out.add("factory_pr_merged_by", 1, **lab, by="picker" if picked else "coordinator")
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
         if key not in state.deployed and contained(clone, merge.lower(), sha):
@@ -1052,8 +1069,9 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
         stamp = state.deployed.get(key)
         if stamp is not None:
             out.add("factory_pr_deployed_timestamp_seconds", stamp, **lab, host=host)
-    recent, awaiting = epoch(pr["mergedAt"]) >= live_since, False
+    recent, awaiting, done = epoch(pr["mergedAt"]) >= live_since, False, [epoch(pr["mergedAt"])]
     if deploys is not None and recent:
+        out.add("factory_pr_hand_live_markers", len(markers), **lab)
         owed = set() if marker is not None and marker.host == "none" \
             or epoch(pr["mergedAt"]) <= loop.since else reached(pr, loop.targets)
         owed -= {h for h in owed if f"{repo}#{pr['number']}@{h}" in state.same}
@@ -1061,11 +1079,15 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
             at, failing = live_on(pr, markers, host, loop)
             if at is not None:
                 out.add("factory_pr_verified_live_timestamp_seconds", at, **lab, host=host)
+                out.add("factory_pr_merge_to_live_seconds", max(0.0, at - epoch(pr["mergedAt"])), **lab, host=host)
+                done.append(at)
             elif failing or t["scheduled"] and host in owed:
                 awaiting = True
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
                 into = next((b.sha for b in loop.batches.get(host, []) if merge.lower() in b.span), "pending")
                 loop.owing.setdefault(host, set()).add(into)
+        if not awaiting:
+            loop.delivered.append(max(done))
     return pr_state(pr, verdicts, awaiting)
 
 
@@ -1121,6 +1143,7 @@ def main(argv: list[str] | None = None) -> int:
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
+    pulled: set[str] = set()
     for repo in a.repos.split(","):
         timelines: dict[int, Timeline] | None = None
         cut = False
@@ -1145,6 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=repo)
         out.add("factory_outcomes_source_truncated", 1 if truncated else 0, source=repo)
+        pulled.add(repo)
         if repo != a.deploy_repo:
             unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
                               for n in nodes if n.get("mergedAt")]
@@ -1213,7 +1237,11 @@ def main(argv: list[str] | None = None) -> int:
         whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
-    if lines is not None:
+    day = now.timestamp() - 86400
+    for repo in sorted(pulled):
+        out.add("factory_prs_merged_24h", sum(1 for r, _, t, _ in merged if r == repo and t >= day), repo=repo)
+    if lines is not None and git_ok and a.deploy_repo in pulled:
+        out.add("factory_prs_delivered_24h", sum(1 for t in loop.delivered if t >= day), repo=a.deploy_repo)
         for host in sorted(hosts):
             out.add("factory_wip_batches", len(loop.owing.get(host, ())), host=host)
         out.add("factory_wip_batches_total", sum(len(v) for v in loop.owing.values()))

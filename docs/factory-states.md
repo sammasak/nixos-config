@@ -310,7 +310,15 @@ batch `prev..sha`. A `live=pass` reading settles every merge that deploy holds o
 reading owes the merges in its span. A `mode=same` record settles its span. `factory_wip_batches{host}` counts the
 unread batches: each deployed range that holds a merge still awaiting live there, plus one for such merges that no
 deploy has brought yet. `factory_wip_batches_total` sums them as the rule 7 count. A failed journal read is a failed
-source (`deploy-journal`) and leaves both counts out.
+source (`deploy-journal`) and leaves both counts out, and so does a failed git refresh or read of the deploy repository's
+PRs.
+
+The #2320 table: `factory_review_head_wait_seconds` (the commit time of the head the newest verdict names, to that
+verdict), `factory_pr_merged_by{by=picker|coordinator}` (picker when a `Picker merge` comment is on the PR),
+`factory_pr_hand_live_markers` (`Live:` lines, each posted by hand), `factory_pr_merge_to_live_seconds{host}`, and
+`factory_prs_merged_24h{repo}` and `factory_prs_delivered_24h{repo}` (deploy-repository merges whose last verified
+reading, or the merge when nothing awaited them, fell in the 24 h before the run; left out, like the batch counts,
+when the journal, git or the deploy repository's PRs were not read).
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,
