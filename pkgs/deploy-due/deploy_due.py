@@ -5,6 +5,10 @@ deploy-due --repo URL HOST
     exit 0 when HOST is due: origin/main's head is not the sha recorded at HOST's last good deploy, and the scheduled
     gate on GATE_HOST did not fail on exactly that head (an unreadable gate state does not block); that head, the one
     checked, goes to STATE/HOST.rev for --run. Exit 1, the reason on stderr, when it is not due or git ls-remote fails.
+deploy-due --repo URL --follow LEAD --github OWNER/NAME HOST
+    the same with LEAD's last good deploy (STATE/LEAD.sha) in place of main's head, so a batch reaches LEAD first and
+    the others only the sha LEAD took (#2320: acer first): not due without one, or while gh does not say it is ahead
+    of HOST's own (compare HOST.sha...LEAD.sha), so no host is moved back to an older sha; no HOST.sha is due.
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
 deploy-due --first-failure HOST
@@ -35,7 +39,8 @@ deploy-due --pending HOST --target TARGET
     staged deploy waits for a reboot. When both agree it booted the staged deploy (a reboot or a wake), so
     STATE/HOST.boot goes and it exits 1; a reading without all four exits 1 and keeps it.
 deploy-due --repo URL --head HOST
-    print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
+    print main's head as `git ls-remote` gives it now: what a due check of HOST without --follow checks and hands to
+    --run.
 deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
     run PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
@@ -243,16 +248,36 @@ def pending(a: argparse.Namespace) -> int:
     return 0
 
 
+def followed(a: argparse.Namespace) -> str | None:
+    lead = rev_in(a.state / f"{a.follow}.sha")
+    if lead == "unknown":
+        say(f"{a.follow} has no good deploy to follow: {a.host} not due")
+        return None
+    own = rev_in(a.state / f"{a.host}.sha")
+    if own in ("unknown", lead):
+        return lead
+    try:
+        status = gh(f"repos/{a.github}/compare/{own}...{lead}", "--jq", ".status").strip()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+        say(f"could not compare {a.host}'s {own[:12]} with {a.follow}'s {lead[:12]}: {failure(e)}: not due")
+        return None
+    if status != "ahead":
+        say(f"{a.follow}'s {lead[:12]} is {status or 'unreadable'} against {a.host}'s {own[:12]}, not ahead: not due")
+        return None
+    return lead
+
+
 def due(a: argparse.Namespace) -> int:
-    head = main_head(a.repo)
+    head = followed(a) if a.follow else main_head(a.repo)
+    what = f"{a.follow}'s last good deploy" if a.follow else "main's head"
     if head is None:
         return 1
     sha = a.state / f"{a.host}.sha"
     if sha.exists() and sha.read_text().strip() == head:
-        say(f"{a.host} already runs main's head {head[:12]}: not due")
+        say(f"{a.host} already runs {what} {head[:12]}: not due")
         return 1
     if gate_red_on(a.gate_host, a.gate_state, head):
-        say(f"the scheduled gate failed on main's head {head[:12]}: not due")
+        say(f"the scheduled gate failed on {what} {head[:12]}: not due")
         return 1
     write(a.state, f"{a.host}.rev", head)
     return 0
@@ -481,7 +506,7 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     boot = pair[0] != pair[1]
     change = f"systemd and kernel {' '.join(pair[1])} -> {' '.join(pair[0])}"
     staged = f" as its next boot, reboot pending: {change}" if boot else ""
-    say(f"deploying main's head {head[:12]} to {a.run}{staged}")
+    say(f"deploying {head[:12]} to {a.run}{staged}")
     rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
                          "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
     if rc == 0 and boot:
@@ -684,7 +709,8 @@ def main(argv: list[str]) -> int:
                    help="with --needs: a node that must answer ssh when HOST's deploy would build")
     p.add_argument("--flake", help="with --run or --live: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run, --live or --pending: the host deploy-rs logs in to")
-    p.add_argument("--github", help="with --live: the OWNER/NAME whose PRs gh reads")
+    p.add_argument("--github", help="with --live or --follow: the OWNER/NAME whose PRs and commits gh reads")
+    p.add_argument("--follow", metavar="LEAD", help="with HOST: deploy LEAD's last good sha, not main's head")
     p.add_argument("--build-on", choices=["target", "local"], default="target",
                    help="with --run: where deploy-rs builds (remoteBuild, or this host), whose store the count asks")
     p.add_argument("--refuse-heavy", action="store_true", help="with --run: no deploy above 0 heavy builds or unknown")
@@ -736,6 +762,8 @@ def main(argv: list[str]) -> int:
         return 0 if head else 1
     if a.record:
         return record(a)
+    if a.follow and not a.github:
+        p.error("--follow needs --github OWNER/NAME")
     return due(a)
 
 

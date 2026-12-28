@@ -485,6 +485,46 @@ def main():
         check(rc == 0, f"main moved past the deployed rev: due again, not hidden by the record ({rc}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
+        fstate = t / "follow"
+        fstate.mkdir()
+        passed = json.dumps({"head": HEAD, "result": "pass"})
+
+        def follow(*extra, **env):
+            (t / "nix-argv.gh").unlink(missing_ok=True)
+            (fstate / "black-pi.rev").unlink(missing_ok=True)
+            rc, err = run("--repo", "https://example.invalid/r.git", "--state", str(fstate), "--follow", "acer-swift",
+                          *extra, "black-pi", FAKE_HEAD=OTHER, FAKE_STATE=passed, **env)
+            rev = rev_of(fstate / "black-pi.rev")
+            asked = (t / "nix-argv.gh").read_text().splitlines() if (t / "nix-argv.gh").exists() else []
+            return rc, err, rev, asked
+
+        def rev_of(f):
+            return f.read_text().strip() if f.exists() else None
+        rc, err, rev, asked = follow("--github", "o/r")
+        check(rc == 1 and rev is None and "acer-swift has no good deploy to follow" in err,
+              f"--follow without the lead's good deploy: not due, and main's head is not taken ({rc}, {err!r})")
+        (fstate / "acer-swift.sha").write_text(HEAD + "\n")
+        rc, err, rev, asked = follow("--github", "o/r")
+        check(rc == 0 and rev == HEAD and asked == [],
+              f"--follow: a host with no good deploy takes the lead's sha, not main's newer head, asking gh nothing "
+              f"(#2320: acer first) ({rc}, {rev}, {asked}, {err!r})")
+        (fstate / "black-pi.sha").write_text(HEAD + "\n")
+        rc, err, rev, asked = follow("--github", "o/r")
+        check(rc == 1 and rev is None and "already runs acer-swift's last good deploy" in err,
+              f"--follow: the host already runs the lead's sha: not due ({rc}, {err!r})")
+        third = "c" * 40
+        (fstate / "black-pi.sha").write_text(third + "\n")
+        rc, err, rev, asked = follow("--github", "o/r", FAKE_GH_BODIES=json.dumps({f"{third}...{HEAD}": "ahead"}))
+        check(rc == 0 and rev == HEAD and len(asked) == 1 and f"repos/o/r/compare/{third}...{HEAD}" in asked[0],
+              f"--follow: the lead's sha ahead of the host's: due, at the lead's sha ({rc}, {rev}, {asked}, {err!r})")
+        rc, err, rev, asked = follow("--github", "o/r", FAKE_GH_BODIES=json.dumps({f"{third}...{HEAD}": "behind"}))
+        check(rc == 1 and rev is None and "is behind against black-pi's" in err,
+              f"--follow: the lead behind the host is not due, so no host moves back ({rc}, {err!r})")
+        rc, err, rev, asked = follow("--github", "o/r", FAKE_GH_FAIL="compare")
+        check(rc == 1 and rev is None and "could not compare" in err,
+              f"--follow: gh failing is not due ({rc}, {err!r})")
+        rc, err, rev, asked = follow()
+        check(rc == 2 and "--follow needs --github OWNER/NAME" in err, f"--follow without --github is a usage error ({rc})")
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         journal.unlink()
         (state / "msi-ms7758.drv").write_text(f"{OTHER} /nix/store/t-top.drv\n")

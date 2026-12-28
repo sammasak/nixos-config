@@ -197,6 +197,17 @@ in
             in
             msiIndex == 1 && lib.length (reach "black-pi") == 2 && lib.length (reach "msi-ms7758") == 1
           );
+          assert expect
+            "acer first: every other host, lenovo too, deploys acer's last good sha (--follow acer-swift), acer main's head (#2320)"
+            (
+              lib.all (
+                h:
+                lib.any (lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git --follow acer-swift --github sammasak/nixos-config ${h}") (
+                  conds h
+                )
+              ) (lib.remove "acer-swift" hosts ++ [ "lenovo" ])
+              && !lib.any (lib.hasInfix "--follow") (conds "acer-swift")
+            );
           assert expect "msi, asus and black-pi wait for the canary" (
             lib.all
               (
