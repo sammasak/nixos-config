@@ -1494,7 +1494,7 @@ def check_free(tmp):
           f"a review claim whose PR merged before its Done:, its pane still in the session of o/r#20 and one work "
           f"entry r-20 (acer dev2, #2313, 28 Dec): /exit, then snapshot, reset, keep, idle-restart and Freed: on the "
           f"PR ({r.rc}, {r.mutations()}, {r.err[-300:]})")
-    stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running"), issue(30, 2, "agent:pool-ready")]},
+    stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running")]},
              "comments": {"o/r#21": review, "o/r#7": [claim(2, "dev1", "implement"),
                                                       comment(3, "Timeout: acer-swift-dev1"),
                                                       comment(4, "Freed: acer-swift-dev1")]}}
