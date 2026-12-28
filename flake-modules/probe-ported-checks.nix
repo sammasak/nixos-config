@@ -27,6 +27,7 @@ let
       inherit (acer.services.caddy) configFile enableReload;
       sites = {
         herman = "${hosts.acer-swift.pkgs.hermanWeb}";
+        apex = (lib.findFirst (d: d.name == "caddy-edge-check") { } acer.system.checks).facts.apexRoot;
       };
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
@@ -266,22 +267,8 @@ let
           sleepingWaker = failing (extend "msi-ms7758" [ { sam.powerSchedule.waker.enable = true; } ]);
           noWol = failing (
             extend "asus-b460m" [
+              { sam.fleet.hosts.asus-b460m.alwaysOnUntilOwnerSays = lib.mkForce "2026-12-21"; }
               ({ lib, ... }: { networking.interfaces.eno1.wakeOnLan.enable = lib.mkForce false; })
-              {
-                disabledModules = [ fleetModule ];
-                imports = [
-                  (
-                    args:
-                    let
-                      m = import fleetModule args;
-                    in
-                    m
-                    // {
-                      config = lib.recursiveUpdate m.config { sam.fleet.hosts.asus-b460m.alwaysOnUntilOwnerSays = null; };
-                    }
-                  )
-                ];
-              }
             ]
           );
           quietNoPstate = failing (
@@ -684,9 +671,10 @@ in
                   lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h)
                 );
               index = f: lib.lists.findFirstIndex f null (conds "black-pi");
-              gate = index (lib.hasSuffix "/bin/systemctl is-active --quiet nix-builder-window.service");
-              msi = index (lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758");
               due = index (lib.hasInfix "/bin/deploy-due --repo ");
+              pi = index (lib.hasSuffix "/bin/deploy-due --reachable black-pi");
+              needs = index (lib.hasInfix "/bin/deploy-due --needs black-pi ");
+              step = if needs == null then "" else lib.elemAt (conds "black-pi") needs;
               gates = lib.concatMap (
                 u:
                 lib.filter (lib.hasInfix "nix-builder-window") (lib.toList (u.serviceConfig.ExecCondition or [ ]))
@@ -694,17 +682,11 @@ in
             in
             assert lib.assertMsg (lib.length gates == 1)
               "deploy-units-lenovo: exactly one of lenovo's deploy units must carry the nix-builder-window gate, deploy-black-pi's; ${toString (lib.length gates)} do";
-            assert lib.assertMsg (gate != null && msi == gate + 1)
-              "deploy-units-lenovo: lenovo's deploy-black-pi.service must require nix-builder-window.service active right before it reaches msi-ms7758: lenovo builds black-pi's aarch64 derivations only through msi, which it offers as a builder only inside msi's window; the gate is at ${toString gate}, the msi check at ${toString msi}";
             assert lib.assertMsg
-              (
-                reach "black-pi" == [
-                  "black-pi"
-                  "msi-ms7758"
-                ]
-                && due == msi + 1
-              )
-              "deploy-units-lenovo: lenovo's deploy-black-pi.service must check black-pi, then its builder msi-ms7758, reachable right before the due check (homelab.deployUnits.hosts.black-pi.needs); it checks ${builtins.toJSON (reach "black-pi")}, msi at ${toString msi}, the due check at ${toString due}";
+              (needs == due + 1 && lib.hasInfix " --unit nix-builder-window.service --node msi-ms7758 -- " step)
+              "deploy-units-lenovo: lenovo's deploy-black-pi.service must run deploy-due --needs right after the due check, asking nix-builder-window.service active before it reaches msi-ms7758: lenovo builds black-pi's aarch64 derivations only through msi, which it offers as a builder only inside msi's window; --needs is at ${toString needs}, the due check at ${toString due}";
+            assert lib.assertMsg (reach "black-pi" == [ "black-pi" ] && pi != null && due == pi + 1)
+              "deploy-units-lenovo: lenovo's deploy-black-pi.service must check only black-pi reachable, right before the due check, and reach msi-ms7758 only through deploy-due --needs (homelab.deployUnits.hosts.black-pi.needsOnlyToBuild); it checks ${builtins.toJSON (reach "black-pi")}, the due check at ${toString due}";
             assert lib.assertMsg (reach "msi-ms7758" == [ "msi-ms7758" ])
               "deploy-units-lenovo: lenovo's deploy-msi-ms7758.service must check only msi-ms7758 reachable; it checks ${builtins.toJSON (reach "msi-ms7758")}";
             pkgs.writeText "deploy-units-lenovo" "ok";

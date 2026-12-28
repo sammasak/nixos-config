@@ -177,13 +177,16 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_pr_merged_timestamp_seconds", "factory_state_dwell_seconds_bucket", "factory_review_first_grade",
                 "factory_review_rounds", "factory_review_reached", "factory_pr_live_timestamp_seconds",
                 "factory_pr_ready_timestamp_seconds", "factory_pr_awaiting_live_timestamp_seconds",
+                "factory_wip_batches", "factory_wip_batches_total", "factory_review_head_wait_seconds",
+                "factory_pr_merged_by", "factory_pr_hand_live_markers", "factory_pr_merge_to_live_seconds",
+                "factory_prs_merged_24h", "factory_prs_delivered_24h",
                 "factory_pr_verified_live_timestamp_seconds", "factory_pr_deployed_timestamp_seconds",
                 "factory_outcomes_source_failed", "factory_outcomes_source_truncated", "factory_outcomes_deploy_unknown",
                 "factory_outcomes_last_run_timestamp_seconds", "factory_issues", "factory_issue_state_seconds",
                 "factory_issue_rework_rounds", "factory_triage_relabels", "factory_pin_behind_seconds",
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
-                "factory_repo_paused", "factory_slot_host_deployed_info"}
+                "factory_repo_paused", "factory_slot_host_deployed_info", "factory_pr_stage"}
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
@@ -398,18 +401,10 @@ def check_transitions(fo, exe, tmp):
     check(rim(fo, fo.TABLE) == [] and rim(fo, extra) != [],
           f"no entry or exit row names a state the exporter keeps, so a first-seen or vanished item has none to fire, "
           f"and a mutant table with one fails ({rim(fo, fo.TABLE)}, {rim(fo, extra)})")
-    text = pathlib.Path(exe).resolve().read_text()
-    for name, prog in (("", text), ("mutant: ", text.replace('pr.get("isDraft"):',
-                                                         'pr.get("isDraft") or pr.get("mergeable") == "CONFLICTING":'))):
-        fn = next(n for n in ast.walk(ast.parse(prog)) if isinstance(n, ast.FunctionDef) and n.name == "pr_state")
-        reads = sorted(n.slice.value if isinstance(n, ast.Subscript) else n.args[0].value for n in ast.walk(fn)
-                       if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)
-                       or isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
-                       and n.args and isinstance(n.args[0], ast.Constant))
-        seen = "mergeable" not in reads and {f.name for f in dataclasses.fields(fo.Item)} == {"repo", "state", "since", "limit"}
-        check(seen == (not name) and prog != text * bool(name) and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
-              f"{name}UNSEEN holds mergeable conflict while pr_state reads no mergeable flag, and review merge while an "
-              f"Item carries no grade to tell prose_or_pin ({reads})")
+    fields = {f.name for f in dataclasses.fields(fo.Item)}
+    check(fields == {"repo", "state", "since", "limit"} and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
+          f"UNSEEN holds mergeable conflict and review merge while an Item carries no cause to tell a conflict from "
+          f"a grade under 9, or a prose_or_pin merge from a graded one ({sorted(fields)})")
     src = PICK.read_text()
     edges = picker_edges(src)
     swapped = src.replace('["work-item", "fix", "park"]', '["work-item", "fix", "head_pushed"]')
@@ -654,6 +649,54 @@ def check_states(fo, exe):
                   "pause-unknown": None},
           f"a 9 on the head is ready to merge only when GitHub says MERGEABLE and the repository is read as not paused: "
           f"a CONFLICTING, UNKNOWN or unread mergeable, a paused repository or an unknown pause give no ready time ({got})")
+    nine = pr(27) | {"mergeable": "MERGEABLE"}
+    got = {m: fo.pr_state(nine | {"mergeable": m}, good, False, None, now) for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
+    kept = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 120), now)
+            for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
+    stale = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 900), now) for m in ("CONFLICTING", "UNKNOWN")}
+    low = fo.pr_state(nine | {"mergeable": "CONFLICTING"}, [fo.Grade(5, head, ago(5))], False, None, now)
+    check(got == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)}
+          and kept == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now - 120),
+                       "UNKNOWN": ("fix", now - 120)}
+          and stale == {"CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)} and low == ("fix", now - 300),
+          f"a 9 on the head is mergeable when GitHub says MERGEABLE and fix when CONFLICTING, since first read so; UNKNOWN "
+          f"keeps the kept state, a fix of the same run of grades staying fix and anything else mergeable; a fix kept "
+          f"from before the run of 9s is not kept; under 9 stays fix since its grade ({got}, {kept}, {stale}, {low})")
+    st = fo.State({}, set())
+    for m in ("CONFLICTING", "UNKNOWN", "MERGEABLE"):
+        fo.settle(st, fo.items("r", {}, [(nine, fo.pr_state(nine | {"mergeable": m}, good, False,
+                                                               (lambda w: w and (w[1], w[2]))(st.items.get("r!27")), now))]),
+                  {"r"}, now + 60)
+        if m == "UNKNOWN":
+            unknown = st.items["r!27"]
+    check(unknown == ("r", "fix", now) and st.items["r!27"] == ("r", "mergeable", now - 300)
+          and st.counters.get("dwell_count\tr\tfix") == 1,
+          f"over runs a CONFLICTING 9 is fix, an UNKNOWN read next keeps it fix since the same time, and MERGEABLE makes "
+          f"it mergeable, the fix's dwell counted once ({unknown}, {st.items}, {st.counters})")
+    nodes = {n: pr(n, issue=i) | {"mergeable": "MERGEABLE"} for n, i in ((40, 1), (41, 2), (42, None))}
+    every = fo.paused(held | {3: fo.timeline(issue((30, "agent:pool-ready")), start, now)}, False)
+    stamps = {n: fo.ready(p, good, every) for n, p in nodes.items()}
+    steps = [sys.modules["factory_machine"].step("work-item", "ready", "implement", "paused"), sys.modules["factory_machine"].step("work-item", "mergeable", "merge",
+                                                                                ("paused", "deploy_repo"))]
+    check(every is True and stamps == dict.fromkeys(nodes) and [s for s, _ in steps] == ["ready", "mergeable"]
+          and {r.guard for r in fo.TABLE.rows if r.guard == "paused"} == {"paused"},
+          f"one issue with agent:pool-pause pauses the whole repository: every issue's PR, the paused issue's, another "
+          f"issue's and one with no issue, gets no ready time, and the table's one paused guard keeps ready from "
+          f"implement and mergeable from merge ({every}, {stamps}, {steps})")
+    graded = pr(28, issue=9, comments=[(5, f"Grade: 9/10 (head {head})")])
+    through = {}
+    for name, m, kept_items in (("unknown-fix", "UNKNOWN", {"r#9": ("r", "fix", now - 120)}),
+                                ("conflicting-fix", "CONFLICTING", {"r#9": ("r", "fix", now - 120)}),
+                                ("conflicting-mergeable", "CONFLICTING", {"r#9": ("r", "mergeable", now - 120)}),
+                                ("unknown-other-key", "UNKNOWN", {"r!28": ("r", "fix", now - 120)}),
+                                ("conflicting-none", "CONFLICTING", {})):
+        through[name] = fo.emit(fo.Out(), "r", graded | {"mergeable": m}, None, path.parent, fo.State({}, set(), dict(kept_items)),
+                                0.0, fo.Loop({}, {}), False, now=now)
+    check(through == {"unknown-fix": ("fix", now - 120), "conflicting-fix": ("fix", now - 120),
+                      "conflicting-mergeable": ("fix", now), "unknown-other-key": ("mergeable", now - 300),
+                      "conflicting-none": ("fix", now)},
+          f"through emit, the kept state of the PR's own item (its closing issue r#9, not r!28) decides: UNKNOWN and "
+          f"CONFLICTING keep a kept fix, a kept mergeable or none makes a CONFLICTING 9 fix since now ({through})")
 
     machine = [(60, "Triage: s, implement."), (50, "Slot: acer-swift-dev1\nJob: implement"),
                (20, "Grade: 9/10 (head " + head + ")\nEvidence: ran the test"), (5, "Coordinator merge. Grade 9/10")]
@@ -683,6 +726,92 @@ def check_states(fo, exe):
     numbers = sorted({p for n, p, _ in rows if n in ("factory_pr_tokens", "factory_pr_cost_usd")})
     check(whole and unknown == {"40": 1, "41": 1, "42": 0} and numbers == ["42"],
           f"two PRs sharing a Session: export unknown and no number, a PR with its own session unchanged ({rows})")
+
+
+def check_stages(fo, exe):
+    """ADR 0104 (#2281): a grade's stage is the lowest whole unquoted `Stage: N` line of its comment (bold as
+    `**Stage:** N` or `**Stage: N**`), 4 without one or for one that is no stage of the table, prose naming a stage
+    ignored; a PR's stage is its one `stage:N` label when it has exactly one closing issue and is not lower than that
+    issue's one label, else 4: with no closing issue, more than one, a label list or issue list not read whole, two
+    labels or one that is no stage. A grade below the PR's stage is no verdict, so it makes the PR neither mergeable
+    nor fix nor ready and counts no round. factory_pr_stage is written for every PR on factory_review_rounds' labels,
+    and a whole `Stage: N` line beside the machine lines keeps a merge unattended, any other Stage: line does not."""
+    head, at = "b" * 40, "2026-12-21T11:00:00Z"
+    nine, five = f"Grade: 9/10 (head {head})\nEvidence: ran it", f"Grade: 5/10 (head {head})\nEvidence: ran it"
+
+    def pr(n, comments, labels=(), issue=None, more=0, issues=1, more_on_issue=0):
+        return {"number": n, "state": "OPEN", "createdAt": "2026-12-21T10:00:00Z", "isDraft": False, "body": "",
+                "mergeable": "MERGEABLE", "headRefOid": head,
+                "commits": {"nodes": [{"commit": {"oid": head, "committedDate": "2026-12-21T10:30:00Z"}}]},
+                "labels": {"totalCount": len(labels) + more, "nodes": [{"name": x} for x in labels]},
+                "closingIssuesReferences": {"totalCount": 0, "nodes": []} if issue is None else {
+                    "totalCount": issues, "nodes": [{"number": 9, "labels": {
+                        "totalCount": len(issue) + more_on_issue, "nodes": [{"name": x} for x in issue]}}]},
+                "comments": {"nodes": [{"body": b, "createdAt": at} for b in comments]}, "reviews": {"nodes": []}}
+
+    def seen(mod, p):
+        out = mod.Out()
+        st = mod.emit(out, "r", p, None, pathlib.Path("."), mod.State({}, set()), 0.0, mod.Loop({}, {}), held=False)
+        stage = [float(x.rsplit(" ", 1)[1]) for x in out.rows.get("factory_pr_stage", [])]
+        return st and st[0], stage, bool(out.rows.get("factory_pr_ready_timestamp_seconds"))
+
+    one = ["stage:1"]
+    cases = {"no label, no Stage line": (pr(1, [nine]), ("mergeable", [4.0], True)),
+             "stage:1 with a Stage: 1 nine": (pr(2, [nine + "\nStage: 1"], one, one), ("mergeable", [1.0], True)),
+             "stage:1 with a Stage: 1 five": (pr(3, [five + "\nStage: 1"], one, one), ("fix", [1.0], False)),
+             "no label with a Stage: 1 nine": (pr(4, [nine + "\nStage: 1"]), ("review", [4.0], False)),
+             "no label with a Stage: 1 five": (pr(5, [five + "\nStage: 1"]), ("review", [4.0], False)),
+             "stage:1 and stage:2": (pr(6, [nine + "\nStage: 2"], ["stage:1", "stage:2"], one), ("review", [4.0], False)),
+             "stage:5 alone": (pr(7, [nine + "\nStage: 1"], ["stage:5"], one), ("review", [4.0], False)),
+             "stage:1 under an issue's stage:2": (pr(8, [nine + "\nStage: 2"], one, ["stage:2"]),
+                                                  ("review", [4.0], False)),
+             "stage:1 under an unlabelled issue": (pr(9, [nine + "\nStage: 1"], one, []), ("review", [4.0], False)),
+             "stage:2 over an issue's stage:1": (pr(10, [nine + "\nStage: 2"], ["stage:2"], one),
+                                                 ("mergeable", [2.0], True)),
+             "a quoted Stage: 1 on a stage 4 nine": (pr(11, [nine + "\n> Stage: 1"]), ("mergeable", [4.0], True)),
+             "a Stage: 1 nine then a stage 4 nine": (pr(12, [nine + "\nStage: 1", f"**Grade: 9/10 (head {head})**"],
+                                                        ["stage:3"], ["stage:3"]), ("mergeable", [3.0], True)),
+             "stage:1 with no closing issue": (pr(13, [nine + "\nStage: 1"], one), ("review", [4.0], False)),
+             "stage:1 with two closing issues": (pr(14, [nine + "\nStage: 1"], one, one, issues=2),
+                                                 ("review", [4.0], False)),
+             "stage:1 with labels not read whole": (pr(15, [nine + "\nStage: 1"], one, one, more=1),
+                                                    ("review", [4.0], False)),
+             "stage:1 under issue labels not read whole": (pr(16, [nine + "\nStage: 1"], one, one, more_on_issue=1),
+                                                           ("review", [4.0], False)),
+             "a stage:1 PR with no verdict": (pr(17, [], one, one), ("review", [1.0], False))}
+    got = {k: seen(fo, p) for k, (p, _) in cases.items()}
+    want = {k: w for k, (_, w) in cases.items()}
+    check(got == want, f"a grade counts only at or above the PR's stage, read from one label and its one issue's, and "
+          f"every PR writes its stage ({ {k: (got[k], want[k]) for k in got if got[k] != want[k]} })")
+    out = fo.Out()
+    fo.emit(out, "r", cases["stage:1 with a Stage: 1 nine"][0], None, pathlib.Path("."), fo.State({}, set()), 0.0,
+            fo.Loop({}, {}))
+    rows = {r.split("{")[0]: r.rsplit(" ", 1) for r in out.text().splitlines() if r.startswith("factory_")}
+    check(rows["factory_pr_stage"] == [rows["factory_review_rounds"][0].replace("review_rounds", "pr_stage"), "1"]
+          and "# TYPE factory_pr_stage gauge" in out.text(),
+          f"factory_pr_stage is a gauge with the stage as its value on factory_review_rounds' labels ({rows})")
+    texts = {"Stage: 2\n" + nine: 2, nine + "\nStage: 7": 4, nine: 4, nine + "\n> Stage: 1": 4,
+             "Stage: 3\n" + nine + "\n  **Stage: 1**": 1, nine + "\nStage: 01": 4, nine + "\n**Stage:** 1": 1,
+             nine + "\n**Stage: 2**": 2, "Stage: 1\n" + nine + "\nFollow-ups for Stage: 2: x": 1,
+             nine + "\nStage: 2 of the plan": 4, "Stage: 1\n" + nine + "\nStage: 3": 1, "Stage: 3\nStage: 7\n" + nine: 3}
+    got = {t: g.stage for t, g in zip(texts, fo.grades([{"body": t, "createdAt": at} for t in texts], [head]))}
+    check(got == texts, f"a grade's stage: the lowest whole unquoted Stage: N line, bold or not, 4 without one or for "
+          f"prose naming a stage ({ {t: (got.get(t), w) for t, w in texts.items() if got.get(t) != w} })")
+    claim = {"body": "Slot: acer-swift-dev1\nJob: implement", "createdAt": "2026-12-21T10:00:00Z"}
+
+    def merged(said):
+        return {"mergedAt": "2026-12-21T12:00:00Z", "closingIssuesReferences": {"nodes": [{"number": 9, "comments": {
+            "nodes": [claim, {"body": said, "createdAt": at}]}}]}}
+    got = [fo.unattended(merged(b)) for b in (nine + "\nStage: 1", nine + "\nStage: owner here, hold this",
+                                              "Stage: owner here, hold this", nine + "\nStage: 5")]
+    check(got == [True, False, False, False], f"a whole Stage: N line beside Grade: and Evidence: keeps a merge "
+          f"unattended; a Stage: line of prose or no stage does not ({got})")
+    loose = variant(exe, "factory_outcomes.py", " if g.stage >= at_stage]", "]")
+    got = seen(loose, cases["no label with a Stage: 1 nine"][0])
+    check(got[0] == "mergeable", f"mutant: counting a grade below the PR's stage makes a stage 1 nine mergeable ({got})")
+    two = variant(exe, "factory_outcomes.py", "if len(named) == 1 and named[0]", "if named and named[0]")
+    got = seen(two, cases["stage:1 and stage:2"][0])
+    check(got[0] == "mergeable", f"mutant: reading the first of two stage labels counts a stage 2 nine ({got})")
 
 
 def check_assignment(fo):
@@ -814,6 +943,18 @@ def check_containment(fo, d, shas):
     check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
+FAKE_JOURNAL = """import os, sys
+args = sys.argv[1:]
+log = os.environ.get("JOURNAL_ARGS")
+if log:
+    open(log, "a").write(" ".join(args) + "\\n")
+src = os.environ.get("JOURNAL")
+if src == "fail":
+    sys.exit(1)
+sys.stdout.write(open(src).read() if src else "")
+"""
+
+
 def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheus="http://127.0.0.1:1", bindir="bin",
         more=None):
     probes = tmp / "probes.json"
@@ -822,6 +963,10 @@ def run(exe, tmp, deploy, clone, state, out, repos, *extra, home=None, prometheu
     picked = tmp / "slots.json"
     picked.write_text(json.dumps(SLOTS))
     extra = ("--prometheus", prometheus, "--probes", str(probes), "--slots", str(picked), *extra)
+    journalctl = tmp / bindir / "journalctl"
+    if (tmp / bindir).is_dir() and not journalctl.exists():
+        journalctl.write_text(f"#!{sys.executable}\n" + FAKE_JOURNAL)
+        journalctl.chmod(0o755)
     env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / bindir}:{os.environ['PATH']}", **(more or {})}
     env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")} if home else GIT_ENV
     try:
@@ -974,6 +1119,15 @@ def check_run(exe, tmp, src, shas):
                             model="unknown")))
         check(rp.returncode == 0 and seen == expect, f"through the CLI, an open issue labelled {labels[0]} gives paused "
               f"{expect[0]} and its repository's mergeable 9 on the head ready time {expect[1]} ({seen}, {rp.stderr[-300:]})")
+    conflicting = json.loads((tmp / "fx" / "paddock.json").read_text())
+    conflicting["data"]["repository"]["pullRequests"]["nodes"][0]["mergeable"] = "CONFLICTING"
+    (tmp / "fx" / "paddock.json").write_text(json.dumps(conflicting))
+    rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock")
+    prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
+    seen = [prows.get(key("factory_state_items", repo="paddock", state=s)) for s in ("fix", "mergeable")] + [
+        prows.get(key("factory_state_oldest_seconds", repo="paddock", state="fix"))]
+    check(rp.returncode == 0 and seen == [1, 0, 0], f"through the CLI, the mergeable 9 that GitHub now calls "
+          f"CONFLICTING is one fix item since this run, none mergeable ({seen}, {rp.stderr[-300:]})")
     more = json.loads((tmp / "fx" / "paddock-issues-open.json").read_text())
     more["data"]["repository"]["issues"]["pageInfo"] = {"hasNextPage": True, "endCursor": "i1"}
     (tmp / "fx" / "paddock-issues-open.json").write_text(json.dumps(more))
@@ -1234,12 +1388,13 @@ def check_deadline(exe, tmp):
     r, took, calls, rows = timed("pages", "nixos-config", 8, GH_SLEEP=4.5, GH_SLEEP_ISSUES=0)
     gh = [c for c in calls if c.startswith("gh") and "states[]=" not in c]
     check(r.returncode == 0 and took < 13 and rows.get(key(failed, source="nixos-config")) == 1
-          and not any('repo="nixos-config"' in k for k in rows)
+          and not any('repo="nixos-config"' in k or k.startswith("factory_wip_batches") for k in rows)
           and key(truncated, source="nixos-config") not in rows
           and gh in (["gh name=nixos-config"], ["gh name=nixos-config", "gh name=nixos-config after=c1"])
           and calls[-1:] == gh[-1:],
           f"one deadline for the whole run, not per call: two 4.5 s pages that each fit an 8 s deadline but together pass it"
-          f" leave nixos-config failed (not truncated) with no series from its first page, the second page cut at the"
+          f" leave nixos-config failed (not truncated) with no series from its first page and no batch count, the"
+          f" second page cut at the"
           f" deadline (or, on a slow start, not begun) and no call started after it ({took:.1f} s, rc {r.returncode},"
           f" { {k: v for k, v in rows.items() if 'source' in k} }, calls {calls}, {r.stderr[-300:]})")
     r, took, calls, rows = timed("git", "nixos-config", 6, GIT_SLEEP=20)
@@ -1305,7 +1460,7 @@ def check_deadline(exe, tmp):
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source=f"{s}-branches") for s in ("nixos-config", "skills", "herman")} \
-        | {key(failed, source="flake-lock")} \
+        | {key(failed, source="flake-lock")} | {key(failed, source="deploy-journal")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
@@ -1331,7 +1486,7 @@ def check_default_deadline(exe, fo, tmp):
         state.mkdir()
         if first == "fetch":
             clone.mkdir()
-        calls, moved = [], [0.0]
+        calls, moved, journal = [], [0.0], []
         base = (time.monotonic(), time.time())
         clock = (lambda: base[0] + moved[0]), (lambda: base[1] + moved[0])
         pick = {time.CLOCK_REALTIME: clock[1]}.get
@@ -1343,6 +1498,9 @@ def check_default_deadline(exe, fo, tmp):
         real = {n: getattr(time, n) for n in fakes}, subprocess.run
 
         def fake(cmd, *a, timeout=None, **k):
+            if cmd[0] == "journalctl":
+                journal.append(timeout)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
             op = next((w for w in ("fetch", "clone", "cat-file", "merge-base", "graphql") if w in cmd), cmd[0])
             calls.append((op, timeout))
             moved[0] += {1: 50, 2: 0, 3: 150, 4: 19.7}.get(len(calls), 30)
@@ -1377,10 +1535,11 @@ def check_default_deadline(exe, fo, tmp):
             sys.modules["factory_outcomes"] = fo
         want = [(first, cap), ("cat-file", 60), ("graphql", 120), ("graphql", 20), ("graphql", 0.3)]
         check(rc == 0 and out.exists() and [op for op, _ in calls] == [op for op, _ in want]
-              and all(isinstance(t, (int, float)) and abs(t - w) < 0.05 for (_, t), (_, w) in zip(calls, want)),
+              and all(isinstance(t, (int, float)) and abs(t - w) < 0.05 for (_, t), (_, w) in zip(calls, want))
+              and journal == [30],
               f"the default deadline is 220 s after the run begins and each git and gh call gets the smaller of its own"
-              f" cap and the time left, none once it is gone: with the {first} first, calls and timeouts {calls}, want"
-              f" {want} (rc {rc!r})")
+              f" cap and the time left, none once it is gone, the deploy journal read (on a clock it does not move) "
+              f"its 30 s: with the {first} first, calls and timeouts {calls}, want {want}, journal {journal} (rc {rc!r})")
 
 
 def check_promql(fo, tmp, promtool):
@@ -1440,6 +1599,35 @@ def check_pins(fo, tmp):
     check(none is None and got == {"herman": (a, 300.0), "skills": (b, 200.0)},
           f"pins: the owner's root inputs, git or github, the older pin of a repository twice pinned; None without a"
           f" flake.lock ({none}, {got})")
+
+
+def check_reach(fo):
+    """reached() on the fleet's nodes (#2268): a devenv.lock-only merge owes no host; one under the picker's,
+    exporter's or deploy units' sources only lenovo, one in acer's edge, assistant or Authentik modules only acer;
+    those two together both; a monitoring module (every host imports it), an unknown path or a list not read whole
+    every host, and a hosts/<dir>/ file still only that dir."""
+    def owed(*paths, more=False):
+        files = {"pageInfo": {"hasNextPage": more}, "nodes": [{"path": p} for p in paths]}
+        return sorted(fo.reached({"files": files}, TARGETS))
+    every = sorted(TARGETS)
+    cases = {"devenv.lock only": (owed("devenv.lock", "devenv.nix", "devenv.yaml"), []),
+             "lenovo only": (owed("pkgs/factory-pick/factory_pick.py", "pkgs/factory-outcomes/package.nix",
+                                  "pkgs/factory-machine/table.json", "pkgs/deploy-due/deploy_due.py",
+                                  "modules/homelab/deploy-units.nix", "docs/factory-states.md"), ["lenovo"]),
+             "acer only": (owed("modules/homelab/edge.nix", "modules/homelab/assistant.nix",
+                                "modules/homelab/authentik/blueprint.yaml", "pkgs/authentik/package.nix"), ["acer-swift"]),
+             "lenovo and acer": (owed("pkgs/factory-pick/x.py", "modules/homelab/authentik.nix"), ["acer-swift", "lenovo"]),
+             "acer and a host dir": (owed("modules/homelab/edge.nix", "hosts/black-pi/default.nix"),
+                                     ["acer-swift", "black-pi"]),
+             "monitoring": (owed("modules/homelab/monitoring/default.nix"), every),
+             "lenovo and monitoring": (owed("pkgs/factory-pick/x.py", "modules/homelab/monitoring/x.nix"), every),
+             "unknown": (owed("modules/core/fleet.nix"), every),
+             "offhost authentik": (owed("modules/homelab/authentik-offhost.nix"), every),
+             "lookalike": (owed("modules/homelab/edge.nix.orig", "pkgs/factory-picker/x.py"), every),
+             "not read whole": (owed("pkgs/factory-pick/x.py", more=True), every),
+             "none read": (owed(), every)}
+    check(all(g == w for g, w in cases.values()), f"reached() owes each merge the hosts whose closure its files can "
+          f"change ({ {k: v for k, v in cases.items() if v[0] != v[1]} })")
 
 
 def check_hostless(fo, tmp):
@@ -1589,8 +1777,8 @@ def check_loop(exe, fo, tmp, src, shas):
         (deploy / f"{host}.sha").write_text(sha + "\n")
         os.utime(deploy / f"{host}.sha", (at, at))
 
-    def step(what, want, failed=0, stderr=""):
-        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", prometheus=url)
+    def step(what, want, failed=0, stderr="", more=None):
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", prometheus=url, more=more)
         rows = series(out.read_text() if out.exists() else "")
         got = {k.split("{")[0].removeprefix("factory_pr_").removesuffix("_live_timestamp_seconds") + "@"
                + k.split('host="')[1].split('"')[0]: v for k, v in rows.items()
@@ -1659,6 +1847,36 @@ def check_loop(exe, fo, tmp, src, shas):
           f"a refusing Prometheus leaves the unassigned and free-slot series out, never 0, and keeps the deploy "
           f"record's sha ({left})")
     a["down"] = False
+    entry = lambda at, msg: json.dumps({"__REALTIME_TIMESTAMP": str(at * 1000000), "MESSAGE": msg})
+    (tmp / "journal.json").write_text("\n".join([
+        entry(1797850800, f"node=black-pi result=ok seconds=9 sha={c4[:7]} prev={c3[:7]} heavy_builds=0 mode=switch "
+                          "live=pass"),
+        entry(1797850900, f"node=black-pi result=fail seconds=9 sha={c4[:7]} prev={c3[:7]} heavy_builds=0 "
+                          "mode=switch live=fail"),
+        json.dumps({"__REALTIME_TIMESTAMP": "1797850950", "MESSAGE": [1, 2]})]) + "\n")
+    args = tmp / "journal-args"
+    step("a platform-deploy record of black-pi with live=pass on a deploy holding 102 (short shas) makes it live there "
+         "at the record's time; a result=fail record is no reading",
+         {"verified@acer-swift": 1797850700, "verified@black-pi": 1797850800},
+         more={"JOURNAL": str(tmp / "journal.json"), "JOURNAL_ARGS": str(args)})
+    rows = series(out.read_text())
+    wip = {k: v for k, v in rows.items() if k.startswith("factory_wip_batches")}
+    hosts = [k.split('host="')[1].split('"')[0] for k in wip if "host=" in k]
+    total = rows.get("factory_wip_batches_total")
+    check(sorted(hosts) == sorted(TARGETS) and total == sum(v for k, v in wip.items() if "host=" in k)
+          and rows.get(key("factory_outcomes_source_failed", source="deploy-journal")) == 0
+          and "-t platform-deploy" in args.read_text() and "--since=@1797811200" in args.read_text(),
+          f"through the CLI, a read journal (asked for platform-deploy since --await-since) gives each host's batch "
+          f"count and their sum ({wip}, {args.read_text()})")
+    step("a journalctl that fails is no reading", {"verified@acer-swift": 1797850700, "awaiting@black-pi": 1797843600},
+         more={"JOURNAL": "fail"}, stderr="deploy journal")
+    rows = series(out.read_text())
+    check(rows.get(key("factory_outcomes_source_failed", source="deploy-journal")) == 1
+          and not any(k.startswith(("factory_wip_batches", "factory_prs_delivered_24h")) for k in rows)
+          and key("factory_prs_merged_24h", repo="nixos-config") in rows,
+          f"a failed journal read is a failed source and leaves the batch and delivered counts out, never 0, and "
+          f"keeps the merged count "
+          f"({ {k: v for k, v in rows.items() if 'journal' in k or 'wip' in k} })")
     a["vectors"] = {}
     kept, kept_state, kept_out = tmp / "kept-deploy", tmp / "kept-state", tmp / "kept" / "factory.prom"
     for d in (kept, kept_state, kept_out.parent):
@@ -1676,6 +1894,101 @@ def check_loop(exe, fo, tmp, src, shas):
           f"through the CLI, acer's .top saying its deploy of c4 kept c3's toplevel drvPath takes 102 off acer, kept "
           f"in the state file ({same}, {owed}, {r.stderr[-300:]})")
     server.shutdown()
+
+
+def check_batches(fo, src, shas):
+    """batches() and emit() on deploy batches (#2320), merges c2, c3 and c4 of make_repo's line, each reaching every
+    host: a live=fail record over c1..c3 makes c2 and c3 await live on acer as one batch and c4, in no deploy yet, a
+    second; black-pi, with no record, owes one pending batch. A later live=pass record over c3..c4 clears all three on
+    acer, though c2 and c3 are outside its span; a mode=same record clears only its span; a fail after a pass owes
+    only the fail's span. A record that is not ok,
+    or whose sha the clone lacks, is no batch, and prev=none spans every commit."""
+    c1, c2, c3, c4 = shas
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    rec = lambda at, sha, prev, live, mode="switch", result="ok", node="acer-swift": (
+        f"{at} node={node} result={result} seconds=9 sha={sha} prev={prev} heavy_builds=0 mode={mode} live={live}")
+
+    def owed(lines):
+        loop = fo.Loop(targets, {}, 0.0, fo.batches(src, lines))
+        got = {}
+        for n, m in ((2, c2), (3, c3), (4, c4)):
+            out = fo.Out()
+            pr = {"number": n, "createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z",
+                  "state": "MERGED", "mergeCommit": {"oid": m}, "body": "", "comments": {"nodes": []},
+                  "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "modules/core/fleet.nix"}]}}
+            fo.emit(out, "nixos-config", pr, {}, src, fo.State({}, set()), 0.0, loop)
+            for r in out.rows.get("factory_pr_awaiting_live_timestamp_seconds", []):
+                got.setdefault(r.split('host="')[1].split('"')[0], []).append(n)
+        return got, {h: len(v) for h, v in loop.owing.items()}
+
+    failed = [rec(1797850000, c3[:7], c1[:7], "fail")]
+    cases = {"failed batch": (owed(failed), ({"acer-swift": [2, 3, 4], "black-pi": [2, 3, 4]},
+                                             {"acer-swift": 2, "black-pi": 1})),
+             "then a pass": (owed(failed + [rec(1797851000, c4, c3, "pass")]),
+                             ({"black-pi": [2, 3, 4]}, {"black-pi": 1})),
+             "same only its span": (owed([rec(1797850000, c4, c3, "none", mode="same")]),
+                                    ({"acer-swift": [2, 3], "black-pi": [2, 3, 4]},
+                                     {"acer-swift": 1, "black-pi": 1})),
+             "a pass, then a fail over later merges": (
+                 owed([rec(1797849000, c2, c1, "pass"), rec(1797850000, c4, c2, "fail")]),
+                 ({"acer-swift": [3, 4], "black-pi": [2, 3, 4]}, {"acer-swift": 1, "black-pi": 1})),
+             "not ok, unknown sha, a bad line": (
+                 owed([rec(1797850000, c4, c1, "pass", result="fail"), rec(1797850000, "f" * 40, c1, "pass"),
+                       rec(1797850000, c4, "e" * 7, "pass"), "1797850000 node=acer-swift"]),
+                 ({"acer-swift": [2, 3, 4], "black-pi": [2, 3, 4]}, {"acer-swift": 1, "black-pi": 1}))}
+    spans = fo.batches(src, [rec(1797850000, c3, "none", "unknown", mode="boot")])
+    check(all(g == w for g, w in cases.values()) and spans["acer-swift"][0].span >= {c1, c2, c3}
+          and c4 not in spans["acer-swift"][0].reach,
+          f"deploy batches clear or owe their merges as one row per batch ("
+          f"{ {k: v for k, v in cases.items() if v[0] != v[1]} }, {spans})")
+
+
+def check_epic(fo, src, shas):
+    """emit() for the #2320 table: the wait from the commit time of the head the newest verdict names to that verdict,
+    merged by picker on a Picker merge comment and by coordinator otherwise, a merge's hand Live: lines and the
+    seconds from merge to each verified host; a delivery finishes at its last verified reading, or at the merge when
+    nothing awaits it, and none while a host awaits it."""
+    c1, c2, c3, c4 = shas
+    targets = {"acer-swift": {"node": "acer-swift", "probes": ["a"], "scheduled": True},
+               "black-pi": {"node": "black-pi", "probes": ["c"], "scheduled": True}}
+    loop = fo.Loop(targets, {})
+    base = {"createdAt": "2026-12-21T08:00:00Z", "mergedAt": "2026-12-21T09:00:00Z", "state": "MERGED", "body": "",
+            "commits": {"nodes": [{"commit": {"oid": c1, "committedDate": "2026-12-21T08:00:00Z"}},
+                                  {"commit": {"oid": c2, "committedDate": "2026-12-21T08:10:00Z"}}]}}
+    files = lambda *p: {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": x} for x in p]}
+    say = lambda *b: {"nodes": [{"body": x, "createdAt": f"2026-12-21T{h}:00Z"} for x, h in b]}
+    prs = [{**base, "number": 1, "mergeCommit": {"oid": c3}, "files": files("modules/core/fleet.nix"),
+            "comments": say((f"Grade: 7/10 (head {c1[:8]})", "08:20"), (f"Grade: 9/10 (head {c2[:8]})", "08:40"),
+                            (f"Picker merge (#2101): head {c2}", "09:00"),
+                            (f"Live: PASS ({c3[:7]}) acer-swift curl", "09:30"),
+                            (f"Live: PASS ({c3[:7]}) black-pi curl", "10:00"))},
+           {**base, "number": 2, "mergeCommit": {"oid": c4}, "files": files("docs/x.md"),
+            "comments": say((f"Grade: 9/10 (head {c2[:8]})", "08:25"), ("Coordinator merge: x", "09:00"))},
+           {**base, "number": 3, "mergeCommit": {"oid": c4}, "files": files("modules/core/fleet.nix"),
+            "comments": say((f"Live: PASS ({c4[:7]}) acer-swift curl", "09:15"))}]
+    rows = {}
+    for pr in prs:
+        out = fo.Out()
+        fo.emit(out, "nixos-config", pr, {}, src, fo.State({}, set()), 0.0, loop)
+        rows |= series(out.text())
+    lab = lambda n: {"harness": "unknown", "model": "unknown", "pr": str(n), "repo": "nixos-config", "task": "none"}
+    want = {key("factory_review_head_wait_seconds", **lab(1)): 1800,
+            key("factory_review_head_wait_seconds", **lab(2)): 900,
+            key("factory_pr_merged_by", **lab(1), by="picker"): 1,
+            key("factory_pr_merged_by", **lab(2), by="coordinator"): 1,
+            key("factory_pr_merged_by", **lab(3), by="coordinator"): 1,
+            key("factory_pr_hand_live_markers", **lab(1)): 2, key("factory_pr_hand_live_markers", **lab(2)): 0,
+            key("factory_pr_hand_live_markers", **lab(3)): 1,
+            key("factory_pr_merge_to_live_seconds", **lab(1), host="acer-swift"): 1800,
+            key("factory_pr_merge_to_live_seconds", **lab(1), host="black-pi"): 3600,
+            key("factory_pr_merge_to_live_seconds", **lab(3), host="acer-swift"): 900}
+    got = {k: v for k, v in rows.items() if k.split("{")[0] in {n.split("{")[0] for n in want}}
+    merged = fo.epoch("2026-12-21T09:00:00Z")
+    diff = {k: (got.get(k), want.get(k)) for k in got.keys() | want.keys() if got.get(k) != want.get(k)}
+    check(got == want and sorted(loop.delivered) == [merged, merged + 3600],
+          f"the #2320 table series per PR, and deliveries at the last reading or the merge, none for #3, still owed "
+          f"on black-pi ({diff}, {loop.delivered})")
 
 
 def check_closure(fo, tmp, shas):
@@ -1833,6 +2146,7 @@ def main():
     fo = load(exe)
     check_parsers(fo)
     check_states(fo, exe)
+    check_stages(fo, exe)
     check_assignment(fo)
     check_table(fo, exe)
     listed = subprocess.run([exe, "--list"], capture_output=True, text=True, check=False)
@@ -1852,9 +2166,12 @@ def main():
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)
+        check_reach(fo)
         check_pins(fo, tmp)
         check_loop(exe, fo, tmp, src, shas)
         check_closure(fo, tmp, shas)
+        check_batches(fo, src, shas)
+        check_epic(fo, src, shas)
         check_host_git_config(exe, tmp, src)
         check_git_hangs(fo, tmp)
         check_clone_paths(fo, tmp, src)

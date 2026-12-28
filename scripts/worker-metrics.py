@@ -44,7 +44,7 @@ import time
 from typing import Literal
 
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds",
-                 "worker_work_entries", "worker_task_info", "worker_kept_bytes", "worker_kept_archives",
+                 "worker_work_entries", "worker_work_entry_info", "worker_task_info", "worker_kept_bytes", "worker_kept_archives",
                  "worker_heavy_lock_held", "worker_heavy_lock_waiters", "worker_heavy_lock_wait_seconds",
                  "worker_heavy_lock_open"]
 METRICS: dict[Metric, str] = {
@@ -54,6 +54,7 @@ METRICS: dict[Metric, str] = {
     "worker_cpu_usage_nanoseconds": "CPUUsageNSec of the slot's container@ unit, while it runs: CPU used since it started.",
     "worker_started_timestamp_seconds": "When the slot's container@ unit last became active, while it runs.",
     "worker_work_entries": "The number of entries directly in the slot's home/work (0 when it has none), running or not.",
+    "worker_work_entry_info": "1 per entry directly in the slot's home/work with a plain name, by entry, at most 32 of them in name order.",
     "worker_task_info": "1 per busy task in the slot, a home/work/<dir>/repo on branch pool/<repo>-<issue> that a process in the slot has its cwd in, by repo and issue.",
     "worker_kept_bytes": "The bytes of the regular files directly in the host's snapshots/kept, the reset slots' kept archives.",
     "worker_kept_archives": "The number of regular files directly in the host's snapshots/kept.",
@@ -189,7 +190,7 @@ def read_head(work: int, name: str) -> tuple[Ident, bytes]:
     return idents[0], data
 
 
-def work_entries(home: pathlib.Path) -> int | None:
+def work_entries(home: pathlib.Path) -> list[str] | None:
     try:
         h = os.open(home, OPEN | os.O_DIRECTORY)
     except OSError:
@@ -197,14 +198,14 @@ def work_entries(home: pathlib.Path) -> int | None:
     try:
         work = os.open("work", OPEN | os.O_DIRECTORY, dir_fd=h)
     except FileNotFoundError:
-        return 0
+        return []
     except OSError:
         return None
     finally:
         os.close(h)
     try:
         with os.scandir(work) as entries:
-            return sum(1 for _ in itertools.islice(entries, MAX_SCAN))
+            return [e.name for e in itertools.islice(entries, MAX_SCAN)]
     except OSError:
         return None
     finally:
@@ -354,7 +355,9 @@ def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_
         rows.append(("worker_started_timestamp_seconds", started, {}))
     entries = work_entries(state_dir / slot / "home")
     if entries is not None:
-        rows.append(("worker_work_entries", entries, {}))
+        rows.append(("worker_work_entries", len(entries), {}))
+        rows += [("worker_work_entry_info", 1, {"entry": e})
+                 for e in sorted(e for e in entries if CHECKOUT_NAME.fullmatch(e))[:MAX_TASKS]]
     if not active or not props.get("ControlGroup", "").startswith("/"):
         return rows
     return rows + [("worker_task_info", 1, t) for t in tasks(state_dir / slot / "home", cgroup_root + props["ControlGroup"], proc)]
