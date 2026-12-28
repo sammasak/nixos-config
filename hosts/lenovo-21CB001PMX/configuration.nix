@@ -160,8 +160,9 @@
         msi-ms7758.calendar = "Mon-Fri 09..16:10";
         asus-b460m.calendar = "Mon-Fri 09..16:50";
         black-pi = {
-          calendar = "Mon-Fri 09..16:30";
+          calendar = "*-*-* 09..19:30";
           needs = [ "msi-ms7758" ];
+          needsOnlyToBuild = true;
         };
       };
     };
