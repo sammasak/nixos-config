@@ -9,7 +9,7 @@ not main's later head, as the sha and one deploy record to the journal as platfo
 a record the journal refuses writes no sha and exits 1 (#1633); --healthy skips a target that is not running or has a
 unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip;
 no record carries the constant rolled_back, units_restarted or failed_units (#1927); --record-failure writes one
-result=fail record with the rev's sha for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
+result=fail record with the rev's sha and prev, the last good deploy's, for a failed unit ($SERVICE_RESULT), none for success or exec-condition.
 --live on a fake gh (merge subjects, PR bodies) and a fixture liveChecks: a Live-check exiting 0 is pass, 1 fail and no
 pass, an unbuildable one unknown; a PR without a whole Live-check line, a squash subject or a hostile name gets no
 entry, a name not in liveChecks.HOST or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
@@ -481,7 +481,7 @@ def main():
               f"({staged_moves}, {err!r})")
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
-              and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot live=none") and not CONST.search(recs[0])
+              and recs[0].endswith(f"sha={HEAD[:7]} prev=none heavy_builds=2 mode=boot live=none") and not CONST.search(recs[0])
               and not (state / "acer-swift.rev").exists()
               and not (state / "acer-swift.heavy").exists(),
               f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
@@ -581,6 +581,8 @@ def main():
               f"the journal refuses: that exits 1 and writes no sha ({refused}, {rc}, {err!r})")
 
         (state / "asus-b460m.rev").write_text(HEAD + "\n")
+        kept_sha = (state / "asus-b460m.sha").read_text() if (state / "asus-b460m.sha").exists() else None
+        (state / "asus-b460m.sha").write_text(OTHER + "\n")
         for result, want in (("exit-code", 1), ("timeout", 1), ("exec-condition", 0), ("success", 0)):
             journal.unlink(missing_ok=True)
             moves()
@@ -593,18 +595,22 @@ def main():
                   f"--record-failure with SERVICE_RESULT={result}: {want} merged failed -> deploy_failed move(s) "
                   f"({got}, {err!r})")
             check(rc == 0 and len(recs) == want
-                  and all("node=asus-b460m result=fail " in r and f"reason={result} " in r and f" sha={HEAD[:7]}" in r
+                  and all("node=asus-b460m result=fail " in r and f"reason={result} " in r and f" sha={HEAD[:7]} prev={OTHER[:7]}" in r
                           and not CONST.search(r) for r in recs),
                   f"--record-failure with SERVICE_RESULT={result}: {want} result=fail record(s) with the rev's sha "
+                  f"and the last good deploy's as prev, the range still owed "
                   f"(#1927) ({rc}, {recs}, {err!r})")
         (state / "asus-b460m.rev").unlink()
+        (state / "asus-b460m.sha").unlink()
+        if kept_sha is not None:
+            (state / "asus-b460m.sha").write_text(kept_sha)
         journal.unlink(missing_ok=True)
         rc, err = run("--state", str(state), "--record-failure", "asus-b460m", SERVICE_RESULT="exit-code")
         recs = journal.read_text().splitlines() if journal.exists() else []
         got = moves()
         check(moved(got, err, "merged", "failed", "deploy_failed", "asus-b460m@unknown"),
               f"--record-failure with no rev: its move names the rev unknown ({got}, {err!r})")
-        check(rc == 0 and len(recs) == 1 and recs[0].endswith("sha=unknown"),
+        check(rc == 0 and len(recs) == 1 and " sha=unknown prev=" in recs[0],
               f"--record-failure with no rev: one result=fail record, sha=unknown ({rc}, {recs}, {err!r})")
 
         rc, err = run("--canary", "deploy-acer-swift.service", FAKE_FAILED="deploy-acer-swift.service")
@@ -769,7 +775,7 @@ def main():
         rc, err, recs = health(FAKE_UNITS="acme-order-renew-sammasak.dev.service loaded activating auto-restart Order",
                                FAKE_STATUS="acme-order-renew-sammasak.dev.service:10")
         check(rc == 1 and "acme-order-renew-sammasak.dev.service" in err and len(recs) == 1
-              and "result=skipped reason=auto-restart" in recs[0] and not CONST.search(recs[0]),
+              and "result=skipped reason=auto-restart" in recs[0] and " prev=" in recs[0] and not CONST.search(recs[0]),
               f"--healthy: running, but a unit in auto-restart after exit 10 (17 Dec 13:09): skipped and recorded, "
               f"no constant fields (#1927) ({rc}, {recs}, {err!r})")
         rc, err, recs = health(FAKE_UNITS="relay.service loaded activating auto-restart Relay",

@@ -17,6 +17,7 @@
 
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/journal-collector.nix
+    ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/fork-metrics.nix
     ../../modules/homelab/factory-outcomes.nix
