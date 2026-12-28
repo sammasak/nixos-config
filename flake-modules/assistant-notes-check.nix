@@ -7,6 +7,10 @@ let
   connections = c: builtins.fromJSON (env c).TOOL_SERVER_CONNECTIONS;
   notesOnly = c: lib.filter (x: x.info.id == "notes") (connections c);
   unit = acer.config.systemd.services.assistant-notes.serviceConfig;
+  execStart = "${lib.getExe acer.pkgs.mcp-server-filesystem} --transport streamable-http --read-only ${acer.config.homelab.assistant.notes.directory}";
+  secondDir = with' {
+    systemd.services.assistant-notes.serviceConfig.ExecStart = lib.mkForce "${execStart} /var";
+  };
   both = with' { homelab.assistant.github.configFile = "/run/assistant-github-check.json"; };
   granted = builtins.tryEval (
     builtins.deepSeq
@@ -80,7 +84,7 @@ in
               && unit.IPAddressDeny == "any"
               && unit.IPAddressAllow == "localhost"
               && !unit ? StateDirectory
-              && lib.hasInfix "--transport streamable-http --read-only /nix/store/" unit.ExecStart
+              && unit.ExecStart == execStart
               && failed both == [ ]
               &&
                 map (c: c.info.id) (connections both) == [
@@ -97,6 +101,11 @@ in
             !granted.success && !cookies.success
           ) "assistant-notes-eval-seed: a tool server connection accepts access grants or forwarded cookies";
           pkgs.writeText "assistant-notes-eval-seed" "ok";
+        assistant-notes-eval-dir-seed =
+          assert lib.assertMsg
+            (secondDir.systemd.services.assistant-notes.serviceConfig.ExecStart != execStart)
+            "assistant-notes-eval-dir-seed: a second allowed directory in assistant-notes' start command passes the exact ExecStart comparison";
+          pkgs.writeText "assistant-notes-eval-dir-seed" "ok";
         assistant-notes-vm = test { };
         assistant-notes-vm-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-notes-vm-seed";
@@ -106,6 +115,16 @@ in
                 lib.mkForce "${lib.getExe acer.pkgs.mcp-server-filesystem} --transport streamable-http ${acer.config.homelab.assistant.notes.directory}";
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-notes-vm: a write tool is served" ];
+        };
+        assistant-notes-vm-dir-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-notes-vm-dir-seed";
+          drv =
+            (test {
+              systemd.services.assistant-notes.serviceConfig.ExecStart = lib.mkForce "${execStart} /var";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-notes-vm: the server allows more than the notes directory"
+          ];
         };
       };
     };

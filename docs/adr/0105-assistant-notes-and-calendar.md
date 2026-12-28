@@ -45,7 +45,7 @@ Facts that decide the mechanism:
 the `.md` files under nixos-config's docs (the ADRs included) and its top-level README.md, vision.md and goals.md,
 plus `docs/` and the top-level `.md` files of the owner's own pinned inputs: llm-gateway, factum, herman,
 pi-harness, nix-audit, skills, devenv-platform. Forks (paddock, paddock-serve) are left out; ARTEX is the owner's
-call. Each deploy rebuilds it. GitHub issues are not in slice 1.
+call, and until then no path naming ARTEX is in the notes (`docs/artex/` and ADR 0100 are filtered out). Each deploy rebuilds it. GitHub issues are not in slice 1.
 
 It is served by `mcp-server-filesystem --transport streamable-http --read-only <dir>` as a DynamicUser unit on a new
 loopback listener, with `IPAddressDeny=any`, `IPAddressAllow=localhost`, `ProtectSystem=strict`, `ProtectHome=true`,
@@ -57,7 +57,7 @@ pinned `TOOL_SERVER_CONNECTIONS` entry: type `mcp`, id `notes`, `auth_type` `non
 `access_grants`, `function_name_filter_list` `list_directory,search_files,read_text_file`; and `toolIds`
 `["server:mcp:notes"]` joins the capability in `DEFAULT_MODEL_METADATA`. An assertion beside the pinned one fails
 evaluation if a connection gains `access_grants`, a forwarding auth type (`session`, `system_oauth`) or cookies.
-Expected added input: the three tool schemas, about 700 tokens per request.
+Expected added input: the three tool schemas, about 700 tokens per request (measured in `assistant-notes-vm`: 3,228 schema characters, about 800 tokens).
 
 Rejected: Knowledge, for the four reasons above. A custom tool server, because a packaged one exists.
 

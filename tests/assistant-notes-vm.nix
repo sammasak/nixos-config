@@ -207,6 +207,12 @@ acerPkgs.testers.runNixOSTest {
           text = json.dumps(listed)
           for name in ["nixos-config", "llm-gateway", "factum", "herman", "pi-harness", "nix-audit", "skills", "devenv-platform"]:
               assert name in text, f"assistant-notes-vm: {name} is not in the notes: {text}"
+          allowed = rpc(sid, {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {
+              "name": "list_allowed_directories", "arguments": {}}})
+          dirs = [line.strip() for line in allowed["result"]["content"][0]["text"].split("\n\n")[0].splitlines()[1:] if line.strip()]
+          assert dirs == [NOTES], f"assistant-notes-vm: the server allows more than the notes directory: {dirs} {allowed}"
+          artex = machine.succeed(f"find {NOTES} -ipath '*artex*'").strip()
+          assert artex == "", f"assistant-notes-vm: ARTEX paths are in the notes: {artex}"
           read = rpc(sid, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
               "name": "read_text_file", "arguments": {"path": ADR}}})
           assert not read["result"].get("isError") and "remember" in json.dumps(read).lower(), f"assistant-notes-vm: ADR 0102 does not read: {read}"

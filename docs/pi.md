@@ -138,8 +138,9 @@ Notes, read-only (ADR 0105 slice 1): nixpkgs' `mcp-server-filesystem` 2.6.0 runs
 and `IPAddressAllow=localhost`, no state directory, in its own expendable `assistant-notes.slice` at 144M (peak 109.6 MiB in `assistant-notes-vm`, × 1.3, rounded up to 16M) with OOMScoreAdjust 500, outside acer's counted
 budget, so assistant.service keeps its 1920M (node peaked at 103 MiB resident in a local probe). `<dir>` is built at each deploy: one directory per source with the Markdown under `docs/` and the
 top-level `.md` files of llm-gateway, factum, herman, pi-harness, nix-audit, skills and devenv-platform (their pinned
-revisions), and nixos-config's `docs/` plus README.md, vision.md and goals.md. Forks (paddock, paddock-serve) and ARTEX
-are left out. Three tools reach the model (`list_directory`, `search_files`, `read_text_file`); `search_files`
+revisions), and nixos-config's `docs/` plus README.md, vision.md and goals.md. Forks (paddock, paddock-serve) are left out,
+and so is every path naming ARTEX (`docs/artex/`, ADR 0100), which stays the owner's call; other docs that mention
+ARTEX in passing are in. Three tools reach the model (`list_directory`, `search_files`, `read_text_file`); `search_files`
 matches names, not content. Private input docs enter acer's store, readable by any local account.
 
 GitHub, read-only (#2305): nixpkgs' `github-mcp-server` 1.14.0 runs as `github-mcp-server stdio --read-only
