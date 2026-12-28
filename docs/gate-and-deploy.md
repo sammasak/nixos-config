@@ -74,12 +74,14 @@ label, a ready mark or a merge is not on that site and needs a host with a login
 lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
 (`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: every 15 min by day, so
 each run takes main as it is, every PR merged since the last good deploy in one batch (#2320); acer 09:00 to 19:45 (after the fleet night, which ends 08:30), so a slow
-last run ends before the 21:00 quiet, msi, asus and black-pi Mon-Fri 09:10, 09:05 and 09:02 to 16:55, 16:50 and 16:47, each last run's 2 h bound at least two hours before
-power-off; nights run no deploy; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those three timers keep their hours and run every day, weekends included). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
+last run ends before the 21:00 quiet, black-pi 09:02 to 19:47 every day, msi and asus Mon-Fri 09:10 and 09:05 to 16:55 and 16:50, each last run's 2 h bound at least two hours before
+power-off; nights run no deploy; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those two timers keep their hours and run every day, weekends included). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
 magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 2 h), behind
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
-`needs` (black-pi's builder msi) does not answer ssh; main's head is already its recorded sha, or the scheduled gate
+`needs` does not answer ssh; black-pi asks its builder msi only when its deploy would build (`needsOnlyToBuild`:
+`deploy-due --needs` counts the heavy builds at the due rev, and above 0 or unknown needs nix-builder-window active, then
+msi answering, so a closed window never contacts msi; at 0 it deploys a built closure with msi off, #2320); main's head is already its recorded sha, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
 `/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
