@@ -24,7 +24,7 @@ Facts that decide the mechanism:
   llm-gateway does not have. Ingest is through the UI or the API (`ENABLE_API_KEYS=False` is pinned), so no deploy can
   refresh it, and the content lands in Open WebUI's database. And #2287 notes that Knowledge attached to a model is
   ignored under native function calling while built-in tools are off, unless
-  pkgs/open-webui/native-function-calling.patch pastes it as legacy did (applied since the native switch, #2150).
+  the fork's native-function-calling commit on homelab (sammasak/open-webui#2) pastes it as legacy did (applied since the native switch, #2150).
 - Tool servers are configured from the environment: `TOOL_SERVER_CONNECTIONS` (`open_webui.config` lines 366 to 375),
   type `openapi` or `mcp`; the MCP client speaks Streamable HTTP only (`open_webui.utils.mcp.client`). With
   persistent config off, the environment value is what every read returns (`open_webui.models.config`, `Config.get`).

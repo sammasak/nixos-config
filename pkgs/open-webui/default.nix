@@ -12,8 +12,8 @@ let
   src = fetchFromGitHub {
     owner = "sammasak";
     repo = "open-webui";
-    rev = "dd63cdd5ee1124ca10ac73bdea8fae7744dc5be5";
-    hash = "sha256-GQe3ETy15YefcNu089zRIjszoBKFA+9jK5j6guLluqg=";
+    rev = "2e95d84475b867bc56fe3a1d3377870b9c53dde8";
+    hash = "sha256-SE7hFT/PLFTpQvPJo4fFeVn+mroz5q4AuX5r3KXHKfM=";
   };
 
   python3Packages' = python3Packages.overrideScope (
@@ -75,7 +75,6 @@ python3Packages'.buildPythonApplication (finalAttrs: {
 
   build-system = with python3Packages; [ hatchling ];
 
-  patches = [ ./native-function-calling.patch ];
 
   postPatch = ''
     substituteInPlace pyproject.toml \
