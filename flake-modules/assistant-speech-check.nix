@@ -77,8 +77,10 @@ in
         assistant-speech-vm-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-speech-vm-seed";
           drv =
-            (test { systemd.services.assistant.environment.AUDIO_TTS_ENGINE = lib.mkForce ""; })
-            .config.rawTestDerivation;
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.AUDIO_TTS_ENGINE = lib.mkForce "";
+            }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-speech-vm: speech failed" ];
         };
       };
