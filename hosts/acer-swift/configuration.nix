@@ -23,6 +23,7 @@ in
     ../../modules/homelab/assistant-fleet.nix
     ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/assistant-knowledge.nix
+    ../../modules/homelab/assistant-code.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix

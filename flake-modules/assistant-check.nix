@@ -29,7 +29,6 @@ let
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_CODE_INTERPRETER = "False";
   };
   ownerChoice = {
     ENABLE_MEMORIES = "True";
