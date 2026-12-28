@@ -2316,11 +2316,12 @@ def check_unit(tmp, path, github_hosts):
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
     got = {item: sid for sid, item, _ in r.claims()[:2]}
-    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 2
-          and {job for _, _, job in r.claims()} == {"implement"}
-          and len(set(got.values())) == 2,
-          f"the unit's own command implements herman's two ready issues on the two slots before the older "
-          f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 3
+          and r.claims()[2][1] == "sammasak/nixos-config#4" and {job for _, _, job in r.claims()} == {"implement"}
+          and len({sid for sid, _, _ in r.claims()}) == 3,
+          f"the unit's own command implements herman's two ready issues before the older nixos-config one, on three of "
+          f"its four slots (msi inside its window), and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
              "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
              "comments": {"sammasak/nixos-config#8": [claim(1, "dev1", "implement"),
