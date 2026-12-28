@@ -116,6 +116,7 @@ acerPkgs.testers.runNixOSTest {
         secretsFile = "/run/assistant-vm.env";
         machines.hosts = [ machine ];
       };
+      homelab.openTerminal.callerKey = keys.snakeOilEd25519PublicKey;
       users.users.owner.isNormalUser = true;
       environment.systemPackages = [
         acerPkgs.sqlite
@@ -188,7 +189,7 @@ acerPkgs.testers.runNixOSTest {
       lenovo.wait_for_unit("open-terminal.service")
       for m in (acer, lenovo, intruder):
           m.wait_for_unit("sshd.service")
-      acer.wait_for_unit("assistant-machines-port-firewall.service")
+      acer.wait_for_unit("assistant-port-firewall.service")
       acer.succeed(
           "nft add table inet probe",
           "nft add chain inet probe out '{ type filter hook output priority 0; }'",
@@ -263,7 +264,7 @@ acerPkgs.testers.runNixOSTest {
           print("PASS: assistant-machines-key wrote a fresh 0600 key in a 0711 directory")
 
       with subtest("memory, and a sleeping host is never contacted"):
-          print("assistant-machines-vm: MemoryPeak open-terminal.service " + lenovo.succeed("systemctl show -p MemoryPeak --value open-terminal.service").strip()
+          print("assistant-machines-vm: MemoryPeak system-openterminal.slice " + lenovo.succeed("systemctl show -p MemoryPeak --value system-openterminal.slice").strip()
                 + ", system-assistantmachines.slice " + acer.succeed("systemctl show -p MemoryPeak --value system-assistantmachines.slice").strip())
           counter = acer.succeed("nft list chain inet probe out")
           assert "packets 0 " in counter, f"assistant-machines-vm: a packet went to msi: {counter}"

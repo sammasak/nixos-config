@@ -8,6 +8,7 @@ let
   inherit (lib) mkOption types;
   inherit (config.sam.fleet) edge hosts;
   cfg = config.homelab.openTerminal;
+  host = config.networking.hostName;
   user = "open-terminal";
   state = "/var/lib/${user}";
   socket = "/run/${user}/ot.sock";
@@ -22,7 +23,8 @@ let
     RuntimeDirectoryMode = "0700";
     WorkingDirectory = state;
     UMask = "0077";
-    MemoryMax = "512M";
+    Slice = "system-openterminal.slice";
+    OOMScoreAdjust = 500;
     TasksMax = 64;
     PrivateNetwork = true;
     RestrictAddressFamilies = "AF_UNIX";
@@ -105,6 +107,8 @@ in
     };
     services.openssh.settings.AllowUsers = [ user ];
 
+    systemd.slices.system-openterminal.sliceConfig.MemoryMax = "256M";
+
     systemd.services.open-terminal = {
       description = "Open Terminal for the assistant's Machines menu, as ${user} with no network, on a socket only ${user} opens";
       wantedBy = [ "multi-user.target" ];
@@ -129,6 +133,10 @@ in
     };
 
     assertions = [
+      {
+        assertion = host != edge && !hosts.${host}.sleeps;
+        message = "modules/homelab/open-terminal.nix: ${host} is ${edge} or may be powered off; a terminal runs only on another always-on host.";
+      }
       {
         assertion = lib.all (n: unit.${n} or null == sandbox.${n}) (lib.attrNames sandbox);
         message = "modules/homelab/open-terminal.nix: open-terminal.service overrides its pinned sandbox: ${

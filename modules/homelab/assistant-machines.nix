@@ -16,19 +16,6 @@ let
   );
   unit = h: "assistant-machine-${h}";
   each = f: lib.listToAttrs (map (h: lib.nameValuePair (unit h) (f h)) cfg.hosts);
-  nft = lib.getExe pkgs.nftables;
-  table = pkgs.writeText "assistant-machines-port.nft" ''
-    table inet assistant-machines-port
-    delete table inet assistant-machines-port
-    table inet assistant-machines-port {
-      chain output {
-        type filter hook output priority filter; policy accept;
-        ip daddr 127.0.0.1 tcp dport { ${
-          lib.concatMapStringsSep ", " toString (lib.attrValues ports)
-        } } meta skuid != { root, assistant } reject with tcp reset
-      }
-    }
-  '';
   connection = h: {
     id = h;
     name = h;
@@ -53,20 +40,22 @@ in
     connections = mkOption {
       type = types.listOf types.attrs;
       readOnly = true;
-      default = map connection cfg.hosts;
-      description = "Open WebUI's MACHINE_CONNECTIONS, one per host on its loopback forward: no access_grants, so only an admin uses it (open_webui.utils.access_control, has_connection_access), and no open_webui_access, so no tunnel back into Open WebUI (open_webui.utils.machines.tunnel).";
+      default = lib.optionals (config.homelab.openTerminal.callerKey != null) (map connection cfg.hosts);
+      description = "Open WebUI's MACHINE_CONNECTIONS, empty until the assistant-machines key is pinned (homelab.openTerminal.callerKey), then one per host on its loopback forward: no access_grants, so only an admin uses it (open_webui.utils.access_control, has_connection_access), and no open_webui_access, so no tunnel back into Open WebUI (open_webui.utils.machines.tunnel).";
     };
     ports = mkOption {
       type = types.attrsOf types.port;
       readOnly = true;
       default = ports;
-      description = "The loopback port of each host's forward, which only root and the assistant user open.";
+      description = "The loopback port of each host's forward; modules/homelab/assistant-port.nix (homelab.assistant.backendPorts) admits only root and the assistant user.";
     };
   };
 
   config = lib.mkIf (config.homelab.assistant.enable && cfg.hosts != [ ]) {
+    homelab.assistant.backendPorts = lib.attrValues ports;
+
     systemd = {
-      slices.system-assistantmachines.sliceConfig.MemoryMax = "128M";
+      slices.system-assistantmachines.sliceConfig.MemoryMax = "48M";
       services = {
         assistant-machines-key = {
           description = "Generate the assistant's own SSH key for the Machines menu, once, on this host";
@@ -84,19 +73,6 @@ in
             ProtectHome = true;
             NoNewPrivileges = true;
             CapabilityBoundingSet = "";
-          };
-        };
-        assistant-machines-port-firewall = {
-          description = "Only root and the assistant open the Machines forwards on loopback";
-          wantedBy = [ "multi-user.target" ];
-          before = [ "assistant.service" ] ++ map (h: "${unit h}.socket") cfg.hosts;
-          reloadIfChanged = true;
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
-            ExecStart = "${nft} -f ${table}";
-            ExecReload = "${nft} -f ${table}";
-            ExecStop = "${nft} destroy table inet assistant-machines-port";
           };
         };
       }
@@ -142,9 +118,10 @@ in
         description = "The assistant's Machines connection to ${h}";
         wantedBy = [ "sockets.target" ];
         listenStreams = [ "127.0.0.1:${toString ports.${h}}" ];
+        after = [ "assistant-port-firewall.service" ];
         socketConfig = {
           Accept = true;
-          MaxConnections = 16;
+          MaxConnections = 6;
         };
       });
     };
@@ -153,6 +130,10 @@ in
       {
         assertion = config.networking.hostName == edge;
         message = "modules/homelab/assistant-machines.nix serves the assistant on sam.fleet.edge (${edge}), whose assistant-machines key the open-terminal users trust.";
+      }
+      {
+        assertion = !lib.elem edge cfg.hosts;
+        message = "modules/homelab/assistant-machines.nix: ${edge} is not a Machines target; its memory is spent, so a terminal runs only on another always-on host.";
       }
       {
         assertion = lib.all (h: !hosts.${h}.sleeps) cfg.hosts;
