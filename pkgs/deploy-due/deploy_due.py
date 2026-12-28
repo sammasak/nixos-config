@@ -96,8 +96,9 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
-    whose body is unread, whose NAME is not there or whose line starting Live-check: is not that form is unknown, and so is every one while STATE/HOST.boot exists (the
-    rev runs only after a reboot). Each PR of the range without a line gets one batch entry, check "batch": every
+    whose body is unread, whose NAME is not there or whose line starting Live-check: is not that form is unknown,
+    and so is every one while STATE/HOST.boot exists (the rev runs only after a reboot). Each PR of the range with no
+    line starting Live-check: gets one batch entry, check "batch": every
     liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
     whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
     with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
