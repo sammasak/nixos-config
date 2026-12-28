@@ -92,6 +92,8 @@ elif TOOL == "gh":
         served(route, {"mergeable": True, "draft": False, "changed_files": len(world.get("files", {}).get(key, [])), **pr})
     elif parts[3] == "pulls" and parts[5:] == ["files"]:
         pages(world.get("files", {}).get(key, []), query)
+    elif parts[3] == "pulls" and parts[5:] in (["reviews"], ["comments"]):
+        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query)
     elif parts[3] == "issues" and len(parts) == 5:
         served(route, next(i for i in world.get("issues", {}).get(repo, []) if str(i["number"]) == parts[4]))
     elif parts[3] == "commits" and parts[5:] == ["statuses"]:
@@ -164,10 +166,10 @@ def reviewed(c, sid="pi2"):
             comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src=""):
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8"):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s"}
+                           f"tree=0123456789ab 612s{hosts}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -459,6 +461,31 @@ def check_selection(tmp):
     r = run(tmp, world, slots=[slot("pi1"), slot("dev1")])
     check(r.rc == 0 and r.claims() == [("acer-swift-pi1", "o/r#6", "triage")],
           f"every page of comments is read: a claim on the second page keeps the item in flight ({r.claims()}, {r.err[-300:]})")
+
+    world = {"issues": {"o/s": [issue(3, 1, "agent:pool-ready")], "o/r": [issue(7, 1, "agent:pool-ready"),
+                                                                            issue(9, 3, "agent:pool-ready", "hotfix")]}}
+    r = run(tmp, world, slots=[slot("dev1")], args=("--repo", "o/s", "--repo", "o/r"))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#9", "implement")],
+          f"a hotfix issue is implemented before older ready issues of every repo ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(9, 3, "hotfix")]},
+             "pulls": {"o/r": [pull(21, 2, ref="pool/r-20")]}}
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#9", "triage")],
+          f"a hotfix issue's triage goes before a PR's review ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running"), issue(30, 2, "agent:pool-running", "hotfix")]},
+             "pulls": {"o/r": [pull(21, 2, ref="pool/r-20"), pull(22, 4, ref="pool/r-30")]}}
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#22", "review")],
+          f"a PR linked to a hotfix issue is reviewed before an older PR ({r.claims()}, {r.err[-300:]})")
+    world["issues"]["o/r"][1]["labels"] = [{"name": "agent:pool-running"}]
+    world["pulls"]["o/r"][1]["labels"] = [{"name": "hotfix"}]
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#22", "review")],
+          f"a PR labelled hotfix is reviewed before an older PR ({r.claims()}, {r.err[-300:]})")
+    world["pulls"]["o/r"][1]["labels"] = []
+    r = run(tmp, world, slots=[slot("dev1")])
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", "o/r#21", "review")],
+          f"without hotfix the older PR is reviewed first ({r.claims()}, {r.err[-300:]})")
 
 
 def check_stops(tmp):
@@ -1943,7 +1970,7 @@ def check_merge(tmp):
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
-            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s) made on main {MAIN[:12]}, "
+            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
@@ -1953,6 +1980,14 @@ def check_merge(tmp):
         at = r.calls.index(["gh", *merge]) if ["gh", *merge] in r.calls else len(r.calls)
         return sum(c[0] == "gh" and "-X" not in c and route in [x.partition("?")[0] for x in c] for c in r.calls[:at])
 
+    for what, w in [("a 4/10 on an older head in a PR review", {**ready(), "reviews": {f"{MERGE_REPO}#21": [
+            comment(5, f"Grade: 4/10 (head {OLD_HEAD})")]}}),
+                    ("a stranger's 4/10 on its head in a PR review comment", {**ready(), "review_comments": {
+                        f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {HEAD})", user="stranger")]}}),
+                    ("an Evidence: line with a command and an arrow result", ready(
+                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS"))]:
+        r = go(w)
+        check(r.rc == 0 and r.merges() == [merge], f"{what}: merged ({r.rc}, {r.merges()}, {r.err[-200:]})")
     r = go(ready())
     check(r.rc == 0 and r.merges() == [merge] and r.ghwrites() == [("POST", f"repos/{MERGE_REPO}/issues/21/comments", body)]
           and [p["do"] for p in r.plan] == ["merge", "comment"]
@@ -2014,12 +2049,32 @@ def check_merge(tmp):
             ("a 9/10 whose Evidence: line is in another comment", ready(comments=split), None, "no Evidence: line"),
             ("a 9/10 with an empty Evidence: line", ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: "), None,
              "no Evidence: line"),
+            ("a 9/10 with Evidence: none", ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: none"), None,
+             "no Evidence: line"),
+            ("a 9/10 with Evidence: n/a", ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: n/a"), None,
+             "no Evidence: line"),
+            ("a 9/10 whose Evidence: names no result", ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: diff read"),
+             None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: takes its result from the next line",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: diff read:\n- a finding"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: line is followed by an arrow line",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: none\n-> ok"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names a URL and no result",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: https://example.org/run"), None, "no Evidence: line"),
+            *[(f"a 4/10 on its head in PR {kind}", {**ready(), kind: {f"{MERGE_REPO}#21": [
+                comment(5, f"Adversarial pass\nGrade: 4/10 (head {HEAD})\nEvidence: x -> fail")]}}, None,
+               "a grade under 9 on its head in a PR review") for kind in ("reviews", "review_comments")],
             ("a 9/10 naming Evidence: mid-line", ready(grade=f"Grade: 9/10 (head {HEAD})\nno Evidence: given"), None,
              "no Evidence: line"),
             ("an 8/10 with Evidence:", ready(grade=EVIDENCED.replace("9/10", "8/10")), None, None),
             ("a 9/10 followed by an 8/10 on the head",
              ready(comments=[*reviewed(comment(1, EVIDENCED)), *reviewed(comment(2, EVIDENCED.replace("9/10", "8/10")))]),
              None, None),
+            ("a proof naming no hosts", ready(statuses=[status(hosts="")]), None, "not every host's toplevel"),
+            ("a proof with 7 of 8 hosts evaluated", ready(statuses=[status(hosts=" hosts=7/8")]), None,
+             "not every host's toplevel"),
+            ("a proof with a host term not at its end", ready(statuses=[{**status(), "description": status()[
+                "description"] + " x"}]), None, "no success proof"),
             ("no proof", ready(statuses=[]), None, "no success proof"),
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),

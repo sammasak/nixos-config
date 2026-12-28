@@ -12,3 +12,5 @@ python	+10	#2320	the WIP count read from factory_wip_batches_total when the expo
 python	+2	#2320	the agent:no-auto-merge kill switch and the grade's Evidence: line quoted in the picker's squash-merge comment (#2320 slice 1)
 python	+12	#2324	the power window of a slot host read from its slot entry, so a windowed host is read only inside it, from 15 min after its wake, and gets no implement or fix in the 90 min before its off time (msi, 28 Dec); retire with the base row
 python	+28	#2324	the reap and free of a slot whose newest claim, read from open and closed items, closed while its pane stayed in the session of the task its one work entry names (acer dev2, #2313, 28 Dec), and one line for each slot with work left that the tick does not free (#2324)
+python	+4	#2320	the sub-9 grade in a PR review or review comment refused in the tick and the merge re-read (rule 2, #2320 gap 3)
+python	+1	#2320	the hotfix label first in the job order (#2320 slice 3)
