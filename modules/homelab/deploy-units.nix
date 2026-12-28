@@ -124,7 +124,7 @@ in
             needsOnlyToBuild = lib.mkOption {
               type = lib.types.bool;
               default = false;
-              description = "Ask the needs only when the deploy would build: deploy-due --needs counts the heavy builds at the due rev, at 0 runs with none of them, else needs nix-builder-window active (for the fleet builder) and each one reachable; the timer need not sit inside their windows.";
+              description = "Ask the needs only when the deploy would build: deploy-due --needs runs with none of them when the building store already holds the deploy profile at the due rev, else needs nix-builder-window active (for the fleet builder) and each one reachable; the timer need not sit inside their windows.";
             };
           };
         }

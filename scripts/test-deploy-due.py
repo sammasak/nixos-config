@@ -157,7 +157,9 @@ elif name == "nix":
     if args[0] == "eval" and os.environ.get("FAKE_VIEW_FAIL"):
         print("error: attribute 'toplevel' missing", file=sys.stderr)
         sys.exit(1)
-    if args[0] == "eval":
+    if args[0] == "eval" and args[-1].endswith("profiles.system.path.outPath"):
+        print("/nix/store/" + graph.get("profile", "0p-profile"))
+    elif args[0] == "eval":
         print(json.dumps({"drv": "/nix/store/" + graph["top"], "caches": graph["caches"], "keys": graph["keys"]}))
     elif args[:2] == ["config", "show"]:
         print(" ".join(graph["local_" + args[2].replace("-", "_")]))
@@ -403,64 +405,50 @@ def main():
         check(had and rc == 0 and ran and heavy == "unknown" and not (state / "lenovo.drv").exists(),
               f"a view that does not evaluate: the count is unknown and no STATE/HOST.drv is left ({had}, {rc}, {err!r})")
 
-        def needed(keep=False, **env):
+        def needed(*extra, **env):
             (state / "lenovo.rev").write_text(HEAD + "\n")
-            if not keep:
-                for f in ("lenovo.drv", "lenovo.heavy"):
-                    (state / f).unlink(missing_ok=True)
             for f in ("nix-argv.reach", "nix-argv.calls"):
                 (t / f).unlink(missing_ok=True)
-            rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--target", "lenovo",
+            rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--target", "lenovo", *extra,
                           "--unit", "nix-builder-window.service", "--node", "msi-ms7758", "--", str(bins / "nix"), **env)
             reach = (t / "nix-argv.reach").read_text().split() if (t / "nix-argv.reach").exists() else []
-            heavyf = state / "lenovo.heavy"
-            return rc, err, heavyf.read_text().strip() if heavyf.exists() else None, reach
-
-        def shown():
             f = t / "nix-argv.calls"
-            return [c for c, _ in map(json.loads, f.read_text().splitlines())
-                    if c[:2] == ["derivation", "show"]] if f.exists() else []
-        cached = graph("needs-cached.json", target=["0a-a", "0b-b", "0c-c"])
-        rc, err, heavy, reach = needed(FAKE_GRAPH=cached)
-        check(rc == 0 and heavy == "0" and reach == [] and "no builder needed" in err,
-              f"--needs at 0 heavy builds: exit 0, and neither the window nor msi is asked, so black-pi deploys a "
-              f"built closure while msi is off (#2320) ({rc}, {heavy}, {reach}, {err!r})")
-        rc, err, heavy, reach = needed(keep=True, FAKE_GRAPH=cached)
-        check(rc == 0 and heavy == "0" and shown() != [],
-              f"--needs takes a 0 again, never reusing it, so a stale 0 cannot skip the builder ({shown()})")
-        (t / "nix-argv.calls").unlink(missing_ok=True)
-        rc, err = run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--",
-                      str(bins / "nix"), FAKE_GRAPH=cached)
-        check(rc == 0 and shown() == [] and "0 heavy builds" in err,
-              f"--run reuses the count this run's --needs took after the due check: no derivation is shown again "
-              f"({shown()}, {err!r})")
-        (state / "lenovo.rev").write_text(HEAD + "\n")
-        (t / "nix-argv.calls").unlink(missing_ok=True)
-        run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--", str(bins / "nix"),
-            FAKE_GRAPH=cached)
-        check(shown() != [], f"a count older than the due check's STATE/HOST.rev is taken again by --run ({shown()})")
-        rc, err, heavy, reach = needed()
-        check(rc == 1 and heavy == "2" and reach == [] and "nix-builder-window.service is not active" in err,
-              f"--needs above 0 with the builder window closed: skipped, and msi is never contacted "
-              f"({rc}, {heavy}, {reach}, {err!r})")
-        rc, err, heavy, reach = needed(keep=True, FAKE_ACTIVE_UNITS="nix-builder-window.service")
-        check(rc == 0 and reach == ["deploy@msi-ms7758"] and shown() == [],
-              f"--needs above 0 with the window open: msi asked once and answering, exit 0; the rev's count is "
-              f"reused, not taken again ({rc}, {reach}, {shown()}, {err!r})")
-        rc, err, heavy, reach = needed(FAKE_ACTIVE_UNITS="nix-builder-window.service", FAKE_SSH_RC="255")
+            calls = [c for c, _ in map(json.loads, f.read_text().splitlines())] if f.exists() else []
+            return rc, err, reach, calls
+
+        built = graph("needs-built.json", local_store=["0a-a", "0b-b", "0p-profile"])
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=built)
+        check(rc == 0 and reach == [] and "is built: no builder needed" in err
+              and [c[0] for c in calls] == ["eval", "path-info"]
+              and calls[0][-1] == f"{flake}?rev={HEAD}#deploy.nodes.lenovo.profiles.system.path.outPath"
+              and not any(a.startswith("ssh-ng://") for a in calls[1]),
+              f"--needs with the deploy profile at the due rev in this store: exit 0, neither the window nor msi asked, "
+              f"so black-pi deploys a built closure while msi is off (#2320) ({rc}, {reach}, {calls}, {err!r})")
+        light = graph("needs-light.json", target=["0a-a", "0b-b", "0c-c"])
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light)
+        check(rc == 1 and reach == [] and "would build and nix-builder-window.service is not active" in err,
+              f"--needs with every heavy build cached but the profile not built here: the toplevel and the light "
+              f"derivations still build, so a closed window skips and msi is never contacted ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light,
+                                       FAKE_ACTIVE_UNITS="nix-builder-window.service")
+        check(rc == 0 and reach == ["deploy@msi-ms7758"],
+              f"--needs, not built, window open: msi asked once and answering, exit 0 ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light,
+                                       FAKE_ACTIVE_UNITS="nix-builder-window.service", FAKE_SSH_RC="255")
         check(rc == 1 and reach == ["deploy@msi-ms7758"] and "msi-ms7758 down or asleep" in err,
-              f"--needs above 0 with msi not answering: skipped ({rc}, {reach}, {err!r})")
-        rc, err, heavy, reach = needed(FAKE_GRAPH=broken)
-        check(rc == 1 and heavy == "unknown" and reach == [],
-              f"--needs with an unknown count needs the builder like a heavy one ({rc}, {heavy}, {err!r})")
-        rc, err, heavy, reach = needed(keep=True, FAKE_GRAPH=broken, FAKE_ACTIVE_UNITS="nix-builder-window.service")
-        check(rc == 0 and heavy == "unknown" and shown(),
-              f"an unknown count is never reused: --needs counts again ({rc}, {heavy}, {shown()})")
+              f"--needs, not built, msi not answering: skipped ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=built, FAKE_VIEW_FAIL="1")
+        check(rc == 1 and reach == [] and "could not tell whether lenovo" in err,
+              f"--needs whose profile does not evaluate is not built: the window closed skips it ({rc}, {err!r})")
+        on_target = graph("needs-target.json", target=["0p-profile"])
+        rc, err, reach, calls = needed(FAKE_GRAPH=on_target)
+        check(rc == 0 and reach == [] and len(calls) == 2 and "ssh-ng://deploy@lenovo" in calls[1],
+              f"--needs without --build-on local asks the target's store over ssh-ng ({rc}, {calls}, {err!r})")
         rc, err = run("--state", str(state), "--needs", "lenovo", "--flake", flake, "--", str(bins / "nix"))
         check(rc == 2 and "--needs needs --flake BASE, --target TARGET and nix after --" in err,
               f"--needs without its target is a usage error ({rc})")
         (state / "lenovo.rev").unlink()
-        (state / "lenovo.heavy").unlink()
+        (state / "lenovo.heavy").unlink(missing_ok=True)
         rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
         check(rc == 1 and "no rev in" in err and not (state / "asus-b460m.sha").exists(),
               f"--record without a rev from the due check refuses and writes no sha ({rc}, {err!r})")

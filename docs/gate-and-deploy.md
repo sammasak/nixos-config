@@ -79,8 +79,9 @@ magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no 
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
 `needs` does not answer ssh; black-pi asks its builder msi only when its deploy would build (`needsOnlyToBuild`:
-`deploy-due --needs` counts the heavy builds at the due rev, and above 0 or unknown needs nix-builder-window active, then
-msi answering, so a closed window never contacts msi; at 0 it deploys a built closure with msi off, #2320); main's head is already its recorded sha, or the scheduled gate
+`deploy-due --needs` deploys with msi off when lenovo's store already holds black-pi's deploy profile at the due rev,
+so nothing builds, light derivations included, #2320; else, unknown included, it needs nix-builder-window active, then
+msi answering, so a closed window never contacts msi); main's head is already its recorded sha, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
 `/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
