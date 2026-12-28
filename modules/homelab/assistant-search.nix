@@ -77,7 +77,6 @@ in
             "json"
           ];
           ban_time_on_fail = 30;
-          max_ban_time_on_fail = 120;
           suspended_times = {
             SearxEngineAccessDenied = 600;
             SearxEngineCaptcha = 3600;
