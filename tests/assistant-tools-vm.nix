@@ -189,6 +189,16 @@ acerPkgs.testers.runNixOSTest {
         return new, json.dumps(posts[-1]["body"])
 
 
+    def cgroup(when):
+        root = "/sys/fs/cgroup/system.slice/assistant.service"
+        current = int(machine.succeed(f"cat {root}/memory.current").strip())
+        stat = dict(line.split(" ", 1) for line in machine.succeed(f"cat {root}/memory.stat").strip().splitlines())
+        events = dict(line.split(" ", 1) for line in machine.succeed(f"cat {root}/memory.events").strip().splitlines())
+        parts = {k: int(stat[k]) // 1048576 for k in ("anon", "file", "shmem", "kernel") if k in stat}
+        print(f"READING: assistant.service {when}: memory.current {current // 1048576}M, memory.stat (M) {parts}, "
+              f"memory.events max {events.get('max')} oom {events.get('oom')} oom_kill {events.get('oom_kill')}")
+
+
     machine.start()
     machine.wait_for_unit("multi-user.target")
     machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
@@ -246,6 +256,7 @@ acerPkgs.testers.runNixOSTest {
         cap = int(machine.succeed("systemctl show -P MemoryMax assistant.service").strip())
         peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
         print(f"READING: assistant.service MemoryPeak {peak} bytes ({peak // 1048576}M) after the tool calls, MemoryMax {cap // 1048576}M")
+        cgroup("after the tool calls")
         machine.succeed("espeak-ng -v en -w /tmp/speech.wav 'Hello, this is a test of the assistant.'")
         out = machine.succeed(
             f"curl -s -m 600 -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' "
@@ -257,6 +268,7 @@ acerPkgs.testers.runNixOSTest {
         assert "assistant-tools-vm-constant" in final, f"assistant-tools-vm: the tool failed after a transcription: {final[:600]}"
         peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
         print(f"READING: assistant.service MemoryPeak {peak} bytes ({peak // 1048576}M) after a transcription and a tool call, MemoryMax {cap // 1048576}M")
+        cgroup("after a transcription and a tool call")
         assert peak < cap, f"assistant-tools-vm: assistant.service peaked at its cap: {peak} {cap}"
   '';
 }
