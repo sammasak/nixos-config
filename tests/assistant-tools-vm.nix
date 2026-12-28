@@ -83,6 +83,10 @@ acerPkgs.testers.runNixOSTest {
         cores = 2;
         diskSize = 4096;
       };
+      services.prometheus.exporters.node = {
+        enable = true;
+        extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+      };
       assertions = [
         {
           assertion = config.sam.fleet.listeners.gateway-api.port == model;
@@ -91,6 +95,7 @@ acerPkgs.testers.runNixOSTest {
       ];
       systemd = {
         tmpfiles.rules = [
+          "d /run/node-exporter-textfile 0755 root root -"
           "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
         ];
         services = {
