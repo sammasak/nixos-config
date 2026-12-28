@@ -40,7 +40,8 @@ if name == "systemd-run":
     cwd = next(o.split("=", 1)[1] for o in opts if o.startswith("--working-directory="))
     mark = pathlib.Path(os.environ["FAKE_MARK"])
     lock = os.environ.get("FAKE_LOCK")
-    if lock:
+    present = any(o.startswith("--unit=check-present-") for o in opts)
+    if lock and not present:
         with open(lock) as probe:
             try:
                 fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -94,6 +95,15 @@ if name == "nix":
         print(json.dumps(sorted(systems)))
     elif target.endswith(".pkgs.stdenv.hostPlatform.system"):
         print(systems[target.split("#nixosConfigurations.")[1].split(".")[0]], end="")
+    elif args[:2] == ["build", "--dry-run"] and target.startswith(".#checks."):
+        c = target.rsplit(".", 1)[1]
+        if c in os.environ.get("FAKE_PRESENT", "").split():
+            out = pathlib.Path(os.environ["FAKE_MARK"]).with_name(f"{c}-out")
+            out.write_text(os.environ.get(f"FAKE_CLAIM_{c}", "ok"))
+            print(json.dumps([{"drvPath": f"/nix/store/x-{c}.drv", "outputs": {"out": str(out)}}]))
+        else:
+            print(json.dumps([{"drvPath": f"/nix/store/x-{c}.drv", "outputs": {"out": f"/nix/store/x-{c}"}}]))
+            print("these 1 derivations will be built:", file=sys.stderr)
     elif args[0] == "build" and target.startswith(".#checks."):
         c = target.rsplit(".", 1)[1]
         if c in os.environ.get("FAKE_FAIL", "").split():
@@ -147,8 +157,9 @@ def settled(t, log):
     return log
 
 
-def units(log):
-    return [next(a.split("=", 1)[1] for a in e[1:] if a.startswith("--unit=")) for e in log if e[0] == "systemd-run"]
+def units(log, probes=False):
+    named = [next(a.split("=", 1)[1] for a in e[1:] if a.startswith("--unit=")) for e in log if e[0] == "systemd-run"]
+    return [n for n in named if probes or not n.startswith("check-present-")]
 
 
 def records(log, kind):
@@ -235,16 +246,30 @@ def main():
         log = settled(t, log)
         review = [e for e in log if e[0] == "review"]
         starts = [i for i, e in enumerate(log) if e[0] == "systemd-run"]
-        spans = {e[1]: e[2:] for e in log if e[0] == "span"}
+        spans = {e[1]: e[2:] for e in log if e[0] == "span" and not e[1].startswith("check-present-")}
         steps = {s["check"]: s for s in records(log, "gate-step")}
-        after = [c for c, st in steps.items() if int(st.get("wait_seconds", "0")) >= 2]
+        after = [c for c, st in steps.items() if st.get("result") != "pass"]
         check(rc == 0 and len(review) == 1 and starts and log.index(review[0]) < starts[-1]
               and not any(e[0] == "unlocked" for e in log)
               and not any(b < review[0][2] and e > review[0][1] for b, e in spans.values())
-              and len(after) == 1 and steps[after[0]]["result"] == "pass",
+              and steps and after == [],
               f"--lock-yield: past it the runner lets the lock go between units, so a review queued during alpha runs "
-              f"before the next unit, no unit runs unlocked or beside the review, and the next unit's step records "
-              f"its wait ({review}, {after}, {err[-300:]!r})")
+              f"before the next unit, no locked unit runs unlocked or beside the review, and every step passes "
+              f"({review}, {after}, {err[-300:]!r})")
+
+        sf.unlink(missing_ok=True)
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
+                              FAKE_LOCK=str(lock), FAKE_PRESENT="alpha", FAKE_FAIL="alpha")
+        steps = {s["check"]: s for s in records(log, "gate-step")}
+        named = units(log)
+        check(rc == 0 and "check-alpha" not in named and "check-present-alpha" in units(log, True)
+              and steps.get("alpha", {}).get("result") == "pass" and steps["alpha"].get("lock") == "skipped"
+              and "check-beta" in named and "lock" not in steps.get("beta", {"lock": 1})
+              and not any(e[0] == "unlocked" for e in log)
+              and json.loads(sf.read_text()).get("result") == "pass",
+              f"--lock: a check whose output is in the store passes from its unlocked dry run, recorded lock=skipped, "
+              f"and never runs (its build would fail here); one that would build runs under the lock (#2267) "
+              f"({steps}, {named}, {err[-300:]!r})")
 
         sf.unlink(missing_ok=True)
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),

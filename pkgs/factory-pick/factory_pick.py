@@ -4,20 +4,21 @@ host, reap the slots whose claimed job is finished and free them once their pane
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per
 free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once
 per head graded 9 or more and main in each --prove host's idle prove pane, then post Prove: and Main: on the PR; a
-proof that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved
-again next tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on
-new main), one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2
-names the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR
-per repo a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof and its
-comments, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
-whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, with no grade under
-9 on that head in or after its comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>`
-signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on the
-current main (a carry included), that GitHub calls mergeable (behind main is no refusal; a conflict is handed to a
-fix, an uncomputed one waits), that changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor
-its issue, and, under the WIP limit or while factory.prom's last run is not newer than main's head commit (so the
-picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge comment, the
-grade's Evidence: line quoted. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it
+proof that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again
+next tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new
+main), one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2 names
+the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo
+a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof and its comments, a
+linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`, whose last
+grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, with no grade under 9 on that
+head in or after its comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` signature of its
+review claim's own slot, whose newest prove/pr-plus-main status on that head is success on the current main (a carry
+included), that GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one
+waits), that changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, and, under the
+WIP limit or while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not
+yet counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. The WIP
+count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
+distinct awaiting PRs with a host. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it
 waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build (#2073). Dry run
 unless --apply."""
 
@@ -88,6 +89,7 @@ LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
+BATCHES = re.compile(r"^factory_wip_batches_total (\S+)$", re.MULTILINE)
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
@@ -333,6 +335,16 @@ def wip(path: str, now: datetime) -> tuple[int, float] | None:
     if any(v != "0" for v in SOURCE_FAILED.findall(text)):
         log(f"WIP file {path}: a source failed its read, the count is unknown")
         return None
+    batches = BATCHES.search(text)
+    try:
+        n = float(batches.group(1)) if batches else math.nan
+    except ValueError:
+        n = math.nan
+    if batches and not (math.isfinite(n) and n >= 0 and n == int(n)):
+        log(f"WIP file {path}: factory_wip_batches_total {batches.group(1)} is no count, the count is unknown")
+        return None
+    if batches:
+        return int(n), ts
     return len({(s.get("repo"), s.get("pr")) for s in (dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', m))
                                                      for m in AWAITING.findall(text)) if s.get("host")}), ts
 
