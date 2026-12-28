@@ -50,57 +50,63 @@ acerPkgs.testers.runNixOSTest {
       imports = [
         ../modules/core/fleet.nix
         ../modules/homelab/assistant.nix
-        (import ../modules/homelab/assistant-notes.nix { })
         ../modules/homelab/assistant-notes-server.nix
         ../modules/core/memory-budget.nix
         seed
       ];
-      virtualisation = {
-        memorySize = 3072;
-        cores = 2;
-        diskSize = 4096;
+      options.homelab.assistant.notes.directory = acerPkgs.lib.mkOption {
+        type = acerPkgs.lib.types.package;
+        default = notes;
+        readOnly = true;
+        description = "acer's notes directory, declared here as modules/homelab/assistant-notes.nix declares it on every host.";
       };
-      services.prometheus.exporters.node = {
-        enable = true;
-        extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
-      };
-      users.users.lukas.isNormalUser = true;
-      systemd = {
-        tmpfiles.rules = [
-          "d /run/node-exporter-textfile 0755 root root -"
-          "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
-        ];
-        services = {
-          assistant = {
-            after = [
-              "assistant-vm-idp.service"
-              "assistant-notes-vm-gateway.service"
-            ];
-            requires = [ "assistant-vm-idp.service" ];
-            environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
-          };
-          assistant-vm-idp = {
-            wantedBy = [ "multi-user.target" ];
-            serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${pkgs.writeText "people.json" (builtins.toJSON people)}";
-          };
-          assistant-notes-vm-gateway = {
-            wantedBy = [ "multi-user.target" ];
-            serviceConfig = {
-              ExecStart = "${gateway} ${toString config.sam.fleet.listeners.gateway-api.port} /run/assistant-notes-vm-gateway/requests.jsonl";
-              RuntimeDirectory = "assistant-notes-vm-gateway";
+      config = {
+        virtualisation = {
+          memorySize = 3072;
+          cores = 2;
+          diskSize = 4096;
+        };
+        services.prometheus.exporters.node = {
+          enable = true;
+          extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+        };
+        users.users.lukas.isNormalUser = true;
+        systemd = {
+          tmpfiles.rules = [
+            "d /run/node-exporter-textfile 0755 root root -"
+            "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+          ];
+          services = {
+            assistant = {
+              after = [
+                "assistant-vm-idp.service"
+                "assistant-notes-vm-gateway.service"
+              ];
+              requires = [ "assistant-vm-idp.service" ];
+              environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+            };
+            assistant-vm-idp = {
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${pkgs.writeText "people.json" (builtins.toJSON people)}";
+            };
+            assistant-notes-vm-gateway = {
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                ExecStart = "${gateway} ${toString config.sam.fleet.listeners.gateway-api.port} /run/assistant-notes-vm-gateway/requests.jsonl";
+                RuntimeDirectory = "assistant-notes-vm-gateway";
+              };
             };
           };
         };
+        homelab.assistant = {
+          enable = true;
+          inherit port;
+          secretsFile = "/run/assistant-vm.env";
+        };
+        environment.systemPackages = [ signin ];
+        networking.hosts."127.0.0.1" = [ idp ];
+        security.pki.certificateFiles = [ "${tls}/cert.pem" ];
       };
-      homelab.assistant = {
-        enable = true;
-        inherit port;
-        secretsFile = "/run/assistant-vm.env";
-        notes.directory = notes;
-      };
-      environment.systemPackages = [ signin ];
-      networking.hosts."127.0.0.1" = [ idp ];
-      security.pki.certificateFiles = [ "${tls}/cert.pem" ];
     };
 
   testScript =
