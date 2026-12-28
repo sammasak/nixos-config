@@ -59,6 +59,7 @@ acerPkgs.testers.runNixOSTest {
       ../modules/core/fleet.nix
       ../modules/homelab/assistant.nix
       ../modules/homelab/assistant-search.nix
+      ../modules/core/memory-budget.nix
       seed
     ];
     virtualisation = {
@@ -215,7 +216,7 @@ acerPkgs.testers.runNixOSTest {
         print("PASS: pending 401, user 403")
 
     with subtest("SearXNG runs in its own expendable slice, its memory peak under the slice's cap"):
-        unit = dict(l.split("=", 1) for l in machine.succeed(
+        unit = dict(line.split("=", 1) for line in machine.succeed(
             "systemctl show searx.service -p MemoryPeak -p Slice -p OOMScoreAdjust").strip().splitlines())
         cap = int(machine.succeed("systemctl show assistant-search.slice -p MemoryMax --value").strip())
         peak = int(unit["MemoryPeak"])

@@ -18,12 +18,26 @@ let
       }
     }
   '';
+  pinned = {
+    ENABLE_WEB_SEARCH = "True";
+    WEB_SEARCH_ENGINE = "searxng";
+    SEARXNG_QUERY_URL = "http://127.0.0.1:${toString port}/search";
+    WEB_SEARCH_RESULT_COUNT = "3";
+    BYPASS_WEB_SEARCH_WEB_LOADER = "True";
+    BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
+    USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
+    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "legacy"; };
+  };
+  env = config.systemd.services.assistant.environment;
+  overridden = lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned);
   after = {
     requires = [ "assistant-search-secret.service" ];
     after = [ "assistant-search-secret.service" ];
   };
 in
 {
+  imports = [ ./assistant.nix ];
+
   config = lib.mkIf config.homelab.assistant.enable {
     sam.memory.expendable."assistant-search.slice" =
       "the assistant's web search: stateless, so a kill fails one search and the unit restarts; the assistant keeps answering";
@@ -88,16 +102,7 @@ in
           ExecStop = "${nft} destroy table inet assistant-search-port";
         };
       };
-      assistant.environment = {
-        ENABLE_WEB_SEARCH = "True";
-        WEB_SEARCH_ENGINE = "searxng";
-        SEARXNG_QUERY_URL = "http://127.0.0.1:${toString port}/search";
-        WEB_SEARCH_RESULT_COUNT = "3";
-        BYPASS_WEB_SEARCH_WEB_LOADER = "True";
-        BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
-        USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
-        DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "legacy"; };
-      };
+      assistant.environment = pinned;
     };
 
     assertions = [
@@ -107,6 +112,10 @@ in
           && !config.services.searx.openFirewall
           && !config.services.searx.configureUwsgi;
         message = "homelab assistant search: SearXNG must listen on 127.0.0.1 only, from its own searx.service.";
+      }
+      {
+        assertion = overridden == [ ];
+        message = "homelab assistant search: assistant.service's environment overrides a pinned Open WebUI setting: ${toString overridden}.";
       }
     ];
   };
