@@ -426,9 +426,16 @@ def main():
               f"--needs at 0 heavy builds: exit 0, and neither the window nor msi is asked, so black-pi deploys a "
               f"built closure while msi is off (#2320) ({rc}, {heavy}, {reach}, {err!r})")
         (t / "nix-argv.calls").unlink(missing_ok=True)
-        rc, err, ran, heavy = refuse([], FAKE_GRAPH=cached)
-        check(rc == 0 and ran and heavy == "0" and shown() == [],
-              f"--run reuses the count --needs left for the same rev: no derivation is shown again ({shown()})")
+        rc, err = run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--",
+                      str(bins / "nix"), FAKE_GRAPH=cached)
+        check(rc == 0 and shown() == [] and "0 heavy builds" in err,
+              f"--run reuses the count this run's --needs took after the due check: no derivation is shown again "
+              f"({shown()}, {err!r})")
+        (state / "lenovo.rev").write_text(HEAD + "\n")
+        (t / "nix-argv.calls").unlink(missing_ok=True)
+        run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--", str(bins / "nix"),
+            FAKE_GRAPH=cached)
+        check(shown() != [], f"a count older than the due check's STATE/HOST.rev is taken again by --run ({shown()})")
         rc, err, heavy, reach = needed()
         check(rc == 1 and heavy == "2" and reach == [] and "nix-builder-window.service is not active" in err,
               f"--needs above 0 with the builder window closed: skipped, and msi is never contacted "
