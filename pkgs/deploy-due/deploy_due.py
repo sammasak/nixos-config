@@ -96,8 +96,9 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
-    whose body is unread or whose NAME is not there is unknown, and so is every one while STATE/HOST.boot exists (the
-    rev runs only after a reboot). Each PR of the range without a line gets one batch entry, check "batch": every
+    whose body is unread, whose NAME is not there or whose line starting Live-check: is not that form is unknown,
+    and so is every one while STATE/HOST.boot exists (the rev runs only after a reboot). Each PR of the range with no
+    line starting Live-check: gets one batch entry, check "batch": every
     liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
     whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
     with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
@@ -139,6 +140,7 @@ STORE = "/nix/store/"
 MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+LIVE_ANY = re.compile(r"^Live-check:.*$", re.MULTILINE)
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
 CGROUP = pathlib.Path(os.environ.get("DEPLOY_DUE_CGROUP", "/proc/self/cgroup"))
 
@@ -518,8 +520,8 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
             say(f"could not read the body of #{pr}: {failure(e)}: unknown")
             checks[pr] = None
             continue
-        line = LIVE_LINE.search(body)
-        checks[pr] = line[1] if line else ""
+        line, bad = LIVE_LINE.search(body), LIVE_ANY.search(body)
+        checks[pr] = line[1] if line else bad[0].strip() if bad else ""
     return checks
 
 

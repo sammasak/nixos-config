@@ -100,8 +100,8 @@ pypdf) and embedded; a file of up to 50000 characters still goes into the prompt
 `FULL_TEXT_THRESHOLD`), a larger one or a Knowledge collection by its best chunks (`RETRIEVAL_FULL_CONTEXT=False`).
 Retrieval query generation is off: the user's message is the query. Every chat runs native function calling with
 built-in tools off (#2365). Upstream 0.14.3 then skips model Knowledge, folder files and the forced web search; a
-three-line commit on the fork's `homelab` branch (`open_webui.utils.middleware`), which `pkgs/open-webui/default.nix`
-builds since #2368, runs all three when built-in tools are off. So a Knowledge collection (#2279) attached to a model
+three-line commit on the fork's `homelab` branch (`open_webui.utils.middleware`), which the `open-webui` flake input
+builds (#2368, #2379), runs all three when built-in tools are off. So a Knowledge collection (#2279) attached to a model
 is retrieved into the one model call of each message, and one picked in a chat with `#` is retrieved like an attached
 file. Only the web search path of that commit has a test (`assistant-search-vm`); model Knowledge and folder files
 inside a chat are not read live yet.
