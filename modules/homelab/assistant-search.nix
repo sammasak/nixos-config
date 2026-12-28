@@ -50,7 +50,6 @@ in
           "duckduckgo"
           "brave"
           "bing"
-          "wikipedia"
         ];
         engines = [
           {
@@ -60,10 +59,6 @@ in
           {
             name = "bing";
             disabled = false;
-          }
-          {
-            name = "wikipedia";
-            display_type = [ "list" ];
           }
         ];
         outgoing = {

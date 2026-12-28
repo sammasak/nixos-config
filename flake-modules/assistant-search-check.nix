@@ -36,7 +36,9 @@ in
                 }
               ];
             }).config.rawTestDerivation;
-          expectedBuilderLogEntries = [ "assistant-search-vm: fewer than three general engines are enabled" ];
+          expectedBuilderLogEntries = [
+            "assistant-search-vm: the enabled general engines are not exactly the declared three"
+          ];
         };
       };
     };
