@@ -3,12 +3,14 @@
 
 It prints where to mint the new value and pages that link to homelab-owner as the ntfy Click, reads the value with no
 echo, refuses one of the wrong shape, writes it JSON-encoded into a 0600 file in $XDG_RUNTIME_DIR, sets it with
-`sops set --value-file` so it never reaches an argv, deletes the file and decrypt-checks the result. No value is
+`sops set --value-file` (or, for a file not yet in the tree, `sops encrypt` of a one-key document under the file's
+creation rule) so it never reaches an argv, deletes the file and decrypt-checks the result. No value is
 printed, logged or paged. The changed file is left for a commit and deploy; revoke the old value once hosts read the new
 one. The Claude token is minted by `claude setup-token`, which shows it in its own session; this script never does.
 
 Usage: rotate-secret.py NAME [--ntfy URL]"""
 import argparse
+import functools
 import getpass
 import json
 import os
@@ -61,6 +63,11 @@ ROTATIONS = {
         "regenerate the nix access token (read-only contents of the private flake inputs), paste it",
         re.compile(r"github_pat_[A-Za-z0-9_]{20,}|ghp_[A-Za-z0-9]{36}"),
         lambda new, _old: f"access-tokens = github.com={new}"),
+    "github-assistant": Rotation(
+        "github/assistant-read.yaml", ("token",), "https://github.com/settings/personal-access-tokens/new",
+        "create a fine-grained token: resource owner sammasak, the repositories the assistant may read, read-only "
+        "Contents, Issues and Pull requests (Metadata comes with them), nothing else, an expiry; paste it",
+        re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
     "tailscale": Rotation(
         "homelab/tailscale.yaml", ("tailscale", "authkey"), "https://login.tailscale.com/admin/settings/keys",
         "generate a reusable auth key, paste it", re.compile(r"tskey-auth-[A-Za-z0-9-]{10,}")),
@@ -88,11 +95,17 @@ def page(url: str, name: str, r: Rotation) -> bool:
 
 
 def write(r: Rotation, value: str) -> None:
+    new = not (SECRETS / r.file).exists()
+    document: object = value
     fd, tmp = tempfile.mkstemp(dir=os.environ.get("XDG_RUNTIME_DIR") or "/dev/shm", prefix="rotate-secret-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(value))
-        sops("set", "--value-file", r.file, r.index, tmp)
+            f.write(json.dumps(functools.reduce(lambda v, k: {k: v}, reversed(r.path), document) if new else value))
+        if new:
+            sops("encrypt", "--filename-override", r.file, "--input-type", "json", "--output-type", "yaml",
+                 "--output", r.file, tmp)
+        else:
+            sops("set", "--value-file", r.file, r.index, tmp)
     finally:
         os.unlink(tmp)
 

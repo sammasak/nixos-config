@@ -104,7 +104,7 @@ acerPkgs.testers.runNixOSTest {
       for m in (acer, lenovo):
           m.wait_for_unit("sshd.service")
       acer.wait_for_unit("webhook.service")
-      acer.wait_for_unit("fleet-status-port-firewall.service")
+      acer.wait_for_unit("assistant-port-firewall.service")
       acer.succeed(
           "nft add table inet probe",
           "nft add chain inet probe out '{ type filter hook output priority 0; }'",
