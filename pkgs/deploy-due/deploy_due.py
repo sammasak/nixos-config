@@ -58,8 +58,10 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     OnSuccess) and makes --record say mode=boot; a live one removes it. An unreadable link on either side exits 1 and
     deploys nothing.
 deploy-due --repo URL --record HOST
-    one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
-    wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
+    one platform `deploy` record (result=ok; prev, the first 7 of STATE/HOST.sha before it, none without one, so
+    prev..sha is the batch it deployed, as in --healthy's and --record-failure's records; seconds since
+    deploy-HOST.service's ExecStart began, so the deploy lane's wait counts and its conditions do not) for the rev
+    --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
     exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
     heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
@@ -262,6 +264,11 @@ def seconds(unit: str) -> str:
     return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
 
 
+def last_good(state: pathlib.Path, host: str) -> str:
+    was = rev_in(state / f"{host}.sha")
+    return "none" if was == "unknown" else was[:7]
+
+
 def write(state: pathlib.Path, name: str, sha: str) -> None:
     state.mkdir(parents=True, exist_ok=True)
     (state / f".{name}").write_text(sha + "\n")
@@ -414,7 +421,7 @@ def healthy(a: argparse.Namespace) -> int:
     revf = a.state / f"{host}.rev"
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
-                    f"sha={sha}"], check=False)
+                    f"sha={sha}", f"prev={last_good(a.state, host)}"], check=False)
     moved(host, rev_in(revf), "merged", "skipped")
     return 1
 
@@ -562,7 +569,8 @@ def record(a: argparse.Namespace) -> int:
     boot, checked = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
-                          f"heavy_builds={heavy}", f"mode={'boot' if boot else 'switch'}", f"live={checked}"],
+                          f"prev={last_good(a.state, a.record)}", f"heavy_builds={heavy}",
+                          f"mode={'boot' if boot else 'switch'}", f"live={checked}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
@@ -594,7 +602,8 @@ def record_failure(a: argparse.Namespace) -> int:
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     say(f"deploy-{host}.service ended with {result}: recording result=fail for {sha}")
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=fail", f"reason={result}",
-                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}"], check=False)
+                    f"seconds={seconds(f'deploy-{host}.service')}", f"sha={sha}", f"prev={last_good(a.state, host)}"],
+                   check=False)
     moved(host, rev_in(revf), "merged", "failed")
     return 0
 
