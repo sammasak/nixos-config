@@ -1076,6 +1076,9 @@ def main():
         (bstate / "lenovo.rev").write_text(HEAD + "\n")
         rc, err, got, asked = staged_live()
         check(rc == 0 and asked == [] and "no live checks" in err, f"--live again: nothing owed ({asked}, {err!r})")
+        check(text("lenovo.verified") == HEAD + "\n",
+              f"--record after the boot, live=pass, writes the rev to STATE/HOST.verified ({text('lenovo.verified')!r})")
+        (bstate / "lenovo.verified").unlink()
         (bstate / "lenovo.boot").write_text(f"{OTHER} -> {HEAD[:12]}: systemd and kernel a b -> c d\n")
         (bstate / "lenovo.sha").write_text(HEAD[:39] + "c\n")
         rc, err, ran_rs = staged_run([SYSTEMD, KERNEL])
@@ -1085,6 +1088,13 @@ def main():
         rc, err, got, asked = staged_live()
         check(rc == 0 and asked and asked[0][2] == f"repos/o/r/compare/{OTHER}...{HEAD}" and text("lenovo.booted") is None,
               f"--live of that deploy compares from the pre-boot sha ({asked}, {err!r})")
+        early = "c" * 40
+        (bstate / "lenovo.verified").write_text(early + "\n")
+        (bstate / "lenovo.booted").write_text(OTHER + "\n")
+        rc, err, got, asked = staged_live()
+        check(rc == 0 and asked and asked[0][2] == f"repos/o/r/compare/{early}...{HEAD}" and text("lenovo.booted") is None,
+              f"--live after a boot starts at STATE/HOST.verified when it names a sha, the pre-boot sha only without "
+              f"one ({asked}, {err!r})")
 
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
