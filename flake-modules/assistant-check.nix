@@ -57,7 +57,7 @@ let
     WEB_SEARCH_RESULT_COUNT = "3";
     BYPASS_WEB_SEARCH_WEB_LOADER = "True";
     BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
-    DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
+    DEFAULT_MODEL_PARAMS = ''{"function_calling":"native"}'';
   };
   retrieval = {
     BYPASS_EMBEDDING_AND_RETRIEVAL = "False";
@@ -74,7 +74,10 @@ let
     USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
     USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
   };
-  wanted = promptCut // ownerChoice // friendGuard // webSearch // retrieval;
+  toolLoop = {
+    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
+  };
+  wanted = promptCut // ownerChoice // friendGuard // webSearch // retrieval // toolLoop;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -113,7 +116,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), web search through the local SearXNG and every retrieval setting of assistant-knowledge.nix: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), web search through the local SearXNG under native function calling, the tool loop cap and every retrieval setting of assistant-knowledge.nix: $facts"
               exit 1
             fi
             touch $out

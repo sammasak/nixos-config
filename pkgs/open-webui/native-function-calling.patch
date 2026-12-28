@@ -1,0 +1,29 @@
+--- a/backend/open_webui/utils/middleware.py
++++ b/backend/open_webui/utils/middleware.py
+@@ -2703,7 +2703,7 @@
+             if 'system_prompt' in folder.data:
+                 form_data = await apply_system_prompt_to_body(folder.data['system_prompt'], form_data, metadata, user)
+             if 'files' in folder.data:
+-                if metadata.get('params', {}).get('function_calling') == 'legacy':
++                if metadata.get('params', {}).get('function_calling') == 'legacy' or not use_builtin_tools:
+                     form_data['files'] = [
+                         {'type': 'folder', 'id': folder.id},
+                         *form_data.get('files', []),
+@@ -2717,7 +2717,7 @@
+     user_message = get_last_user_message(form_data['messages'])
+     model_knowledge = model.get('info', {}).get('meta', {}).get('knowledge', False)
+ 
+-    if model_knowledge and metadata.get('params', {}).get('function_calling') == 'legacy':
++    if model_knowledge and (metadata.get('params', {}).get('function_calling') == 'legacy' or not use_builtin_tools):
+         await event_emitter(
+             {
+                 'type': 'status',
+@@ -2804,7 +2804,7 @@
+                 await Config.get('user.permissions'),
+             ):
+                 # Skip forced RAG web search when native FC is enabled - model can use web_search tool
+-                if metadata.get('params', {}).get('function_calling') == 'legacy':
++                if metadata.get('params', {}).get('function_calling') == 'legacy' or not use_builtin_tools:
+                     form_data = await chat_web_search_handler(request, form_data, extra_params, user)
+ 
+         if 'image_generation' in features and features['image_generation']:
