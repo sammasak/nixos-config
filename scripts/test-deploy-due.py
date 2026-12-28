@@ -425,6 +425,9 @@ def main():
         check(rc == 0 and heavy == "0" and reach == [] and "no builder needed" in err,
               f"--needs at 0 heavy builds: exit 0, and neither the window nor msi is asked, so black-pi deploys a "
               f"built closure while msi is off (#2320) ({rc}, {heavy}, {reach}, {err!r})")
+        rc, err, heavy, reach = needed(keep=True, FAKE_GRAPH=cached)
+        check(rc == 0 and heavy == "0" and shown() != [],
+              f"--needs takes a 0 again, never reusing it, so a stale 0 cannot skip the builder ({shown()})")
         (t / "nix-argv.calls").unlink(missing_ok=True)
         rc, err = run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--",
                       str(bins / "nix"), FAKE_GRAPH=cached)

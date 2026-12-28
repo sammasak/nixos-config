@@ -43,7 +43,8 @@ let
       {
         first = at (lib.elemAt m 1);
         last =
-          at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3) + (59 - minute) / step * step;
+          at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3)
+          + (59 - minute) / step * step;
       };
   minutes = spec: (times spec).first or null;
   days =
@@ -239,6 +240,10 @@ in
                 ]) hc.needs
                 ++ [
                   "--"
+                  "${pkgs.util-linux}/bin/flock"
+                  "-w"
+                  "3600"
+                  "/run/deploy/lane.lock"
                   "${config.nix.package}/bin/nix"
                 ]
               )

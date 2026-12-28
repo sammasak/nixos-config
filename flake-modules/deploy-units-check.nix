@@ -349,10 +349,11 @@ in
                 OnCalendar = "*-*-* 09..19:00/15";
                 Persistent = false;
               }
-              && lenovo.config.systemd.timers.deploy-lenovo.timerConfig == {
-                OnCalendar = "*-*-* 09..19:07/15";
-                Persistent = false;
-              }
+              &&
+                lenovo.config.systemd.timers.deploy-lenovo.timerConfig == {
+                  OnCalendar = "*-*-* 09..19:07/15";
+                  Persistent = false;
+                }
               && !(c.systemd.timers ? deploy-lenovo)
               && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "*-*-* 09..19:02/15"
               && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10/15"
@@ -497,7 +498,7 @@ in
           pkgs.writeText "deploy-units-seed-pi-off-duty" "ok";
         deploy-units-pi-needs-only-to-build =
           assert expect
-            "black-pi asks msi only to build: no msi reach or window gate among its conditions, but deploy-due --needs after the due check and before the health check, with the window unit, msi and nix (${toString piConds})"
+            "black-pi asks msi only to build: no msi reach or window gate among its conditions, but deploy-due --needs after the due check and before the health check, with the window unit, msi and nix in the deploy lane (#1594) (${toString piConds})"
             (
               let
                 step = lib.elemAt piConds piNeeds;
@@ -513,15 +514,22 @@ in
               && piNeeds < health
               && lib.hasInfix " --target black-pi --build-on local " step
               && lib.hasInfix " --unit nix-builder-window.service --node msi-ms7758 -- " step
+              && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " step
               && lib.hasSuffix "/bin/nix" step
             );
-          assert expect "acer, msi and asus ask nothing of --needs" (
-            lib.all (h: !lib.any (lib.hasInfix "--needs") lenovo.config.systemd.services."deploy-${h}".serviceConfig.ExecCondition) [
-              "acer-swift"
-              "msi-ms7758"
-              "asus-b460m"
-              "lenovo"
-            ]
+          assert expect "acer, msi, asus and lenovo ask nothing of --needs" (
+            lib.all
+              (
+                h:
+                !lib.any (lib.hasInfix "--needs")
+                  lenovo.config.systemd.services."deploy-${h}".serviceConfig.ExecCondition
+              )
+              [
+                "acer-swift"
+                "msi-ms7758"
+                "asus-b460m"
+                "lenovo"
+              ]
           );
           assert expect
             "seeded: black-pi at its real *-*-* 09..19:02/15 but gated on msi for every deploy passes the window check"
@@ -539,7 +547,9 @@ in
           assert expect
             "seeded: msi every 15 min to Mon-Fri 17:00, its last run at 17:45 plus 4 h past power-off where 17:00 alone fits, passes"
             (
-              caught "msi-ms7758 at Mon-Fri 09..17:00/15 is not inside the window of msi-ms7758" (failing lateStep)
+              caught "msi-ms7758 at Mon-Fri 09..17:00/15 is not inside the window of msi-ms7758" (
+                failing lateStep
+              )
             );
           pkgs.writeText "deploy-units-seed-msi-late" "ok";
         deploy-units-seed-deployer-listed =
