@@ -87,6 +87,7 @@ let
   slotMemory = ''max by (node) (container_memory_working_set_bytes{job="cadvisor",cgroup="slots"})'';
   slotMemoryShare = "${slotMemory} / on (node) node:memory_slots_limit_bytes";
   hostMemoryShare = "1 - max by (node) (node_memory_MemAvailable_bytes{${job}}) / on (node) node:memory_total_bytes";
+  wipLimit = 2;
   gpuShare = ''max by (node) (nvidia_smi_memory_used_bytes{job="nvidia-gpu"} / nvidia_smi_memory_total_bytes{job="nvidia-gpu"})'';
   candidates = [
     (named "slots" "Worker slots in use" ""
@@ -104,11 +105,18 @@ let
     (named "model quota" "Free model quota, $1" "quota_group"
       "1 - min by (quota_group) (llm_gateway_quota_remaining_ratio)"
     )
+    (named "wip" "Unread deploy batches (rule 7, limit ${toString wipLimit})" ""
+      "max(factory_wip_batches_total{${job}}) / ${toString wipLimit}"
+    )
   ];
   families = toString (lib.length candidates);
   allLimits = lib.concatStringsSep " or " candidates;
 
   freeSlots = kind: ''sum(factory_free_slots{${job},kind="${kind}"})'';
+  unassigned = state: ''sum(factory_state_unassigned_items{${mine},state="${state}"})'';
+  claimed =
+    state: base: kind:
+    code state "${toString base} + 2 * (${unassigned state} == bool 0) + (${freeSlots kind} > bool 0) * (${unassigned state} > bool 0)";
   lockWaiters = "(sum(worker_heavy_lock_waiters{${job}}) or sum(worker_heavy_lock_held{${job}}) * 0)";
   awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
   deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
@@ -118,9 +126,12 @@ let
   waiting = "(sum by (state) (factory_state_items{${mine}}) > 0)";
   reasons = "(${reasonOf}) and on (state) ${waiting}";
   reasonOf = lib.concatStringsSep " or " [
+    (claimed "ready" 11 "implement")
     (code "ready" "11 + (${freeSlots "implement"} > bool 0)")
     (code "running" "21 + (${lockWaiters} > bool 0)")
+    (claimed "review" 31 "review")
     (code "review" "31 + (${freeSlots "review"} > bool 0)")
+    (claimed "fix" 41 "fix")
     (code "fix" "41 + (${freeSlots "fix"} > bool 0)")
     (code "mergeable" "vector(51)")
     (code "merged_not_live" "61 + (${unread} > bool 0)")
@@ -129,12 +140,15 @@ let
   reasonText = {
     "11" = "Every slot that takes implement jobs is busy";
     "12" = "A slot is free: the picker has not claimed the item";
+    "13" = "Claimed: a worker has it and has not started building";
     "21" = "A worker is building it";
     "22" = "A build is waiting for the heavy lock";
     "31" = "No slot that takes review jobs is free";
     "32" = "A review slot is free: the picker has not started the review";
+    "33" = "Claimed: a reviewer is grading it";
     "41" = "No slot that takes fix jobs is free";
     "42" = "A fix slot is free: the picker has not started the fix";
+    "43" = "Claimed: a worker is fixing it";
     "51" = "Waiting for the coordinator to merge it into main";
     "61" = "Merged: waiting for a deploy to its host";
     "62" = "Deployed: waiting for a live reading on the host";
@@ -328,7 +342,7 @@ in
         }
       )
       (tile "Limits measured"
-        "How many of the ${families} kinds of limit have data now: slots, job kinds, heavy lock, slot memory, host memory, GPU memory and model quota. Fewer than ${families} means the tightest limit was picked without the missing ones."
+        "How many of the ${families} kinds of limit have data now: slots, job kinds, heavy lock, slot memory, host memory, GPU memory, model quota and unread deploy batches. Fewer than ${families} means the tightest limit was picked without the missing ones."
         (grid 10 0 4 4)
         "none"
         "count(count by (family) (${allLimits}))"
@@ -385,7 +399,7 @@ in
       {
         type = "bargauge";
         title = "Every measured limit, fullest first";
-        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, and the free model quota used today. Amber from 80 %, red at 100 %.";
+        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}. Amber from 80 %, red at 100 %.";
         datasource = prom;
         gridPos = grid 0 4 14 11;
         targets = [ (instant "A" "sort_desc(${allLimits})" "{{limit}}") ];
@@ -430,10 +444,9 @@ in
 
             | Missing | Who should write it |
             | --- | --- |
-            | The plan's token limit for Claude Code and Codex, and how much of it is used | no exporter reads it: **limit not known** |
+            | The plan's token limit for Claude Code and Codex, and how much of it is used | no exporter reads it: **limit not known**. Claude Code's status line caches its five-hour and seven-day use in `~/.cache/claude-code/rate-limits.json` (docs/claude-usage.md); an exporter could read that |
             | GitHub API rate left | factory-outcomes |
-            | Host-changing merges with no live reading, against the limit of 2 | factory-outcomes |
-            | Who holds the heavy lock | worker-metrics (it writes held or not, and who waits) |
+            | Who holds the heavy lock | worker-metrics (it writes held or not, who waits, and per slot whether the slot has the lock open, held or waited for) |
             | Why an item is on hold | factory-outcomes |
             | Changes with no issue (unlinked) | factory-outcomes |
             | Cost of Codex and gateway tokens | the harness telemetry |
@@ -681,7 +694,7 @@ in
       (section "Where work is stuck and why" 36)
       (
         sheet "Work item states against their limits, with the reason"
-          "One row per work item state, the most overdue first: how many items are in it, how many of them no worker holds, how long the oldest has waited, the state's limit, and why the items wait. The reason is worked out from free slots, the heavy lock and deploy records; it is the likeliest cause for the state, not a reading of each item."
+          "One row per work item state, the most overdue first: how many items are in it, how many of them no worker holds, how long the oldest has waited, the state's limit, and why the items wait. The reason is worked out from free slots, worker claims, the heavy lock and deploy records; it is the likeliest cause for the state, not a reading of each item."
           (grid 0 37 24 9)
           [
             (table "A" "sum by (state) (factory_state_items{${mine}})")
