@@ -87,7 +87,6 @@ let
         file_context = true;
       };
     };
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
@@ -154,7 +153,9 @@ let
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
+    || (
+      builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name && env.${name} != ""
+    );
 in
 {
   imports = [
