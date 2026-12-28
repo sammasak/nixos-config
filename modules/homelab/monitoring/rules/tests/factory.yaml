@@ -399,16 +399,16 @@ tests:
       - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="stuck"}'
         values: '1x40'
     alert_rule_test:
-      - eval_time: 29m
+      - eval_time: 14m
         alertname: FactorySlotStuck
         exp_alerts: []
-      - eval_time: 31m
+      - eval_time: 16m
         alertname: FactorySlotStuck
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, state: stuck}
             exp_annotations:
               summary: "1 slots on acer-swift are stuck"
-              description: "For 30 min 1 slots on acer-swift have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
+              description: "For 15 min 1 slots on acer-swift have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
               query: 'factory_slots{job="node-exporter",state="stuck"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
@@ -419,16 +419,16 @@ tests:
       - series: 'factory_pick_last_success_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
         values: '0x20'
     alert_rule_test:
-      - eval_time: 14m
+      - eval_time: 9m
         alertname: FactoryPickStale
         exp_alerts: []
-      - eval_time: 16m
+      - eval_time: 11m
         alertname: FactoryPickStale
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
             exp_annotations:
-              summary: "factory-pick has not succeeded for 16m 0s"
-              description: "The picker on lenovo-21CB001PMX last finished a tick 16m 0s ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
+              summary: "factory-pick has not succeeded for 11m 0s"
+              description: "The picker on lenovo-21CB001PMX last finished a tick 11m 0s ago (every 5 min when well), at least one tick failed or did not run: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
               query: 'time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
