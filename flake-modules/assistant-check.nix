@@ -55,7 +55,10 @@ let
     ENABLE_CONTEXT_COMPACTION = "True";
     CONTEXT_COMPACTION_TOKEN_CAP = "80000";
   };
-  wanted = promptCut // ownerChoice;
+  friendGuard = {
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+  };
+  wanted = promptCut // ownerChoice // friendGuard;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
