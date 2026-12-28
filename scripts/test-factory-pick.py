@@ -1494,6 +1494,16 @@ def check_free(tmp):
           f"a review claim whose PR merged before its Done:, its pane still in the session of o/r#20 and one work "
           f"entry r-20 (acer dev2, #2313, 28 Dec): /exit, then snapshot, reset, keep, idle-restart and Freed: on the "
           f"PR ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running"), issue(30, 2, "agent:pool-ready")]},
+             "comments": {"o/r#21": review, "o/r#7": [claim(2, "dev1", "implement"),
+                                                      comment(3, "Timeout: acer-swift-dev1"),
+                                                      comment(4, "Freed: acer-swift-dev1")]}}
+    r = run(tmp, stale, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites()[-1:] == [freed_on(21)]
+          and "/7/comments" not in str(r.ghwrites()) and "reaped, task r-20 freed" in r.err,
+          f"the same with an older timed-out and freed claim of the slot on an open issue (#2139): the closed PR's newer "
+          f"claim is the slot's last, so it is reaped and freed on the PR, nothing on #7 ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     for what, override in [
             ("a work entry of another task", {"named": {"acer-swift/dev1": ["r-7"]}}),
             ("no named work entry", {"named": {}}),

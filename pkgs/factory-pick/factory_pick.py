@@ -706,11 +706,13 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             log(f"{sid}: {entries:g} entries in its work dir, its machine reads {h.machines.get(s['slot'])!r}, "
                 "not freed")
             continue
-        held = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
-        if sid in busy and (held is not None or (locked or {}).get((s["host"], s["slot"]))):
+        if (locked or {}).get((s["host"], s["slot"])):
             continue
-        prior = held or max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
-                             if (m := CLAIM.fullmatch(b)) and m.group(1) == sid), key=lambda c: c.id, default=None)
+        held = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
+        prior = max([*([held] if held else []), *(Claim(i, m.group(1), m.group(2), it) for it in ended or []
+                                                   for i, b in it.comments
+                                                   if (m := CLAIM.fullmatch(b)) and m.group(1) == sid)],
+                    key=lambda c: c.id, default=None)
         on = h.runs.get(s["slot"], [])
         if prior is None:
             log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes in its session, no open claim and no "
@@ -718,7 +720,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         freed_at = max((i for i, b in prior.item.comments if i > prior.id and b.split("\n", 1)[0] == f"Freed: {sid}"),
                        default=0)
-        if held is not None and not freed_at:
+        if prior is held and not freed_at:
+            continue
+        if on and prior is held:
+            log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes in its session after its freed claim on "
+                f"the open {prior.item.key}, left to its Unmatched: count")
             continue
         if on:
             tail = h.tails.get(on[0], [])[:2]
@@ -994,7 +1000,13 @@ def main() -> int:
     except Failed as e:
         log(f"{e}; no work entry is named this tick")
         entry_names = {}
-    claimed = {m.group(1) for it in items for _, b in it.comments if (m := CLAIM.fullmatch(b))}
+    newest: dict[str, tuple[int, Item]] = {}
+    for it in items:
+        for i, b in it.comments:
+            if (m := CLAIM.fullmatch(b)) and i > newest.get(m.group(1), (0, it))[0]:
+                newest[m.group(1)] = (i, it)
+    claimed = {sid for sid, (i, it) in newest.items()
+               if not any(j > i and b.split("\n", 1)[0] == f"Freed: {sid}" for j, b in it.comments)}
     left = {sid for s in slots if len(got) == len(a.repo) and hosts.get(s["host"])
             and (work or {}).get((s["host"], s["slot"])) and not (locked or {}).get((s["host"], s["slot"]))
             and (sid := f"{s['host']}-{s['slot']}") not in claimed}
