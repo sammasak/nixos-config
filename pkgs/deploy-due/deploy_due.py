@@ -439,7 +439,8 @@ def needs(a: argparse.Namespace, prefix: list[str]) -> int:
         return 1
     store = [] if a.build_on == "local" else ["--store", f"ssh-ng://deploy@{a.target}"]
     try:
-        path = nix(prefix, "eval", "--raw", f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path.outPath").strip()
+        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path.outPath"
+        path = nix(prefix, "eval", "--raw", node).strip()
         built = path in present(prefix, store, [path])
     except (subprocess.CalledProcessError, OSError, ValueError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
@@ -662,7 +663,8 @@ def main(argv: list[str]) -> int:
     mode.add_argument("host", nargs="?")
     p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating; with --needs: "
                    "one that must be active when HOST's deploy would build")
-    p.add_argument("--node", action="append", default=[], help="with --needs: a node that must answer ssh when HOST's deploy would build")
+    p.add_argument("--node", action="append", default=[],
+                   help="with --needs: a node that must answer ssh when HOST's deploy would build")
     p.add_argument("--flake", help="with --run or --live: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run, --live or --pending: the host deploy-rs logs in to")
     p.add_argument("--github", help="with --live: the OWNER/NAME whose PRs gh reads")
