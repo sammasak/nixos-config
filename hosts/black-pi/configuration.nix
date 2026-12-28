@@ -13,6 +13,7 @@
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/loki.nix
     ../../modules/homelab/journal-collector.nix
+    ../../modules/homelab/fleet-status.nix
   ];
 
   homelab = {

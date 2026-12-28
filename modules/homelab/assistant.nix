@@ -70,31 +70,43 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON {
-      capabilities = {
-        builtin_tools = false;
-        file_context = true;
-      };
-    };
+    DEFAULT_MODEL_METADATA = builtins.toJSON (
+      {
+        capabilities = {
+          builtin_tools = false;
+          file_context = true;
+        };
+      }
+      // lib.optionalAttrs (cfg.toolServers != { }) {
+        toolIds = lib.mapAttrsToList toolId cfg.toolServers;
+      }
+    );
     BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "False";
-    ENABLE_NOTES = "False";
-    ENABLE_CANVAS = "False";
-    ENABLE_ARTIFACTS = "False";
-    ENABLE_CALENDAR = "False";
-    ENABLE_AUTOMATIONS = "False";
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
     ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
-    TOOL_SERVER_CONNECTIONS = "[]";
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = "[]";
-    ENABLE_TETHER = "False";
+    ENABLE_TETHER = "True";
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
     ENABLE_SUBAGENTS = "False";
     ENABLE_SEARCH_QUERY_GENERATION = "False";
     ENABLE_IMAGE_GENERATION = "False";
@@ -110,6 +122,28 @@ let
     AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
+  toolId = name: s: if s.type == "mcp" then "server:mcp:${name}" else "server:${name}";
+  connection =
+    name: s:
+    {
+      inherit (s) type url path;
+      auth_type = "none";
+      key = "";
+      config = {
+        enable = true;
+      }
+      // lib.optionalAttrs (s.functions != [ ]) {
+        function_name_filter_list = lib.concatStringsSep "," s.functions;
+      };
+      info = {
+        id = name;
+        inherit (s) name description;
+      };
+    }
+    // lib.optionalAttrs (s.spec != null) {
+      spec_type = "json";
+      inherit (s) spec;
+    };
   env = config.systemd.services.assistant.environment;
   forbidden =
     name:
@@ -139,6 +173,51 @@ in
       type = secretPath;
       default = null;
       description = "An environment file outside the store, read by systemd, with OPENAI_API_KEY set to the llm-gateway's assistant project key; without it no model answers.";
+    };
+    toolServers = mkOption {
+      default = { };
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS and attached to every chat (toolIds in DEFAULT_MODEL_METADATA). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            type = mkOption {
+              type = types.enum [
+                "openapi"
+                "mcp"
+              ];
+              description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
+            };
+            url = mkOption {
+              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
+              description = "The server's base URL, on loopback.";
+            };
+            path = mkOption {
+              type = types.str;
+              default = "";
+              description = "The OpenAPI spec's path under url, when spec is null.";
+            };
+            spec = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "The OpenAPI spec as JSON, sent inline (spec_type json); null: fetched from url and path.";
+            };
+            name = mkOption {
+              type = types.str;
+              description = "The name the admin menu shows.";
+            };
+            description = mkOption {
+              type = types.str;
+              default = "";
+              description = "The description the admin menu shows.";
+            };
+            functions = mkOption {
+              type = types.listOf (types.strMatching "[a-z_]+");
+              default = [ ];
+              description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
+            };
+          };
+        }
+      );
     };
   };
 
