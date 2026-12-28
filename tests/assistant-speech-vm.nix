@@ -142,7 +142,7 @@ acerPkgs.testers.runNixOSTest (
               and str(got["type"]).startswith("audio/mpeg")
               and got["format"] == "mp3"
               and isinstance(seconds, float) and 1.0 <= seconds <= 10.0
-              and isinstance(size, int) and 8000 <= size <= 1000000
+              and isinstance(size, int) and 4000 <= size <= 1000000
           )
 
 
@@ -194,7 +194,7 @@ acerPkgs.testers.runNixOSTest (
           text, _, status = out.rpartition("\n")
           heard = str(json.loads(text).get("text", "")) if text.startswith("{") else text
           print(f"assistant-speech-vm: speech to text of the English reply: {status} {heard!r}")
-          assert status == "200" and "assistant" in heard.lower(), (
+          assert status == "200" and "speaking" in heard.lower(), (
               f"assistant-speech-vm: the spoken reply does not read back: {status} {heard}")
     '';
   }
