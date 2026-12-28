@@ -117,7 +117,7 @@ acerPkgs.testers.runNixOSTest {
           for check, command in CHECKS.items():
               user = f"fleet-status-{check}"
               for line in lines:
-                  got = acer.execute(f"{SSH} {user}@{LENOVO} {shlex.quote(line)} 2>&1 </dev/null")[1]
+                  got = acer.execute(f"{SSH} -- {user}@{LENOVO} {shlex.quote(line)} 2>&1 </dev/null")[1]
                   status, _ = lenovo.execute("test -e /tmp/pwned")
                   assert status != 0, f"fleet-status-vm: a command outside the allow-list ran: {user} {line!r} {got!r}"
                   want = lenovo.succeed(f"runuser -u {user} -- bash -c {shlex.quote(command)} 2>&1")
@@ -175,6 +175,8 @@ acerPkgs.testers.runNixOSTest {
               return lenovo.succeed(
                   f"runuser -u {user} -- find / \\( -path /proc -o -path /sys -o -path /nix \\) -prune -o -writable -print 2>/dev/null | sort || true"
               )
+          for check in CHECKS:
+              lenovo.wait_until_fails(f"test -e /run/user/$(id -u fleet-status-{check})", timeout=60)
           baseline = writable("nobody")
           for user in ("fleet-status-uptime", "fleet-status-failed", "fleet-status-generation"):
               out = lenovo.succeed(f"sudo -l -U {user} 2>&1 || true")
