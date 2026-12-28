@@ -13,6 +13,12 @@ in
         $1 == "factory_outcomes_source_failed{source=\"nixos-config\"}" && $2 == 1 { bad = 1 }
         END { exit !(last != "" && systime() - last <= 900 && !bad) }
       '';
+      lenovo.factory-pick = pkgs.writeScriptBin "factory-pick" ''
+        #!${lib.getExe pkgs.gawk} -f
+        BEGIN { ARGV[1] = "/var/lib/herdr-metrics/factory-pick.prom"; ARGC = 2 }
+        $1 == "factory_pick_last_success_timestamp_seconds" { last = $2 }
+        END { exit !(last != "" && systime() - last <= 2400) }
+      '';
       lenovo.fork-metrics = pkgs.writeScriptBin "fork-metrics" ''
         #!${lib.getExe pkgs.gawk} -f
         @load "filefuncs"
