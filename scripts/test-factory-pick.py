@@ -1123,6 +1123,30 @@ def check_wip(tmp):
         check(r.rc == 0 and r.claims() == want, f"WIP {what}: {r.claims()} ({r.err[-200:]})")
 
 
+def check_window(tmp):
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2)]},
+             "herdr": {"acer-swift": herdr(), "msi-ms7758": herdr()}}
+    slots = [{**slot("dev1", host="msi-ms7758"), "window": win}]
+    for what, now, last, want in [
+            ("inside its window", NOW, NOW_TS, [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("91 min before its off time", "2026-12-22T19:29:00+00:00", NOW_TS + 7 * 3600 + 29 * 60,
+             [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("60 min before its off time, read but given no new job", "2026-12-22T20:00:00+00:00",
+             NOW_TS + 8 * 3600, []),
+            ("15 min before its off time, no longer read", "2026-12-22T20:45:00+00:00", NOW_TS + 8 * 3600 + 45 * 60,
+             None),
+            ("10 min after its wake, still booting", "2026-12-22T08:40:00+00:00", NOW_TS - 3 * 3600 - 20 * 60, None),
+            ("after its off time", "2026-12-22T21:30:00+00:00", NOW_TS + 9 * 3600 + 30 * 60, None),
+            ("on a Saturday", "2026-12-26T12:00:00+00:00", NOW_TS + 4 * 86400, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
+              f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+
+
 def check_failures(tmp):
     world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]},
              "herdr": {"acer-swift": herdr(), "msi-ms7758": herdr()}}
@@ -2274,11 +2298,13 @@ def check_unit(tmp, path, github_hosts):
     check(all(s["host"] in github_hosts for s in slots),
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
-    want = [slot(d, ["implement", "review", "fix"], host="acer-swift") for d in ("dev1", "dev2")]
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
+            for h, w in (("acer-swift", None), ("msi-ms7758", win)) for d in ("dev1", "dev2")]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer, implement, review and fix, no Pi slot, no asus slot, no msi slot "
-          f"while msi keeps its power window; a host that leaves the always-on set drops out, which fails closed ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer around the clock and on msi inside its power window, implement, "
+          f"review and fix, no Pi slot, no asus slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -2295,11 +2321,12 @@ def check_unit(tmp, path, github_hosts):
              "herdr": {h: herdr() for h in hosts}, "work": {f"{s['host']}/{s['slot']}": 0 for s in slots}}
     r = run(tmp, world, argv=argv)
     got = {item: sid for sid, item, _ in r.claims()[:2]}
-    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 2
-          and {job for _, _, job in r.claims()} == {"implement"}
-          and len(set(got.values())) == 2,
-          f"the unit's own command implements herman's two ready issues on the two slots before the older "
-          f"nixos-config one, and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, {r.err[-300:]})")
+    check(r.rc == 0 and sorted(got) == ["sammasak/herman#6", "sammasak/herman#7"] and len(r.claims()) == 3
+          and r.claims()[2][1] == "sammasak/nixos-config#4" and {job for _, _, job in r.claims()} == {"implement"}
+          and len({sid for sid, _, _ in r.claims()}) == 3,
+          f"the unit's own command implements herman's two ready issues before the older nixos-config one, on three of "
+          f"its four slots (msi inside its window), and triages nothing ({r.rc}, {r.claims()}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     world = {"issues": {"sammasak/nixos-config": [issue(8, 1, "agent:pool-running")]},
              "pulls": {"sammasak/nixos-config": [pull(9, 2, ref="pool/nixos-config-8")]},
              "comments": {"sammasak/nixos-config#8": [claim(1, "dev1", "implement"),
@@ -2369,7 +2396,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
                      check_transitions):
             test(tmp)

@@ -53,6 +53,8 @@ ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
 TIMEOUT = 90 * 60
+WAKE_MIN = 15
+OFF_MIN = 30
 DEADLINE = 150
 EXIT_SEC = 30
 SHOWN = "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic"
@@ -356,6 +358,18 @@ def is_night(now: datetime, night: str) -> bool:
 
 
 Step = dict[str, Any]
+
+
+def windowed(s: Step, now: datetime) -> Step | None:
+    w = s.get("window")
+    if not w:
+        return s
+    local = now.astimezone()
+    minute = local.hour * 60 + local.minute
+    wake, off = (int(w[k][:2]) * 60 + int(w[k][3:]) for k in ("wake", "off"))
+    if local.isoweekday() not in w["days"] or not wake + WAKE_MIN <= minute < off - OFF_MIN:
+        return None
+    return {**s, "kinds": []} if (off - minute) * 60 < TIMEOUT else s
 
 
 def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> int:
@@ -915,7 +929,9 @@ def main() -> int:
     mode.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing (the default)")
     mode.add_argument("--apply", action="store_true", help="perform them")
     p.add_argument("--repo", action="append", required=True, type=pattern(r"[\w.-]+/[\w.-]+"), help="owner/name")
-    p.add_argument("--slots", required=True, help="JSON list of {host, slot, kinds}")
+    p.add_argument("--slots", required=True,
+                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off) is read from 15 min "
+                        "after wake to 30 min before off, and gets no new job in the 90 min before off")
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
@@ -937,7 +953,7 @@ def main() -> int:
     rc = 0
     try:
         with open(a.slots, encoding="utf-8") as f:
-            slots: list[dict[str, Any]] = json.load(f)
+            slots: list[dict[str, Any]] = [w for s in json.load(f) if (w := windowed(s, now))]
         names = sorted({str(s["host"]) for s in slots} | set(a.prove))
         got: list[list[Item]] = []
         for repo in a.repo:
