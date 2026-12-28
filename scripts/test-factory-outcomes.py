@@ -1905,6 +1905,30 @@ def check_loop(exe, fo, tmp, src, shas):
     check(r.returncode == 0 and same == ["nixos-config#102@acer-swift"] and owed == ["black-pi"],
           f"through the CLI, acer's .top saying its deploy of c4 kept c3's toplevel drvPath takes 102 off acer, kept "
           f"in the state file ({same}, {owed}, {r.stderr[-300:]})")
+    boot, boot_state, boot_out = tmp / "boot-deploy", tmp / "boot-state", tmp / "boot" / "factory.prom"
+    for d in (boot, boot_state, boot_out.parent):
+        d.mkdir()
+    (boot / "acer-swift.sha").write_text(c4 + "\n")
+    os.utime(boot / "acer-swift.sha", (1797850000, 1797850000))
+    (boot / "acer-swift.boot").write_text(f"{c3} -> {c4[:12]}: systemd and kernel a b -> c d\n")
+    (boot_state / "deployed.json").write_text(json.dumps({"deployed": {"nixos-config#101@acer-swift": 1797840000},
+                                                          "hosts": ["acer-swift"]}))
+
+    def stamps():
+        r = run(exe, tmp, boot, clone, boot_state, boot_out, "nixos-config", prometheus=url)
+        rows = series(boot_out.read_text() if boot_out.exists() else "")
+        return r, {k.split('pr="')[1].split('"')[0]: v for k, v in rows.items()
+                   if k.startswith("factory_pr_deployed_timestamp_seconds") and 'host="acer-swift"' in k}
+    r, got = stamps()
+    kept_keys = sorted(json.loads((boot_state / "deployed.json").read_text())["deployed"])
+    check(r.returncode == 0 and "102" not in got and got.get("101") == 1797840000
+          and kept_keys == ["nixos-config#101@acer-swift"],
+          f"through the CLI, while acer-swift.boot exists 102 gets no deployed stamp on acer and none is kept, the "
+          f"stamp of an earlier deploy stays ({got}, {kept_keys}, {r.stderr[-300:]})")
+    (boot / "acer-swift.boot").unlink()
+    r, got = stamps()
+    check(r.returncode == 0 and got.get("102") == 1797850000,
+          f"through the CLI, once acer-swift.boot is gone 102 gets its deployed stamp on acer ({got}, {r.stderr[-300:]})")
     server.shutdown()
 
 

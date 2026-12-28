@@ -11,7 +11,8 @@ label or issue list was not read whole), every PR's stage, the rounds to reach 9
 verdict on an open PR's head while it is 9 or more, GitHub calls the PR MERGEABLE and the repository is read as not
 paused (ready to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, and for the deploy
 repository the merge time of a PR merged since --await-since that awaits live on a host and the time a host's deploy
-record first contained its merge commit (`git merge-base --is-ancestor` in a cached clone); a merge already in the
+record first contained its merge commit (`git merge-base --is-ancestor` in a cached clone), not while
+<deploy-dir>/<host>.boot exists (staged for the next boot, nixos-config#2151); a merge already in the
 record when the host is first seen is unknown, not stamped. For each other repository the deploy repository's main
 pins as a root input of its flake.lock, the age of the oldest merged PR read that is not the pinned commit and
 merged after its lastModified, 0 when none. Labels: repo, task (closing issue or none), pr, harness and model (whole
@@ -1041,7 +1042,8 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
          clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
-         kept: dict[str, str] | None = None, now: float | None = None) -> tuple[str, float] | None:
+         kept: dict[str, str] | None = None, now: float | None = None,
+         staged: frozenset[str] = frozenset()) -> tuple[str, float] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -1080,7 +1082,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     out.add("factory_pr_merged_by", 1, **lab, by="picker" if picked else "coordinator")
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
-        if key not in state.deployed and contained(clone, merge.lower(), sha):
+        if key not in state.deployed and host not in staged and contained(clone, merge.lower(), sha):
             state.deployed[key] = at if host in state.hosts else None
             prev = (kept or {}).get(host)
             if host in state.hosts and prev and not wraps(pr) and contained(clone, merge.lower(), prev) is False:
@@ -1159,6 +1161,7 @@ def main(argv: list[str] | None = None) -> int:
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
     kept = closures(pathlib.Path(a.deploy_dir), deploys)
+    staged = frozenset(h for h in deploys if (pathlib.Path(a.deploy_dir) / f"{h}.boot").exists())
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
     read: set[str] = set()
@@ -1194,7 +1197,7 @@ def main(argv: list[str] | None = None) -> int:
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
-                                 epoch(a.live_since), loop, held, kept=kept, now=now.timestamp())))
+                                 epoch(a.live_since), loop, held, kept=kept, now=now.timestamp(), staged=staged)))
             k = f"{repo}#{pr['number']}"
             if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
                 state.unattended[k] = epoch(pr["mergedAt"])
