@@ -305,6 +305,7 @@ def in_process(argv, env):
     if PICK is None:
         spec = importlib.util.spec_from_file_location("factory_pick_under_test", os.path.realpath(EXE))
         PICK = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = PICK
         spec.loader.exec_module(PICK)
         PICK.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
     out, err, saved, path, rc = io.StringIO(), io.StringIO(), (sys.argv, dict(os.environ)), list(sys.path), 0
