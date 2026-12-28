@@ -21,11 +21,15 @@ SAMPLES = {
     "cloudflare": "Cf0" * 14,
     "github": "github_pat_" + "Z9_" * 20,
     "github-assistant": "github_pat_" + "Q7_" * 20,
+    "google-drive-client": "123456789012-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.apps.googleusercontent.com",
+    "google-drive-key": "AIza" + "Sy_B-9" * 5 + "x9Z1q",
+    "onedrive-client": "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
     "tailscale": "tskey-auth-k1A2b3C4d5-" + "x" * 30,
     "wifi": "c0rrect horse!#%&()~",
 }
 WRONG = {"claude": "sk-ant-api03-xyz", "cloudflare": "short", "github": "gho_" + "a" * 36,
-         "github-assistant": "ghp_" + "a" * 36,
+         "github-assistant": "ghp_" + "a" * 36, "google-drive-client": "123456789012.apps.googleusercontent.com",
+         "google-drive-key": "AIza" + "x" * 34, "onedrive-client": "0f1e2d3c4b5a69788a9b0c1d2e3f4a5b",
          "tailscale": "tskey-client-abc123456789", "wifi": "has$dollar1"}
 
 
@@ -123,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rs.SECRETS = root / "secrets"
     for name, r in rs.ROTATIONS.items():
         (rs.SECRETS / r.file).parent.mkdir(parents=True, exist_ok=True)
-        if name != "github-assistant":
+        if name not in ("github-assistant", "google-drive-key", "google-drive-client", "onedrive-client"):
             (rs.SECRETS / r.file).touch()
 
     def run(name: str, value: str, tty: bool = True, ntfy: str = NTFY, corrupt: str = "") -> tuple[int, str, dict]:
@@ -141,7 +145,8 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.stdin = stdin
         return rc, out.getvalue() + err.getvalue(), json.loads(store.read_text())
 
-    for name in ("wifi", "github", "tailscale", "github-assistant"):
+    for name in ("wifi", "github", "tailscale", "github-assistant", "google-drive-key", "google-drive-client",
+                 "onedrive-client"):
         value = SAMPLES[name]
         rc, said, state = run(name, value)
         r = rs.ROTATIONS[name]
@@ -157,7 +162,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check(f"{name}: sops ran from secrets/ with the value only in a file",
               all(c[0] == str(root / "secrets") and value not in json.dumps(c) for c in state["calls"]), True)
         check(f"{name}: sops verbs", [c[1] for c in state["calls"]],
-              ["encrypt", "--decrypt"] if name == "github-assistant" else
+              ["encrypt", "--decrypt"] if name in ("github-assistant", "google-drive-key", "onedrive-client") else
               ["--decrypt", "set", "--decrypt"] if name == "wifi" else ["set", "--decrypt"])
     rc, said, state = run("github-assistant", SAMPLES["github-assistant"])
     check("github-assistant: once the file is in the tree, a rotation sets it",

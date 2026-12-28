@@ -8,6 +8,15 @@ let
   cfg = config.homelab.assistant;
   sopsFile = ../../secrets/homelab/assistant.yaml;
   githubFile = ../../secrets/github/assistant-read.yaml;
+  googleFile = ../../secrets/homelab/assistant-google-drive.yaml;
+  onedriveFile = ../../secrets/homelab/assistant-onedrive.yaml;
+  holds =
+    file: keys:
+    builtins.pathExists file
+    && lib.all (
+      k: lib.any (lib.hasPrefix "${k}: ENC[") (lib.splitString "\n" (builtins.readFile file))
+    ) keys;
+  inherit (cfg) drive;
   keyDir = "/run/assistant-gateway-key";
   keyEnv = "${keyDir}/env";
   extract = pkgs.writeText "assistant-gateway-key.awk" ''
@@ -38,6 +47,40 @@ in
           };
         };
         homelab.assistant.github.configFile = config.sops.templates."assistant-github.json".path;
+      })
+      {
+        homelab.assistant.drive = {
+          googleFile = lib.mkIf (holds googleFile [
+            "api_key"
+            "client_id"
+          ]) googleFile;
+          onedriveFile = lib.mkIf (holds onedriveFile [ "client_id" ]) onedriveFile;
+        };
+      }
+      (lib.mkIf (drive.googleFile != null) {
+        sops = {
+          secrets = lib.genAttrs [ "assistant-google-drive/api_key" "assistant-google-drive/client_id" ] (n: {
+            sopsFile = drive.googleFile;
+            key = baseNameOf n;
+            mode = "0400";
+          });
+          templates."assistant.env".content = ''
+            GOOGLE_DRIVE_CLIENT_ID=${config.sops.placeholder."assistant-google-drive/client_id"}
+            GOOGLE_DRIVE_API_KEY=${config.sops.placeholder."assistant-google-drive/api_key"}
+          '';
+        };
+      })
+      (lib.mkIf (drive.onedriveFile != null) {
+        sops = {
+          secrets."assistant-onedrive/client_id" = {
+            sopsFile = drive.onedriveFile;
+            key = "client_id";
+            mode = "0400";
+          };
+          templates."assistant.env".content = ''
+            ONEDRIVE_CLIENT_ID_PERSONAL=${config.sops.placeholder."assistant-onedrive/client_id"}
+          '';
+        };
       })
       {
         sops = {

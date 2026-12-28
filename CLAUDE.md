@@ -85,6 +85,8 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
 | `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key, rendered into assistant.service's environment file by `modules/homelab/assistant-secrets.nix` |
+| `homelab/assistant-google-drive.yaml` | Personal + acer-swift | the Google Drive picker's API key and OAuth client ID for the assistant (`modules/homelab/assistant-drive.nix`), rendered into assistant.service's environment file; `just rotate-secret google-drive-key` creates it, `google-drive-client` adds the ID, and without both acer keeps Google Drive off |
+| `homelab/assistant-onedrive.yaml` | Personal + acer-swift | the OneDrive picker's app registration client ID (personal accounts) for the assistant, rendered the same way; `just rotate-secret onedrive-client` creates it, and without it acer keeps OneDrive off |
 | `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
@@ -100,8 +102,9 @@ fails any recipient that is not the personal key, a fleet host key or naked-pi's
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK) and the assistant's read-only GitHub token (`github-assistant`, whose first run creates its file with
-`sops encrypt` under its creation rule) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+Wi-Fi PSK), the assistant's read-only GitHub token (`github-assistant`) and its Drive picker values (`google-drive-key`,
+`google-drive-client`, `onedrive-client`), whose first run creates a file not yet in the tree with `sops encrypt` under its
+creation rule, rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
 (`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
 `sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
 with no cable drops off the LAN from the router change until it reads the new PSK.

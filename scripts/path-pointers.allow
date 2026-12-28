@@ -63,3 +63,12 @@ docs/modernization.md flake-modules/templates.nix
 # pydantic-monty-client's disabledTestPaths, paths in the pydantic/monty source tree (#2168)
 pkgs/open-webui/pydantic-monty-client.nix tests/test_readme_examples.py
 pkgs/open-webui/pydantic-monty-client.nix tests/test_threading.py
+# the assistant's Drive picker values, encrypted by `just rotate-secret google-drive-key`, `google-drive-client` and `onedrive-client` after their rules and gated consumer land (#2150)
+CLAUDE.md homelab/assistant-google-drive.yaml
+CLAUDE.md homelab/assistant-onedrive.yaml
+docs/pi.md secrets/homelab/assistant-google-drive.yaml
+docs/pi.md secrets/homelab/assistant-onedrive.yaml
+modules/homelab/assistant-secrets.nix ../../secrets/homelab/assistant-google-drive.yaml
+modules/homelab/assistant-secrets.nix ../../secrets/homelab/assistant-onedrive.yaml
+modules/homelab/assistant-drive.nix secrets/homelab/assistant-google-drive.yaml
+modules/homelab/assistant-drive.nix secrets/homelab/assistant-onedrive.yaml
