@@ -195,14 +195,16 @@ class Prometheus(BaseHTTPRequestHandler):
     def do_GET(self):
         world = json.loads(pathlib.Path(type(self).world).read_text())
         name = parse_qs(urlparse(self.path).query).get("query", [""])[0]
-        work = world.get("work" if name == "worker_work_entries" else "locked", {})
+        work = world.get({"worker_work_entries": "work", "worker_work_entry_info": "named"}.get(name, "locked"), {})
         if work == "down":
             self.send_response(500)
             self.end_headers()
             return
-        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node",
-                              "node": k.split("/")[0], "slot": k.split("/")[1]}, "value": [1797940800.5, str(v)]}
-                  for k, v in work.items()] if isinstance(work, dict) else []
+        result = [{"metric": {"__name__": name, "instance": k.split("/")[0], "job": "node", "node": k.split("/")[0],
+                              "slot": k.split("/")[1], **({"entry": e} if e is not None else {})},
+                   "value": [1797940800.5, "1" if e is not None else str(v)]}
+                  for k, v in work.items() for e in (v if isinstance(v, list) else [None])
+                  ] if isinstance(work, dict) else []
         body = b"garbage" if work == "garbage" else json.dumps(
             {"status": "success", "data": {"resultType": "vector", "result": result}}).encode()
         self.send_response(200)
@@ -1428,6 +1430,26 @@ def check_free(tmp):
           f"a work dir left by a session on another open item after the slot's open claim was freed, its pane reaped "
           f"and gone (acer dev1, #2285 and #2297, 27 Dec): the chain for the Unmatched: pane's task r-7, then Freed: "
           f"(#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    alone = {**gone, "comments": {"o/r#20": [*done, comment(7, "Freed: acer-swift-dev1")]},
+             "named": {"acer-swift/dev1": ["nixos-config-2302"]}}
+    r = run(tmp, alone, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == [start("worker-snapshot-dev1@nixos-config-2302.service"), *FREE[1:]]
+          and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a work dir left after the slot's claim was freed, with no pane and no Unmatched:, holding one entry that "
+          f"worker_work_entry_info names (acer dev1 and dev2, 28 Dec): the chain for that entry's task, then Freed: "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, named in [("two entries", {"acer-swift/dev1": ["r-7", "r-8"]}), ("a name with no task number",
+                                                                              {"acer-swift/dev1": ["scratch"]}),
+                        ("no named entry", {})]:
+        r = run(tmp, {**alone, "named": named, "work": {"acer-swift/dev1": len(named.get("acer-swift/dev1", [1]))}},
+                slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.units() and not r.ghwrites() and "not freed" in r.err,
+              f"a work dir after a freed claim with no Unmatched: and {what}: no unit, no comment ({r.rc}, "
+              f"{r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**alone, "named": "down"}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.units() and "no work entry is named" in r.err,
+          f"a failing worker_work_entry_info query names nothing and fails no tick ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     for what, comments in [
             ("no Unmatched: pane after its Freed:", [*done, comment(7, "Freed: acer-swift-dev1")]),
             ("an Unmatched: pane only before its Freed:", [*done, comment(7, "Unmatched: acer-swift-dev1\nPane: o/r#7"),
