@@ -6,9 +6,14 @@ own PR; a fix claim closed by a Done: on its linked issue; parking after three r
 per-write failures; the merge of a PR graded and proved on the current main, each refusal and the re-read before
 it, the carry of a proof when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
+The decision cases run the picker's main() in this process with an in-process fake subprocess.run; check_modes,
+check_deadline and check_unit run the real binary as a CLI.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -19,6 +24,8 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
+import types
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -131,6 +138,7 @@ else:
     else:
         sys.exit(2)
 '''
+FAKE_CODE = compile(FAKE, "fake-tool", "exec")
 
 
 def issue(n, day, *names, user="sammasak", state="open", body=""):
@@ -273,7 +281,53 @@ class Run:
         return [c for c in self.calls if c[0] == "gh" and "-X" not in c and any("/comments" in a for a in c)]
 
 
-def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=None):
+TOOLS = ("gh", "herdr", "ssh")
+PICK = None
+
+
+def fake_run(argv, capture_output=True, text=True, timeout=None, check=False):
+    if argv[0] not in TOOLS:
+        raise FileNotFoundError(argv[0])
+    out, err, saved, rc = io.StringIO(), io.StringIO(), sys.argv, 0
+    sys.argv = list(argv)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            exec(FAKE_CODE, {"TOOL": argv[0], "__name__": "fake"})
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
+    finally:
+        sys.argv = saved
+    return subprocess.CompletedProcess(argv, rc, out.getvalue(), err.getvalue())
+
+
+def in_process(argv, env):
+    global PICK
+    if PICK is None:
+        spec = importlib.util.spec_from_file_location("factory_pick_under_test", os.path.realpath(EXE))
+        PICK = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = PICK
+        spec.loader.exec_module(PICK)
+        PICK.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
+    out, err, saved, path, rc = io.StringIO(), io.StringIO(), (sys.argv, dict(os.environ)), list(sys.path), 0
+    sys.argv = argv[1:]
+    os.environ.update(env)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = PICK.main()
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
+    except Exception:
+        rc = 1
+        err.write(traceback.format_exc())
+    finally:
+        sys.argv = saved[0]
+        os.environ.clear()
+        os.environ.update(saved[1])
+        sys.path[:] = path
+    return subprocess.CompletedProcess(argv, rc, out.getvalue(), err.getvalue())
+
+
+def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=None, cli=False):
     w, log = tmp / "world.json", tmp / "calls.jsonl"
     world.setdefault("herdr", {"acer-swift": herdr()})
     world.setdefault("main", MAIN)
@@ -291,9 +345,11 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
         wf.write_text(prom() if wip is None else wip)
     env = {**os.environ, "FP_WORLD": str(w), "FP_LOG": str(log), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
            "TZ": "UTC"}
+    given = argv is not None
     argv = argv or [sys.executable, EXE, "--slots", str(sf), "--wip-file", str(wf), "--night", NIGHT, "--now", now,
                     "--prometheus", PROM, *args]
-    r = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
+    r = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60) if given or cli else in_process(
+        argv, {k: env[k] for k in ("FP_WORLD", "FP_LOG")})
     calls = [json.loads(line) for line in log.read_text().splitlines() if line]
     return Run(r.returncode, r.stdout, r.stderr, calls)
 
@@ -312,11 +368,11 @@ APPLY = ("--repo", "o/r", "--apply")
 def check_modes(tmp):
     world = {"issues": {"o/r": [issue(5, 3)]}}
     for args in [("--repo", "o/r"), ("--repo", "o/r", "--dry-run")]:
-        r = run(tmp, world, slots=[slot("dev1")], args=args)
+        r = run(tmp, world, slots=[slot("dev1")], args=args, cli=True)
         check(r.rc == 0 and [p["do"] for p in r.plan] == ["comment", "launch"] and not r.mutations(),
               f"{args[2:] or 'the default'} is a dry run: it prints the claim's steps and changes nothing "
               f"(rc {r.rc}, {r.plan}, {r.mutations()}, {r.err[-300:]})")
-    r = run(tmp, world, args=("--repo", "o/r", "--dry-run", "--apply"))
+    r = run(tmp, world, args=("--repo", "o/r", "--dry-run", "--apply"), cli=True)
     check(r.rc != 0 and not r.calls, f"--dry-run with --apply is refused before any call ({r.rc})")
     for args in [(), ("--repo", "o/r;rm")]:
         r = run(tmp, world, args=args)
@@ -1324,7 +1380,7 @@ def check_free(tmp):
             "comments": {"o/r#21": review}, "work": {"acer-swift/dev1": 1}}
     r = run(tmp, left, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on(21)] and not r.claims()
-          and "its last claim on closed o/r#21" in r.err,
+          and "its last claim on o/r#21: task r-20 freed" in r.err,
           f"a leftover work dir, no pane, no open claim, the slot's last claim a review on a merged PR (msi dev1, "
           f"27 Dec): snapshot of the linked task r-20, reset, keep, idle-restart, then Freed: on the PR, no job this "
           f"tick (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
@@ -1338,6 +1394,32 @@ def check_free(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
           and not r.mutations(), f"the dry run of a leftover work dir prints the chain and starts nothing ({r.plan}, "
                                  f"{r.mutations()})")
+    mark = comment(8, "Unmatched: acer-swift-dev1\nPane: o/r#7")
+    gone = {"issues": {"o/r": [issue(20, 1), issue(7, 1)]},
+            "comments": {"o/r#20": [*done, comment(7, "Freed: acer-swift-dev1"), mark]}, "work": {"acer-swift/dev1": 1}}
+    r = run(tmp, gone, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == [start("worker-snapshot-dev1@r-7.service"), *FREE[1:]]
+          and r.ghwrites() == [freed_on()] and not r.claims(),
+          f"a work dir left by a session on another open item after the slot's open claim was freed, its pane reaped "
+          f"and gone (acer dev1, #2285 and #2297, 27 Dec): the chain for the Unmatched: pane's task r-7, then Freed: "
+          f"(#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, comments in [
+            ("no Unmatched: pane after its Freed:", [*done, comment(7, "Freed: acer-swift-dev1")]),
+            ("an Unmatched: pane only before its Freed:", [*done, comment(7, "Unmatched: acer-swift-dev1\nPane: o/r#7"),
+                                                           comment(8, "Freed: acer-swift-dev1")]),
+            ("two Stuck: after its Freed:", [*done, comment(7, "Freed: acer-swift-dev1"), mark,
+                                             comment(9, "Stuck: acer-swift-dev1\nUnit: x"),
+                                             comment(10, "Stuck: acer-swift-dev1\nUnit: x")])]:
+        r = run(tmp, {**gone, "comments": {"o/r#20": comments}}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.units() and not r.ghwrites() and "not freed" in r.err,
+              f"a work dir after a freed open claim with {what}: no unit, no comment (#2298) ({r.rc}, {r.mutations()}, "
+              f"{r.err[-300:]})")
+    for what, override in [("the heavy-work lock open", {"locked": {"acer-swift/dev1": 1}}),
+                           ("a pane running", {"herdr": {"acer-swift": herdr(dev1="w1:p1")}})]:
+        r = run(tmp, {**gone, **override}, slots=[slot("dev1")], args=APPLY)
+        check(not [u for u in r.units() if "worker-snapshot-" in u[-1] or "worker-reset" in u[-1]],
+              f"a work dir after a freed open claim with {what}: no snapshot or reset (#2298) ({r.rc}, {r.mutations()}, "
+              f"{r.err[-300:]})")
     older = {"issues": {"o/r": [issue(10, 1, state="closed"), issue(20, 1, state="closed"), issue(30, 2, "agent:pool-ready")]},
              "comments": {"o/r#10": [claim(1, "dev1", "implement"), comment(2, "Done: acer-swift-dev1\nNext: none"),
                                      comment(3, "Freed: acer-swift-dev1")], "o/r#20": done},
@@ -2236,6 +2318,8 @@ def main():
     p.add_argument("--waits", help="JSON: the unit's TimeoutStartSec and the Free units' start and stop timeouts")
     a = p.parse_args()
     EXE = a.exe
+    os.environ["TZ"] = "UTC"
+    time.tzset()
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
         (tmp / "bin").mkdir()

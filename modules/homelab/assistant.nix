@@ -14,6 +14,22 @@ let
   url = "https://chat.${domain}";
   model = config.sam.fleet.hosts.asus-b460m.power;
   secretPath = types.nullOr (types.strMatching "/.+");
+  whisper = pkgs.linkFarm "faster-whisper-small" (
+    lib.mapAttrsToList
+      (name: hash: {
+        inherit name;
+        path = pkgs.fetchurl {
+          url = "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/${name}";
+          inherit hash;
+        };
+      })
+      {
+        "config.json" = "sha256-tVSWrHlAp65H0sAeq0Dt/YcB/uwSKdnM47QAFDg/uCg=";
+        "model.bin" = "sha256-PjBZIVBtiHKBYCPkwnPnXSQZ+4myTal7T+e84UFw1nE=";
+        "tokenizer.json" = "sha256-+3tjGR6bsEUILHn9dCoxBqEsmVE6sw30oNR/pstv0Ks=";
+        "vocabulary.txt" = "sha256-NM4/4cUEECez+NQpEicJk/mG28S7NM8n+VHjSh5FORM=";
+      }
+  );
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
@@ -80,12 +96,12 @@ let
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "False";
-    ENABLE_NOTES = "False";
-    ENABLE_CANVAS = "False";
-    ENABLE_ARTIFACTS = "False";
-    ENABLE_CALENDAR = "False";
-    ENABLE_AUTOMATIONS = "False";
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
@@ -94,7 +110,13 @@ let
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = "[]";
-    ENABLE_TETHER = "False";
+    ENABLE_TETHER = "True";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
     ENABLE_SUBAGENTS = "False";
     ENABLE_WEB_SEARCH = "False";
     WEB_SEARCH_ENGINE = "";
@@ -107,6 +129,8 @@ let
     ENABLE_ONEDRIVE_INTEGRATION = "False";
     CONTENT_EXTRACTION_ENGINE = "";
     AUDIO_STT_ENGINE = "";
+    WHISPER_MODEL = "${whisper}";
+    WHISPER_COMPUTE_TYPE = "int8";
     AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };

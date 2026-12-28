@@ -60,7 +60,7 @@ Expected added input: the three tool schemas, about 700 tokens per request.
 
 Rejected: Knowledge, for the four reasons above. A custom tool server, because a packaged one exists.
 
-**Isolation.** Only the Authentik group `assistant-owners`, which is exactly the owner, signs in, as admin
+**Isolation.** Only the Authentik group `assistant-owners`, which is the owner and the coordinator's operator login `claude-coordinator`, signs in, as admin
 (`OAUTH_ADMIN_ROLES`); password and signup are off and visitors are off. A second account would be role user or
 pending, and an MCP connection with no grants is admin-only, checked per call. The server reads one store directory
 of already-committed docs; `/nix/store` is world-readable, and acer's only login account is the owner's. It has no

@@ -76,6 +76,8 @@ CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
 TRY = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)[ \t]*(?:\nMain: (\S+)[ \t]*)?(?=\n|$)")
+PANE = re.compile(r"Unmatched: (\S+)\nPane: [A-Za-z0-9][A-Za-z0-9._-]*/([A-Za-z0-9][A-Za-z0-9._-]*)"
+                  r"#([1-9][0-9]{0,9})\s*")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
@@ -676,27 +678,37 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                  "edge": ["work-item", "unlinked", "unlinked"]}]
                for it in items if it.pr and it.key not in linked and not it.labels & STOP
                and not any(b.startswith("Unlinked:") for _, b in it.comments)]
+    emptying = {st["slot"] for g in groups for st in g if st["do"] == "emptied"}
     for s in slots:
         sid, h, entries = f"{s['host']}-{s['slot']}", hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))
-        if h is None or sid in busy or not entries or h.machines.get(s["slot"]) != "running" \
-                or any(c.slot == sid for c in claims):
+        if h is None or sid in busy or sid in emptying or not entries or h.machines.get(s["slot"]) != "running":
             continue
-        last = max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
-                    if (m := CLAIM.fullmatch(b)) and m.group(1) == sid), key=lambda c: c.id, default=None)
-        if last is None:
+        held = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
+        prior = held or max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
+                             if (m := CLAIM.fullmatch(b)) and m.group(1) == sid), key=lambda c: c.id, default=None)
+        if prior is None:
             log(f"{sid}: {entries:g} entries in its work dir, no open claim and no closed one to free it by")
             continue
-        name = last.item.repo.split("/")[1]
-        ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", last.item.ref)
-        n = ref.group(1) if ref else (next(iter(LINK.findall(last.item.body)), "") if last.item.pr
-                                      else str(last.item.number))
-        if marked(last.item, last, ("Freed",)) or marked(last.item, last, ("Stuck",)) >= 2 \
-                or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
-            log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {last.item.key} is freed, "
-                f"stuck twice or names no plain task, not freed")
+        freed_at = max((i for i, b in prior.item.comments if i > prior.id and b.split("\n", 1)[0] == f"Freed: {sid}"),
+                       default=0)
+        if held is not None and not freed_at:
             continue
-        log(f"{sid}: {entries:g} entries in its work dir, its last claim on closed {last.item.key}: freed (#2298)")
-        groups.append(free({"slot": sid, "job": "free", "item": last.item.key, "host": s["host"]}, s["slot"],
+        since = max(prior.id, freed_at)
+        seen = max(((i, m) for i, b in prior.item.comments
+                    if i > since and (m := PANE.fullmatch(b)) and m.group(1) == sid), key=lambda x: x[0], default=None)
+        name = seen[1].group(2) if seen else prior.item.repo.split("/")[1]
+        ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", prior.item.ref)
+        n = seen[1].group(3) if seen else "" if freed_at else ref.group(1) if ref else (
+            next(iter(LINK.findall(prior.item.body)), "") if prior.item.pr else str(prior.item.number))
+        if sum(i > since and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments) >= 2 \
+                or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
+            log(f"{sid}: {entries:g} entries in its work dir, its last claim on {prior.item.key} names no plain "
+                f"task{' after its Freed: and no Unmatched: pane' if freed_at and not seen else ''} or is stuck twice, "
+                f"not freed")
+            continue
+        log(f"{sid}: {entries:g} entries in its work dir, its last claim on {prior.item.key}"
+            f"{' freed' if freed_at else ''}: task {name}-{n} freed (#2298)")
+        groups.append(free({"slot": sid, "job": "free", "item": prior.item.key, "host": s["host"]}, s["slot"],
                            f"{name}-{n}", True))
     taken, freeing = set[str](), {st["slot"] for g in groups for st in g if st["do"] == "emptied"} | {
         c.slot for c in claims if marked(c.item, c, ("Stuck",)) and not marked(c.item, c, ("Freed",))
