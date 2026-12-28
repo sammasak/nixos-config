@@ -12,6 +12,7 @@ let
   runtime = "/run/assistant";
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
+  model = config.sam.fleet.hosts.asus-b460m.power;
   secretPath = types.nullOr (types.strMatching "/.+");
   whisper = pkgs.linkFarm "faster-whisper-small" (
     lib.mapAttrsToList
@@ -34,6 +35,16 @@ let
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_BANNERS = builtins.toJSON [
+      {
+        id = "night";
+        type = "info";
+        title = "Night";
+        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+        dismissible = true;
+        timestamp = 0;
+      }
+    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
@@ -76,28 +87,31 @@ let
         file_context = true;
       };
     };
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "False";
-    ENABLE_NOTES = "False";
-    ENABLE_CANVAS = "False";
-    ENABLE_ARTIFACTS = "False";
-    ENABLE_CALENDAR = "False";
-    ENABLE_AUTOMATIONS = "False";
+    ENABLE_MEMORIES = "True";
+    ENABLE_NOTES = "True";
+    ENABLE_CANVAS = "True";
+    ENABLE_ARTIFACTS = "True";
+    ENABLE_CALENDAR = "True";
+    ENABLE_AUTOMATIONS = "True";
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
-    ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
-    TOOL_SERVER_CONNECTIONS = "[]";
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = "[]";
-    ENABLE_TETHER = "False";
+    ENABLE_TETHER = "True";
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+    ENABLE_APPS = "True";
+    ENABLE_CHANNELS = "True";
+    ENABLE_COMMENTS = "True";
+    ENABLE_TASKS = "True";
+    ENABLE_CONTEXT_COMPACTION = "True";
+    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
     ENABLE_SUBAGENTS = "False";
-    ENABLE_WEB_SEARCH = "False";
-    WEB_SEARCH_ENGINE = "";
     ENABLE_SEARCH_QUERY_GENERATION = "False";
     ENABLE_IMAGE_GENERATION = "False";
     ENABLE_IMAGE_EDIT = "False";
@@ -111,6 +125,27 @@ let
     WHISPER_COMPUTE_TYPE = "int8";
     AUDIO_REALTIME_ENABLED = "False";
   };
+  connection =
+    name: s:
+    {
+      inherit (s) type url path;
+      auth_type = "none";
+      key = "";
+      config = {
+        enable = true;
+      }
+      // lib.optionalAttrs (s.functions != [ ]) {
+        function_name_filter_list = lib.concatStringsSep "," s.functions;
+      };
+      info = {
+        id = name;
+        inherit (s) name description;
+      };
+    }
+    // lib.optionalAttrs (s.spec != null) {
+      spec_type = "json";
+      inherit (s) spec;
+    };
   env = config.systemd.services.assistant.environment;
   forbidden =
     name:
@@ -124,6 +159,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-tools.nix
   ];
 
   options.homelab.assistant = {
@@ -142,6 +178,51 @@ in
       type = secretPath;
       default = null;
       description = "An environment file outside the store, read by systemd, with OPENAI_API_KEY set to the llm-gateway's assistant project key; without it no model answers.";
+    };
+    toolServers = mkOption {
+      default = { };
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected (no toolIds in DEFAULT_MODEL_METADATA), the admin picks one per chat. Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            type = mkOption {
+              type = types.enum [
+                "openapi"
+                "mcp"
+              ];
+              description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
+            };
+            url = mkOption {
+              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
+              description = "The server's base URL, on loopback.";
+            };
+            path = mkOption {
+              type = types.str;
+              default = "";
+              description = "The OpenAPI spec's path under url, when spec is null.";
+            };
+            spec = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "The OpenAPI spec as JSON, sent inline (spec_type json); null: fetched from url and path.";
+            };
+            name = mkOption {
+              type = types.str;
+              description = "The name the admin menu shows.";
+            };
+            description = mkOption {
+              type = types.str;
+              default = "";
+              description = "The description the admin menu shows.";
+            };
+            functions = mkOption {
+              type = types.listOf (types.strMatching "[a-z_]+");
+              default = [ ];
+              description = "The only tools sent to the model (function_name_filter_list); empty: every tool the server lists.";
+            };
+          };
+        }
+      );
     };
   };
 

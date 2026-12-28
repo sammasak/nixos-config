@@ -88,6 +88,10 @@ Fires: a service, socket, timer, target or path unit is in the failed state for 
 (cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
+A `deploy-<host>.service` on lenovo also pages at once (`homelab.failurePages`). When main broke the host's build
+(#2299, lenovo's mypy, 80 min on 27 Dec), revert the newest merge that touches the failing package (`gh pr` for that
+merge, `git revert -m 1 <merge>` on a branch, one PR) rather than fix forward under a failing deploy; the factory map's
+row 5 counts the hosts.
 
 ## FlakeCheckHostDeferred
 
@@ -105,6 +109,8 @@ Fires: the newest `mode=scheduled` gate record of a host in 7 days says `result=
 (`node:flake_check_gate_red:last7d`, recorded by Loki's ruler from the platform records). It clears when a later
 scheduled run passes, the retry of the same head included. The check units themselves never show as failed:
 they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
+The description names the checks with a gate failure in 24 h (`shipping_gate_step_last_failure_timestamp_seconds`,
+step `nixos-flake-check`, from lenovo's shipping metrics; #2324 row 9), and none recorded when that series is empty.
 First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
 `jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
 in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
@@ -167,7 +173,7 @@ First: the PR's narrow check on that head; merge with `gh pr merge` from the coo
 
 Fires: a nixos-config merge after `--await-since` (#2042's merge, 25 Dec) awaits live on a scheduled host its files
 reach (`homelab.deployUnits.hosts` with inside-names probes: acer-swift, black-pi; a merge whose files are all hostless
-or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
+or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073; a module or package only one host imports, `OWNED`, reaches that host, #2268), deployed there (`factory_pr_deployed_timestamp_seconds`) over 2 h ago or
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
@@ -215,8 +221,10 @@ prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The li
 
 ## FactoryPickStale
 
-Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's `--stamp` writes it
-after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 10 min old; the picker's `--stamp` writes it
+after each tick that succeeded, every 5 min, and a tick takes at most 150 s, so at least one tick failed or did not run
+(#2324 row 6: a tick exited 1 on a slow /exit for 3 ticks). In the 3 days to 28 Dec the age passed 10 min for 25
+minutes in all and never passed 15 min.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
 It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
@@ -249,18 +257,30 @@ and reopen events; it is left out of the series.
 Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
 reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
 factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
-(rule 7). It goes to homelab-improvements, not the owner page.
-First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
+(rule 7): its description names that count, the merged PRs with a host's `factory_pr_awaiting_live_timestamp_seconds`
+as the picker counts them, and the hosts that hold them, so a host that cannot deploy (black-pi at night, 27 Dec) is
+named. It goes to homelab-improvements, not the owner page.
+First: `journalctl --user -u factory-pick` on lenovo; at the limit, deploy and read live the host that holds the oldest
+row.
 
 ## FactoryStateUnassigned
 
-Fires: for 10 min, the oldest item in ready (over 15 min), review (over 45 min) or fix (over 60 min) of a picker
-repository has no `worker_task_info` naming it (`factory_state_unassigned_oldest_seconds`) while a picker slot that
-takes that state's job kind (implement, review, fix) is free (`factory_free_slots`). Who acts: the coordinator reads why
+Fires: for 10 min, the oldest item in ready (over 15 min) or fix (over 60 min) of a picker repository has no
+`worker_task_info` naming it (`factory_state_unassigned_oldest_seconds`) while a picker slot that takes that state's
+job kind (implement, fix) is free (`factory_free_slots`). Review is FactoryReviewUnclaimed. Who acts: the coordinator reads why
 the picker skipped it; the picker is what should have assigned it. The age is the item's time in its state, not
 since its last claim ended. Like FactoryReadyUnclaimed it also fires for ready and fix while the picker holds implement
-and fix back at the WIP limit (rule 7); review is never held. It goes to homelab-improvements, not the owner page.
+and fix back at the WIP limit (rule 7). It goes to homelab-improvements, not the owner page.
 First: `journalctl --user -u factory-pick` on lenovo, then the item's last `Slot:` comment.
+
+## FactoryReviewUnclaimed
+
+Fires: for 5 min, the oldest open linked PR of a picker repository with no counted grade on its head has had no
+`Job: review` claim for over 20 min (`factory_state_unassigned_oldest_seconds{state="review"}`), free review slot or
+not: on 27 Dec #2317 waited 80 min and #2303 60 min with every slot busy, which FactoryStateUnassigned's free-slot
+condition never saw. Review is never held by rule 7. Who acts: the coordinator starts a reviewer that did not write
+the diff, until the picker takes review before implement and fix (asked on #2324). It goes to homelab-improvements.
+First: `gh pr list --repo sammasak/<repo> --state open`, the PR's last `Grade:` and `Job: review` comments.
 
 ## FactoryFleetSkew
 
@@ -284,7 +304,7 @@ First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^
 
 ## FactorySlotStuck
 
-Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
+Fires: for 15 min (#2324 row 2: a slot with leftover work and no pane sat 81 min), a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
 background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
@@ -319,6 +339,16 @@ Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when
 over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
 `factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
 First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
+
+## FactoryHeavyLockWait
+
+Fires: for 5 min, a process on a host has waited over 20 min for `/run/work-locks/heavy-work.lock`
+(`worker_heavy_lock_wait_seconds{waiter}` from `scripts/worker-metrics.py`; `host` is the host's own processes, a slot
+name a guest's). FactoryOverCommitted reads the same wait but is info and pages no one; this one goes to
+homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The series has no
+holder yet (asked on #2324).
+First: `lslocks | grep heavy-work` on that host for the holder's pid, `ps -o pid,etime,args -p <pid>`; then run a
+waiting review's check on another host, or stop a build that can wait.
 
 ## LocalLaneRescueHigh
 

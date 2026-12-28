@@ -44,7 +44,7 @@ just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); B
 ```
 
 Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts; it
-builds through msi, so only in msi's window).
+builds through msi, so a deploy that builds runs only in msi's window; one whose closure is built runs without msi).
 naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
 brings it back.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
@@ -85,6 +85,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
 | `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key, rendered into assistant.service's environment file by `modules/homelab/assistant-secrets.nix` |
+| `homelab/brave-search.yaml` | Personal + acer-swift | the owner's Brave Search API key for the assistant's SearXNG braveapi engine (`modules/homelab/assistant-search.nix`), rendered into a root-only environment file searx-init substitutes into SearXNG's runtime settings; the owner creates it with `just rotate-secret brave-search`, and without it acer declares no braveapi engine and no secret |
 | `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
@@ -92,6 +93,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
 | `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
 | `github/egress.yaml` | Personal + acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090), its only source: the owner creates the file, and a slot host fails its evaluation without it |
+| `github/assistant-read.yaml` | Personal + acer-swift | the owner's fine-grained read-only GitHub token (Contents, Issues, Pull requests, Metadata) for the assistant's GitHub tool server (`modules/homelab/assistant-github.nix`), rendered into a root-only mcp-proxy config the unit loads as a credential; the owner creates it with `just rotate-secret github-assistant`, and without it acer declares no GitHub server |
 | `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
 No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
@@ -99,7 +101,8 @@ fails any recipient that is not the personal key, a fleet host key or naked-pi's
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+Wi-Fi PSK), the assistant's read-only GitHub token (`github-assistant`) and its Brave Search API key (`brave-search`),
+whose first run creates its file with `sops encrypt` under its creation rule, rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
 (`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
 `sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
 with no cable drops off the LAN from the router change until it reads the new PSK.

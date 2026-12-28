@@ -10,10 +10,10 @@ let
   version = "0.14.3";
 
   src = fetchFromGitHub {
-    owner = "open-webui";
+    owner = "sammasak";
     repo = "open-webui";
-    tag = "v${version}";
-    hash = "sha256-GQe3ETy15YefcNu089zRIjszoBKFA+9jK5j6guLluqg=";
+    rev = "2e95d84475b867bc56fe3a1d3377870b9c53dde8";
+    hash = "sha256-SE7hFT/PLFTpQvPJo4fFeVn+mroz5q4AuX5r3KXHKfM=";
   };
 
   python3Packages' = python3Packages.overrideScope (
@@ -236,9 +236,9 @@ python3Packages'.buildPythonApplication (finalAttrs: {
   };
 
   meta = {
-    changelog = "https://github.com/open-webui/open-webui/blob/${src.tag}/CHANGELOG.md";
+    changelog = "https://github.com/open-webui/open-webui/blob/${src.rev}/CHANGELOG.md";
     description = "Comprehensive suite for LLMs with a user-friendly WebUI";
-    homepage = "https://github.com/open-webui/open-webui";
+    homepage = "https://github.com/sammasak/open-webui/tree/homelab";
     license = lib.licenses.mkLicense {
       shortName = "openWebUI";
       fullName = "Open WebUI License";

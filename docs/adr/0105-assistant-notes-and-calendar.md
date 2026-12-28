@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (27 December 2026), nixos-config#2279, epic #2150. Design only: nothing here is built. Slice 1 needs no
+Proposed (27 December 2026), nixos-config#2279, epic #2150. Slice 1 is built by `modules/homelab/assistant-notes.nix` (the notes directory, every host) and `modules/homelab/assistant-notes-server.nix` (the server, where the assistant runs), and checked by `flake-modules/assistant-notes-check.nix` (acceptance 3, 4, 5 and 7 offline; 1, 2 and 6 live); slice 2 is design only. Slice 1 needs no
 credential and can be built after this merges; slice 2 is built only after the owner has done the steps below.
 Source read: the installed Open WebUI 0.14.3 on acer (module names below are inside its `open_webui` package) and the
 pinned nixpkgs (rev 23bf328, its narHash matches flake.lock).
@@ -23,7 +23,8 @@ Facts that decide the mechanism:
   internet into the state directory, packaging one (a new platform piece, rule 11), or an embeddings endpoint the
   llm-gateway does not have. Ingest is through the UI or the API (`ENABLE_API_KEYS=False` is pinned), so no deploy can
   refresh it, and the content lands in Open WebUI's database. And #2287 notes that Knowledge attached to a model is
-  ignored under native function calling while built-in tools are off.
+  ignored under native function calling while built-in tools are off, unless
+  the fork's native-function-calling commit on homelab (sammasak/open-webui#2) pastes it as legacy did (applied since the native switch, #2150).
 - Tool servers are configured from the environment: `TOOL_SERVER_CONNECTIONS` (`open_webui.config` lines 366 to 375),
   type `openapi` or `mcp`; the MCP client speaks Streamable HTTP only (`open_webui.utils.mcp.client`). With
   persistent config off, the environment value is what every read returns (`open_webui.models.config`, `Config.get`).
@@ -31,7 +32,7 @@ Facts that decide the mechanism:
   lines 150 to 178), checked again on every call (`open_webui.utils.tools`, `connect_mcp_server`, line 252).
   `config.function_name_filter_list` trims the tools sent to the model (same function, lines 288 to 295). A model's
   `meta.toolIds` attach a tool to every browser chat (`open_webui.utils.middleware` lines 2451 to 2453, 3078 to 3079),
-  so `DEFAULT_MODEL_METADATA` can carry it.
+  so `DEFAULT_MODEL_METADATA` could carry it; since 28 Dec it carries none, see the Web Search row of `docs/pi.md`.
 - nixpkgs carries `mcp-server-filesystem` 2.6.0 (the official modelcontextprotocol server). It serves Streamable HTTP
   on `HOST` (default 127.0.0.1) and `PORT` at `/mcp`, rejects non-localhost Origins, takes its directories on the
   command line only (no client Roots over HTTP), and `--read-only` serves only its ten read-only tools. Its
@@ -45,22 +46,24 @@ Facts that decide the mechanism:
 the `.md` files under nixos-config's docs (the ADRs included) and its top-level README.md, vision.md and goals.md,
 plus `docs/` and the top-level `.md` files of the owner's own pinned inputs: llm-gateway, factum, herman,
 pi-harness, nix-audit, skills, devenv-platform. Forks (paddock, paddock-serve) are left out; ARTEX is the owner's
-call. Each deploy rebuilds it. GitHub issues are not in slice 1.
+call, and until then no path naming ARTEX is in the notes (`docs/artex/` and ADR 0100 are filtered out). Each deploy rebuilds it. GitHub issues are not in slice 1.
 
 It is served by `mcp-server-filesystem --transport streamable-http --read-only <dir>` as a DynamicUser unit on a new
 loopback listener, with `IPAddressDeny=any`, `IPAddressAllow=localhost`, `ProtectSystem=strict`, `ProtectHome=true`,
-`PrivateTmp`, `PrivateDevices`, no capabilities, no state directory, and a MemoryMax of 128M taken from
-assistant.service's cap (1920M to 1792M), so the budget's sum does not move. An nftables rule in the pattern of
+`PrivateTmp`, `PrivateDevices`, no capabilities, no state directory, and its own expendable slice at
+144M with OOMScoreAdjust 500, outside the counted budget, so assistant.service keeps its 1920M (as built; the first draft
+took 128M from assistant.service's cap). An nftables rule in the pattern of
 modules/homelab/assistant-port.nix lets only root and the `assistant` user open that port. Open WebUI gets one
 pinned `TOOL_SERVER_CONNECTIONS` entry: type `mcp`, id `notes`, `auth_type` `none`, `forward_cookies` false, no
-`access_grants`, `function_name_filter_list` `list_directory,search_files,read_text_file`; and `toolIds`
-`["server:mcp:notes"]` joins the capability in `DEFAULT_MODEL_METADATA`. An assertion beside the pinned one fails
+`access_grants`, `function_name_filter_list` `list_directory,search_files,read_text_file`. The server is not
+preselected: under legacy function calling a preselected server costs every message a second model call (measured
+7.86 s against 1.47 s to first content), so the admin selects notes per chat. An assertion beside the pinned one fails
 evaluation if a connection gains `access_grants`, a forwarding auth type (`session`, `system_oauth`) or cookies.
-Expected added input: the three tool schemas, about 700 tokens per request.
+Expected added input: the three tool schemas, about 700 tokens per request in a chat where the admin selects Notes (measured in `assistant-notes-vm`: 3,228 schema characters, about 800 tokens).
 
 Rejected: Knowledge, for the four reasons above. A custom tool server, because a packaged one exists.
 
-**Isolation.** Only the Authentik group `assistant-owners`, which is exactly the owner, signs in, as admin
+**Isolation.** Only the Authentik group `assistant-owners`, which is the owner and the coordinator's operator login `claude-coordinator`, signs in, as admin
 (`OAUTH_ADMIN_ROLES`); password and signup are off and visitors are off. A second account would be role user or
 pending, and an MCP connection with no grants is admin-only, checked per call. The server reads one store directory
 of already-committed docs; `/nix/store` is world-readable, and acer's only login account is the owner's. It has no
