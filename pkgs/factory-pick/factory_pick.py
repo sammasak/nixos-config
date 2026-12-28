@@ -400,7 +400,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          work: dict[tuple[str, str], float] | None, repos: list[str], now: float,
          prove: tuple[str, ...] = (), locked: dict[tuple[str, str], float] | None = None,
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
-         names: dict[tuple[str, str], set[str]] | None = None) -> list[list[Step]]:
+         entry_names: dict[tuple[str, str], set[str]] | None = None) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     linked: dict[str, Item] = {}
     prs: dict[str, list[Item]] = {}
@@ -702,7 +702,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         since = max(prior.id, freed_at)
         seen = max(((i, m) for i, b in prior.item.comments
                     if i > since and (m := PANE.fullmatch(b)) and m.group(1) == sid), key=lambda x: x[0], default=None)
-        left = sorted((names or {}).get((s["host"], s["slot"]), set()))
+        left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
         dirs = TASK.fullmatch(left[0]) if freed_at and not seen and entries == 1 and len(left) == 1 else None
         name = seen[1].group(2) if seen else dirs.group(1) if dirs else prior.item.repo.split("/")[1]
         ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", prior.item.ref)
