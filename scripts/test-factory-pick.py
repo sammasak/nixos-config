@@ -2006,6 +2006,10 @@ def check_merge(tmp):
              "no Evidence: line"),
             ("a 9/10 whose Evidence: names no result", ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: diff read"),
              None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: takes its result from the next line",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: diff read:\n- a finding"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: line is followed by an arrow line",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: none\n-> ok"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names a URL and no result",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: https://example.org/run"), None, "no Evidence: line"),
             *[(f"a 4/10 on its head in PR {kind}", {**ready(), kind: {f"{MERGE_REPO}#21": [

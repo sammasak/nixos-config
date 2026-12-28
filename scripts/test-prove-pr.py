@@ -176,6 +176,13 @@ with tempfile.TemporaryDirectory() as t:
     prose, _ = remote(tmp, "prose0", {"scripts/lint_ratchet.py": "print('glue')\n"}, {32: {"docs/x.md": "1\n"}})
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", prose, [32], [])
+    nix_runs0 = tmp / "nix-runs0"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\n{HOSTS_SH}exit 0\n")
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    check("each host eval runs with no remote builder, so it never reaches a windowed host (rule 5)",
+          (p.returncode, [ln.startswith("eval --option builders  ") for ln in nix_runs0.read_text().splitlines()
+                          if "nixosConfigurations" in ln] if nix_runs0.exists() else None), (0, [True, True]))
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     check("a prose-only tree evaluates no host and posts hosts=0/0",
           (p.returncode, "toplevel drvPaths" in p.stdout, gh_runs.read_text().rstrip().endswith(" hosts=0/0")
            if gh_runs.exists() else None), (0, False, True))
