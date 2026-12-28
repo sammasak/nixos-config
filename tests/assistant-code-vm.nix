@@ -229,7 +229,7 @@ acerPkgs.testers.runNixOSTest {
           assert inner == "0", f"assistant-code-vm: Jupyter listens in the host's network namespace: {listen}"
 
       with subtest("measured: memory and task peaks of the Jupyter slice, under its cap"):
-          cg = "/sys/fs/cgroup/assistant-jupyter.slice"
+          cg = "/sys/fs/cgroup" + machine.succeed("systemctl show -P ControlGroup assistant-jupyter.slice").strip()
           memory = int(machine.succeed(f"cat {cg}/memory.peak"))
           tasks = machine.succeed(f"cat {cg}/pids.peak 2>/dev/null || echo unknown").strip()
           cap = int(machine.succeed("systemctl show -P MemoryMax assistant-jupyter.slice"))
