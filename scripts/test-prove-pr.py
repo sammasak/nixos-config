@@ -100,6 +100,22 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
+    host_main, host_tree, host_runs = tmp / "hosts-main.json", tmp / "hosts-tree.json", tmp / "host-runs"
+    host_cache = tmp / "home" / ".cache" / "prove-pr" / "hosts"
+    for f in (host_main, host_tree):
+        f.write_text('{"h": "/nix/store/h.drv"}')
+    (tmp / "bin" / "hosts-nix").write_text(
+        f"#!{sys.executable}\nimport json, re, subprocess, sys, time\na = ' '.join(sys.argv[1:])\n"
+        f"held = subprocess.run(['flock', '-n', {str(tmp / 'heavy.lock')!r}, 'true']).returncode != 0\n"
+        f"open({str(host_runs)!r}, 'a').write(f'held={{held}} {{a}}\\n')\n"
+        f"t = json.load(open({str(host_main)!r} if '?rev=' in a else {str(host_tree)!r}))\n"
+        "if 'attrNames' in a:\n    'LIST' in t and sys.exit('listboom')\n    print(json.dumps(sorted(t)))\n"
+        "else:\n    v = t.get(re.search(r'nixosConfigurations\\.([^.]+)\\.config', a).group(1))\n"
+        "    v == 'HANG' and time.sleep(30)\n    v in (None, 'FAIL') and sys.exit('hostboom')\n    print(v, end='')\n")
+    (tmp / "bin" / "hosts-nix").chmod(0o755)
+    HOSTS = f'case "$*" in *nixosConfigurations*) exec {tmp / "bin" / "hosts-nix"} "$@";; esac\n'
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS}exit 1\n")
+    (tmp / "bin" / "nix").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
     runs = tmp / "runs"
@@ -139,10 +155,10 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
     tree12 = re.findall(r"tree=([0-9a-f]{12})", p.stdout)
-    check("one PR's status names main, its tree and seconds", [re.sub(r" \d+s$", " Ns", r) for r in
+    check("one PR's status names main, its tree and seconds", [re.sub(r" \d+s\b", " Ns", r) for r in
           gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
           f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
-          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns"])
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=0/1"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
@@ -152,7 +168,7 @@ with tempfile.TemporaryDirectory() as t:
            p.stdout.splitlines()[-1].startswith("prove-pr: rc=0 ")), (0, True, True))
     nogh = tmp / "nogh"
     nogh.mkdir()
-    for tool in ("git", "flock", "bash", "sh", "devenv", "python3", "timeout", "env", "cat"):
+    for tool in ("git", "flock", "bash", "sh", "devenv", "python3", "timeout", "env", "cat", "nix", "hosts-nix"):
         found = shutil.which(tool, path=f"{tmp / 'bin'}:{GIT_ENV['PATH']}")
         if found:
             (nogh / tool).symlink_to(found)
@@ -207,7 +223,7 @@ with tempfile.TemporaryDirectory() as t:
     pkgs_main, pkgs_head, pkgs_fail = tmp / "pkgs-main.json", tmp / "pkgs-head.json", tmp / "pkgs-fail"
     pkgs_main.write_text('{"tool": "/nix/store/t.drv"}\n')
     pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS}echo \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*liveChecks*) [ -e {live_empty} ] || echo '.#liveChecks.h.n';;\n"
                                      f"eval*pkgsDir*) [ -e {pkgs_fail} ] && cat {pkgs_fail} && exit 3; case \"$*\" in *rev=*) "
                                      f"cat {pkgs_main};; *) cat {pkgs_head};; esac;;\n"
@@ -536,14 +552,14 @@ with tempfile.TemporaryDirectory() as t:
     check("an empty liveChecks builds nothing, never the default package",
           (p.returncode, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]), (0, []))
     nix_runs.unlink(missing_ok=True)
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS}echo \"$*\" >> {nix_runs}\n"
                                      f"[ \"$1\" = eval ] && cat {defs}\nexit 0\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
     check("a check already in the store is rebuilt, never a cache hit",
           (p.returncode, nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
           (0, "build --no-link --rebuild .#checks.x86_64-linux.foo"))
     pidfile = tmp / "nix-build-pid"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
                                      f"build) echo $$ > {pidfile}; exec sleep 30;;\nesac\n")
     start = time.monotonic()
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--timeout", "2"))
@@ -574,7 +590,7 @@ with tempfile.TemporaryDirectory() as t:
                                                           "timed out" in p.stdout), (1, True, False))
 
     marker, flaky = tmp / "after-failure", tmp / "flaky-build"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
                                      f"build) seq 1 40 | sed 's/^/build line /'; exit 7;;\nesac\n")
     stops = []
     for extra in ((), ("--keep-going",)):
@@ -599,7 +615,7 @@ with tempfile.TemporaryDirectory() as t:
     drv_main.write_text(json.dumps({n: f"/nix/store/{n}.drv" for n in every}))
     drv_head.write_text(json.dumps({**{n: f"/nix/store/{n}{'-2' * (n not in ('kit', 'other'))}.drv" for n in every},
                                     "fresh": "/nix/store/fresh.drv"}))
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS}echo \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*git+file*drvPath*) [ -e {fail_main} ] && exit 3; cat {drv_main};;\n"
                                      f"*drvPath*) [ -e {fail_head} ] && {{ echo evalboom >&2; exit 4; }}; [ -e {hang} ] && sleep 30; "
                                      f"cat {drv_head};;\neval*) cat {defs};;\nesac\nexit 0\n")
@@ -672,11 +688,130 @@ with tempfile.TemporaryDirectory() as t:
     check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),
                                                              "--rebuild" in p.stdout), (0, ["tool"], False))
 
+    def status_of() -> list[tuple[str, str]]:
+        return re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(.*)$",
+                          gh_runs.read_text() if gh_runs.exists() else "", re.M)
+
+    def host_proof(at: Path, n: int, main: dict[str, str], tree: dict[str, str], extra: tuple[str, ...] = (),
+                   checks: tuple[str, ...] = (), cached: bool = False) -> subprocess.CompletedProcess[str]:
+        host_main.write_text(json.dumps(main))
+        host_tree.write_text(json.dumps(tree))
+        if not cached:
+            shutil.rmtree(host_cache, ignore_errors=True)
+        gh_runs.unlink(missing_ok=True)
+        host_runs.unlink(missing_ok=True)
+        return prove(tmp, "nixos-config", at, [n], list(checks), extra)
+
+    two = {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}
+    hostbare, _ = remote(tmp, "hostfix", {"scripts/lint_ratchet.py": "print('glue')\n", "modules/x.nix": "1\n",
+                                          "scripts/other.py": "1\n"},
+                         {111: {"modules/x.nix": "2\n"}, 112: {"scripts/test-zed.py": "1\n"},
+                          113: {"tests/a.nix": "1\n"}, 114: {"flake-modules/zed-check.nix": "{ }\n"},
+                          115: {"scripts/test-zed.py": "1\n", "modules/x.nix": "2\n"},
+                          116: {"tests/a.nix": "1\n", "scripts/other.py": "2\n"}})
+    moved_tree = {"a": "/nix/store/a-2.drv", "b": "/nix/store/b.drv", "c": "/nix/store/c.drv"}
+    p = host_proof(hostbare, 111, two, moved_tree)
+    runs = host_runs.read_text().splitlines() if host_runs.exists() else []
+    check("a host-touching PR prints main -> tree per host, a new host as none, and posts hosts=touched/evaluated",
+          (p.returncode, [ln for ln in p.stdout.splitlines() if ln.startswith("host ")], p.stdout.splitlines()[-3:-2],
+           [(st, d.split(" ", 3)[-1]) for st, d in status_of()]),
+          (0, ["host a drvPath /nix/store/a.drv -> /nix/store/a-2.drv",
+               "host b drvPath /nix/store/b.drv -> /nix/store/b.drv", "host c drvPath none -> /nix/store/c.drv"],
+           ["verdict: PASS"], [("success", "hosts=2/3")]))
+    check("each host eval runs alone under the heavy lock: a list and one drvPath per host on each side",
+          (len(runs), all(r.startswith("held=True ") for r in runs), sum("?rev=" in r for r in runs),
+           sum("attrNames" in r for r in runs)), (7, True, 3, 2))
+    p = host_proof(hostbare, 111, two, moved_tree, cached=True)
+    check("a second proof on the same main reads main's drvPaths from the cache and evaluates only the tree",
+          (p.returncode, "main's drvPaths read from" in p.stdout,
+           [r for r in host_runs.read_text().splitlines() if "?rev=" in r], status_of()[-1][1].endswith("hosts=2/3")),
+          (0, True, [], True))
+    for side, what in (("main", "main"), ("tree", "the tree")):
+        bad = {**two, "a": "FAIL"}
+        p = host_proof(hostbare, 111, bad if side == "main" else two, {**moved_tree, "a": "FAIL"} if side == "tree"
+                       else moved_tree)
+        line = next((ln for ln in p.stdout.splitlines() if ln.startswith("host a ")), "")
+        check(f"a failed host eval on {what} is UNKNOWN for that host, never a pass, and posts failure",
+              (p.returncode, line.split(" ", 3)[-1], p.stdout.splitlines()[-3:-2][0], "hostboom" in p.stdout,
+               [(st, d.startswith("UNKNOWN main="), d.endswith("hosts=1/2 of 3")) for st, d in status_of()]),
+              (0, "UNKNOWN -> /nix/store/a-2.drv" if side == "main" else "/nix/store/a.drv -> UNKNOWN",
+               "verdict: UNKNOWN, not run: host a; --check ran: none", True, [("failure", True, True)]))
+        if side == "main":
+            check("main with a failed host eval writes no cache",
+                  list(host_cache.iterdir()) if host_cache.exists() else [], [])
+    start = time.monotonic()
+    p = host_proof(hostbare, 111, two, {**moved_tree, "a": "HANG"}, ("--timeout", "2"))
+    check("a hung host eval is killed at --timeout and is UNKNOWN",
+          (p.returncode, re.search(r"toplevel\.drvPath\] rc=124$", p.stdout, re.M) is not None,
+           p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN"), time.monotonic() - start < 25),
+          (0, True, True, True))
+    p = host_proof(hostbare, 111, two, {"LIST": "x"})
+    check("a host list that does not evaluate is UNKNOWN, posted hosts=unread",
+          (p.returncode, "listboom" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN"),
+           [(st, d.endswith(" hosts=unread")) for st, d in status_of()]), (0, True, True, [("failure", True)]))
+    for n, what in ((112, "a scripts/test-* file"), (113, "a tests/ file"), (114, "a flake-modules/*-check.nix")):
+        p = host_proof(hostbare, n, two, moved_tree)
+        check(f"a PR whose only change is {what} skips the host evals: hosts=skipped(tests)",
+              ("hosts: skipped, each of the 1 changed file(s) is a test" in p.stdout, host_runs.exists(),
+               [d.endswith(" hosts=skipped(tests)") for _, d in status_of()]), (True, False, [True]))
+    for n, what in ((115, "a test and a module"), (116, "a tests/ file and a script")):
+        p = host_proof(hostbare, n, two, moved_tree)
+        check(f"a PR with {what} evaluates every host", ("hosts: skipped" in p.stdout,
+                                                         [d.endswith(" hosts=2/3") for _, d in status_of()]),
+              (False, [True]))
+    p = host_proof(hostbare, 111, two, moved_tree, checks=("exit 3",))
+    check("a failed check skips the host evals and posts no hosts field",
+          (p.returncode, "hosts: not evaluated, a check failed" in p.stdout, host_runs.exists(),
+           [("hosts=" in d) for _, d in status_of()]), (1, True, False, [False]))
+    p = host_proof(hostbare, 111, two, moved_tree, ("--keep-going",), ("exit 3",))
+    check("--keep-going evaluates the hosts after a failed check",
+          (p.returncode, [d.endswith(" hosts=2/3") for _, d in status_of()]), (1, [True]))
+    p = host_proof(prose, 43, two, moved_tree)
+    check("a prose-only PR evaluates no host and posts hosts=skipped(prose)",
+          (p.returncode, host_runs.exists(), [d.endswith(" hosts=skipped(prose)") for _, d in status_of()]),
+          (0, False, [True]))
+
+    broken = "def pick():\n    leftover = 1\n    leftover: str = 'BROKEN'\n"
+    fixed = "def pick():\n    leftover = 1\n    held: str = 'x'\n"
+    fp_module = ("{\n  checks = {\n    factory-pick = run ''\n      ${../pkgs/factory-pick/factory_pick.py}\n"
+                 "      ${../scripts/test-factory-pick.py}\n    '';\n  };\n}\n")
+    replay_base = {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/factory-pick-check.nix": fp_module,
+                   "flake-modules/pkgs-dir.nix": "{ }\n", "pkgs/factory-pick/factory_pick.py": "def pick():\n    pass\n",
+                   "scripts/test-factory-pick.py": "1\n", "docs/nspawn-workers.md": "a\n"}
+    defs.write_text(defs_of({"factory-pick-check": ["factory-pick"]}))
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\n{HOSTS}echo \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
+        "eval*pkgsDir*) case \"$*\" in *rev=*) echo '{\"factory-pick\": \"/nix/store/fp.drv\"}';; "
+        "*) echo '{\"factory-pick\": \"/nix/store/fp-2.drv\"}';; esac;;\n"
+        f"eval*) cat {defs};;\npath-info*) exit 1;;\n"
+        "build*factory-pick*) grep -q BROKEN pkgs/factory-pick/factory_pick.py && "
+        "{ echo 'factory_pick.py:3: error: Name \"leftover\" already defined'; exit 1; }; exit 0;;\nesac\nexit 0\n")
+    lenovo = {"acer-swift": "/nix/store/acer.drv", "lenovo": "/nix/store/lenovo.drv"}
+    lenovo_moved = {**lenovo, "lenovo": "/nix/store/lenovo-2.drv"}
+    red_bare, _ = remote(tmp, "replay-2299", replay_base, {2299: {
+        "pkgs/factory-pick/factory_pick.py": broken, "scripts/test-factory-pick.py": "2\n",
+        "scripts/glue-ratchet/pkgs/factory-pick/factory_pick.py.allow": "python\t9\t#2299\tx\n",
+        "docs/nspawn-workers.md": "b\n"}})
+    p = host_proof(red_bare, 2299, lenovo, lenovo_moved)
+    check("replay #2299: the broken pkgs/factory-pick build fails the proof, posted failure, merge refused",
+          (p.returncode, "already defined" in p.stdout, p.stdout.splitlines()[-3:-2],
+           [st for st, _ in status_of()]), (1, True, ["verdict: FAIL"], ["failure"]))
+    green_bare, _ = remote(tmp, "replay-2303", {**replay_base, "pkgs/factory-pick/factory_pick.py": broken},
+                           {2303: {"pkgs/factory-pick/factory_pick.py": fixed}})
+    p = host_proof(green_bare, 2303, lenovo, lenovo_moved)
+    check("replay #2303: the fix builds the package and its check, touches lenovo, and posts success hosts=1/2",
+          (p.returncode, packages(p.stdout), built(p.stdout), "host lenovo drvPath /nix/store/lenovo.drv -> "
+           "/nix/store/lenovo-2.drv" in p.stdout, p.stdout.splitlines()[-3:-2],
+           [(st, d.endswith(" hosts=1/2")) for st, d in status_of()]),
+          (0, ["factory-pick"], ["factory-pick"], True, ["verdict: PASS"], [("success", True)]))
+    defs.write_text(defs_of(owners))
+
     bare, _ = remote(tmp, "herman", {"h": "x\n"}, {41: {"i": "1\n"}})
     p = prove(tmp, "herman", bare, [41], [f"echo $CARGO_TARGET_DIR $CARGO_PROFILE_DEV_DEBUG > {tmp / 'env'}"])
     target = (tmp / "env").read_text().split() if (tmp / "env").exists() else []
     check("herman builds in a persistent per-host target dir", (p.returncode, target),
           (0, [str(tmp / "home" / ".cache" / "prove-pr" / "herman-target"), "0"]))
+    check("herman evaluates no host and posts no hosts field", [("hosts=" in d) for _, d in status_of()][-1:], [False])
     p = prove(tmp, "herman", bare, [41], ["true"], ("--carry", "a" * 12))
     check("herman --carry has no path rules: needs proof on new main", (p.returncode, "herman has no path" in p.stdout), (0, True))
 

@@ -164,10 +164,10 @@ def reviewed(c, sid="pi2"):
             comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src=""):
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts="2/7"):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s"}
+                           f"tree=0123456789ab 612s{f' hosts={hosts}' if hosts else ''}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -1894,7 +1894,7 @@ def check_merge(tmp):
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
-            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s) made on main {MAIN[:12]}, "
+            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=2/7) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
@@ -1911,6 +1911,19 @@ def check_merge(tmp):
           f"a linked PR graded 9/10 with Evidence: on its exact head by an independent review, proved on the current main "
           f"and mergeable is merged with --match-head-commit after the PR, its issue and main are read again, then the "
           f"merge comment names the grade, the proof and main ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = go(ready(statuses=[status(hosts="skipped(tests)")]))
+    check(r.rc == 0 and r.merges() == [merge], f"a proof whose host evals were skipped for a tests-only diff merges "
+          f"({r.merges()}, {r.err[-300:]})")
+    for what, hosts in [("no hosts field", None), ("hosts on only some hosts", "1/6 of 7"), ("an unread host list", "unread")]:
+        r = go(ready(statuses=[status(hosts=hosts)]))
+        check(r.rc == 0 and not r.merges() and "no host eval" in r.err and not [p for p in r.plan if p["do"] == "launch"],
+              f"a nixos-config success proof with {what} is not merged, refused for no host eval and not proved again "
+              f"({r.merges()}, {r.plan}, {r.err[-300:]})")
+    hm = "sammasak/herman"
+    w = json.loads(json.dumps(ready(statuses=[status(hosts=None)])).replace(MERGE_REPO, hm).replace("nixos-config-20", "herman-20"))
+    r = go(w, a=("--repo", hm, *args[2:]))
+    check(r.rc == 0 and r.merges() == [[*merge[:4], hm, *merge[5:]]],
+          f"a herman success proof with no hosts field merges ({r.merges()}, {r.err[-300:]})")
     r = go(ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 0\n')
     check(r.rc == 0 and r.merges() == [merge], f"a WIP file whose sources all read merges ({r.merges()}, {r.err[-300:]})")
     w = ready()

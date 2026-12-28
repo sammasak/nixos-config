@@ -44,8 +44,16 @@ Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE]
 One proof per host is in flight (#2101): it holds --proof-lock from before its clone to its exit, and a second one
 prints `prove-pr: proof already running on <host>` and exits 7 at once, no clone and no build queued. A host without
 the lock file says so and runs unserialised.
+For nixos-config, after the checks (unless one failed without --keep-going), it evaluates each nixosConfigurations
+host's toplevel drvPath on origin/main and on the tree, one eval at a time under the heavy lock, each bounded by
+--timeout (#2352): main's from ~/.cache/prove-pr/hosts/<main>.json when an earlier proof on that main evaluated every
+host, and it prints `host <name> drvPath <main> -> <tree>` per host (`none` on a side without it, UNKNOWN for a failed
+or killed eval, which makes the verdict UNKNOWN). A host is touched when its drvPaths differ. A tree whose every
+changed file is a test (TESTS_ONLY: scripts/test-*, tests/, flake-modules/*-check.nix) skips the evals.
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
-failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
+failure, described `main=<sha12> tree=<sha12> <seconds>s`, for nixos-config followed by ` hosts=<touched>/<evaluated>`,
+` of <listed>` when an eval was UNKNOWN, `hosts=unread` when a host list did not evaluate, `hosts=skipped(tests)` or
+`hosts=skipped(prose)`, and nothing when the evals did not run; an UNKNOWN verdict posts failure, described
 `UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack posts
 none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
 checks set it. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
@@ -92,6 +100,9 @@ SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
 PKG_FILE = re.compile(r"flake-modules/pkgs-dir\.nix|pkgs/[^/]+/.+")
 PKGS = "legacyPackages.x86_64-linux.pkgsDir"
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
+HOST_NAMES = "nix eval --json {ref}#nixosConfigurations --apply builtins.attrNames"
+HOST_DRV = "nix eval --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
+TESTS_ONLY = re.compile(r"scripts/test-[^/]+|tests/.+|flake-modules/[^/]+-check\.nix")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
@@ -315,8 +326,61 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
         0, unknown, [*own, *other]
 
 
+def host_eval(clone: Path, lock: str, timeout: int, cmd: str) -> str | None:
+    p = subprocess.run(["flock", "-o", lock, "bash", "-c", f"timeout -k 30 {timeout} {cmd}"], cwd=clone,
+                       capture_output=True, text=True)
+    if p.returncode or not p.stdout.strip():
+        print(f"[{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:]))
+        return None
+    return p.stdout.strip()
+
+
+def hosts(clone: Path, lock: str, timeout: int, changed: list[str]) -> tuple[str, list[str]]:
+    if changed and all(TESTS_ONLY.fullmatch(f) for f in changed):
+        print(f"hosts: skipped, each of the {len(changed)} changed file(s) is a test")
+        return "skipped(tests)", []
+    main = git(clone, "rev-parse", "origin/main").stdout.strip()
+    ref = f"git+file://{clone.resolve()}?rev={main}"
+    cache = Path.home() / ".cache" / "prove-pr" / "hosts" / f"{main}.json"
+    try:
+        read = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        read = None
+    was: dict[str, str | None] | None = read if isinstance(read, dict) and all(
+        isinstance(v, str) for v in read.values()) else None
+    if was is not None:
+        print(f"hosts: main's drvPaths read from {cache}")
+    sides = []
+    for r, side in ((ref, was), (".", None)):
+        if side is None:
+            listed = host_eval(clone, lock, timeout, HOST_NAMES.format(ref=shlex.quote(r)))
+            try:
+                names = json.loads(listed or "")
+            except ValueError:
+                names = None
+            if not isinstance(names, list) or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9_-]+", n)
+                                                      for n in names):
+                print(f"hosts: the host list of {'main' if r == ref else 'the tree'} did not evaluate: UNKNOWN")
+                return "unread", ["hosts (unread)"]
+            side = {n: host_eval(clone, lock, timeout, HOST_DRV.format(ref=shlex.quote(r), host=n)) for n in names}
+            if r == ref and None not in side.values():
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.with_suffix(".tmp").write_text(json.dumps(side))
+                cache.with_suffix(".tmp").replace(cache)
+        sides.append(side)
+    names = sorted(sides[0].keys() | sides[1].keys())
+    unknown = [n for n in names if None in (sides[0].get(n, ""), sides[1].get(n, ""))]
+    for n in names:
+        a, b = (s[n] if n in s else "none" for s in sides)
+        print(f"host {n} drvPath {a or 'UNKNOWN'} -> {b or 'UNKNOWN'}")
+    touched = sum(sides[0].get(n) != sides[1].get(n) for n in names if n not in unknown)
+    done = len(names) - len(unknown)
+    print(f"hosts: {touched} touched of {done} evaluated, {len(unknown)} UNKNOWN: {', '.join(unknown) or 'none'}")
+    return f"{touched}/{done}" + (f" of {len(names)}" if unknown else ""), [f"host {n}" for n in unknown]
+
+
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, keep_going: bool = False,
-           old: str = "", head: str = "") -> tuple[int, list[str], str]:
+           old: str = "", head: str = "") -> tuple[int, list[str], str, str]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -325,8 +389,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
-        return 0, [], ""
-    carried = ""
+        return 0, [], "", "skipped(prose)"
+    carried, field = "", ""
     if old and repo != "nixos-config":
         print(f"needs proof on new main: {repo} has no path rules")
     if repo == "nixos-config":
@@ -351,6 +415,11 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
             if not keep_going:
                 print(f"stopped at the first failure, [{cmd}] rc={p.returncode}; --keep-going runs the rest")
                 break
+    if repo == "nixos-config" and (keep_going or not failed):
+        field, missed = hosts(clone, lock, timeout, changed)
+        unknown += missed
+    elif repo == "nixos-config":
+        print("hosts: not evaluated, a check failed; --keep-going evaluates them")
     if repo == "nixos-config":
         p = subprocess.run(["python3", "scripts/lint_ratchet.py", "glue"], cwd=clone, capture_output=True, text=True)
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
@@ -358,7 +427,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         failed |= p.returncode != 0
         print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
-    return failed, unknown, carried
+    return failed, unknown, carried, field
 
 
 def gh(*args: str) -> object:
@@ -499,7 +568,8 @@ def held_by_ancestor(lock: str) -> int | None:
     return None
 
 
-def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "") -> int:
+def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
+           field: str = "") -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
     if rc in (0, 1) and len(a.prs) > 1:
         print("status: none posted, a stack's tree is no single PR's")
@@ -515,7 +585,7 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
                                 f"state={state}", "-f", "context=prove/pr-plus-main", "-f",
                                 f"description={'UNKNOWN ' if unknown else ''}main={main} "
                                 f"{f'from={carried} ' if carried else ''}"
-                                f"tree={tree} {seconds}s"],
+                                f"tree={tree} {seconds}s{f' hosts={field}' if field else ''}"],
                                capture_output=True, text=True)
             print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
                   + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
@@ -581,7 +651,7 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
-        carried = ""
+        carried, field = "", ""
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
@@ -591,8 +661,9 @@ def main() -> int:
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
-                rc, unknown, carried = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going, a.carry, a.head)
-        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried)
+                rc, unknown, carried, field = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going, a.carry,
+                                                     a.head)
+        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried, field)
     finally:
         shutil.rmtree(clone, ignore_errors=True)
 
