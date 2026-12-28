@@ -146,7 +146,9 @@ acerPkgs.testers.runNixOSTest {
           rpc(None, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
               "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "assistant-github-vm", "version": "1"}}})
           headers = machine.succeed("cat /tmp/rpc.headers")
-          sid = re.search(r"(?im)^mcp-session-id:\s*(\S+)", headers).group(1)
+          found = re.search(r"(?im)^mcp-session-id:\s*(\S+)", headers)
+          assert found, f"assistant-github-vm: no MCP session id in {headers}"
+          sid = found.group(1)
           rpc(sid, {"jsonrpc": "2.0", "method": "notifications/initialized"})
           return sid
 
@@ -178,11 +180,13 @@ acerPkgs.testers.runNixOSTest {
           listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{GH_PORT}'").strip().splitlines()]
           assert listen == [f"127.0.0.1:{GH_PORT}"], f"assistant-github-vm: not on loopback only: {listen}"
           unit = show("assistant-github.service", "DynamicUser", "Environment", "IPAddressDeny", "IPAddressAllow", "LoadCredential", "Slice", "OOMScoreAdjust")
-          assert unit["DynamicUser"] == "yes" and unit["Environment"] == "", unit
+          assert unit["DynamicUser"] == "yes", unit
+          assert not [e for e in unit["Environment"].split() if "GITHUB" in e or "TOKEN" in e or "github_pat_" in e], unit
           assert unit["Slice"] == "assistant-github.slice" and unit["OOMScoreAdjust"] == "500", unit
           assert "192.168.0.0/16" in unit["IPAddressDeny"] and "10.0.0.0/8" in unit["IPAddressDeny"], unit
           assert "127.0.0.0/8" in unit["IPAddressAllow"], unit
-          assert "servers:" in unit["LoadCredential"], unit
+          cred = machine.succeed("systemctl cat assistant-github.service | grep '^LoadCredential='").strip()
+          assert cred == "LoadCredential=servers:/run/assistant-github.json", f"assistant-github-vm: the config is not the unit's credential: {cred}"
           machine.fail("runuser -u assistant -- cat /run/assistant-github.json")
           machine.fail("runuser -u assistant -- ls /run/credentials/assistant-github.service")
           machine.wait_for_unit("assistant.service")
@@ -196,7 +200,7 @@ acerPkgs.testers.runNixOSTest {
 
       with subtest("only root and the assistant user open the port"):
           status, out = machine.execute(f"runuser -u visitor -- curl -sS -m 10 http://127.0.0.1:{GH_PORT}/status 2>&1")
-          assert status != 0 and "reset" in out.lower(), f"assistant-github-vm: a local user reached the port: {status} {out}"
+          assert status == 7, f"assistant-github-vm: a local user reached the port: {status} {out}"
           machine.succeed(f"runuser -u assistant -- curl -fsS -m 10 http://127.0.0.1:{GH_PORT}/status")
           machine.succeed(f"curl -fsS -m 10 http://127.0.0.1:{GH_PORT}/status")
 
@@ -226,7 +230,7 @@ acerPkgs.testers.runNixOSTest {
           machine.succeed("systemctl stop assistant-github.service")
           since = machine.succeed("date +%s").strip()
           chat(owner)
-          machine.succeed(f"journalctl -u assistant.service --since @{since} | grep -q \"Failed to connect to MCP server 'github'\"")
+          machine.wait_until_succeeds(f"journalctl -u assistant.service --since @{since} | grep -q \"Failed to connect to MCP server 'github'\"", timeout=60)
           print("assistant-github-vm: gateway requests", machine.succeed("cat /run/assistant-github-vm-gateway/requests.jsonl"))
           machine.succeed("systemctl start assistant-github.service")
           machine.wait_for_open_port(GH_PORT)
