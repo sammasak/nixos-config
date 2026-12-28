@@ -121,7 +121,7 @@
   ["slot", "closing", "free", "", "free", "picker", null],
   ["slot", "closing", "stuck", "", "stuck", "picker", "2x"],
   ["slot", "stuck", "reset", "", "free", "coordinator", null],
-  ["delivery", "[*]", "merge", "", "merged", "coordinator", null],
+  ["delivery", "[*]", "merge", "", "merged", "picker", null],
   ["delivery", "merged", "deployed", "mode_boot", "staged", "timer", null],
   ["delivery", "merged", "deployed", "", "deployed", "timer", null],
   ["delivery", "merged", "failed", "", "deploy_failed", "timer", null],

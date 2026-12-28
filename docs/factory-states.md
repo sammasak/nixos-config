@@ -362,7 +362,7 @@ stateDiagram-v2
 
 | State | Event | Guard | Next | Owner | Bound |
 | --- | --- | --- | --- | --- | --- |
-| [*] | merge |  | merged | coordinator |  |
+| [*] | merge |  | merged | picker |  |
 | merged | deployed | mode_boot | staged | timer |  |
 | merged | deployed |  | deployed | timer |  |
 | merged | failed |  | deploy_failed | timer |  |
@@ -381,7 +381,7 @@ stateDiagram-v2
 | live | archived |  | [*] | nobody |  |
 | reverted | archived |  | [*] | nobody |  |
 
-**Moves.** `merge`: `gh pr merge`. `deployed`: the host's deploy record says `result=ok`; the timer's run, or the coordinator's when main is red. `mode_boot`: the record
+**Moves.** `merge`: `gh pr merge`; the picker fires it once per merged PR of the deploy repo, item the PR and no host, on the same step as the work item's merge, and a hand merge fires nothing: MISSING. `deployed`: the host's deploy record says `result=ok`; the timer's run, or the coordinator's when main is red. `mode_boot`: the record
 says `mode=boot`, so the change runs only after a reboot. `failed`: the record says `result=fail`. `skipped`: the
 timer run deployed nothing (host unreachable or unhealthy, builder window shut, main red on the gate, or
 `deploy-acer-swift.service` failed). `canary_held`: the canary unit is failed, so the host is not due until its next

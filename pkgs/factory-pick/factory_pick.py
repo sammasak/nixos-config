@@ -712,7 +712,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         groups.append([{**ctx, "do": "merge", "sha": it.sha, "main": it.main, "labels": sorted(it.labels),
                         "issue": linked[it.key].number, "issue_labels": sorted(linked[it.key].labels),
                         "proof": list(it.proof or ("", "")), "graded": counted_at,
-                        "edge": ["work-item", "mergeable", "merge", *(["deploy_repo"] if it.repo == DEPLOY else [])]},
+                        "edge": ["work-item", "mergeable", "merge", *(["deploy_repo"] if it.repo == DEPLOY else [])],
+                        **({"also": [["delivery", "[*]", "merge"]]} if it.repo == DEPLOY else {})},
                        {**ctx, "do": "comment", "body": body}])
     groups += [[{"slot": "", "job": "unlinked", "item": it.key, "do": "comment",
                  "body": f"Unlinked: no open issue\nAdd Refs #N to the PR body, or name the branch "
@@ -1025,8 +1026,8 @@ def main() -> int:
                         factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
                                              by="picker", prom=a.transitions)
                     break
-                if "edge" in step:
-                    machine, state, event, *holds = step["edge"]
+                for edge in [step["edge"], *step.get("also", [])] if "edge" in step else []:
+                    machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions)
     if a.stamp:
