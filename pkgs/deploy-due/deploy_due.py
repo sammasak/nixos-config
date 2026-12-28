@@ -50,6 +50,13 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
     toplevel alone. That evaluation's toplevel drvPath goes to STATE/HOST.drv as "SHA DRV", none when it fails.
     --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
+deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [--unit UNIT] [--node NODE]... -- PREFIX
+    exit 0 without asking anything more when the building store (as for --run) already holds the output of
+    deploy.nodes.HOST.profiles.system.path at STATE/HOST.rev, deploy-rs's activatable wrapper of the toplevel: then
+    nothing builds, light derivations included, and no builder is needed (#2320: black-pi deploys a built closure
+    while msi is off). Else, an unreadable store or evaluation included, exit 1 unless UNIT here is active and then each
+    NODE answers ssh, in that order, so a closed builder window never contacts its builder. PREFIX is the lane's flock
+    and nix, as with --run, so the query never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -429,6 +436,32 @@ def healthy(a: argparse.Namespace) -> int:
     return 1
 
 
+def needs(a: argparse.Namespace, prefix: list[str]) -> int:
+    head = deployed(a.state, a.run)
+    if head is None:
+        return 1
+    store = [] if a.build_on == "local" else ["--store", f"ssh-ng://deploy@{a.target}"]
+    try:
+        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path.outPath"
+        path = nix(prefix, "eval", "--raw", node).strip()
+        built = path in present(prefix, store, [path])
+    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
+        say(f"could not tell whether {a.run} at {head[:12]} is built: {detail}")
+        built = False
+    if built:
+        say(f"{a.run} at {head[:12]} is built: no builder needed")
+        return 0
+    if a.unit and subprocess.run(["systemctl", "is-active", "--quiet", a.unit], check=False).returncode != 0:
+        say(f"{a.run} at {head[:12]} would build and {a.unit} is not active: skipped, its builder not asked")
+        return 1
+    for node in a.node:
+        if subprocess.run([*SSH, f"deploy@{node}", "true"], check=False).returncode != 0:
+            say(f"{a.run} at {head[:12]} would build and {node} down or asleep: skipped")
+            return 1
+    return 0
+
+
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
@@ -638,8 +671,12 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("--live", metavar="HOST")
+    mode.add_argument("--needs", metavar="HOST")
     mode.add_argument("host", nargs="?")
-    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating")
+    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating; with --needs: "
+                   "one that must be active when HOST's deploy would build")
+    p.add_argument("--node", action="append", default=[],
+                   help="with --needs: a node that must answer ssh when HOST's deploy would build")
     p.add_argument("--flake", help="with --run or --live: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run, --live or --pending: the host deploy-rs logs in to")
     p.add_argument("--github", help="with --live: the OWNER/NAME whose PRs gh reads")
@@ -661,6 +698,11 @@ def main(argv: list[str]) -> int:
         return pending(a)
     if a.healthy:
         return healthy(a)
+    if a.needs:
+        if not a.flake or not a.target or not prefix:
+            p.error("--needs needs --flake BASE, --target TARGET and nix after --")
+        a.run = a.needs
+        return needs(a, prefix)
     if a.run:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")

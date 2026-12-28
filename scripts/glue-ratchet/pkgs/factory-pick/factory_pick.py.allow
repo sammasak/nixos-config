@@ -8,5 +8,6 @@ python	+12	#2176	the Waits: result of an idle-restart its ExecCondition skipped 
 python	+43	#2298	the free of a slot with leftover work, no pane and no open claim, through its last claim on a recently closed item read only while such a slot exists, and a reap still waiting on /exit as a wait, not a failed tick (#2298)
 python	+8	#2298	the leftover free of a slot whose open claim was already freed, by the task of the last Unmatched: pane after that Freed: (acer dev1, 27 Dec) (#2298)
 python	+11	#2320	the leftover free of a slot whose claim was already freed with no Unmatched: pane, by the one work entry worker_work_entry_info names (acer dev1 and dev2, 28 Dec), and the shared Prometheus sample read (#2320)
+python	+10	#2320	the WIP count read from factory_wip_batches_total when the exporter writes it, a non-count unknown (#2320)
 python	+2	#2320	the agent:no-auto-merge kill switch and the grade's Evidence: line quoted in the picker's squash-merge comment (#2320 slice 1)
 python	+1	#2320	the hotfix label first in the job order (#2320 slice 3)

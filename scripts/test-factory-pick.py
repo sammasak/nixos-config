@@ -1133,7 +1133,17 @@ def check_wip(tmp):
             ("0 at 07:00", prom(last=NOW_TS - 5 * 3600), "2026-12-22T07:00:00+00:00", picked),
             ("missing", False, NOW, limited), ("stale", prom(last=NOW_TS - 21 * 60), NOW, limited),
             ("without a last run", prom(last=None), NOW, limited), ("with a NaN last run", prom(last="NaN"), NOW, limited),
-            ("with an infinite last run", prom(last="+Inf"), NOW, limited)]:
+            ("with an infinite last run", prom(last="+Inf"), NOW, limited),
+            ("1 batch over two awaiting PRs", two + "factory_wip_batches_total 1\n", NOW, picked),
+            ("2 batches over one awaiting PR", one + "factory_wip_batches_total 2\n", NOW, limited),
+            ("0 batches", two + 'factory_wip_batches{host="acer-swift"} 0\nfactory_wip_batches_total 0\n', NOW, picked),
+            ("per-host batches with no total, by the PR count", one + 'factory_wip_batches{host="acer-swift"} 3\n', NOW,
+             picked),
+            ("a NaN batch total", one + "factory_wip_batches_total NaN\n", NOW, limited),
+            ("a negative batch total", one + "factory_wip_batches_total -1\n", NOW, limited),
+            ("a fractional batch total", one + "factory_wip_batches_total 0.5\n", NOW, limited),
+            ("a batch total with a failed source", one + 'factory_wip_batches_total 0\n'
+             'factory_outcomes_source_failed{source="nixos-config"} 1\n', NOW, limited)]:
         r = run(tmp, world, slots=slots, wip=wip, now=now)
         check(r.rc == 0 and r.claims() == want, f"WIP {what}: {r.claims()} ({r.err[-200:]})")
 

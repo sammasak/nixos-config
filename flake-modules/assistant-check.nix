@@ -1,7 +1,6 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
-  servers = acer.config.homelab.assistant.toolServers;
   failed =
     env:
     map (a: a.message) (
@@ -21,20 +20,12 @@ let
     );
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
-    DEFAULT_MODEL_METADATA = builtins.toJSON (
-      {
-        capabilities = {
-          builtin_tools = false;
-          file_context = true;
-        };
-      }
-      // lib.optionalAttrs (servers != { }) {
-        toolIds = lib.mapAttrsToList (
-          id: s: if s.type == "mcp" then "server:mcp:${id}" else "server:${id}"
-        ) servers;
-      }
-    );
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
@@ -68,7 +59,22 @@ let
     BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
     DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
   };
-  wanted = promptCut // ownerChoice // friendGuard // webSearch;
+  retrieval = {
+    BYPASS_EMBEDDING_AND_RETRIEVAL = "False";
+    VECTOR_DB = "chroma";
+    EMBEDDING_ENGINE = "openai";
+    EMBEDDING_MODEL = "multilingual-e5-small";
+    EMBEDDING_OPENAI_API_BASE_URL = "http://127.0.0.1:8116/v1";
+    EMBEDDING_OPENAI_API_KEY = "";
+    EMBEDDING_QUERY_PREFIX = "query: ";
+    EMBEDDING_CONTENT_PREFIX = "passage: ";
+    RERANKING_MODEL = "";
+    ENABLE_HYBRID_SEARCH = "False";
+    RETRIEVAL_FULL_CONTEXT = "False";
+    USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
+    USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
+  };
+  wanted = promptCut // ownerChoice // friendGuard // webSearch // retrieval;
   pinnedMessage =
     name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
   promptFacts =
@@ -107,7 +113,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export) and web search through the local SearXNG: $facts"
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting that keeps built-in tool schemas, follow-ups, tags and query generation out of a chat, every feature the owner switched on (the 28 Dec admin export), web search through the local SearXNG and every retrieval setting of assistant-knowledge.nix: $facts"
               exit 1
             fi
             touch $out
@@ -169,6 +175,25 @@ in
               systemd.services.assistant.environment.ENABLE_PERSISTENT_CONFIG = lib.mkForce "True";
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: an admin write reached the database" ];
+        };
+        assistant-vm-knowledge-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-knowledge-seed";
+          drv =
+            (test {
+              services.llama-cpp.settings = lib.mkForce (
+                acer.config.services.llama-cpp.settings // { model = "/var/empty/multilingual-e5-small.gguf"; }
+              );
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-vm: knowledge retrieval failed offline: the embedding server"
+          ];
+        };
+        assistant-vm-embed-port-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-embed-port-seed";
+          drv = (test { homelab.assistant.backendPorts = lib.mkForce [ ]; }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-vm: a local user other than root and assistant reached the embedding server"
+          ];
         };
         assistant-vm-whisper-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-whisper-seed";

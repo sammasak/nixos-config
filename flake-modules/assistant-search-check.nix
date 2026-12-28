@@ -21,6 +21,25 @@ in
             .config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-search-vm: SearXNG does not answer format=json" ];
         };
+        assistant-search-vm-engines-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-search-vm-engines-seed";
+          drv =
+            (test {
+              services.searx.settings.engines = lib.mkAfter [
+                {
+                  name = "seznam";
+                  disabled = true;
+                }
+                {
+                  name = "mwmbl";
+                  disabled = true;
+                }
+              ];
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-search-vm: the enabled general engines are not exactly the declared three"
+          ];
+        };
       };
     };
 }
