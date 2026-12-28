@@ -6,6 +6,11 @@
 }:
 let
   port = 8888;
+  engines = [
+    "bing"
+    "seznam"
+    "mwmbl"
+  ];
   secret = "/run/assistant-search.env";
   nft = lib.getExe pkgs.nftables;
   table = pkgs.writeText "assistant-search-port.nft" ''
@@ -46,21 +51,11 @@ in
       enable = true;
       environmentFile = secret;
       settings = {
-        use_default_settings.engines.keep_only = [
-          "duckduckgo"
-          "brave"
-          "bing"
-        ];
-        engines = [
-          {
-            name = "brave";
-            disabled = false;
-          }
-          {
-            name = "bing";
-            disabled = false;
-          }
-        ];
+        use_default_settings.engines.keep_only = engines;
+        engines = map (name: {
+          inherit name;
+          disabled = false;
+        }) engines;
         outgoing = {
           request_timeout = 4.0;
           max_request_timeout = 6.0;
