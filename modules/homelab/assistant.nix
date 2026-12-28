@@ -95,6 +95,7 @@ let
     TOOL_SERVER_CONNECTIONS = "[]";
     MACHINE_CONNECTIONS = "[]";
     ENABLE_TETHER = "True";
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
     ENABLE_APPS = "True";
     ENABLE_CHANNELS = "True";
     ENABLE_COMMENTS = "True";

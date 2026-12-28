@@ -333,6 +333,9 @@ acerPkgs.testers.runNixOSTest {
         got["audio"] = {k: config["audio"][k]["engine"] for k in ("stt", "tts")}
         want = {**DECLARED, "code": "pyodide", "audio": {"stt": "", "tts": ""}}
         assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
+        status, text = api("GET", "/api/v1/users/default/permissions", owner)
+        assert status == 200 and json.loads(text)["features"]["tether"] is False, (
+            f"assistant-vm: the user role may use Tether: {status} {text}")
 
 
     def admin_write(owner):
