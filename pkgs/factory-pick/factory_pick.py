@@ -993,9 +993,9 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
                 cid = json.loads(posted)["id"]
                 if type(cid) is not int:
                     raise TypeError(f"comment id {cid!r}")
-                got = load_records(records) or {}
-                got.setdefault(step["item"], []).append([cid, step["slot"]])
-                save_records(records, got)
+                known = load_records(records) or {}
+                known.setdefault(step["item"], []).append([cid, step["slot"]])
+                save_records(records, known)
             except (OSError, ValueError, KeyError, TypeError) as e:
                 log(f"{step['item']}: its review claim by {step['slot']} is not recorded in {records} ({e!r}), "
                     "so its grade merges nothing")
