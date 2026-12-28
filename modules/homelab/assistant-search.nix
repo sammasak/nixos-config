@@ -6,6 +6,11 @@
 }:
 let
   port = 8888;
+  engines = [
+    "bing"
+    "seznam"
+    "mwmbl"
+  ];
   secret = "/run/assistant-search.env";
   nft = lib.getExe pkgs.nftables;
   table = pkgs.writeText "assistant-search-port.nft" ''
@@ -46,20 +51,33 @@ in
       enable = true;
       environmentFile = secret;
       settings = {
-        use_default_settings.engines.keep_only = [
-          "duckduckgo"
-          "brave"
-        ];
+        use_default_settings.engines.keep_only = engines;
+        engines = map (name: {
+          inherit name;
+          disabled = false;
+        }) engines;
+        outgoing = {
+          request_timeout = 4.0;
+          max_request_timeout = 6.0;
+        };
         server = {
           inherit port;
           bind_address = "127.0.0.1";
           limiter = false;
           image_proxy = false;
         };
-        search.formats = [
-          "html"
-          "json"
-        ];
+        search = {
+          formats = [
+            "html"
+            "json"
+          ];
+          ban_time_on_fail = 30;
+          suspended_times = {
+            SearxEngineAccessDenied = 600;
+            SearxEngineCaptcha = 3600;
+            SearxEngineTooManyRequests = 600;
+          };
+        };
       };
     };
 

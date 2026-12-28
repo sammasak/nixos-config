@@ -249,18 +249,30 @@ and reopen events; it is left out of the series.
 Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
 reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
 factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
-(rule 7). It goes to homelab-improvements, not the owner page.
-First: `systemctl --user status factory-pick` and `journalctl --user -u factory-pick` on lenovo.
+(rule 7): its description names that count, the merged PRs with a host's `factory_pr_awaiting_live_timestamp_seconds`
+as the picker counts them, and the hosts that hold them, so a host that cannot deploy (black-pi at night, 27 Dec) is
+named. It goes to homelab-improvements, not the owner page.
+First: `journalctl --user -u factory-pick` on lenovo; at the limit, deploy and read live the host that holds the oldest
+row.
 
 ## FactoryStateUnassigned
 
-Fires: for 10 min, the oldest item in ready (over 15 min), review (over 45 min) or fix (over 60 min) of a picker
-repository has no `worker_task_info` naming it (`factory_state_unassigned_oldest_seconds`) while a picker slot that
-takes that state's job kind (implement, review, fix) is free (`factory_free_slots`). Who acts: the coordinator reads why
+Fires: for 10 min, the oldest item in ready (over 15 min) or fix (over 60 min) of a picker repository has no
+`worker_task_info` naming it (`factory_state_unassigned_oldest_seconds`) while a picker slot that takes that state's
+job kind (implement, fix) is free (`factory_free_slots`). Review is FactoryReviewUnclaimed. Who acts: the coordinator reads why
 the picker skipped it; the picker is what should have assigned it. The age is the item's time in its state, not
 since its last claim ended. Like FactoryReadyUnclaimed it also fires for ready and fix while the picker holds implement
-and fix back at the WIP limit (rule 7); review is never held. It goes to homelab-improvements, not the owner page.
+and fix back at the WIP limit (rule 7). It goes to homelab-improvements, not the owner page.
 First: `journalctl --user -u factory-pick` on lenovo, then the item's last `Slot:` comment.
+
+## FactoryReviewUnclaimed
+
+Fires: for 5 min, the oldest open linked PR of a picker repository with no counted grade on its head has had no
+`Job: review` claim for over 20 min (`factory_state_unassigned_oldest_seconds{state="review"}`), free review slot or
+not: on 27 Dec #2317 waited 80 min and #2303 60 min with every slot busy, which FactoryStateUnassigned's free-slot
+condition never saw. Review is never held by rule 7. Who acts: the coordinator starts a reviewer that did not write
+the diff, until the picker takes review before implement and fix (asked on #2324). It goes to homelab-improvements.
+First: `gh pr list --repo sammasak/<repo> --state open`, the PR's last `Grade:` and `Job: review` comments.
 
 ## FactoryFleetSkew
 

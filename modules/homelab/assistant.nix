@@ -12,6 +12,7 @@ let
   runtime = "/run/assistant";
   inherit (config.sam.fleet) domain;
   url = "https://chat.${domain}";
+  model = config.sam.fleet.hosts.asus-b460m.power;
   secretPath = types.nullOr (types.strMatching "/.+");
   whisper = pkgs.linkFarm "faster-whisper-small" (
     lib.mapAttrsToList
@@ -34,6 +35,16 @@ let
     STATIC_DIR = "${runtime}/static";
     HOME = state;
     WEBUI_URL = url;
+    WEBUI_BANNERS = builtins.toJSON [
+      {
+        id = "night";
+        type = "info";
+        title = "Night";
+        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+        dismissible = true;
+        timestamp = 0;
+      }
+    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
@@ -76,7 +87,6 @@ let
         file_context = true;
       };
     };
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "True";
     ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
     ENABLE_FOLLOW_UP_GENERATION = "False";
     ENABLE_TAGS_GENERATION = "False";
@@ -142,7 +152,9 @@ let
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
     || lib.hasPrefix "OLLAMA_" name
-    || (builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name);
+    || (
+      builtins.match ".*_API_KEYS?" name != null && !lib.hasPrefix "ENABLE_" name && env.${name} != ""
+    );
 in
 {
   imports = [

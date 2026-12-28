@@ -140,17 +140,15 @@ groups:
           notify: improvements
         annotations:
           summary: "{{ $value }} picker slots are free while an issue is labelled ready"
-          description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
+          description: 'For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: {{ with query "count(count by (repo, pr) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"}))" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} merged PR(s) awaiting a live reading{{ range query "count by (host) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"})" | sortByLabel "host" }}, {{ .Labels.host }} {{ .Value }}{{ end }}; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo.'
           query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
-          next_action: "Coordinator: read systemctl --user status factory-pick and its journal on lenovo; the picker should have claimed the ready issue."
+          next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
       - alert: FactoryStateUnassigned
         expr: |
           factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"} > 15 * 60
             and on (job, instance, node) factory_free_slots{job="node-exporter",kind="implement"} > 0
-          or factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 45 * 60
-            and on (job, instance, node) factory_free_slots{job="node-exporter",kind="review"} > 0
           or factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="fix"} > 60 * 60
             and on (job, instance, node) factory_free_slots{job="node-exporter",kind="fix"} > 0
         for: 10m
@@ -160,11 +158,25 @@ groups:
           notify: improvements
         annotations:
           summary: "{{ $labels.repo }} has an unassigned {{ $labels.state }} item for {{ $value | humanizeDuration }}"
-          description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
+          description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, fix 60 min), while a picker slot that takes its job kind (implement, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|fix"} or factory_free_slots{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
+      - alert: FactoryReviewUnclaimed
+        expr: factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 20 * 60
+        for: 5m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $labels.repo }} has a PR with no reviewer for {{ $value | humanizeDuration }}"
+          description: "For 5 min the oldest open {{ $labels.repo }} PR with no counted grade on its head has had no review claim for {{ $value | humanizeDuration }}, over 20 min, whether or not a review slot is free (#2317 waited 80 min, #2303 60 min). Start a reviewer that did not write the diff on its head."
+          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreviewunclaimed"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo={{ $labels.repo }}"
+          next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
       - alert: FactoryFleetSkew
         expr: count by (job, instance, node) (count by (job, instance, node, sha) (factory_slot_host_deployed_info{job="node-exporter"})) > 1
         for: 90m
