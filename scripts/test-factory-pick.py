@@ -1483,6 +1483,35 @@ def check_free(tmp):
               and "Freed: acer-swift-dev1" not in str([w for w in r.ghwrites() if "/20/" in w[1]]),
               f"a leftover work dir with {what}: no snapshot or reset, no Freed: on #20 ({r.rc}, {r.mutations()}, "
               f"{r.err[-300:]})")
+    review = [claim(5, "dev1", "review"), comment(6, "Done: none\n\n-- acer-swift-dev1")]
+    live = {"issues": {"o/r": [issue(30, 2, "agent:pool-ready")]},
+            "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Stacked"), "state": "closed"}]},
+            "comments": {"o/r#21": review}, "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-20"]},
+            "herdr": {"acer-swift": herdr(dev1="w1:p1")}}
+    r = run(tmp, live, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites() == [freed_on(21)]
+          and not r.claims() and "reaped, task r-20 freed" in r.err,
+          f"a review claim whose PR merged before its Done:, its pane still in the session of o/r#20 and one work "
+          f"entry r-20 (acer dev2, #2313, 28 Dec): /exit, then snapshot, reset, keep, idle-restart and Freed: on the "
+          f"PR ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, override in [
+            ("a work entry of another task", {"named": {"acer-swift/dev1": ["r-7"]}}),
+            ("no named work entry", {"named": {}}),
+            ("a pane of another repository", {"herdr": {"acer-swift": {**herdr(), "procs": {
+                **herdr()["procs"], "w1:p1": proc("dev1", tail=("o/s", "20"))}}}}),
+            ("two panes in its session", {"herdr": {"acer-swift": {**herdr(dev1="w1:p1"), "procs": {
+                **herdr()["procs"], "w1:p1": proc("dev1"), "w3:p1": proc("dev1")}}}}),
+            ("a Freed: after its claim", {"comments": {"o/r#21": [*review, comment(7, "Freed: acer-swift-dev1")]}})]:
+        r = run(tmp, {**live, **override}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and not r.herdrwrites() and not r.units() and not r.ghwrites()
+              and "acer-swift-dev1: 1 entries in its work dir" in r.err,
+              f"a closed claim's pane still in its session with {what}: no /exit, unit or comment, and one line names "
+              f"the slot ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "comments": {}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.mutations() and "acer-swift-dev1: 1 entries in its work dir, 1 panes in its session, "
+                                               "no open claim" in r.err,
+          f"a stuck slot whose pane runs with no claim anywhere is named on its own line, not skipped silently "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
 
 
 def ago(minutes):

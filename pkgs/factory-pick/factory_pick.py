@@ -700,17 +700,41 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     emptying = {st["slot"] for g in groups for st in g if st["do"] == "emptied"}
     for s in slots:
         sid, h, entries = f"{s['host']}-{s['slot']}", hosts.get(s["host"]), (work or {}).get((s["host"], s["slot"]))
-        if h is None or sid in busy or sid in emptying or not entries or h.machines.get(s["slot"]) != "running":
+        if h is None or sid in emptying or not entries:
+            continue
+        if h.machines.get(s["slot"]) != "running":
+            log(f"{sid}: {entries:g} entries in its work dir, its machine reads {h.machines.get(s['slot'])!r}, not freed")
             continue
         held = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
+        if sid in busy and (held is not None or (locked or {}).get((s["host"], s["slot"]))):
+            continue
         prior = held or max((Claim(i, m.group(1), m.group(2), it) for it in ended or [] for i, b in it.comments
                              if (m := CLAIM.fullmatch(b)) and m.group(1) == sid), key=lambda c: c.id, default=None)
+        on = h.runs.get(s["slot"], [])
         if prior is None:
-            log(f"{sid}: {entries:g} entries in its work dir, no open claim and no closed one to free it by")
+            log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes in its session, no open claim and no "
+                f"closed one to free it by")
             continue
         freed_at = max((i for i, b in prior.item.comments if i > prior.id and b.split("\n", 1)[0] == f"Freed: {sid}"),
                        default=0)
         if held is not None and not freed_at:
+            continue
+        if on:
+            tail = h.tails.get(on[0], [])[:2]
+            task = f"{tail[0].partition('/')[2]}-{tail[1]}" if len(tail) == 2 else ""
+            named_left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
+            stuck = sum(i > prior.id and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments)
+            if len(on) != 1 or freed_at or stuck >= 2 or not tail or tail[0] != prior.item.repo \
+                    or named_left != [task] or not (TASK.fullmatch(task) and NAME.fullmatch(s["slot"])):
+                log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes still in its session running {tail}, "
+                    f"named entries {named_left}, after its last claim on the closed {prior.item.key}, not reaped")
+                continue
+            log(f"{sid}: its last claim on {prior.item.key} closed with its pane {on[0]} still in the session of "
+                f"{tail[0]}#{tail[1]}: reaped, task {task} freed")
+            groups.append([{"slot": sid, "job": "free", "item": prior.item.key, "do": "reap", "host": s["host"],
+                            "pane": on[0], "wait": EXIT_SEC, "edge": ["slot", "working", "close"]},
+                           *free({"slot": sid, "job": "free", "item": prior.item.key, "host": s["host"]}, s["slot"],
+                                 task, True)])
             continue
         since = max(prior.id, freed_at)
         seen = max(((i, m) for i, b in prior.item.comments
@@ -970,7 +994,7 @@ def main() -> int:
         log(f"{e}; no work entry is named this tick")
         entry_names = {}
     claimed = {m.group(1) for it in items for _, b in it.comments if (m := CLAIM.fullmatch(b))}
-    left = {sid for s in slots if len(got) == len(a.repo) and (h := hosts.get(s["host"])) and not h.runs.get(s["slot"])
+    left = {sid for s in slots if len(got) == len(a.repo) and hosts.get(s["host"])
             and (work or {}).get((s["host"], s["slot"])) and not (locked or {}).get((s["host"], s["slot"]))
             and (sid := f"{s['host']}-{s['slot']}") not in claimed}
     ended: list[Item] = []
