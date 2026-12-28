@@ -161,7 +161,8 @@ acerPkgs.testers.runNixOSTest {
       LENOVO = "${addresses.${machine}}"
       MSI = "${nodes.acer.sam.fleet.hosts.msi-ms7758.address}"
       FORWARD = ${toString nodes.acer.homelab.assistant.machines.ports.${machine}}
-      BASE = "http://127.0.0.1:${toString nodes.acer.homelab.assistant.port}"
+      PORT = ${toString nodes.acer.homelab.assistant.port}
+      BASE = f"http://127.0.0.1:{PORT}"
       ORIGIN = "https://chat.sammasak.dev"
       DB = "/var/lib/assistant/data/webui.db"
       SSH = ("timeout 20 ssh -F none -i /etc/ssh/ssh_host_ed25519_key -o BatchMode=yes -o IdentitiesOnly=yes "
@@ -196,8 +197,8 @@ acerPkgs.testers.runNixOSTest {
           f"nft add rule inet probe out ip daddr {MSI} counter",
       )
       acer.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
-      owner = json.loads(acer.succeed(f"assistant-vm-signin owner {nodes.acer.homelab.assistant.port}"))["token"]
-      stranger = json.loads(acer.succeed(f"assistant-vm-signin stranger {nodes.acer.homelab.assistant.port}"))["token"]
+      owner = json.loads(acer.succeed(f"assistant-vm-signin owner {PORT}"))["token"]
+      stranger = json.loads(acer.succeed(f"assistant-vm-signin stranger {PORT}"))["token"]
       acer.succeed(f"runuser -u assistant -- sqlite3 {DB} \"UPDATE user SET role='user' WHERE email='stranger@example.test'\"")
 
       with subtest("the admin lists the machine and runs id as the dedicated user with no extra group"):
