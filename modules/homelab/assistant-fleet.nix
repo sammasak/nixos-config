@@ -162,13 +162,14 @@ in
         each (p: {
           description = "Read ${p.check} on ${p.host} over its read-only SSH key";
           serviceConfig = sandbox // {
-            ExecStart = "${lib.getExe' pkgs.openssh "ssh"} -F none -T -i %d/key -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts -o ConnectTimeout=5 fleet-status-${p.check}@${targets.${p.host}.address}";
+            ExecStart = "-${lib.getExe' pkgs.openssh "ssh"} -F none -T -i %d/key -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts -o ConnectTimeout=5 fleet-status-${p.check}@${targets.${p.host}.address}";
             LoadCredential = "key:/etc/ssh/ssh_host_ed25519_key";
             DynamicUser = true;
             StandardInput = "null";
             StandardOutput = "socket";
             StandardError = "socket";
             RuntimeMaxSec = 20;
+            CollectMode = "inactive-or-failed";
             IPAddressAllow = targets.${p.host}.address;
             RestrictAddressFamilies = [
               "AF_INET"
