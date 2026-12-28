@@ -405,12 +405,15 @@ Guards:
   and `Main: <sha>`. A head is proved on a main while its `Prove:` comments for that head and main outnumber its
   `Prove-retry:` ones, so the next tick starts that proof again, in full when it was a carry.
   prove-pr.py posts status `prove/pr-plus-main` on the head. The merge path is behind the picker's `--merge`, which
-  the unit in `modules/homelab/factory-pick.nix` does not pass until rule 2 names the picker; without it a head is
+  the unit in `modules/homelab/factory-pick.nix` passes since rule 2 names the picker; without it a head is
   proved once and nothing is merged or carried. With it, when main moves past a passing proof the picker logs
   `needs proof on new main` and starts `prove-pr.py --carry <old main> --head <head>`, which carries the proof
   without rerunning the selected checks when the fetched head is that head and main changed none of the PR's files
   and no input of its selected checks, else proves in full; a failed proof is not rerun. It merges a PR whose status
-  passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, and
+  passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, inside a
+  review claim the picker posted and recorded (comment id, slot and PR head) in `~/.local/state/factory-pick/reviews.json`
+  on lenovo, the unit's StateDirectory that no guest reaches, with the grade's head, the recorded head and the PR's head
+  equal (a moved head is due a new review) and no second `Grade:` inside that claim, and
   whose linked issue's implement claim closed with its `Done: PR` (#2101); the ruleset on main requires no status,
   and the exporter does not read it: MISSING.
 

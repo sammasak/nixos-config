@@ -116,6 +116,8 @@ in
       ];
       serviceConfig = {
         Type = "oneshot";
+        StateDirectory = "factory-pick";
+        StateDirectoryMode = "0700";
         TimeoutStartSec = 1980;
         MemoryMax = "64M";
         Nice = 10;
@@ -140,6 +142,9 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--prove"
           "acer-swift"
+          "--merge"
+          "--reviews"
+          "%S/factory-pick/reviews.json"
           "--stamp"
           stamp
           "--transitions"
