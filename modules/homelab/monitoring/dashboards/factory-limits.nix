@@ -106,7 +106,7 @@ let
       "1 - min by (quota_group) (llm_gateway_quota_remaining_ratio)"
     )
     (named "wip" "Unread deploy batches (rule 7, limit ${toString wipLimit})" ""
-      "max(factory_wip_batches_total{${job}}) / ${toString wipLimit}"
+      "max(factory_wip_batches_total{${job}}) / ${toString wipLimit} and on () (time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200) unless on () (max(factory_outcomes_source_failed{${job}}) == 1)"
     )
   ];
   families = toString (lib.length candidates);
@@ -399,7 +399,7 @@ in
       {
         type = "bargauge";
         title = "Every measured limit, fullest first";
-        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}. Amber from 80 %, red at 100 %.";
+        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
         datasource = prom;
         gridPos = grid 0 4 14 11;
         targets = [ (instant "A" "sort_desc(${allLimits})" "{{limit}}") ];
