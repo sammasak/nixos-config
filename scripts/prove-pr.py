@@ -16,7 +16,9 @@ check whose module names the file, its pkgs/<name>/ directory or, for scripts/te
 monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/test-* file; a build of the liveChecks
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
-legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). A test file (a flake-modules check or test module, a tests/*.nix, a
+legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree, one eval at a
+time under the lock and --timeout (rule 2: the proof evaluates each host the PR touches, #2352); a host whose eval
+fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
 ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
 docs Markdown but the generated docs/factory-states.md, no rule, skill or agent file) passes at once, no check run
@@ -45,7 +47,8 @@ One proof per host is in flight (#2101): it holds --proof-lock from before its c
 prints `prove-pr: proof already running on <host>` and exits 7 at once, no clone and no build queued. A host without
 the lock file says so and runs unserialised.
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
-failure, described `main=<sha12> tree=<sha12> <seconds>s`; an UNKNOWN verdict posts failure, described
+failure, described `main=<sha12> tree=<sha12> <seconds>s hosts=<evaluated>/<hosts>` (`hosts=0/0` for a prose-only
+tree, none for herman); an UNKNOWN verdict posts failure, described
 `UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack posts
 none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
 checks set it. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
@@ -93,6 +96,8 @@ PKG_FILE = re.compile(r"flake-modules/pkgs-dir\.nix|pkgs/[^/]+/.+")
 PKGS = "legacyPackages.x86_64-linux.pkgsDir"
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
+HOSTS = "nix eval --json {ref}#nixosConfigurations --apply builtins.attrNames"
+TOPLEVEL = "nix eval --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
@@ -187,6 +192,33 @@ def drv_diff(clone: Path, lock: str, timeout: int, attr: str) -> tuple[dict[str,
             return None, None
         sides.append(json.loads(p.stdout))
     return sides[0], sides[1]
+
+
+def toplevels(clone: Path, lock: str, timeout: int) -> tuple[int, int, list[str]]:
+    main = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
+
+    def ev(cmd: str) -> subprocess.CompletedProcess[str]:
+        p = subprocess.run(["flock", "-o", lock, "bash", "-c", f"timeout -k 30 {timeout} {cmd}"], cwd=clone,
+                           capture_output=True, text=True)
+        print(f"[{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * bool(p.returncode)))
+        return p
+
+    listed = ev(HOSTS.format(ref="."))
+    try:
+        names = json.loads(listed.stdout) if not listed.returncode else None
+    except ValueError:
+        names = None
+    if not isinstance(names, list) or not names or not all(isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9_-]+", h)
+                                                           for h in names):
+        return 0, 0, ["the host list"]
+    ok, unknown = 0, list[str]()
+    for h in names:
+        if not ev(TOPLEVEL.format(ref=".", host=h)).returncode:
+            ok += 1
+        elif ev(TOPLEVEL.format(ref=shlex.quote(main), host=h)).returncode:
+            unknown.append(f"host {h}, whose toplevel fails on main too")
+    print(f"hosts: {ok}/{len(names)} toplevel drvPaths evaluated")
+    return ok, len(names), unknown
 
 
 def inside(lines: list[str], start: int, at: int) -> bool:
@@ -316,7 +348,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
 
 
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, keep_going: bool = False,
-           old: str = "", head: str = "") -> tuple[int, list[str], str]:
+           old: str = "", head: str = "") -> tuple[int, list[str], str, tuple[int, int] | None]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -325,7 +357,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
-        return 0, [], ""
+        return 0, [], "", (0, 0)
     carried = ""
     if old and repo != "nixos-config":
         print(f"needs proof on new main: {repo} has no path rules")
@@ -351,6 +383,11 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
             if not keep_going:
                 print(f"stopped at the first failure, [{cmd}] rc={p.returncode}; --keep-going runs the rest")
                 break
+    hosts = None
+    if repo == "nixos-config" and (keep_going or not failed):
+        ok, total, more = toplevels(clone, lock, timeout)
+        failed |= ok + len(more) < total
+        unknown, hosts = [*unknown, *more], (ok, total)
     if repo == "nixos-config":
         p = subprocess.run(["python3", "scripts/lint_ratchet.py", "glue"], cwd=clone, capture_output=True, text=True)
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
@@ -358,7 +395,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         failed |= p.returncode != 0
         print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
-    return failed, unknown, carried
+    return failed, unknown, carried, hosts
 
 
 def gh(*args: str) -> object:
@@ -499,7 +536,8 @@ def held_by_ancestor(lock: str) -> int | None:
     return None
 
 
-def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "") -> int:
+def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
+           hosts: tuple[int, int] | None = None) -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
     if rc in (0, 1) and len(a.prs) > 1:
         print("status: none posted, a stack's tree is no single PR's")
@@ -515,7 +553,7 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
                                 f"state={state}", "-f", "context=prove/pr-plus-main", "-f",
                                 f"description={'UNKNOWN ' if unknown else ''}main={main} "
                                 f"{f'from={carried} ' if carried else ''}"
-                                f"tree={tree} {seconds}s"],
+                                f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}"],
                                capture_output=True, text=True)
             print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
                   + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
@@ -581,7 +619,7 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
-        carried = ""
+        carried, hosts = "", None
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
@@ -591,8 +629,9 @@ def main() -> int:
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
-                rc, unknown, carried = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going, a.carry, a.head)
-        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried)
+                rc, unknown, carried, hosts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going, a.carry,
+                                                     a.head)
+        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried, hosts)
     finally:
         shutil.rmtree(clone, ignore_errors=True)
 

@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """One stateless pass of the picker (#1688): read the open sammasak items of each --repo and the slot panes of each
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
-closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per
-free slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once
-per head graded 9 or more and main in each --prove host's idle prove pane, then post Prove: and Main: on the PR; a
-proof that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again
-next tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new
-main), one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2 names
-the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo
-a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof and its comments, a
-linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`, whose last
-grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, with no grade under 9 on that
-head in or after its comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` signature of its
-review claim's own slot, whose newest prove/pr-plus-main status on that head is success on the current main (a carry
-included), that GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one
-waits), that changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, and, under the
-WIP limit or while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not
-yet counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. The WIP
-count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
-distinct awaiting PRs with a host. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it
-waits for the lock or holds it) is busy like one with a pane, so it is not reset under its build (#2073). Dry run
-unless --apply."""
+closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per free
+slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
+head graded 9 or more and main in each --prove host's idle prove pane, then post Prove: and Main: on the PR; a proof
+that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
+tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main),
+one with a failed proof none. With --merge (off in modules/homelab/factory-pick.nix's unit until rule 2 names the
+picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo a
+tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof and its comments, a linked
+open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`, whose last grade on
+its exact head by a slot that neither implemented nor fixed it is 9 or more, with no grade under 9 on that head in or
+after its comment, with an Evidence: line and ends in exec-pool-push-filter's `-- <slot>` signature of its review
+claim's own slot, whose newest prove/pr-plus-main status on that head is success on the current main (a carry
+included) and names `hosts=n/m` with every host's toplevel drvPath evaluated (#2352), that GitHub calls mergeable
+(behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that changes no PROTECTED file,
+that carries agent:no-auto-merge on neither it nor its issue, and, under the WIP limit or while factory.prom's last
+run is not newer than main's head commit (so the picker's own last merge is not yet counted), only when every file is
+PROSE; then posts the merge comment, the grade's Evidence: line quoted. The WIP count is factory.prom's
+factory_wip_batches_total when the file has it (a value that is no count is unknown), else the distinct awaiting PRs
+with a host. A slot whose guest has the heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or
+holds it) is busy like one with a pane, so it is not reset under its build (#2073). Dry run unless --apply."""
 
 from __future__ import annotations
 
@@ -64,7 +64,8 @@ ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
 EVIDENCE = re.compile(r"^Evidence: \S", re.MULTILINE)
-PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=([0-9a-f]{12}) )?tree=[0-9a-f]{12} [0-9]+s")
+PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=([0-9a-f]{12}) )?tree=[0-9a-f]{12} [0-9]+s"
+                   r"(?: hosts=([0-9]+)/([0-9]+))?")
 PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-context\.md)"
                        r"|(?:.*/)?(?:\.claude|\.agents|\.codex|\.github|\.githooks|skills|agents|secrets)/.*"
                        r"|(?:.*/)?\.sops\.yaml"
@@ -564,6 +565,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                      on_head[-1][4] in own(it) | ({made.slot} if made else set())),
                                     ("needs proof on new main", passed and not fresh),
                                     ("no success proof", not passed), ("not mergeable", not it.current),
+                                    ("its proof evaluated not every host's toplevel drvPath",
+                                     passed and not (m and m.group(3) is not None and m.group(3) == m.group(4))),
                                     ("files unread", it.files is None),
                                     (f"the {MANUAL} label, left to the coordinator",
                                      any(MANUAL in x.labels for x in group(it))),
