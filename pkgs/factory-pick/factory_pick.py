@@ -703,7 +703,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if h is None or sid in emptying or not entries:
             continue
         if h.machines.get(s["slot"]) != "running":
-            log(f"{sid}: {entries:g} entries in its work dir, its machine reads {h.machines.get(s['slot'])!r}, not freed")
+            log(f"{sid}: {entries:g} entries in its work dir, its machine reads {h.machines.get(s['slot'])!r}, "
+                "not freed")
             continue
         held = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
         if sid in busy and (held is not None or (locked or {}).get((s["host"], s["slot"]))):
