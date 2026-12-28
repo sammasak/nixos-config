@@ -103,7 +103,10 @@ acerPkgs.testers.runNixOSTest {
           inherit port;
           secretsFile = "/run/assistant-vm.env";
         };
-        environment.systemPackages = [ signin ];
+        environment.systemPackages = [
+          signin
+          pkgs.nftables
+        ];
         networking.hosts."127.0.0.1" = [ idp ];
         security.pki.certificateFiles = [ "${tls}/cert.pem" ];
       };
