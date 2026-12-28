@@ -1,11 +1,32 @@
-{ lib, withSystem, ... }:
+{
+  config,
+  lib,
+  withSystem,
+  ...
+}:
 let
+  inherit (config.flake.nixosConfigurations.acer-swift.pkgs) openWebui;
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
 in
 {
   flake.liveChecks = withSystem "x86_64-linux" (
     { pkgs, ... }:
     {
+      acer-swift.open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
+        import subprocess
+        import sys
+
+        script = (
+            "systemctl is-active --quiet assistant.service && "
+            "tr \\\\0 \\  < /proc/$(systemctl show -P MainPID assistant.service)/cmdline"
+        )
+        out = subprocess.run(
+            ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+             f"deploy@{sys.argv[1]}", script],
+            capture_output=True, text=True, timeout=60, check=True,
+        ).stdout
+        assert "${openWebui}/" in out, out
+      '';
       lenovo = {
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
