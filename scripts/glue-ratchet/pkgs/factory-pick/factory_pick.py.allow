@@ -4,6 +4,7 @@ python	+8	#2101	the Prove-retry: count per head and main, so a proof that found 
 python	+20	#2111	the transition events: each picker-owned move prints one factory-transition line and counts in a textfile (#2111); retire with its base row
 python	+17	#2216	the --stamp textfile: the tick's seconds and the count of ticks past the deadline, carried from the last stamp, beside the time of success the unit's gawk wrote before; retire with the base row
 python	+8	#2176	the Unmatched: count and the second-tick reap of a slot whose pane runs another item than its closed claim, with the pane's task snapshot first, and a pane_not_found on /exit counted as exited (#2176)
+python	+1	#2139	the deploy repository named once, so the merge edge can carry its deploy_repo guard (#2139)
 python	+12	#2176	the Waits: result of an idle-restart its ExecCondition skipped in this start (~/work empty), retried next tick for up to 90 min after the claim's last comment, then Stuck, and the free of a slot with no pane and an empty work dir under the heavy-work lock (#2176)
 python	+43	#2298	the free of a slot with leftover work, no pane and no open claim, through its last claim on a recently closed item read only while such a slot exists, and a reap still waiting on /exit as a wait, not a failed tick (#2298)
 python	+8	#2298	the leftover free of a slot whose open claim was already freed, by the task of the last Unmatched: pane after that Freed: (acer dev1, 27 Dec) (#2298)

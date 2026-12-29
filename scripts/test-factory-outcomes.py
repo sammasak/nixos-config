@@ -278,7 +278,7 @@ def check_table(fo, exe):
 PICK = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-pick" / "factory_pick.py"
 WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade",
         ("fix", "review"): "head_pushed", ("mergeable", "fix"): "grade", ("mergeable", "review"): "head_pushed",
-        ("mergeable", "merged_not_live"): "merge", ("hold", "ready"): "released"}
+        ("hold", "ready"): "released"}
 RUNS = []
 
 
@@ -311,7 +311,7 @@ def quiet_problems(fo, tmp):
     owned = [(f"{was}->{new}", {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}) for was, new in sorted(
         {(r.state, r.next) for r in rows} - {(r.state, r.next) for r in rows if r.owner not in ("picker", "timer")})
              if {was, new} <= set(fo.ITEM_STATES)]
-    bad = [] if len(owned) == 7 else [f"owned pairs {owned}"]
+    bad = [] if len(owned) == 8 else [f"owned pairs {owned}"]
     for name, kept, current in (("since-only", {"r#1": ("review", 1e9)}, {"r#1": ("review", 1.5e9)}), *owned,
                                 ("first-seen", {}, {"r#1": ("review", 1.5e9)}),
                                 ("vanished", {"r#1": ("mergeable", 1e9)}, {}),
