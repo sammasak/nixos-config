@@ -9,6 +9,9 @@
     "nodes": [
      {
       "number": 2,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-20T00:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -52,6 +55,9 @@
      },
      {
       "number": 10,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-11-01T00:00:00Z",
       "timelineItems": {
        "pageInfo": {

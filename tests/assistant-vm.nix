@@ -344,6 +344,27 @@ acerPkgs.testers.runNixOSTest {
             f"assistant-vm: the user role may open Knowledge or upload files: {text}")
 
 
+    def retrieval_save(owner):
+        status, text = api("GET", "/api/v1/retrieval/config", owner)
+        assert status == 200, f"assistant-vm: the owner cannot read the retrieval configuration: {status}"
+        before = json.loads(text)
+        status, text = api("POST", "/api/v1/retrieval/config/update", owner, before)
+        print(f"assistant-vm: unchanged admin save of retrieval: {status} {text[:300]}")
+        assert status == 200, f"assistant-vm: an unchanged admin save of retrieval is refused: {status} {text[:300]}"
+        status, text = api("GET", "/api/v1/retrieval/config", owner)
+        saved = json.loads(text)
+        print(f"assistant-vm: retrieval fields the app reshaped on an unchanged save: {sorted(k for k in before if saved.get(k) != before[k])}")
+        assert status == 200 and saved["BYPASS_EMBEDDING_AND_RETRIEVAL"] is False, (
+            f"assistant-vm: an unchanged admin save switched embedding and retrieval: {status} {text[:300]}")
+        status, text = api("POST", "/api/v1/retrieval/config/update", owner, dict(saved, BYPASS_EMBEDDING_AND_RETRIEVAL=True))
+        print(f"assistant-vm: admin save of BYPASS_EMBEDDING_AND_RETRIEVAL=True: {status} {text[:300]}")
+        assert status == 403 and "rag.bypass_embedding_and_retrieval" in text, (
+            f"assistant-vm: an admin changed a Nix-managed retrieval setting: {status} {text[:300]}")
+        status, text = api("GET", "/api/v1/retrieval/config", owner)
+        assert status == 200 and json.loads(text) == saved, (
+            f"assistant-vm: the refused save changed the retrieval configuration: {status} {text[:300]}")
+
+
     def cgroup(path, name):
         return dict(line.split(" ", 1) for line in machine.succeed(f"cat /sys/fs/cgroup/{path}/{name}").splitlines())
 
@@ -470,6 +491,7 @@ acerPkgs.testers.runNixOSTest {
         memory_reading("knowledge after boot")
         prompt_cut(owner)
         declared(owner)
+        retrieval_save(owner)
         owner = admin_write(owner)
         speech_to_text(owner)
         knowledge(owner, stranger, "notes-after-voice")

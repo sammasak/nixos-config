@@ -119,7 +119,7 @@ Configuration lives in `modules/programs/cli/claude-code/`:
 | `default.nix` | All `devTools` hosts (shared HM module) | Tool-permissions block, `programs.fish.enable` |
 | `skills.nix` | All `devTools` hosts (shared HM module) | Symlinks skills and agents from the `skills` flake input; an agent's `agents/...` paths point at that input in the store (`role-adapters` check) |
 
-**Plugin configuration** (`mcp.nix`): Declares `enabledPlugins` (superpowers, rust-analyzer-lsp, frontend-design, ralph-loop) and MCP servers (playwright/chromium) in `programs.claude-code.settings`.
+**Plugin configuration** (`mcp.nix`): Declares `enabledPlugins` (superpowers, rust-analyzer-lsp, frontend-design, ralph-loop; a worker guest enables rust-analyzer-lsp alone, which `checks.x86_64-linux.skill-listing-budget` holds with the summed skill-description length of the `skills` input) and MCP servers (playwright/chromium) in `programs.claude-code.settings`.
 
 **Personal skills and agents** are managed via the [`sammasak/skills`](https://github.com/sammasak/skills) repo, added as a non-flake input (`flake = false`). The `skills.nix` module auto-discovers all directories in `skills/` and `.md` files in `agents/` from that input and creates Home Manager symlinks:
 
@@ -220,7 +220,8 @@ pre-commit hooks hold the tree at zero statix findings (outside `statix.toml`'s 
 `nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) holds each changed file's glue to its text at the merge base: `python` statements (ast) and `shell`
 commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file, and any other with a `sh`, `bash`
 or `python` shebang, wherever it moves, and in `.nix` files
-(`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
+(`nix-instantiate --parse`, strings stripped) the `writeShellScript`, `writeShellApplication` and `extendModules` names (a
+seeded negative that re-evaluates a whole host, #2433: evaluate the module alone with `lib.evalModules`) and `Exec*`
 values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`

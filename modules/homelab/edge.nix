@@ -57,7 +57,9 @@ let
     header_up X-Forwarded-Host {host}
   '';
   assistant = "127.0.0.1:${toString config.homelab.assistant.port}";
-  artexUi = "${hosts.${listeners.artex-ui.host}.address}:${toString listeners.artex-ui.port}";
+  dial = backend: "${hosts.${backend.host}.address}:${toString backend.port}";
+  backendsOf = c: c.sam.fleet.listeners // { inherit (c.sam.fleet) ntfy; };
+  backends = backendsOf config;
   artexRoutes = (lib.importJSON ./artex-routes.json).routes;
   artexPolicy = lib.concatStringsSep "; " [
     "default-src 'self'"
@@ -97,11 +99,21 @@ let
       }
     }
   '';
-  sites = {
-    artex = {
+  sitesOf =
+    c:
+    lib.mapAttrs (
+      _: site:
+      removeAttrs site [ "backend" ]
+      // {
+        host = if site ? backend then (backendsOf c).${site.backend}.host else c.networking.hostName;
+      }
+    ) siteBackends;
+  sites = sitesOf config;
+  siteBackends = {
+    artex = rec {
       icon = "status/security-high";
       about = "ARTEX, the assessment console (ADR 0100)";
-      host = listeners.artex-ui.host;
+      backend = "artex-ui";
       caddy = ''
         header >Content-Security-Policy "${artexPolicy}"
         route {
@@ -126,7 +138,7 @@ let
           vars @write artex_served 1
           vars @ui artex_served 1
           @served vars artex_served 1
-          reverse_proxy @served ${artexUi}
+          reverse_proxy @served ${dial backends.${backend}}
           respond 404
         }
       '';
@@ -134,7 +146,6 @@ let
     auth = {
       icon = "status/dialog-password";
       about = "Authentik, the sign-in every gated name sends you to";
-      host = config.networking.hostName;
       caddy = ''
         respond /outpost.goauthentik.io/auth/* 404
         reverse_proxy ${authentik} {
@@ -145,7 +156,6 @@ let
     chat = {
       icon = "actions/chat-message-new";
       about = "Open WebUI, the assistant chat";
-      host = config.networking.hostName;
       caddy = ''
         route {
           @outside not remote_ip ${config.sam.fleet.lanCidr}
@@ -155,25 +165,26 @@ let
         }
       '';
     };
-    grafana = {
+    grafana = rec {
       icon = "actions/view-grid";
       about = "Grafana, the dashboards and alerts";
-      host = listeners.grafana.host;
+      backend = "grafana";
       caddy = ''
         route {
+          header >Content-Security-Policy "frame-ancestors 'self' https://${domain}"
           import authentik
-          reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
+          reverse_proxy ${dial backends.${backend}}
         }
       '';
     };
-    llm-gateway = {
+    llm-gateway = rec {
       icon = "status/network-transmit-receive";
       about = "The LLM gateway's /v1 API, by project key";
-      host = listeners.gateway-api.host;
+      backend = "gateway-api";
       caddy = ''
         @api path /v1 /v1/*
         handle @api {
-          reverse_proxy 127.0.0.1:${toString listeners.gateway-api.port}
+          reverse_proxy 127.0.0.1:${toString backends.${backend}.port}
         }
         handle {
           respond 404
@@ -184,7 +195,6 @@ let
     otlp = {
       icon = "status/network-receive";
       about = "OTLP intake for the harnesses' telemetry, fleet only";
-      host = config.networking.hostName;
       caddy = ''
         @denied not remote_ip ${lib.concatStringsSep " " otlpSources}
         handle @denied {
@@ -195,17 +205,16 @@ let
         }
       '';
     };
-    ntfy = {
+    ntfy = rec {
       icon = "legacy/preferences-system-notifications";
       about = "ntfy, the fleet's push notifications";
-      inherit (ntfy) host;
-      caddy = "reverse_proxy ${hosts.${ntfy.host}.address}:${toString ntfy.port}";
+      backend = "ntfy";
+      caddy = "reverse_proxy ${dial backends.${backend}}";
     };
     # herman's deploy/nginx.conf: hashed wasm/js/css that exist immutable and never the SPA fallback, the rest no-cache
     herman = {
       icon = "legacy/web-browser";
       about = "herman, a static web app from its Nix build";
-      host = config.networking.hostName;
       caddy = ''
         root * ${pkgs.hermanWeb}
         @hashed {
@@ -237,7 +246,8 @@ let
   apexMap =
     c:
     import ./apex-map { inherit lib pkgs; } {
-      inherit domain sites;
+      inherit domain;
+      sites = sitesOf c;
       inherit (c.sam.fleet) hosts night;
       edge = c.networking.hostName;
       roles = fleetHosts;
@@ -248,6 +258,26 @@ let
         ./monitoring/dashboards/home.nix
       ];
       probes = lib.importJSON ./monitoring/dashboards/edge.json;
+      live = [
+        (panelOf ./monitoring/dashboards/fleet.json "Who was up, asleep or down")
+        (panelOf ./monitoring/dashboards/edge.json "Public names now")
+      ];
+      status = lib.importJSON ./monitoring/dashboards/hosts.json;
+    };
+  panelOf =
+    file: title:
+    let
+      d = lib.importJSON file;
+    in
+    {
+      inherit (d) uid;
+      inherit title;
+      inherit
+        (lib.findFirst (
+          p: p.title or null == title
+        ) (throw "apex-map: ${toString file} has no panel ${title}") d.panels)
+        id
+        ;
     };
 in
 {
@@ -401,13 +431,13 @@ in
       caddyfile = caddy.configFile;
       names = lib.attrNames sites;
       backends = {
-        artex = artexUi;
+        artex = dial listeners.artex-ui;
         auth = authentik;
         chat = assistant;
-        grafana = "${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}";
+        grafana = dial listeners.grafana;
         llm-gateway = "127.0.0.1:${toString listeners.gateway-api.port}";
         otlp = "127.0.0.1:${toString config.sam.fleet.otlpPort}";
-        ntfy = "${hosts.${ntfy.host}.address}:${toString ntfy.port}";
+        ntfy = dial ntfy;
       };
       fleet = otlpSources;
       inherit (config.sam.fleet) lanCidr;
@@ -463,11 +493,27 @@ in
           ${lib.concatMapStrings (n: ''
             grep -qF 'href="https://${n}/"' ${apexMap c}/index.html || { echo "${apexMap c}/index.html misses ${n}"; exit 1; }
           '') (declared c)}
+          ${lib.concatMapStrings (h: ''
+            grep -qF 'var-node=${h}"' ${apexMap c}/index.html || { echo "${apexMap c}/index.html links no live status for ${h}"; exit 1; }
+          '') (lib.attrNames c.sam.fleet.hosts)}
+          test "$(grep -c '<iframe src="https://grafana.${domain}/d-solo/' ${apexMap c}/index.html)" = 2 || { echo "${apexMap c}/index.html embeds not both live panels"; exit 1; }
+        '';
+        moved =
+          (extendModules {
+            modules = [ { sam.fleet.listeners.grafana.host = lib.mkForce "msi-ms7758"; } ];
+          }).config;
+        under = c: hostName: site: ''
+          awk '/<section class="host" data-text="([^"]* )?${hostName} /{on=1} on&&/<\/section>/{on=0} on' ${apexMap c}/index.html \
+            | grep -qF 'href="https://${site}.${domain}/"' \
+            || { echo "${apexMap c}/index.html lists ${site}.${domain} outside ${hostName}"; exit 1; }
         '';
       in
       pkgs.runCommandLocal "apex-map-check" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
         ${lists config}
         ${lists planted}
+        ${under config listeners.grafana.host "grafana"}
+        ${under moved "msi-ms7758" "grafana"}
+        ${under config config.networking.hostName "herman"}
         cp ${./apex-map/plan.js} plan.js
         cp ${./apex-map/test-plan.js} test-plan.js
         echo '{"type": "module"}' > package.json

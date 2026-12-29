@@ -73,24 +73,49 @@ tests:
   - interval: 5m
     input_series:
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="activating"}'
-        values: '1x78 0x10'
+        values: '1x54 0x10'
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="check-alpha.service",state="activating"}'
         values: '1x88'
     alert_rule_test:
-      - eval_time: 355m
+      - eval_time: 235m
         alertname: FlakeCheckStuck
         exp_alerts: []
-      - eval_time: 365m
+      - eval_time: 245m
         alertname: FlakeCheckStuck
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, name: flake-check.service, state: activating}
             exp_annotations:
-              summary: "flake-check.service has run for 6 hours on acer-swift"
-              description: "flake-check.service has been activating on acer-swift for 6 hours: waiting for the heavy-work lock or a check unit that does not finish. Run systemctl list-units 'check-*' and just heavy-busy there."
+              summary: "flake-check.service has run for 4 hours on acer-swift"
+              description: "flake-check.service has been activating on acer-swift for 4 hours: waiting for the heavy-work lock or a check unit that does not finish. Run systemctl list-units 'check-*' and just heavy-busy there."
               query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name=~"flake-check.service|check-.+[.]service",state="activating"} == 1'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckstuck"
-      - eval_time: 400m
+      - eval_time: 290m
         alertname: FlakeCheckStuck
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="deploy-black-pi.service",state="activating"}'
+        values: '1x40 0x10'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="deploy-black-pi-reboot.service",state="activating"}'
+        values: '1x50'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="deploy-lenovo-21CB001PMX.service",state="activating"}'
+        values: '1x20 0x30'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: DeployUnitStuck
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: DeployUnitStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, name: deploy-black-pi.service, state: activating}
+            exp_annotations:
+              summary: "deploy-black-pi.service has run for 30 minutes on acer-swift"
+              description: "deploy-black-pi.service has been activating on acer-swift for 30 minutes: waiting on the deploy lane lock, a build, or the target's is-system-running or live check. Run journalctl -u deploy-black-pi.service -n 50 and systemctl list-units 'deploy-*' there."
+              query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name=~"deploy-[a-z0-9-]+[.]service",state="activating"} == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#deployunitstuck"
+      - eval_time: 45m
+        alertname: DeployUnitStuck
         exp_alerts: []
 
   - interval: 1m

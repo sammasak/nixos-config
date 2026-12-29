@@ -8,12 +8,12 @@ nothing. The picker, the exporter (`pkgs/factory-outcomes/factory_outcomes.py`),
 (`pkgs/deploy-due/deploy_due.py`) and the coordinator move items. This page says what each must do and marks what
 the code does not do yet.
 
-Read at nixos-config `afd83877` and skills `5232cad`. Every name is in the code at those commits, or is marked
-**MISSING**. Part E lists each gap as one future issue. The plan this follows is #1939. The unassigned and skew
+Read at nixos-config `afd83877` and skills `5232cad`; the `Done: none`, stuck-retry and dropped rows were checked
+again at nixos-config `371cd679` (#2159). Every name is in the code at those commits, or is marked **MISSING**. Part E lists each gap as one future issue. The plan this follows is #1939. The unassigned and skew
 series and their alerts came later, with #2054; the pool branch with no PR and its alert with #2091.
 
 Words: *picker* is `factory-pick.timer` on lenovo, every five minutes. *Slot* is a dev guest (`dev1`, `dev2`) on a
-host with no power window or with its window lifted; asus is left out, msi counts today. *Coordinator* is the
+host with no power window or with its window lifted, or msi's and asus's inside their window; asus offers dev1 alone. *Coordinator* is the
 interactive session. *Timer* is `deploy-<host>.timer`. A limit marked *choice* is a number picked here, not a
 measurement.
 
@@ -76,20 +76,21 @@ stateDiagram-v2
 
 | State | Fact that defines it | Owner | Exits (exact cause) | Limit | Measure |
 | --- | --- | --- | --- | --- | --- |
-| dropped (archived) | Issue closed as not planned, or PR closed unmerged, with one `Drop: <reason>` line | nobody | none; never reopened | none | MISSING: no count by reason |
-| merged_not_live | PR merged in the deploy repo, a file of it one a host's closure can read (not docs, tests, check modules or allow files, #2026); a scheduled host has no reading; the newest `Live:` line is not `none` | timer, then coordinator | Part C. A reading on every scheduled host. A text-only PR: `Live: PASS (<sha>) none`. `Live: FAIL` keeps it here until a later PASS or a merged revert; today the exporter drops it at FAIL: MISSING | 90 min from merge | EXISTS: `factory_state_items{state="merged_not_live"}`, alerts `FactoryStateOverLimit` (about 195 min), `FactoryNotLiveOnHost` |
+| dropped (archived) | Issue closed as not planned from hold, with one `Drop: <reason>` line | nobody | none; never reopened | none | MISSING: no count by reason |
+| merged_not_live | PR merged in the deploy repo, a file of it one a host's closure can read (not docs, tests, check modules or allow files, #2026); a scheduled host has no reading; the newest `Live:` line is not `none` | timer, then coordinator | Part C. A reading on every scheduled host. A text-only PR: `Live: PASS (<sha>) none`. `Live: FAIL` keeps it here until a later PASS or a merged revert; today the exporter drops it at FAIL: MISSING | 90 min from merge | EXISTS: `factory_state_items{state="merged_not_live"}`, alerts `FactoryStateOverLimit` (about 195 min: each aged state at twice its table limit), `FactoryNotLiveOnHost` |
 | completed (archived) | Closed by its merge, and not the row above | nobody | none; never reopened | none | EXISTS for the deploy repo only: `factory:verified_deliveries:count24h`, alert `FactoryNoDelivery`. Other repos: MISSING |
-| hold | Open, with a stop label on the issue or its PR. Reason: the class label, an `Unparsed:` or `Held:` line, or a `Blocked-by: #<n>` line. A hold with none of these is a defect | coordinator | `Unparsed:` ends only with a valid closing line after the claim; a relabel is undone on the next pass. `Held:` and the rest: remove the stop label, add `agent:pool-ready`. `duplicate`, `wontfix`: the coordinator closes with `Drop:` | 7 days; `needs-owner` 24 h (choice); `duplicate`, `wontfix` 24 h (choice); `epic`, `tracking` none | EXISTS: `factory_state_items{state="hold"}` for `agent:pool-hold` on the issue. Another stop label alone, a label on a PR, a hold with no reason, `needs-owner` over its limit: MISSING |
+| hold | Open, with a stop label on the issue or its PR. Reason: the class label, an `Unparsed:` or `Held:` line, or a `Blocked-by: #<n>` line. A hold with none of these is a defect | coordinator | `Unparsed:` ends only with a valid closing line after the claim; a relabel is undone on the next pass. `Held:` and the rest: remove the stop label, add `agent:pool-ready`. `duplicate`, `wontfix`: the coordinator closes with `Drop:` | 7 days; `needs-owner` 24 h (choice); `duplicate`, `wontfix` 24 h (choice); `epic`, `tracking` none | EXISTS: `factory_state_items{state="hold"}` for `agent:pool-hold` on the issue, alert `FactoryStateOverLimit` at 14 days, exempt classes included. Another stop label alone, a label on a PR, a hold with no reason, `needs-owner` over its limit: MISSING |
 | unlinked | Open PR by the owner account that links no open issue | coordinator | A linking word in the body, or a hand review under rule 2. The picker gives it no job | 15 min (choice) | EXISTS in part: the exporter counts it as item `repo!N`. No alert: MISSING |
-| mergeable | Counted grade 9 or 10 on the head; GitHub says `MERGEABLE`; no failed check and no `prove/pr-plus-main` failure on the head. Rule 2 also lets a grade survive one merge of main; no code reads that: MISSING | coordinator | `gh pr merge` after `scripts/prove-pr.py`. A new head: back to review | 30 min | EXISTS: alert `FactoryPrReadyToMerge` at 15 min; `factory_state_unassigned_items{state="mergeable"}` equals the count, as no slot merges. The exporter ignores checks and the proof: MISSING |
-| fix | Newest counted grade on the head under 9. Or 9 and up with `CONFLICTING`, a failed check, or a proof failure while main is green | the fixing slot. For the second sentence the picker gives no job, so the coordinator: MISSING | A new head closed by `Done: PR #<n> (head <sha>)`, to review. A third counted grade on any head, newest under 9: the next pass adds `agent:pool-parked`, a hold | 60 min; `Timeout:` at 90 | EXISTS: `factory_state_oldest_seconds{state="fix"}`, `factory_state_unassigned_items{state="fix"}`, alert `FactoryStateUnassigned` (60 min beside a free fix slot). Over-limit alert MISSING |
+| mergeable | Counted grade 9 or 10 on the head; GitHub says `MERGEABLE`; no failed check and no `prove/pr-plus-main` failure on the head. Rule 2 also lets a grade survive one merge of main; no code reads that: MISSING | coordinator | The coordinator's `gh pr merge`: lenovo's unit runs the picker without `--merge`, and a protected file is always the coordinator's. Under `--merge` the picker's `gh pr merge --match-head-commit`, after its `Prove:` and a `prove/pr-plus-main` success on the current main. A new head: back to review | 30 min | EXISTS: alerts `FactoryPrReadyToMerge` at 15 min, `FactoryStateOverLimit` at about 75 min; `factory_state_unassigned_items{state="mergeable"}` equals the count, as no slot merges; `factory_transition_total{machine="work-item",event="merge",by="picker"}` counts the picker's merges. A hand merge fires no event, and the exporter ignores checks and the proof: MISSING |
+| fix | Newest counted grade on the head under 9. Or 9 and up with `CONFLICTING`, a failed check, or a proof failure while main is green | the fixing slot. For the second sentence the picker gives no job, so the coordinator: MISSING | A new head closed by `Done: PR #<n> (head <sha>)`, to review. A third counted grade on any head, newest under 9: the next pass adds `agent:pool-parked`, a hold | 60 min; `Timeout:` at 90 | EXISTS: `factory_state_oldest_seconds{state="fix"}`, `factory_state_unassigned_items{state="fix"}`, alert `FactoryStateUnassigned` (60 min beside a free fix slot), alert `FactoryStateOverLimit` (about 135 min) |
 | review | Open linked PR, no counted grade on its head | picker, then the reviewing slot | `Grade: N/10 (head <sha>)` inside a `Job: review` claim by a slot that never implemented or fixed it. A prose-only or pin PR merges with no grade (rule 2). Closed unmerged: the issue reads by its labels again | 45 min | EXISTS: alert `FactoryStateOverLimit` at about 105 min; `factory_state_unassigned_items{state="review"}`, alert `FactoryReviewUnclaimed` (20 min unclaimed, free slot or not). A review claim has no timeout: MISSING, #1941 |
-| running | `agent:pool-running`, no open linked PR | the claimed slot, then the picker | `Done: PR #<n> (head <40 hex>)` to review; the picker removes the label. `Timeout: <slot>` at 90 min, or a slot emptied with no closing line: back to ready. `Unparsed: <slot>`, or `Held: N claims ended with no result` after 3: hold. `Done: none` is `Unparsed:` until #1941 | 75 min (xs 45, m 120); picker acts at 90 | EXISTS: `factory_state_oldest_seconds{state="running"}`, `factory_state_breaches_total`. A pushed `pool/` branch ahead of main with no PR (any state) at its tip: `factory_pool_branches_without_pr`, `factory_pool_branch_without_pr_oldest_seconds`, alert `FactoryBranchWithoutPr` (30 min); the coordinator opens the PR. Over-limit alert MISSING |
-| ready | `agent:pool-ready` | picker | `Slot: <host>-<slot>` with `Job: implement`; the picker swaps the label to running | 15 min | EXISTS: `factory_state_items{state="ready"}`, `factory_state_unassigned_items{state="ready"}`, alerts `FactoryReadyUnclaimed`, `FactoryStateUnassigned` (15 min beside a free implement slot) |
+| running | `agent:pool-running`, no open linked PR | the claimed slot, then the picker | `Done: PR #<n> (head <40 hex>)` to review; the picker removes the label. `Timeout: <slot>` at 90 min, or a slot emptied with no closing line: back to ready. `Unparsed: <slot>`, or `Held: N claims ended with no result` after 3: hold. `Done: none` is accepted: the picker removes running and counts the claim fruitless, and the third fruitless claim holds it with `Held:` unless a stop label is on it | 75 min (xs 45, m 120); picker acts at 90 | EXISTS: `factory_state_oldest_seconds{state="running"}`, `factory_state_breaches_total`, alert `FactoryStateOverLimit` at about 255 min (twice the largest size limit). A pushed `pool/` branch ahead of main with no PR (any state) at its tip: `factory_pool_branches_without_pr`, `factory_pool_branch_without_pr_oldest_seconds`, alert `FactoryBranchWithoutPr` (30 min, on `factory_pool_recent_branch_without_pr_oldest_seconds`: heads under 14 days); the coordinator opens the PR |
+| ready | `agent:pool-ready` | picker | `Slot: <host>-<slot>` with `Job: implement`; the picker swaps the label to running | 15 min | EXISTS: `factory_state_items{state="ready"}`, `factory_state_unassigned_items{state="ready"}`, alerts `FactoryReadyUnclaimed`, `FactoryStateUnassigned` (15 min beside a free implement slot), `FactoryStateOverLimit` (about 45 min) |
 | untriaged | Open issue, none of the above: no pool label, no stop label, no open linked PR | picker (job `triage`); the coordinator today | `Triage: <class>`: `ready` adds `agent:pool-ready`; `blocked`, `needs-owner`, `epic`, `tracking`, `question` add `agent:pool-hold` and the class; `duplicate`, `wontfix` add that label. All but `ready` are a hold | 60 min (choice) | EXISTS in part: `factory_issues{state="unlabelled"}`, which also counts issues with an open PR. Age, limit and alert: MISSING |
 
 Who makes each move. Merge, deploy and the live reading are one actor's, one item at a time: the picker gives no slot
-a job for them. Each machine's diagram and move table are `pkgs/factory-machine/table.json`, rendered by
+a job for them, and under `--merge` merges one PR per repo a tick itself. Each machine's diagram and move table are
+`pkgs/factory-machine/table.json`, rendered by
 `python3 pkgs/factory-machine/factory_machine.py --write docs/factory-states.md`; `checks.x86_64-linux.factory-machine`
 fails a hand edit.
 
@@ -98,14 +99,14 @@ fails a hand edit.
 | [*] | opened |  | untriaged | nobody |  |
 | [*] | pr_opened |  | unlinked | nobody |  |
 | unlinked | linked |  | review | coordinator |  |
-| unlinked | unlinked |  | unlinked | picker |  |
+| unlinked | unlinked |  | unlinked | picker | 1x |
 | untriaged | close | triage_ready | ready | picker |  |
 | untriaged | close |  | hold | picker |  |
 | untriaged | pr_linked |  | review | coordinator |  |
 | untriaged | unparsed |  | hold | picker |  |
 | untriaged | hold |  | hold | picker | 3x |
 | ready | implement | paused | ready | picker |  |
-| ready | implement |  | running | picker |  |
+| ready | implement |  | running | picker | 3x |
 | ready | hold |  | hold | picker | 3x |
 | running | close | done_pr | review | picker |  |
 | running | close | next_hold | hold | picker |  |
@@ -118,25 +119,25 @@ fails a hand edit.
 | review | grade | rounds_spent | hold | slot | 3x |
 | review | grade |  | fix | slot |  |
 | review | merge | prose_or_pin | merged_not_live | coordinator |  |
-| review | closed |  | untriaged | coordinator |  |
+| review | closed |  | untriaged | coordinator | 2x |
 | review | unparsed |  | hold | picker |  |
 | review | hold |  | hold | picker | 3x |
-| fix | head_pushed |  | review | slot |  |
+| fix | head_pushed |  | review | slot | 3x |
 | fix | park |  | hold | picker | 3x |
 | fix | unparsed |  | hold | picker |  |
 | fix | timeout |  | fix | picker | 90m |
 | fix | hold |  | hold | picker | 3x |
 | mergeable | conflict |  | fix | coordinator |  |
 | mergeable | grade |  | fix | slot |  |
-| mergeable | head_pushed |  | review | coordinator |  |
-| mergeable | prove |  | mergeable | picker |  |
+| mergeable | head_pushed |  | review | coordinator | 3x |
+| mergeable | prove |  | mergeable | picker | 3x |
 | mergeable | merge | paused | mergeable | coordinator |  |
-| mergeable | merge | deploy_repo | merged_not_live | coordinator |  |
-| mergeable | merge |  | completed | coordinator |  |
+| mergeable | merge | deploy_repo | merged_not_live | picker |  |
+| mergeable | merge |  | completed | picker |  |
 | mergeable | unparsed |  | hold | picker |  |
 | mergeable | hold |  | hold | picker | 3x |
 | merged_not_live | settled |  | completed | timer |  |
-| hold | released |  | ready | coordinator |  |
+| hold | released |  | ready | coordinator | 3x |
 | hold | drop |  | dropped | coordinator |  |
 | completed | archived |  | [*] | nobody |  |
 | dropped | archived |  | [*] | nobody |  |
@@ -154,11 +155,14 @@ back to ready, fix gets no label and is a `fix` job again. `ready`: the slot was
 `unparsed`: a closing line the picker cannot read, so `Unparsed: <slot>`. `hold`: `Held: N claims ended with no
 result`, at the third. `grade`: `Grade: N/10 (head <sha>)` in a review claim; from mergeable, a later
 grade under 9 on the same head. `nine_or_more`: 9 or 10 on the head, at the item's stage (**Stages.**).
-`rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`. `prose_or_pin`: a
+`rounds_spent`: the third counted grade, the newest on the head under 9. `merge`: `gh pr merge`; the picker fires it
+once its merge step succeeds, and the coordinator's hand merge is the same event, which nothing fires: MISSING. `prose_or_pin`: a
 prose-only or pin PR, merged with no grade under rule 2. `deploy_repo`: the PR is in the deploy repository.
 `closed`: the PR is closed unmerged. `head_pushed`: a new head; from mergeable, one that is not one merge of main.
 `park`: the third grade on a fix, the last under 9: the picker adds `agent:pool-parked`. `conflict`: `CONFLICTING`, a
-red check or a failed proof. `prove`: the picker starts the proof and posts `Prove: <host> (head <sha>)`. `settled`:
+red check or a failed proof. `prove`: the picker starts the proof and posts `Prove: <host> (head <sha>)`; it fires
+once that comment is posted, so it means a proof was started on that head and main, not that it passed (the verdict is the
+`prove/pr-plus-main` status). `settled`:
 a reading on every scheduled host, or `Live: PASS (<sha>) none`. `released`: the hold's reason is gone and the
 coordinator relabels ready. `drop`: a `Drop: <reason>` line. `archived`: the item leaves the factory.
 
@@ -211,8 +215,9 @@ Where this differs from #1939, and from the code:
 5. **Running limit.** The exporter counts a breach at 75 min. The picker posts `Timeout:` at 90. triage.md says a
    second timeout holds as `blocked`; the picker holds after 3 claims with no result, and that hold leaves
    `agent:pool-running` on the issue.
-6. **Closing line.** skills main orders `Done: none`. The picker on main reads only `Done: PR ...` or the deprecated
-   `Done: <slot>` with `Next:`. Until #1941 lands, a `Done: none` becomes `Unparsed:` and a hold.
+6. **Closing line.** skills main orders `Done: none`. The picker accepts it beside `Done: PR ...` and the deprecated
+   `Done: <slot>` with `Next:`: it removes running and counts the claim fruitless, and three fruitless claims hold an
+   item with no stop label yet, with `Held:`.
 7. **Untriaged.** The slots file gives dev slots the kinds `implement`, `review` and `fix` only. So the `triage` job
    has no taker, and the coordinator labels by hand.
 8. **Other repos.** A skills or herman item is completed at merge. Its pin PR in the deploy repo is a new item. Only
@@ -250,7 +255,7 @@ stateDiagram-v2
 | off | The picker cannot read the host, or the machine is not `running` | power window, else coordinator | The host is read again. The picker gives it no job and times out no claim on it | none in a power window; else 15 min (choice) | MISSING |
 | exiting | A pane runs `machinectl shell lukas@<slot>`; the claim is closed | picker | The picker runs `/exit` in the pane on every pass and waits 30 s. A pane that will not exit (a dialog is open) stays here | 15 min (choice), then coordinator | MISSING |
 | working | A pane runs the guest shell; the claim is not closed | the slot | A closing line, or `Timeout: <slot>` at 90 min for implement and fix. After `Unparsed:` the picker never exits the pane; the coordinator does | 90 min; review and `Unparsed:` none (MISSING, #1941) | EXISTS: `factory_slots{state="busy"}` |
-| stuck | No pane; `worker_work_entries` above 0; a `Stuck:` line after the latest claim | coordinator | The coordinator starts `worker-reset@<slot>` on the host. The picker does not retry | 15 min | EXISTS, by another fact: see below |
+| stuck | No pane; `worker_work_entries` above 0; a `Stuck:` line after the latest claim | coordinator | The coordinator starts `worker-reset@<slot>` on the host. The picker retries the units once; a second `Stuck:` line ends the retries | 15 min | EXISTS, by another fact: see below |
 | closing | No pane; entries above 0; the claim is closed; no `Freed:` or `Stuck:` after it | picker | `ssh deploy@<host> sudo -n systemctl start` of `worker-snapshot-<slot>@<repo>-<N>`, `worker-reset@<slot>`, `worker-reset-keep@<slot>`, `container-idle-restart-<slot>`, in that order, then `Freed: <host>-<slot>`. A unit that refuses: `Stuck: <host>-<slot>` with `Unit: <unit>` | one pass; 33 min at worst | MISSING |
 | dead | No pane; entries above 0; the latest claim is not closed | picker at the timeout | `Timeout:` at 90 min for any job (review and triage too, #2176), then closing | 90 min | MISSING |
 | free | None of the above: no pane, entries 0, machine `running`, the root pane holds an idle shell | picker | The picker comments `Slot: <host>-<slot>` and `Job: <kind>`, then runs `worker-start` in the pane. A failed launch leaves it free and counts as a claim with no result | 15 min beside a ready item | EXISTS: `factory_slots{state="free"}`, `factory_free_slots{kind}`, alerts `FactoryReadyUnclaimed`, `FactoryStateUnassigned` |
@@ -262,7 +267,7 @@ stateDiagram-v2
 | free | review |  | working | picker |  |
 | free | fix |  | working | picker |  |
 | free | triage |  | working | picker |  |
-| free | host_off |  | off | coordinator |  |
+| free | host_off |  | off | coordinator | 1x |
 | off | host_read |  | free | picker |  |
 | working | close |  | exiting | picker |  |
 | working | timeout |  | exiting | picker | 90m |
@@ -353,31 +358,31 @@ stateDiagram-v2
 | failed_live | Newest line for the host is `Live: FAIL (<sha>) <host>` | coordinator | A revert PR, or a fix issue that names this PR, then a new `Live: PASS` | 60 min (choice) | MISSING: the exporter treats a FAIL as settled and stops counting it |
 | staged | `STATE/<host>.boot` exists | coordinator | A reboot. `deploy-<host>-reboot` does it only for a host with no power window, once idle. black-pi has no power window and reboots so (`deploy-black-pi-reboot`); msi and asus boot it at their next wake. `deploy-<host>-reboot-pending` pages. The live check wrote `unknown` and never runs again, so after the boot only a hand `Live: PASS` line ends the delivery: MISSING | 2 h after deploy | EXISTS: alert `FactoryNotLiveOnHost` (2 h) |
 | deployed | `STATE/<host>.sha` contains the merge; no `.boot` file | timer, then coordinator | The PR body line `Live-check: <name>` runs in the deploy and writes pass, fail or unknown to `STATE/<host>.live`. Or the coordinator reads it as a user would and posts the `Live:` line. A reading that needs a rare event: the coordinator causes the event, or reverts. Waiting is not an exit | 90 min from merge; alert at 2 h after deploy | EXISTS: `factory_pr_deployed_timestamp_seconds`, alert `FactoryNotLiveOnHost` |
-| deploy_failed | The host's newest deploy record says `result=fail` | timer, then coordinator | The next timer run tries again. Or a revert PR | 2 runs (choice) | EXISTS: the deploy record and `deploy-<host>-failed`. No factory series: MISSING |
+| deploy_failed | The host's newest deploy record says `result=fail` | timer, then coordinator | The next timer run tries again. Or a revert PR | 2 runs: the `2x` bound of its `deployed` rows, alert `FactoryDeployRetryOverBound` | EXISTS: the deploy record and `deploy-<host>-failed`. No factory series: MISSING |
 | merged | None of the above: merge commit on main, not in `STATE/<host>.sha` | timer; coordinator when main is red | `deploy-<host>.timer` runs `deploy-due`. It skips while the host is unreachable or unhealthy, the builder window is shut, main is red on the gate, or (every host but acer) `deploy-acer-swift.service` is failed | 90 min from merge; alert at 4 days | EXISTS: `factory_pr_merged_timestamp_seconds`, `factory_pr_awaiting_live_timestamp_seconds`, alert `FactoryNotLiveOnHost` (4 days) |
 
 | State | Event | Guard | Next | Owner | Bound |
 | --- | --- | --- | --- | --- | --- |
-| [*] | merge |  | merged | coordinator |  |
+| [*] | merge |  | merged | picker |  |
 | merged | deployed | mode_boot | staged | timer |  |
 | merged | deployed |  | deployed | timer |  |
 | merged | failed |  | deploy_failed | timer |  |
 | merged | skipped |  | merged | timer |  |
-| merged | canary_held |  | merged | timer |  |
-| deploy_failed | deployed | mode_boot | staged | timer |  |
-| deploy_failed | deployed |  | deployed | timer |  |
+| merged | canary_held |  | merged | timer | 3x |
+| deploy_failed | deployed | mode_boot | staged | timer | 2x |
+| deploy_failed | deployed |  | deployed | timer | 2x |
 | deploy_failed | reverted |  | reverted | coordinator |  |
 | staged | rebooted |  | deployed | coordinator |  |
 | deployed | live_pass |  | live | timer |  |
 | deployed | live_fail |  | failed_live | timer |  |
-| deployed | live_unknown |  | deployed | timer |  |
+| deployed | live_unknown |  | deployed | timer | 3x |
 | deployed | reverted |  | reverted | coordinator |  |
 | failed_live | reverted |  | reverted | coordinator |  |
 | failed_live | live_pass |  | live | coordinator |  |
 | live | archived |  | [*] | nobody |  |
 | reverted | archived |  | [*] | nobody |  |
 
-**Moves.** `merge`: `gh pr merge`. `deployed`: the host's deploy record says `result=ok`; the timer's run, or the coordinator's when main is red. `mode_boot`: the record
+**Moves.** `merge`: `gh pr merge`; the picker fires it once per merged PR of the deploy repo, item the PR and no host, on the same step as the work item's merge, and a hand merge fires nothing: MISSING. `deployed`: the host's deploy record says `result=ok`; the timer's run, or the coordinator's when main is red. `mode_boot`: the record
 says `mode=boot`, so the change runs only after a reboot. `failed`: the record says `result=fail`. `skipped`: the
 timer run deployed nothing (host unreachable or unhealthy, builder window shut, main red on the gate, or
 `deploy-acer-swift.service` failed). `canary_held`: the canary unit is failed, so the host is not due until its next
@@ -405,12 +410,15 @@ Guards:
   and `Main: <sha>`. A head is proved on a main while its `Prove:` comments for that head and main outnumber its
   `Prove-retry:` ones, so the next tick starts that proof again, in full when it was a carry.
   prove-pr.py posts status `prove/pr-plus-main` on the head. The merge path is behind the picker's `--merge`, which
-  the unit in `modules/homelab/factory-pick.nix` does not pass until rule 2 names the picker; without it a head is
+  the unit in `modules/homelab/factory-pick.nix` passes since rule 2 names the picker; without it a head is
   proved once and nothing is merged or carried. With it, when main moves past a passing proof the picker logs
   `needs proof on new main` and starts `prove-pr.py --carry <old main> --head <head>`, which carries the proof
   without rerunning the selected checks when the fetched head is that head and main changed none of the PR's files
   and no input of its selected checks, else proves in full; a failed proof is not rerun. It merges a PR whose status
-  passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, and
+  passes on the current main, whose 9 is signed by its review slot with no grade under 9 on the head after it, inside a
+  review claim the picker posted and recorded (comment id, slot and PR head) in `~/.local/state/factory-pick/reviews.json`
+  on lenovo, the unit's StateDirectory that no guest reaches, with the grade's head, the recorded head and the PR's head
+  equal (a moved head is due a new review) and no second `Grade:` inside that claim, and
   whose linked issue's implement claim closed with its `Done: PR` (#2101); the ruleset on main requires no status,
   and the exporter does not read it: MISSING.
 
@@ -461,7 +469,7 @@ stateDiagram-v2
 | filed | stop_label |  | held | coordinator |  |
 | filed | released |  | released | coordinator |  |
 | filed | drop |  | dropped | coordinator |  |
-| held | released |  | released | coordinator |  |
+| held | released |  | released | coordinator | 3x |
 | held | drop |  | dropped | coordinator |  |
 | released | held |  | held | picker |  |
 | released | delivered |  | delivered | picker |  |
@@ -522,7 +530,7 @@ Not enforced. Each row is one future issue. The first three give the most enforc
 
 | # | Title | The check or series that makes it true | Size | Metric it moves |
 | --- | --- | --- | --- | --- |
-| 1 | Alert on every state past its limit | `FactoryStateOverLimit` covers ready, running, fix, mergeable and hold as well, each at twice its limit; `needs-owner` leaves the exempt set with a 24 h limit; a rule test per state | xs | `factory_state_breaches_total` with no alert goes to 0 |
+| 1 | Alert on every state past its limit | `FactoryStateOverLimit` covers ready, running, fix, mergeable and hold as well, each at twice its limit (done, #2318); `needs-owner` leaves the exempt set with a 24 h limit (open: an exporter change); a rule test per state | xs | `factory_state_breaches_total` with no alert goes to 0 |
 | 2 | A factory issue names its metric and check before release | The picker gives no `implement` job to an issue labelled `factory` without `Metric:`, `Before:` and `Check:` lines; no escape; fixture in `scripts/test-factory-pick.py`; label and lines added to `protocol.tsv` | s | share of improvements with a before-reading (about 10 of 19) |
 | 3 | One transitions table as data | `pkgs/factory-machine/table.json` of state, event, next state, writer and limit; `scripts/test-factory-machine.py` has one case per row and fails on a row with none; the exporter's `LIMITS` are checked against it | m | states with no tested exit goes to 0 |
 | 4 | A conflicting or red 9/10 PR gets a fix job | Picker: a PR GitHub calls `CONFLICTING`, with a failed check, or with a `prove/pr-plus-main` failure not marked main-red, is a `fix` job; `prove-pr.py` marks a main-red failure in its description; fixtures | s | `factory:done_to_merge_seconds:p90_24h` (9 to 16 h when conflicted) |

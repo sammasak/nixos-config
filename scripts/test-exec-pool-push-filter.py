@@ -7,9 +7,9 @@ post without a preflight) leave the remote as it was. The filter listens on one 
 a header naming another slot that lists the same repository changes nothing.
 A pull request it opens (`POST /repos/o/r/pulls`) reaches the API only from a `pool/` branch of that repository; an
 edit (`PATCH .../pulls/<n>`) sets only its title and body. GraphQL is refused.
-An issue write (open, label, comment, assign) reaches the API only when no label it names is `approved`,
-`needs-live` or `agent:*`, in any of GitHub's label shapes and any case. An issue edit (`PATCH .../issues/<n>`) is
-refused: a guest adds labels and never replaces them or closes an issue.
+An issue write (open, label, comment, assign) and a pull request it opens reach the API only when no label they name
+is `approved`, `needs-live`, `agent:*` or `stage:*`, in any of GitHub's label shapes and any case; `stage-1` passes.
+An issue edit (`PATCH .../issues/<n>`) is refused: a guest adds labels and never replaces them or closes an issue.
 A new issue's and a comment's body reaches the API signed, its last line `-- <slot id>`; one holding a line break other
 than "\n", or a line shaped like that signature, is refused and counted as a marker.
 A push into a repository not on the slot's own list is refused before its body is read.
@@ -447,7 +447,7 @@ def issues(port, fsock, prom):
     patch = ("PATCH", "/repos/o/r/issues/7", lambda labels: {"labels": labels})
     passed = 0
     for method, path, body in routes:
-        for labels in (["bug"], [{"name": "pool"}], []):
+        for labels in (["bug"], [{"name": "pool"}], ["stage-1"], []):
             status, got = api(port, path, body(labels), method=method)
             passed += 1
             want = signed(body(labels)) if path == "/repos/o/r/issues" else json.dumps(body(labels)).encode()
@@ -463,7 +463,7 @@ def issues(port, fsock, prom):
         check(status in (200, 201) and Backend.api[-1][1] == path, f"{what} reaches the API unread ({status} {got})")
     sent = len(Backend.api)
     refused = 0
-    for label in ("approved", "needs-live", "agent:pi-ready", "agent:pool-running"):
+    for label in ("approved", "needs-live", "agent:pi-ready", "agent:pool-running", "stage:1", "stage:2", "stage:4", "stage:9"):
         for shape, labels in [("by name", [label]), ("as an object", [{"name": label}]), ("in other case", [label.upper()]),
                               ("padded", [f" {label} "]), ("beside another", ["bug", label]),
                               ("with a zero-width space", [label[:3] + "\u200b" + label[3:]]),
@@ -479,6 +479,8 @@ def issues(port, fsock, prom):
         check(status == 403 and len(Backend.api) == sent, f"(c) {label} as a bare string body is refused ({status} {got})")
         status, got = api(port, "/repos/o/r/pulls/3", {"title": "t", "labels": [label]}, method="PATCH")
         check(status == 403 and len(Backend.api) == sent, f"(c) a pull request edit naming {label} is refused ({status} {got})")
+        status, got = api(port, "/repos/o/r/pulls", {"head": "pool/t-1", "base": "main", "title": "t", "labels": [label]})
+        check(status == 403 and len(Backend.api) == sent, f"(c) a pull request opened with {label} is refused ({status} {got})")
     for what, method, path, body in [
         ("an issue edit", "PATCH", "/repos/o/r/issues/7", {"title": "t", "body": "b"}),
         ("labels replaced by PATCH", "PATCH", "/repos/o/r/issues/7", {"labels": ["bug"]}),

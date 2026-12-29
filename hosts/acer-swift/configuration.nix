@@ -21,9 +21,12 @@ in
     ../../modules/homelab/assistant-secrets.nix
     ../../modules/homelab/assistant-search.nix
     ../../modules/homelab/assistant-fleet.nix
+    ../../modules/homelab/assistant-maps.nix
     ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/assistant-knowledge.nix
     ../../modules/homelab/assistant-speech.nix
+    ../../modules/homelab/assistant-models.nix
+    ../../modules/homelab/assistant-settings.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
@@ -38,7 +41,23 @@ in
   ];
 
   homelab = {
-    assistant.enable = true;
+    assistant = {
+      enable = true;
+      models = {
+        homelab-general = {
+          name = "Assistant";
+          base_model_id = "local";
+          params.system = "You are the household's assistant. Answer briefly and plainly, and say when you are unsure.";
+          meta.description = "The local model, short answers.";
+        };
+        homelab-svenska = {
+          name = "Assistent (svenska)";
+          base_model_id = "local";
+          params.system = "Du är hushållets assistent. Svara alltid på svenska, kort och tydligt, och säg till när du är osäker.";
+          meta.description = "Den lokala modellen, svarar på svenska.";
+        };
+      };
+    };
     journalCollector.enable = true;
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;
@@ -73,7 +92,7 @@ in
           swapMax = "2G";
         };
         "system-nixwork.slice" = {
-          max = "6G";
+          max = "10G";
           swapMax = "1536M";
         };
         "heavy.slice".high = "10G";
@@ -150,6 +169,8 @@ in
         nix-daemon.serviceConfig = {
           Slice = "system-nixwork.slice";
           OOMScoreAdjust = 250;
+          MemoryHigh = "9G";
+          MemoryMax = "10G";
         };
         wifi-selfheal = {
           description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";

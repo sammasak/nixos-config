@@ -15,7 +15,7 @@ pass, an unbuildable one unknown; a PR without a line starting Live-check: gets 
 the worst of every check of the host run once (pass, fail, unknown for a name nix is never handed, none without
 checks, unknown while staged, #2320), a name declared on another host only gets the batch's entry, or none on a
 host with no checks (#2404), a name declared on no host, a Live-check: line that does not parse (a hostile
-name, a capital, a placeholder) or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
+name, a capital, a placeholder, a near miss: indented, lowercase, bold) or an unread body is unknown, none reaches nix; other PRs' entries are kept; a
 staged boot runs nothing and is unknown; a failed gh or evaluation leaves an unknown run entry, no earlier sha records
 nothing, all exit 0; --record says live=fail, unknown, pass or none (#1972).
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
@@ -24,8 +24,9 @@ target or a cache has, signed by a trusted key, are not counted, nor is anything
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
 its own substituters and keys, never the target's; a failing cache makes the count unknown; every cache answers
 Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
---refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs asks the builder window and its
-nodes only above 0 heavy builds or unknown, and leaves a known count that --run reuses.
+--refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs passes when the store (this host's
+with --build-on local, else the target's over ssh-ng) already holds deploy.nodes.HOST.profiles.system.path at the due
+rev, and otherwise, or when that path does not evaluate, asks the builder window and its nodes (#2354).
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
@@ -494,6 +495,46 @@ def main():
         check(rc == 0, f"main moved past the deployed rev: due again, not hidden by the record ({rc}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
+        fstate = t / "follow"
+        fstate.mkdir()
+        passed = json.dumps({"head": HEAD, "result": "pass"})
+
+        def follow(*extra, **env):
+            (t / "nix-argv.gh").unlink(missing_ok=True)
+            (fstate / "black-pi.rev").unlink(missing_ok=True)
+            rc, err = run("--repo", "https://example.invalid/r.git", "--state", str(fstate), "--follow", "acer-swift",
+                          *extra, "black-pi", FAKE_HEAD=OTHER, FAKE_STATE=passed, **env)
+            rev = rev_of(fstate / "black-pi.rev")
+            asked = (t / "nix-argv.gh").read_text().splitlines() if (t / "nix-argv.gh").exists() else []
+            return rc, err, rev, asked
+
+        def rev_of(f):
+            return f.read_text().strip() if f.exists() else None
+        rc, err, rev, asked = follow("--github", "o/r")
+        check(rc == 1 and rev is None and "acer-swift has no good deploy to follow" in err,
+              f"--follow without the lead's good deploy: not due, and main's head is not taken ({rc}, {err!r})")
+        (fstate / "acer-swift.sha").write_text(HEAD + "\n")
+        rc, err, rev, asked = follow("--github", "o/r")
+        check(rc == 0 and rev == HEAD and asked == [],
+              f"--follow: a host with no good deploy takes the lead's sha, not main's newer head, asking gh nothing "
+              f"(#2320: acer first) ({rc}, {rev}, {asked}, {err!r})")
+        (fstate / "black-pi.sha").write_text(HEAD + "\n")
+        rc, err, rev, asked = follow("--github", "o/r")
+        check(rc == 1 and rev is None and "already runs acer-swift's last good deploy" in err,
+              f"--follow: the host already runs the lead's sha: not due ({rc}, {err!r})")
+        third = "c" * 40
+        (fstate / "black-pi.sha").write_text(third + "\n")
+        rc, err, rev, asked = follow("--github", "o/r", FAKE_GH_BODIES=json.dumps({f"{third}...{HEAD}": "ahead"}))
+        check(rc == 0 and rev == HEAD and len(asked) == 1 and f"repos/o/r/compare/{third}...{HEAD}" in asked[0],
+              f"--follow: the lead's sha ahead of the host's: due, at the lead's sha ({rc}, {rev}, {asked}, {err!r})")
+        rc, err, rev, asked = follow("--github", "o/r", FAKE_GH_BODIES=json.dumps({f"{third}...{HEAD}": "behind"}))
+        check(rc == 1 and rev is None and "is behind against black-pi's" in err,
+              f"--follow: the lead behind the host is not due, so no host moves back ({rc}, {err!r})")
+        rc, err, rev, asked = follow("--github", "o/r", FAKE_GH_FAIL="compare")
+        check(rc == 1 and rev is None and "could not compare" in err,
+              f"--follow: gh failing is not due ({rc}, {err!r})")
+        rc, err, rev, asked = follow()
+        check(rc == 2 and "--follow needs --github OWNER/NAME" in err, f"--follow without --github is a usage error ({rc})")
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         journal.unlink()
         (state / "msi-ms7758.drv").write_text(f"{OTHER} /nix/store/t-top.drv\n")
@@ -805,14 +846,16 @@ def main():
             checks[prog] = str(t / prog)
         fixture = {"good": ["ok-check", checks["ok-check"]], "bad": ["bad-check", checks["bad-check"]],
                    "broken": ["ok-check", None]}
-        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in (*range(11, 18), 23, 24)),
+        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in (*range(11, 18), *range(23, 32))),
                            "fix: squashed (#18)", "Merge branch 'main' into pool/x", "names (#20) mid-subject",
                            "fix: no space(#21)x", "fix: no space(#21)", side=("branch work cites its issue (#22)",))
         bodies = {"11": "Summary\r\nLive-check: good\r\n", "12": "Live-check: bad", "13": "Live-check:\tbroken ",
                   "14": "no line, though it says Live-check: good inline", "15": "Live-check: absent",
                   "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good",
                   "20": "Live-check: good", "21": "Live-check: good", "22": "Live-check: good",
-                  "23": "Summary\nLive-check: Verify_service\n", "24": "Live-check:"}
+                  "23": "Summary\nLive-check: Verify_service\n", "24": "Live-check:", "25": " Live-check: good",
+                  "26": "live-check: good", "27": "**Live-check:** good", "28": " **Live-check:** good",
+                  "29": "**Live-check**: good", "30": "live-check: " + "a" * 100, "31": "Live-check : good"}
 
         def lived(got, err, event, to):
             item = f"lenovo@{HEAD}"
@@ -847,14 +890,19 @@ def main():
         check(rc == 0 and results == {"11": ("pass", "good"), "12": ("fail", "bad"), "13": ("unknown", "broken"),
                                       "15": ("unknown", ""), "18": ("pass", "good"), "14": ("fail", "batch"),
                                       "16": ("unknown", ""), "17": ("unknown", ""), "23": ("unknown", ""),
-                                      "24": ("unknown", "")}
+                                      "24": ("unknown", ""), "25": ("unknown", ""),
+                                      "26": ("unknown", ""), "27": ("unknown", ""), "28": ("unknown", ""),
+                                      "29": ("unknown", ""), "30": ("unknown", ""), "31": ("unknown", "")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
               f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; a PR without a "
               f"line starting Live-check: gets the batch's worst, fail (#2320), one whose line does not parse (hostile, "
-              f"capitalised, empty) is unknown, never the batch's pass; a squash subject read like a merge, a PR branch's own "
+              f"capitalised, empty, indented, lowercase, bold) is unknown, never the batch's pass; a squash subject read like a merge, a PR branch's own "
               f"commit not (#2037); a name not in "
               f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18", "23", "24"},
+        check(f"#30 names Live-check {('live-check: ' + 'a' * 100)[:80]!r}, not in" in err
+              and "#25 names Live-check ' Live-check: good', not in" in err,
+              f"--live prints a near-miss line raw with !r, cut to 80 characters (#2400) ({err!r})")
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18", "23", "24", "25", "26", "27", "28", "29", "30", "31"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
         check((t / "live-ran").read_text().split() == ["localhost"] * 5,
               f"--live runs each built check with the target as its one argument, each named one and the batch's "
@@ -871,7 +919,7 @@ def main():
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
               f"--live never hands a hostile or absent name to nix ({nixed})")
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
-              and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), 23, 24)),
+              and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), *range(23, 32))),
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
         journal.unlink(missing_ok=True)

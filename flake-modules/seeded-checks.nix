@@ -36,6 +36,7 @@ let
         [
           "admin"
           "forward-auth"
+          "framing"
           "llm-gateway"
           "native-oidc"
           "otlp"

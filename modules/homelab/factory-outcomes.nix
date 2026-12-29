@@ -42,6 +42,7 @@ in
 
   systemd.services.factory-outcomes = {
     description = "The dark factory's PR, review, merge, deploy and live outcomes from GitHub and the deploy records, for node-exporter";
+    restartIfChanged = false;
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
     path = [

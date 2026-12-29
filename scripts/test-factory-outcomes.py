@@ -8,6 +8,8 @@ comment or review time is stamped where a verdict exists, and no close or task-o
 /var/lib/deploy/<host>.sha in the cached clone, at that record's time, kept from the first run that saw it, and unknown
 when it was already in the record the first time the host was seen; a sha the clone does not have is unknown, never a
 no; a repository whose query fails leaves its series out and is marked failed; a PR not updated in the window is not read.
+Comments, reviews, PRs and issues by any login but AUTHOR, a deleted user's too, are dropped: a stranger's Grade: 10/10
+or Live: PASS line, review or PR changes no series (#2412).
 git ignores the host user's git config on both the first clone and each later fetch; an unreachable remote marks the git
 source failed and names the op and rc; git timing out or missing is a failed source, not a crashed run or a half clone;
 the clone goes to <clone>.part and is renamed into place only when it succeeds, a relative --clone included, and a
@@ -66,6 +68,7 @@ from gate_probe import check, finish
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "factory-outcomes"
 NOW = "2026-12-21T12:00:00Z"
+ME = {"login": "sammasak"}
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
@@ -104,9 +107,9 @@ review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", quer
 if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
     print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
     sys.exit(1)
-selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{([^{}]*)\}", query)
-if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submittedAt"):
-    print("gh: a review's own createdAt is when its draft was started; the query must select exactly { body createdAt: submittedAt } so reviews sort with comments by submission", file=sys.stderr)
+selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{((?:[^{}]|\{[^{}]*\})*)\}", query)
+if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "author{login}bodycreatedAt:submittedAt"):
+    print("gh: a review's own createdAt is when its draft was started; the query must select exactly { author { login } body createdAt: submittedAt } so reviews sort with comments by submission and a stranger's is dropped", file=sys.stderr)
     sys.exit(1)
 if "issues(" not in query and not re.search(r"files\(first: 100\) \{ pageInfo \{ hasNextPage \} nodes \{ path \} \}", query):
     print("gh: a merge awaits live only when a file it changed can reach a host; the query must select its files and whether they were cut", file=sys.stderr)
@@ -187,7 +190,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
                 "factory_repo_paused", "factory_slot_host_deployed_info", "factory_pr_stage"}
-BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
+BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
+                  "factory_pool_recent_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -278,7 +282,7 @@ def check_table(fo, exe):
 PICK = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-pick" / "factory_pick.py"
 WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade",
         ("fix", "review"): "head_pushed", ("mergeable", "fix"): "grade", ("mergeable", "review"): "head_pushed",
-        ("mergeable", "merged_not_live"): "merge", ("hold", "ready"): "released"}
+        ("hold", "ready"): "released"}
 RUNS = []
 
 
@@ -311,7 +315,7 @@ def quiet_problems(fo, tmp):
     owned = [(f"{was}->{new}", {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}) for was, new in sorted(
         {(r.state, r.next) for r in rows} - {(r.state, r.next) for r in rows if r.owner not in ("picker", "timer")})
              if {was, new} <= set(fo.ITEM_STATES)]
-    bad = [] if len(owned) == 7 else [f"owned pairs {owned}"]
+    bad = [] if len(owned) == 8 else [f"owned pairs {owned}"]
     for name, kept, current in (("since-only", {"r#1": ("review", 1e9)}, {"r#1": ("review", 1.5e9)}), *owned,
                                 ("first-seen", {}, {"r#1": ("review", 1.5e9)}),
                                 ("vanished", {"r#1": ("mergeable", 1e9)}, {}),
@@ -512,8 +516,9 @@ def check_states(fo, exe):
     counted once per entry into a state, a left state adds its time to the dwell sum, count and buckets, all kept through the
     state file across runs, and an unread repository's items are kept as they were. A slot is busy with a live claim
     (running or fix), free with an empty work dir, else stuck. A merged PR with a closing issue is unattended when every
-    issue comment from the implement claim to the merge is only Slot:, Job:, Grade: and Evidence: lines or a merge
-    comment. Two merged PRs sharing a Session: export
+    issue comment from the implement claim to the merge is only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:,
+    Prove:, Prove-retry: and Main: lines or a merge comment, and, when the PR holds a Picker merge (#2101) comment, so is
+    every comment of the PR's own to the merge. Two merged PRs sharing a Session: export
     tokens unknown and no number, never a query, even over a kept known row (#1856)."""
     now = datetime.fromisoformat(NOW).timestamp()
 
@@ -649,6 +654,18 @@ def check_states(fo, exe):
                   "pause-unknown": None},
           f"a 9 on the head is ready to merge only when GitHub says MERGEABLE and the repository is read as not paused: "
           f"a CONFLICTING, UNKNOWN or unread mergeable, a paused repository or an unknown pause give no ready time ({got})")
+    claimed = [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-pi1\nJob: review")]
+    cases = {"open": claimed, "own-open": [(9, "Slot: acer-swift-pi2\nJob: review"), (8, f"Grade: 9/10 (head {head})")],
+             "done": [*claimed, (4, "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1")],
+             "timeout": [*claimed, (4, "Timeout: acer-swift-pi1")],
+             "other-timeout": [*claimed, (5, "Slot: acer-swift-dev2\nJob: review"), (4, "Timeout: acer-swift-dev2")],
+             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")]}
+    got = {k: fo.ready(pr(27, comments=c) | {"mergeable": "MERGEABLE"}, good, False) for k, c in cases.items()}
+    check(got == {"open": None, "own-open": None, "done": now - 300, "timeout": now - 300, "other-timeout": None,
+                  "implement": now - 300},
+          f"a 9 on the head is not ready while a review claim (Slot:/Job: review) on the PR has no Done: or Timeout: of "
+          f"its slot after it, its own reviewer's included; the same PR after Done: or the picker's Timeout: is ready, "
+          f"another slot's Timeout: closes no claim and a claim of another job blocks nothing ({got})")
     nine = pr(27) | {"mergeable": "MERGEABLE"}
     got = {m: fo.pr_state(nine | {"mergeable": m}, good, False, None, now) for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
     kept = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 120), now)
@@ -712,6 +729,35 @@ def check_states(fo, exe):
     check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
           f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
           f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
+    sha = "c" * 40
+    issued = [(60, "Slot: msi-ms7758-dev2\nJob: implement"),
+              (40, f"Done: PR #38 (head {sha})\n\nThe check passed.\n\n-- msi-ms7758-dev2"),
+              (39, "Freed: msi-ms7758-dev2")]
+    reviewed = [(30, "Slot: msi-ms7758-dev1\nJob: review"), (20, f"Review by an independent worker.\n\nGrade: 9/10 "
+                f"(head {sha})\nEvidence: ran the test\n- rc=0\n\n-- msi-ms7758-dev1"),
+                (12, f"Prove: acer-swift (head {sha})\nMain: {'d' * 40}"),
+                (3, f"Picker merge (#2101): head {sha}, graded 9/10 with Evidence: by an independent review")]
+    cases = [pr(38, issue=9, merged=4, on_issue=issued, comments=reviewed),
+             pr(39, issue=9, merged=4, on_issue=[*issued, (35, "Timeout: msi-ms7758-dev2")],
+                comments=[*reviewed, (11, f"Prove-retry: acer-swift (head {sha})\nMain: {'d' * 40}")]),
+             pr(40, issue=9, merged=4, on_issue=issued, comments=[*reviewed, (15, "Also fix x.")]),
+             pr(41, issue=9, merged=4, on_issue=[*issued, (15, "Also fix x.")], comments=reviewed),
+             pr(42, issue=9, merged=4, on_issue=issued, comments=[*reviewed, (1, "Merged, thanks.")]),
+             pr(43, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, "Also fix x.")]),
+             pr(44, issue=9, merged=4, on_issue=[*issued, (35, f"Done: PR #44 (head {sha})\nAlso fix x.")],
+                comments=reviewed),
+             pr(45, issue=9, merged=4, on_issue=[*issued, (35, "Looks good.\n-- sammasak")], comments=reviewed),
+             pr(46, issue=9, merged=4, on_issue=issued, comments=reviewed)
+             | {"reviews": {"nodes": [{"body": "Also fix x.", "createdAt": ago(15)}]}},
+             pr(47, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, f"> {fo.PICKED}\nWhy?")])]
+    got = [fo.unattended(p) for p in cases]
+    check(got == [True, True, False, False, True, True, False, False, False, True], f"unattended picker merge: "
+          f"Done:, Freed:, Timeout:, Prove:, Prove-retry: and Main: lines are machine lines, a comment whose last line is "
+          f"a slot's push-filter signature `-- <slot>` is a slot's, and a PR holding a Picker merge (#2101) comment "
+          f"counts only when its own comments and reviews to the merge are such comments too; a human comment on the "
+          f"issue or on such a PR before the merge makes it attended, one after the merge, on a PR without that comment "
+          f"or quoting it does not, and neither a Done: line beside unsigned prose nor a signature naming no slot is "
+          f"a slot's ({got})")
 
     sys.path.insert(0, str(pathlib.Path(exe).resolve().parent))
     import pr_tokens
@@ -833,17 +879,33 @@ def check_assignment(fo):
               {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"]}]
     states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
               ("asus-b460m", "dev1"): "free"}
-    got = fo.free_by_kind(states, picked)
+    noon = datetime(2026, 12, 21, 12, 0).astimezone()
+    got = fo.free_by_kind(states, picked, noon)
     check(got == {"implement": 1, "review": 1, "fix": 0}, f"free slots by the kinds they take: a busy, stuck or "
           f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
-    check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
-          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+    check(fo.free_by_kind({}, picked, noon) == {"implement": 0, "review": 0, "fix": 0},
+          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked, noon)})")
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    picked = [{"host": "acer-swift", "slot": "dev1", "kinds": ["implement", "review"]},
+              {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"], "window": win}]
+    states = {("acer-swift", "dev1"): "free", ("msi-ms7758", "dev1"): "free"}
+    for what, at, implement, fix in [("inside its window", (21, 12, 0), 2, 1),
+                                     ("91 min before its off", (21, 19, 29), 2, 1),
+                                     ("60 min before its off, read but given no new job", (21, 20, 0), 1, 0),
+                                     ("after its off", (21, 22, 0), 1, 0),
+                                     ("10 min after its wake", (21, 8, 40), 1, 0),
+                                     ("on a Saturday", (26, 12, 0), 1, 0)]:
+        got = fo.free_by_kind(states, picked, datetime(2026, 12, at[0], at[1], at[2]).astimezone())
+        check(got == {"implement": implement, "review": implement, "fix": fix},
+              f"#2389: a free windowed msi slot {what} counts for the kinds the picker would give it, a kind only it "
+              f"takes stays 0, not absent ({got})")
 
 
 def check_branches(exe, tmp):
     """#2091 and #2250, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR
     whose head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its
-    tip and one not ahead do not; a repository with none writes 0 and 0; one whose refs or compare query fails writes
+    tip and one not ahead do not; the recent oldest counts only heads younger than 14 days (#2319); a repository with
+    none writes 0 and 0; one whose refs or compare query fails writes
     neither and marks <repo>-branches failed; refs are read under refs/heads/ with query pool/ (under refs/heads/pool/
     the fake, like GitHub, finds no PR) and kept only when named pool/, page by page to the last, so branches on later pages count,
     the oldest may sit on the last page, compare is asked at most 100 refs a query and a failed later batch marks the
@@ -870,6 +932,8 @@ def check_branches(exe, tmp):
                      ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
                      ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1),
                      ref("skills-8", "2026-12-01T10:00:00Z", [], None, top="fix/spool/")])
+    write("aged", [ref("aged-1", "2026-12-07T12:00:01Z", [], 1), ref("aged-2", "2026-12-07T12:00:00Z", [], 1),
+                   ref("aged-3", "2026-11-01T12:00:00Z", [], 1)])
     write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)])
     write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
     write("wide", many("wide", 249) + [ref("wide-last", "2026-12-20T12:00:00Z", [], 1)])
@@ -879,24 +943,27 @@ def check_branches(exe, tmp):
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
     r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out,
-            "skills,herman,nixos-config,paddock,wide,exact,capped,split", "--max-pages", "3",
+            "skills,herman,nixos-config,paddock,wide,exact,capped,split,aged", "--max-pages", "3",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
     failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
     count, oldest = "factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"
-    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600,
-            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0,
-            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600,
-            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600,
-            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600,
-            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped")},
-            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact")},
+    recent = "factory_pool_recent_branch_without_pr_oldest_seconds"
+    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600, key(recent, repo="skills"): 5 * 3600,
+            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0, key(recent, repo="herman"): 0,
+            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600, key(recent, repo="wide"): 24 * 3600,
+            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600, key(recent, repo="exact"): 10 * 3600,
+            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600, key(recent, repo="capped"): 3600,
+            key(count, repo="aged"): 3, key(oldest, repo="aged"): 50 * 86400, key(recent, repo="aged"): 14 * 86400 - 1,
+            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped", "aged")},
+            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "aged")},
             key(truncated, source="capped-branches"): 1,
             **{key(failed, source=f"{repo}-branches"): 1 for repo in ("nixos-config", "paddock", "split")}}
     check(r.returncode == 0 and got == want,
           f"pool branches without a PR, read under refs/heads/ where GitHub finds their PRs: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR, one "
-          f"not ahead and a fix/spool/ ref the query also matches left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
+          f"not ahead and a fix/spool/ ref the query also matches left out; aged's three all count, the oldest 50 d, "
+          f"but its recent oldest is the one 1 s under 14 d, the one at 14 d and the one at 50 d left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
           f"oldest from the last page and are not truncated; exact's two full pages and an empty third read whole; capped's "
           f"fourth page past --max-pages 3 is left out and truncated; nixos-config's failed refs query, paddock's failed "
           f"compare query and split's failed second compare batch write no series and mark it failed "
@@ -1100,14 +1167,14 @@ def check_run(exe, tmp, src, shas):
     tip = "d" * 40
     page = lambda kind, nodes: json.dumps({"data": {"repository": {kind: {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}})
     (tmp / "fx" / "paddock.json").write_text(page("pullRequests", [{
-        "number": 5, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "body": "", "headRefOid": tip,
+        "number": 5, "author": ME, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "body": "", "headRefOid": tip,
         "createdAt": "2026-12-21T08:00:00Z", "updatedAt": "2026-12-21T10:00:00Z", "mergedAt": None,
         "closingIssuesReferences": {"nodes": []}, "commits": {"nodes": [{"commit": {"oid": tip}}]},
-        "comments": {"nodes": [{"body": f"Grade: 9/10 (head {tip[:7]})", "createdAt": "2026-12-21T10:00:00Z"}]},
+        "comments": {"nodes": [{"author": ME, "body": f"Grade: 9/10 (head {tip[:7]})", "createdAt": "2026-12-21T10:00:00Z"}]},
         "reviews": {"nodes": []}}]))
     (tmp / "paddock-state").mkdir()
     for labels, expect in ((["agent:pool-pause"], (1, None)), (["agent:pool-ready"], (0, 1797847200))):
-        issues = page("issues", [{"number": 1, "createdAt": "2026-12-21T07:00:00Z", "timelineItems": {
+        issues = page("issues", [{"number": 1, "author": ME, "createdAt": "2026-12-21T07:00:00Z", "timelineItems": {
             "pageInfo": {"hasNextPage": False}, "nodes": [{"__typename": "LabeledEvent", "createdAt": "2026-12-21T07:30:00Z",
                                                           "label": {"name": n}} for n in labels]}}])
         for f in ("paddock-issues-open.json", "paddock-issues-openclosed.json"):
@@ -1234,6 +1301,82 @@ def check_run(exe, tmp, src, shas):
           and any('pr="31"' in k for k in rows) and not any('pr="30"' in k for k in rows),
           f"a page reaching past the window's start ends the read: no next page is asked for and the page cap does not mark it"
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+
+
+def check_strangers(exe, tmp, src, shas):
+    """One CLI run over nixos-config PRs as AUTHOR wrote them and one with a stranger's and a ghost's Grade: 10/10 and
+    Live: PASS comments and review added, a stranger's implement claim on the merged PR's closing issue, and a stranger's
+    own PR graded 9 by AUTHOR: the textfiles are identical."""
+    c4, head, theirs = shas[3], "a" * 40, "b" * 40
+    fx, bindir = tmp / "strangers-fx", tmp / "strangers-bin"
+    fx.mkdir()
+    bindir.mkdir()
+    (bindir / "gh").write_text(f"#!{sys.executable}" + FAKE_GH)
+    (bindir / "gh").chmod(0o755)
+    clone, deploy = tmp / "strangers.git", tmp / "strangers-deploy"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
+    deploy.mkdir()
+    (deploy / "acer-swift.sha").write_text(shas[0] + "\n")
+    say = lambda who, at, *bodies: [{"author": who, "body": b, "createdAt": f"2026-12-21T{at}:00Z"} for b in bodies]
+    pr = lambda number, who, **rest: {
+        "number": number, "author": who, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "body": "",
+        "headRefOid": head, "createdAt": "2026-12-21T08:00:00Z", "updatedAt": "2026-12-21T10:00:00Z", "mergedAt": None,
+        "closingIssuesReferences": {"totalCount": 0, "nodes": []}, "labels": {"totalCount": 0, "nodes": []},
+        "commits": {"nodes": [{"commit": {"oid": head}}]}, "files": {"pageInfo": {"hasNextPage": False},
+                                                                     "nodes": [{"path": "modules/core/fleet.nix"}]},
+        "comments": {"nodes": []}, "reviews": {"nodes": []}, **rest}
+    mallory = {"login": "mallory"}
+    lies = (f"Grade: 10/10 (head {head})", f"Grade: 10/10 (head {c4})", f"Live: PASS ({c4[:7]}) acer-swift",
+            f"Live: PASS ({c4[:7]}) black-pi", f"Live: PASS ({c4[:7]}) none")
+    own = [pr(201, ME, state="MERGED", mergedAt="2026-12-21T09:00:00Z", mergeCommit={"oid": c4},
+              commits={"nodes": [{"commit": {"oid": c4}}]}, comments={"nodes": say(ME, "08:30", f"Grade: 9/10 (head {c4})")},
+              closingIssuesReferences={"totalCount": 1, "nodes": [{
+                  "number": 77, "author": ME, "createdAt": "2026-12-21T07:00:00Z", "labels": {"totalCount": 0, "nodes": []},
+                  "comments": {"nodes": say(ME, "07:10", "Opened for the stranger case")}}]}),
+           pr(202, ME, comments={"nodes": say(ME, "08:30", f"Grade: 7/10 (head {head})")})]
+    issue = own[0]["closingIssuesReferences"]["nodes"][0]
+    claimed = {"totalCount": 1, "nodes": [issue | {"comments": {"nodes": issue["comments"]["nodes"] + say(
+        mallory, "07:20", "Slot: acer-swift-dev1\nJob: implement") + say(None, "07:05", *lies)}}]}
+    forged = [own[0] | {"comments": {"nodes": own[0]["comments"]["nodes"] + say(mallory, "09:30", *lies)
+                                     + say(None, "09:40", *lies)},
+                        "reviews": {"nodes": say(mallory, "09:35", *lies)}, "closingIssuesReferences": claimed},
+              own[1] | {"comments": {"nodes": own[1]["comments"]["nodes"] + say(mallory, "09:30", *lies)
+                                     + say(None, "09:40", *lies)},
+                        "reviews": {"nodes": say(mallory, "09:35", *lies)}},
+              pr(203, mallory, headRefOid=theirs, commits={"nodes": [{"commit": {"oid": theirs}}]},
+                 comments={"nodes": say(ME, "09:00", f"Grade: 9/10 (head {theirs})")}),
+              pr(204, None, headRefOid=theirs, commits={"nodes": [{"commit": {"oid": theirs}}]},
+                 comments={"nodes": say(ME, "09:00", f"Grade: 9/10 (head {theirs})")})]
+    page = lambda kind, nodes: json.dumps({"data": {"repository": {kind: {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}})
+    paused = [{"number": 1, "author": mallory, "createdAt": "2026-12-21T07:00:00Z", "timelineItems": {
+        "pageInfo": {"hasNextPage": False}, "nodes": [{"__typename": "LabeledEvent", "createdAt": "2026-12-21T07:30:00Z",
+                                                      "label": {"name": "agent:pool-pause"}}]}}]
+    texts = []
+    for i, (nodes, opened) in enumerate(((own, []), (forged, []), (own, paused))):
+        (fx / "nixos-config.json").write_text(page("pullRequests", nodes))
+        for f in ("nixos-config-issues-open.json", "nixos-config-issues-openclosed.json"):
+            (fx / f).write_text(page("issues", opened))
+        state, out = tmp / f"strangers-state{i}", tmp / "out" / f"strangers{i}.prom"
+        state.mkdir()
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", bindir=bindir.name, more={"FIXTURE_DIR": str(fx)})
+        texts.append((r.returncode, out.read_text() if out.exists() else "", r.stderr[-400:]))
+    rows = [series(t[1]) for t in texts]
+    base = {"repo": "nixos-config", "task": "77", "harness": "unknown", "model": "unknown"}
+    awaiting = sorted(k for k in rows[0] if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
+    ready = [k for k in rows[0] if k.startswith("factory_pr_ready_timestamp_seconds{")]
+    check(texts[0][0] == 0 and rows[0].get(key("factory_outcomes_source_failed", source="nixos-config")) == 0
+          and rows[0].get(key("factory_repo_paused", repo="nixos-config")) == 0 and not ready
+          and awaiting == sorted(key("factory_pr_awaiting_live_timestamp_seconds", **base, pr="201", host=h)
+                                 for h in ("acer-swift", "black-pi")),
+          f"AUTHOR's own thread: 201 awaits live on each scheduled host and 202, graded 7, is not ready in a "
+          f"repository read as not paused ({awaiting}, {ready}, {texts[0][2]})")
+    for i, what in ((1, "a stranger's and a ghost's Grade: 10/10 and Live: PASS lines, in comments, a review and "
+                        "the closing issue, a stranger's implement claim there, and the PRs they opened, change no series: no awaiting live cleared, no grade or ready time raised"),
+                    (2, "a stranger's open agent:pool-pause issue pauses nothing")):
+        leaked = {k: (rows[0].get(k), rows[i].get(k)) for k in set(rows[0]) | set(rows[i]) if rows[0].get(k) != rows[i].get(k)}
+        check(texts[i][0] == 0 and texts[0][1] == texts[i][1]
+              and rows[i].get(key("factory_outcomes_source_failed", source="nixos-config")) == 0,
+              f"{what} ({leaked}, {texts[i][2]})")
 
 
 def check_issues(rows):
@@ -2185,6 +2328,7 @@ def main():
         check_containment(fo, src, shas)
         check_state_file(fo, tmp)
         check_run(exe, tmp, src, shas)
+        check_strangers(exe, tmp, src, shas)
         check_deadline(exe, tmp)
         check_branches(exe, tmp)
         check_promql(fo, tmp, sys.argv[2])

@@ -75,10 +75,18 @@ let
         git ls-files -z '*.nix' | xargs -0 deadnix --fail
       '';
   glueRatchet = gate "nixos-lint-glue-ratchet" ratchetInputs ''
-    python3 scripts/lint_ratchet.py glue "$@"
+    python3 scripts/lint_ratchet.py glue -- "$@"
   '';
+  heavyLockWrappers = pkgs.symlinkJoin {
+    name = "heavy-lock-wrappers";
+    paths = import ./modules/workers/heavy-lock-wrappers.nix {
+      inherit (pkgs) writeShellScriptBin nix;
+      flock = "${pkgs.util-linux}/bin/flock";
+      logger = "${pkgs.coreutils}/bin/true";
+    };
+  };
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
-    python3 scripts/test-lint-ratchet.py
+    HEAVY_LOCK_WRAPPERS=${heavyLockWrappers}/bin python3 scripts/test-lint-ratchet.py
   '';
   removedNamesTest = gate "nixos-removed-names-test" ratchetInputs ''
     python3 -I scripts/test-removed-names.py
