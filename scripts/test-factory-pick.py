@@ -1591,6 +1591,23 @@ def check_free(tmp):
               and "acer-swift-dev1: 1 entries in its work dir" in r.err,
               f"a closed claim's pane still in its session with {what}: no /exit, unit or comment, and one line names "
               f"the slot ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    on25 = {"acer-swift": {**herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "25"))}}}
+    refs = {"issues": {"o/r": [issue(20, 1, state="closed", body="Refs #25"), issue(30, 2, "agent:pool-ready")]},
+            "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]},
+            "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
+    r = run(tmp, refs, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.herdrwrites() and not r.units() and not r.ghwrites()
+          and "acer-swift-dev1: 1 entries in its work dir" in r.err and "on the closed o/r#20, not reaped" in r.err,
+          f"a closed issue #20 whose body says Refs #25, its slot's pane on o/r#25 and one entry r-25: a Refs of an issue "
+          f"is related work, not its task, so no /exit, unit or comment, and the slot is named (#2387) ({r.rc}, "
+          f"{r.mutations()}, {r.err[-300:]})")
+    closes = {**live, "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Closes #25"), "state": "closed"}]},
+              "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
+    r = run(tmp, closes, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units()[:1] == [start("worker-snapshot-dev1@r-25.service")]
+          and r.units()[1:] == FREE[1:] and r.ghwrites() == [freed_on(21)] and "reaped, task r-25 freed" in r.err,
+          f"the same as a closed PR whose body says Closes #25: reaped and r-25 freed (#2387) ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     r = run(tmp, {**live, "comments": {}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and not r.mutations() and "acer-swift-dev1: 1 entries in its work dir, 1 panes in its session, "
                                                "no open claim" in r.err,
