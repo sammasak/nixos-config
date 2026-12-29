@@ -845,7 +845,7 @@ def main():
             checks[prog] = str(t / prog)
         fixture = {"good": ["ok-check", checks["ok-check"]], "bad": ["bad-check", checks["bad-check"]],
                    "broken": ["ok-check", None]}
-        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in (*range(11, 18), 23, 24, 25, 26, 27)),
+        subjects = compare(*(f"Merge pull request #{n} from sammasak/pool/x-{n}" for n in (*range(11, 18), *range(23, 32))),
                            "fix: squashed (#18)", "Merge branch 'main' into pool/x", "names (#20) mid-subject",
                            "fix: no space(#21)x", "fix: no space(#21)", side=("branch work cites its issue (#22)",))
         bodies = {"11": "Summary\r\nLive-check: good\r\n", "12": "Live-check: bad", "13": "Live-check:\tbroken ",
@@ -853,7 +853,8 @@ def main():
                   "16": "Live-check: x; rm -rf /", "17": "Live-check: ../a", "18": "Live-check: good",
                   "20": "Live-check: good", "21": "Live-check: good", "22": "Live-check: good",
                   "23": "Summary\nLive-check: Verify_service\n", "24": "Live-check:", "25": " Live-check: good",
-                  "26": "live-check: good", "27": "**Live-check:** good"}
+                  "26": "live-check: good", "27": "**Live-check:** good", "28": " **Live-check:** good",
+                  "29": "**Live-check**: good", "30": "live-check: " + "a" * 100, "31": "Live-check : good"}
 
         def lived(got, err, event, to):
             item = f"lenovo@{HEAD}"
@@ -889,14 +890,18 @@ def main():
                                       "15": ("unknown", ""), "18": ("pass", "good"), "14": ("fail", "batch"),
                                       "16": ("unknown", ""), "17": ("unknown", ""), "23": ("unknown", ""),
                                       "24": ("unknown", ""), "25": ("unknown", ""),
-                                      "26": ("unknown", ""), "27": ("unknown", "")}
+                                      "26": ("unknown", ""), "27": ("unknown", ""), "28": ("unknown", ""),
+                                      "29": ("unknown", ""), "30": ("unknown", ""), "31": ("unknown", "")}
               and all(isinstance(e["at"], int) and e["at"] > 1 for pr, e in got.items() if pr != "9"),
               f"--live: exit 0 -> pass, exit 1 -> fail and no pass for it, unbuildable -> unknown; a PR without a "
               f"line starting Live-check: gets the batch's worst, fail (#2320), one whose line does not parse (hostile, "
               f"capitalised, empty, indented, lowercase, bold) is unknown, never the batch's pass; a squash subject read like a merge, a PR branch's own "
               f"commit not (#2037); a name not in "
               f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
-        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18", "23", "24", "25", "26", "27"},
+        check(f"#30 names Live-check {('live-check: ' + 'a' * 100)[:80]!r}, not in" in err
+              and "#25 names Live-check ' Live-check: good', not in" in err,
+              f"--live prints a near-miss line raw with !r, cut to 80 characters (#2400) ({err!r})")
+        check(got.get("9") == {"sha": OTHER, "check": "good", "result": "pass", "at": 1} and set(got) == {"9", "11", "12", "13", "14", "15", "16", "17", "18", "23", "24", "25", "26", "27", "28", "29", "30", "31"},
               f"--live merges: another PR's entry is kept, the same PR's replaced ({got})")
         check((t / "live-ran").read_text().split() == ["localhost"] * 5,
               f"--live runs each built check with the target as its one argument, each named one and the batch's "
@@ -913,7 +918,7 @@ def main():
         check("rm -rf" not in json.dumps(nixed) and "../a" not in json.dumps(nixed) and "absent" not in json.dumps(builds),
               f"--live never hands a hostile or absent name to nix ({nixed})")
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
-              and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), 23, 24, 25, 26, 27)),
+              and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), *range(23, 32))),
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
         journal.unlink(missing_ok=True)
