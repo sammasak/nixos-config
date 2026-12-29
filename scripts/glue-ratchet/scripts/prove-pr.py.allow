@@ -5,3 +5,4 @@ python	+27	#2352	the toplevel drvPath eval of each nixosConfigurations host on t
 python	+2	#2412	the grade read keeps only AUTHOR's PRs and comments (#2412); retire with the base row
 python	+32	#2396	the Grade survives: comment posted after a passing proof of a clean main merge into a head graded 9 or more, its gh read and post bounded (rule 2, #2396)
 python	+27	#2427	the hosts whose toplevel drvPath the PR changes against main, and live=ok|no:<digest> in the status: each such host has a Live-check: its liveChecks declares on the tree (#2427); retire with the base row
+python	+49	#2470	the batch proof: a conflicting PR dropped, one stack proved for every waiting graded PR, each member's status posted, a stack that does not pass bisected (#2470); retire with the base row

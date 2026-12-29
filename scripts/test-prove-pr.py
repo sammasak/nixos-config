@@ -133,6 +133,51 @@ with tempfile.TemporaryDirectory() as t:
     check("no check runs after a conflict", (tmp / "ran").exists(), False)
     check("the clone is deleted after a conflict", list((tmp / "work").iterdir()), [])
 
+    def posted() -> list[tuple[str, str]]:
+        lines = gh_runs.read_text().splitlines() if gh_runs.exists() else []
+        return [(m.group(1), m.group(2)) for ln in lines
+                if (m := re.search(r"statuses/([0-9a-f]{40}) -f state=(\w+) -f context=prove/pr-plus-main", ln))]
+
+    bare, heads = remote(tmp, "batch", {"f": "x\n"}, {41: {"a": "1\n"}, 42: {"bad": "1\n"}, 43: {"c": "1\n"},
+                                                   44: {"a": "2\n"}})
+    before, runs = refs(bare), tmp / "batch-runs"
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "batch", bare, [41, 42, 43, 44], [f"echo run >> {runs}", "test ! -e bad"], ("--batch",))
+    check("batch: a failing member exits 1", p.returncode, 1)
+    check("batch: a member conflicting with the stack before it is set aside and named",
+          ("conflict: #44" in p.stdout, "set aside: #44, proved alone after the stack" in p.stdout), (True, True))
+    check("batch: a failing stack is bisected to the failing member, each other member posted success, the set-aside "
+          "member proved alone last", posted(), [(heads[41], "success"), (heads[42], "failure"),
+                                                 (heads[43], "success"), (heads[44], "success")])
+    check("batch: the stack, each half, the failing half's halves and the set-aside member each ran once",
+          runs.read_text().count("run") if runs.exists() else None, 6)
+    check("batch: each status names its part's member count",
+          re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["1", "1", "1", "1"])
+    check("batch: nothing pushed, the clone deleted", (refs(bare), list((tmp / "work").iterdir())), (before, []))
+    check("batch: the last line names rc", p.stdout.splitlines()[-1].startswith("prove-pr: rc=1 "), True)
+
+    bare, heads = remote(tmp, "batchok", {"f": "x\n"}, {51: {"a": "1\n"}, 52: {"b": "1\n"}, 53: {"f": "y\n"},
+                                                       54: {"f": "z\n"}})
+    runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "batchok", bare, [51, 52], [f"echo run >> {runs}"], ("--batch",))
+    descs = re.findall(r"description=(\S+ \S+)", gh_runs.read_text()) if gh_runs.exists() else []
+    check("batch: a passing stack runs its checks once and posts success on every member, one tree",
+          (p.returncode, runs.read_text().count("run") if runs.exists() else None, posted(),
+           len(descs), len(set(descs))), (0, 1, [(heads[51], "success"), (heads[52], "success")], 2, 1))
+    check("batch: a stack's status ends batch=<members>",
+          re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["2", "2"])
+    gh_runs.unlink(missing_ok=True)
+    git(bare, "update-ref", "refs/heads/main", heads[54])
+    p = prove(tmp, "batchok", bare, [51, 53], ["true"], ("--batch",))
+    check("batch: a member conflicting with main is dropped, the rest posted, exit 8",
+          (p.returncode, posted(), "dropped: #53 conflicts with main" in p.stdout), (8, [(heads[51], "success")], True))
+    for extra, what in ((("--batch", "--carry", "a" * 12), "with --carry"), (("--batch", "--pin"), "with --pin")):
+        p = prove(tmp, "batchok", bare, [51], ["true"], extra)
+        check(f"batch: {what} is bad usage", (p.returncode, "--batch takes" in p.stderr), (2, True))
+    p = prove(tmp, "batchok", bare, [51, 51], ["true"], ("--batch",))
+    check("batch: a repeated PR is bad usage", p.returncode, 2)
+
     bare, _ = remote(tmp, "nixos-config", {"scripts/lint_ratchet.py": "import sys\nprint('glue', sys.argv[1:])\n"},
                      {31: {"g": "1\n"}})
     p = prove(tmp, "nixos-config", bare, [31], ["true"])
