@@ -10,22 +10,45 @@ let
   inherit (acer.config.homelab.assistant) speech port models;
   database = "${acer.config.systemd.services.assistant.environment.DATA_DIR}/webui.db";
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
+  hostHealthy =
+    pkgs: ssh:
+    pkgs.writers.writePython3Bin "host-healthy" { flakeIgnore = [ "E501" ]; } ''
+      import subprocess
+      import sys
+
+      out = subprocess.run(
+          ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+           f"deploy@{sys.argv[1]}", "systemctl --failed --no-legend --plain; systemctl is-system-running"],
+          capture_output=True, text=True, timeout=60, check=False,
+      ).stdout
+      assert out.splitlines() == ["running"], out
+    '';
 in
 {
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        live-check-host-healthy =
+          let
+            check = lib.getExe (
+              hostHealthy pkgs (pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$HEALTH\"\n")
+            );
+          in
+          pkgs.runCommand "live-check-host-healthy" { } ''
+            HEALTH=$'running\n' ${check} host
+            for reply in $'degraded\n' $'foo.service loaded failed failed Foo\nrunning\n' ""; do
+              if HEALTH="$reply" ${check} host; then exit 1; fi
+            done
+            touch $out
+          '';
+      };
+    };
+
   flake.liveChecks = withSystem "x86_64-linux" (
     { pkgs, ... }:
     let
-      host-healthy = pkgs.writers.writePython3Bin "host-healthy" { flakeIgnore = [ "E501" ]; } ''
-        import subprocess
-        import sys
-
-        out = subprocess.run(
-            ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-             f"deploy@{sys.argv[1]}", "systemctl --failed --no-legend --plain; systemctl is-system-running"],
-            capture_output=True, text=True, timeout=60, check=False,
-        ).stdout
-        assert out.splitlines() == ["running"], out
-      '';
+      host-healthy = hostHealthy pkgs (lib.getExe' pkgs.openssh "ssh");
     in
     {
       black-pi = { inherit host-healthy; };
