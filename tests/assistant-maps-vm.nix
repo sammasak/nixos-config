@@ -121,11 +121,10 @@ acerPkgs.testers.runNixOSTest {
       with subtest("the unit runs under its hardening, in its slice, egress denied"):
           out = machine.succeed("systemctl show assistant-maps.service -p DynamicUser -p IPAddressDeny -p IPAddressAllow -p Slice -p OOMScoreAdjust -p MemoryDenyWriteExecute -p ActiveState")
           props = dict(line.split("=", 1) for line in out.strip().splitlines())
-          props["IPAddressDeny"] = sorted(props["IPAddressDeny"].split())
-          props["IPAddressAllow"] = sorted(props["IPAddressAllow"].split())
-          assert props == {"DynamicUser": "yes", "IPAddressDeny": ["0.0.0.0/0", "::/0"], "IPAddressAllow": ["127.0.0.0/8", "::1/128"],
+          sandbox = {**props, "IPAddressDeny": sorted(props["IPAddressDeny"].split()), "IPAddressAllow": sorted(props["IPAddressAllow"].split())}
+          assert sandbox == {"DynamicUser": "yes", "IPAddressDeny": ["0.0.0.0/0", "::/0"], "IPAddressAllow": ["127.0.0.0/8", "::1/128"],
                            "Slice": "assistant-maps.slice", "OOMScoreAdjust": "500", "MemoryDenyWriteExecute": "yes", "ActiveState": "active"}, (
-              f"assistant-maps-vm: the unit's sandbox differs: {props}")
+              f"assistant-maps-vm: the unit's sandbox differs: {sandbox}")
           print(f"assistant-maps-vm: slice MemoryMax {machine.succeed('systemctl show -P MemoryMax assistant-maps.slice').strip()}")
 
       with subtest("only root and the assistant user open the port"):
