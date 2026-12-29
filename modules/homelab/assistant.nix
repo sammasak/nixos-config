@@ -34,23 +34,10 @@ let
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
     HOME = state;
-    WEBUI_URL = url;
-    WEBUI_BANNERS = builtins.toJSON [
-      {
-        id = "night";
-        type = "info";
-        title = "Night";
-        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
-        dismissible = true;
-        timestamp = 0;
-      }
-    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
     OFFLINE_MODE = "True";
-    ENABLE_OLLAMA_API = "False";
-    ENABLE_OPENAI_API = "True";
     OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.sam.fleet.listeners.gateway-api.port}/v1";
     ENABLE_SIGNUP = "False";
     ENABLE_LOGIN_FORM = "False";
@@ -59,7 +46,6 @@ let
     WEBUI_AUTH = "True";
     ENABLE_INITIAL_ADMIN_SIGNUP = "False";
     ENABLE_API_KEYS = "False";
-    ENABLE_COMMUNITY_SHARING = "False";
     ENABLE_ADMIN_CHAT_ACCESS = "False";
     ENABLE_BEARER_SESSIONS = "False";
     DEFAULT_USER_ROLE = "pending";
@@ -81,50 +67,86 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON {
-      capabilities = {
-        builtin_tools = false;
-        file_context = true;
-      };
-    };
-    ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
-    ENABLE_FOLLOW_UP_GENERATION = "False";
-    ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "True";
-    ENABLE_NOTES = "True";
-    ENABLE_CANVAS = "True";
-    ENABLE_ARTIFACTS = "True";
-    ENABLE_CALENDAR = "True";
-    ENABLE_AUTOMATIONS = "True";
-    ENABLE_CODE_INTERPRETER = "False";
-    ENABLE_CODE_EXECUTION = "True";
-    CODE_EXECUTION_ENGINE = "pyodide";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
-    ENABLE_TETHER = "True";
     USER_PERMISSIONS_FEATURES_TETHER = "False";
-    ENABLE_APPS = "True";
-    ENABLE_CHANNELS = "True";
-    ENABLE_COMMENTS = "True";
-    ENABLE_TASKS = "True";
-    ENABLE_CONTEXT_COMPACTION = "True";
-    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
-    ENABLE_SUBAGENTS = "False";
-    ENABLE_SEARCH_QUERY_GENERATION = "False";
-    ENABLE_IMAGE_GENERATION = "False";
-    ENABLE_IMAGE_EDIT = "False";
-    ENABLE_IMAGE_PROMPT_GENERATION = "False";
-    ENABLE_VIDEO_GENERATION = "False";
-    ENABLE_GOOGLE_DRIVE_INTEGRATION = "False";
-    ENABLE_ONEDRIVE_INTEGRATION = "False";
     CONTENT_EXTRACTION_ENGINE = "";
-    AUDIO_STT_ENGINE = "";
-    WHISPER_MODEL = "${whisper}";
     WHISPER_COMPUTE_TYPE = "int8";
-    AUDIO_REALTIME_ENABLED = "False";
   };
+  settings = {
+    webui.url = url;
+    ui = {
+      banners = [
+        {
+          id = "night";
+          type = "info";
+          title = "Night";
+          content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+          dismissible = true;
+          timestamp = 0;
+        }
+      ];
+      enable_community_sharing = false;
+    };
+    ollama.enable = false;
+    openai.enable = true;
+    models.default_metadata.capabilities = {
+      builtin_tools = false;
+      file_context = true;
+    };
+    system_model = {
+      query = {
+        retrieval.enable = false;
+        search.enable = false;
+      };
+      follow_up.enable = false;
+      tags.enable = false;
+    };
+    code_interpreter.enable = false;
+    code_execution = {
+      enable = true;
+      engine = "pyodide";
+    };
+    memories.enable = true;
+    notes.enable = true;
+    canvas.enable = true;
+    artifacts.enable = true;
+    calendar.enable = true;
+    automations.enable = true;
+    tether.enable = true;
+    apps.enable = true;
+    channels.enable = true;
+    comments.enable = true;
+    tasks.enable = true;
+    subagents.enable = false;
+    chat.context_compaction = {
+      enable = true;
+      token_cap = 80000;
+    };
+    image_generation = {
+      enable = false;
+      prompt.enable = false;
+    };
+    images.edit.enable = false;
+    video_generation.enable = false;
+    google_drive.enable = false;
+    onedrive.enable = false;
+    audio = {
+      stt = {
+        engine = "";
+        whisper_model = "${whisper}";
+      };
+      realtime.enabled = false;
+    };
+  };
+  expected =
+    pinned
+    // (pkgs.openWebuiSettings.render {
+      inherit settings;
+      secretFiles = { };
+    }).environment;
   connection =
     name: s:
     {
@@ -160,6 +182,7 @@ in
     ./sqlite-backup.nix
     ./assistant-port.nix
     ./assistant-tools.nix
+    ./assistant-settings.nix
   ];
 
   options.homelab.assistant = {
@@ -227,6 +250,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.assistant = { inherit settings; };
+
     users.users.assistant = {
       isSystemUser = true;
       group = "assistant";
@@ -316,9 +341,9 @@ in
         message = "homelab.assistant: secretsFile and gatewayKeyFile must lie outside the Nix store.";
       }
       {
-        assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
+        assertion = lib.all (n: env.${n} or null == expected.${n}) (lib.attrNames expected);
         message = "homelab.assistant: assistant.service's environment overrides a pinned Open WebUI setting: ${
-          toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
+          toString (lib.filter (n: env.${n} or null != expected.${n}) (lib.attrNames expected))
         }.";
       }
       {
