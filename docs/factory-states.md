@@ -13,7 +13,7 @@ again at nixos-config `371cd679` (#2159). Every name is in the code at those com
 series and their alerts came later, with #2054; the pool branch with no PR and its alert with #2091.
 
 Words: *picker* is `factory-pick.timer` on lenovo, every five minutes. *Slot* is a dev guest (`dev1`, `dev2`) on a
-host with no power window or with its window lifted; asus is left out, msi counts today. *Coordinator* is the
+host with no power window or with its window lifted, or msi's and asus's inside their window; asus offers dev1 alone. *Coordinator* is the
 interactive session. *Timer* is `deploy-<host>.timer`. A limit marked *choice* is a number picked here, not a
 measurement.
 

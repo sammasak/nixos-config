@@ -326,8 +326,33 @@ in
           let
             c = hosts.asus-b460m.config;
             user = c.systemd.slices.user.sliceConfig;
+            pool = c.systemd.slices.environments.sliceConfig;
             msg = "hosts/asus-b460m: with homelab.paddock on";
             x = expect "ram-budget-asus";
+            gpuPaths =
+              c:
+              lib.concatMap (
+                n:
+                let
+                  ct = c.containers.${n};
+                  sc = c.systemd.services."container@${n}".serviceConfig;
+                in
+                map (d: d.node) ct.allowedDevices
+                ++ lib.concatLists (
+                  lib.mapAttrsToList (k: b: [
+                    k
+                    (toString (b.hostPath or ""))
+                    (toString (b.mountPoint or ""))
+                  ]) ct.bindMounts
+                )
+                ++ ct.extraFlags
+                ++ lib.concatMap (k: lib.toList (sc.${k} or [ ])) [
+                  "DeviceAllow"
+                  "BindPaths"
+                  "BindReadOnlyPaths"
+                ]
+              ) (lib.attrNames c.services.devEnvironments.instances);
+            gpuFree = c: !lib.any (p: builtins.match ".*(nvidia|/dri|opengl-driver).*" p != null) (gpuPaths c);
           in
           assert x "asus's RAM assertion holds" (!fails msg c);
           assert x "user.slice is throttled before its 2G cap" (
@@ -343,6 +368,41 @@ in
             fails msg (
               extend "asus-b460m" [
                 ({ lib, ... }: { systemd.slices.user.sliceConfig.MemoryMax = lib.mkForce (3 * GiB); })
+              ]
+            )
+          );
+          assert x "the dev guests' pool is capped at 4G, with at most a quarter of it as swap" (
+            pool.MemoryMax == 4 * GiB
+            && pool.MemoryMax == c.services.devEnvironments.pool.memory
+            && pool.MemorySwapMax * 4 <= pool.MemoryMax
+            && lib.all (n: c.systemd.services."container@${n}".serviceConfig.Slice == "environments.slice") (
+              lib.attrNames c.services.devEnvironments.instances
+            )
+          );
+          assert x "no dev guest is allowed or bound an nvidia, dri or driver-library path" (gpuFree c);
+          assert x "seeded: an nvidia node allowed to dev1 is caught" (
+            !gpuFree (
+              extend "asus-b460m" [
+                {
+                  containers.dev1.allowedDevices = [
+                    {
+                      node = "/dev/nvidia0";
+                      modifier = "rw";
+                    }
+                  ];
+                }
+              ]
+            )
+          );
+          assert x "seeded: /dev/dri bound into dev1 is caught" (
+            !gpuFree (
+              extend "asus-b460m" [
+                {
+                  containers.dev1.bindMounts."/dev/dri" = {
+                    hostPath = "/dev/dri";
+                    isReadOnly = false;
+                  };
+                }
               ]
             )
           );

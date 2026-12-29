@@ -20,10 +20,7 @@ let
       "dev1"
       "dev2"
     ];
-    asus-b460m = [
-      "dev1"
-      "dev2"
-    ];
+    asus-b460m = [ "dev1" ];
   };
   alwaysOn = h: h.power == null || h.alwaysOnUntilOwnerSays != null;
   inherit (config.sam.fleet) night;
@@ -77,23 +74,19 @@ let
         wake = lib.last (parsed h.power.wake);
         off = lib.last (parsed h.power.off);
       };
-  windowed = lib.filter (
-    m: m.label != "asus-b460m" && !alwaysOn config.sam.fleet.hosts.${m.label}
-  ) config.sam.herdr.machines;
+  windowed = lib.filter (m: !alwaysOn config.sam.fleet.hosts.${m.label}) config.sam.herdr.machines;
   slots = lib.concatMap (
     m:
-    lib.optionals (m.label != "asus-b460m") (
-      map (slot: {
-        host = m.label;
-        inherit slot;
-        window = window config.sam.fleet.hosts.${m.label};
-        kinds = [
-          "implement"
-          "review"
-          "fix"
-        ];
-      }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
-    )
+    map (slot: {
+      host = m.label;
+      inherit slot;
+      window = window config.sam.fleet.hosts.${m.label};
+      kinds = [
+        "implement"
+        "review"
+        "fix"
+      ];
+    }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
   ) config.sam.herdr.machines;
 in
 {
@@ -101,7 +94,7 @@ in
     type = lib.types.path;
     readOnly = true;
     default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
-    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus left out until its memory work (#2208) is live";
+    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus's dev1 alone, which holds no GPU device, under the 4G cap of its environments.slice";
     description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
   };
 
