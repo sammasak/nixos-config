@@ -3,3 +3,5 @@ python	+44	#2101	the carry of a passing proof to a new main that touched none of
 python	+3	#2101	the one-proof-per-host lock: a second proof exits 7 before its clone instead of queueing a build on the heavy-work lock (six queued on acer on 26 Dec); retire when proofs run as one systemd unit per host, or with the base row
 python	+27	#2352	the toplevel drvPath eval of each nixosConfigurations host on the proof tree, one at a time under the lock, main read for a failing host, and hosts=n/m in the status (rule 2, #2352)
 python	+2	#2412	the grade read keeps only AUTHOR's PRs and comments (#2412); retire with the base row
+python	+32	#2396	the Grade survives: comment posted after a passing proof of a clean main merge into a head graded 9 or more, its gh read and post bounded (rule 2, #2396)
+python	+27	#2427	the hosts whose toplevel drvPath the PR changes against main, and live=ok|no:<digest> in the status: each such host has a Live-check: its liveChecks declares on the tree (#2427); retire with the base row

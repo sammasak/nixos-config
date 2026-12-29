@@ -57,7 +57,8 @@ nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stu
 
 Assignment (nixos-config#2054), only when Prometheus was read: per repository read whole and state but hold, the items
 no worker_task_info names by repo and number (unassigned) and the age of the oldest; per job kind of --slots, the free
-slots taking it; and per --slots host with a deploy record its deployed sha, whatever Prometheus said.
+slots taking it, a windowed slot only as the picker serves it (nixos-config#2389); and per --slots host with a deploy
+record its deployed sha, whatever Prometheus said.
 
 Pool branches (nixos-config#2091), per repository: the refs/heads/pool/ branches, read page by page up to --max-pages
 under refPrefix refs/heads/ (under refs/heads/pool/ GitHub finds no pull request, nixos-config#2250),
@@ -92,8 +93,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "factory-machine"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "factory-pick"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from factory_machine import AUTHOR, EDGE, TABLE, fire
+from factory_pick import windowed
 
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
@@ -232,6 +235,8 @@ METRICS = {
     "factory_pool_branches_without_pr": "Branches under refs/heads/pool/ with commits the default branch lacks and "
     "no pull request (any state) at their tip commit.",
     "factory_pool_branch_without_pr_oldest_seconds": "Age of the oldest such branch's head commit, 0 when none.",
+    "factory_pool_recent_branch_without_pr_oldest_seconds": "Age of the oldest such branch whose head commit is "
+    "younger than 14 days, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
     "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
@@ -655,8 +660,7 @@ def limit(state: str, labels: frozenset[str]) -> float | None:
     """The state's limit in seconds, by size label where LIMITS has one; None for a hold of an exempt class."""
     if state == "hold" and labels & EXEMPT:
         return None
-    size = next((x for x in sorted(labels) if (state, x) in LIMITS), "")
-    return LIMITS[state, size] * 60.0
+    return LIMITS[state, next((x for x in sorted(labels) if (state, x) in LIMITS), "")] * 60.0
 
 
 def item_key(repo: str, pr: dict[str, Any]) -> str:
@@ -772,11 +776,12 @@ def slots(work: list[tuple[dict[str, str], float]], tasks: list[dict[str, str]],
     return found
 
 
-def free_by_kind(states: dict[tuple[str, str], str], picked: list[dict[str, Any]]) -> dict[str, int]:
-    """Per job kind of the --slots list, the free slots that take it, 0 when none."""
-    kinds = dict.fromkeys(k for e in picked for k in e.get("kinds", []))
-    return {k: sum(k in e.get("kinds", []) and states.get((e["host"], e["slot"])) == "free" for e in picked)
-            for k in kinds}
+def free_by_kind(states: dict[tuple[str, str], str], picked: list[dict[str, Any]], now: datetime) -> dict[str, int]:
+    """Per job kind of the --slots list, the free slots that take it at `now`, 0 when none: a windowed slot takes the
+    kinds the picker's windowed() leaves it, none outside its window or in the 90 min before its off."""
+    return {k: sum(k in e.get("kinds", []) and states.get((e["host"], e["slot"])) == "free"
+                   for e in filter(None, (windowed(s, now) for s in picked)))
+            for k in dict.fromkeys(k for e in picked for k in e.get("kinds", []))}
 
 
 def unassigned(current: dict[str, Item], tasks: list[dict[str, str]]) -> dict[str, Item]:
@@ -1267,15 +1272,19 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=f"{repo}-branches")
         out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-branches")
-        out.add("factory_pool_branches_without_pr", len(heads), repo=repo)
-        out.add("factory_pool_branch_without_pr_oldest_seconds", now.timestamp() - min(heads, default=now.timestamp()),
-                repo=repo)
+        for name, value in (("factory_pool_branches_without_pr", len(heads)),
+                            ("factory_pool_branch_without_pr_oldest_seconds",
+                             now.timestamp() - min(heads, default=now.timestamp())),
+                            ("factory_pool_recent_branch_without_pr_oldest_seconds", now.timestamp() - min(
+                                (h for h in heads if now.timestamp() - h < 14 * 24 * 3600), default=now.timestamp()))):
+            out.add(name, value, repo=repo)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if whole:
-        for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu), picked).items()):
+        for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu), picked,
+                                           now).items()):
             out.add("factory_free_slots", n, kind=kind)
         loose = unassigned(current, tasks)
         for repo in sorted(read):

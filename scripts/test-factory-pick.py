@@ -12,6 +12,7 @@ Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -89,13 +90,18 @@ elif TOOL == "gh":
         pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query, route)
     elif parts[3:] == ["commits", "main"]:
         served(route, {"sha": world["main"], "commit": {"committer": {"date": world.get("main_date", "2026-12-22T11:00:00Z")}}})
+    elif parts[3] == "commits" and len(parts) == 5:
+        print(json.dumps({"sha": parts[4], "parents": [{"sha": p} for p in world.get("parents", {}).get(
+            parts[4], ["fedcba9876543210fedcba9876543210fedcba98"])]}))
+    elif parts[3] == "compare" and len(parts) == 5:
+        print(json.dumps({"status": world.get("compare", {}).get(parts[4].partition("...")[0], "diverged")}))
     elif parts[3] == "pulls" and len(parts) == 5:
         pr = next(p for p in world.get("pulls", {}).get(repo, []) if str(p["number"]) == parts[4])
         served(route, {"mergeable": True, "draft": False, "changed_files": len(world.get("files", {}).get(key, [])), **pr})
     elif parts[3] == "pulls" and parts[5:] == ["files"]:
         pages(world.get("files", {}).get(key, []), query)
     elif parts[3] == "pulls" and parts[5:] in (["reviews"], ["comments"]):
-        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query)
+        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query, route)
     elif parts[3] == "issues" and len(parts) == 5:
         served(route, next(i for i in world.get("issues", {}).get(repo, []) if str(i["number"]) == parts[4]))
     elif parts[3] == "commits" and parts[5:] == ["statuses"]:
@@ -168,10 +174,13 @@ def reviewed(c, sid="pi2"):
             comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8"):
+LIVE_OK = " live=ok:e3b0c442"
+
+
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8", live=LIVE_OK):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s{hosts}"}
+                           f"tree=0123456789ab 612s{hosts}{live}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -1591,6 +1600,23 @@ def check_free(tmp):
               and "acer-swift-dev1: 1 entries in its work dir" in r.err,
               f"a closed claim's pane still in its session with {what}: no /exit, unit or comment, and one line names "
               f"the slot ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    on25 = {"acer-swift": {**herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "25"))}}}
+    refs = {"issues": {"o/r": [issue(20, 1, state="closed", body="Refs #25"), issue(30, 2, "agent:pool-ready")]},
+            "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]},
+            "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
+    r = run(tmp, refs, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.herdrwrites() and not r.units() and not r.ghwrites()
+          and "acer-swift-dev1: 1 entries in its work dir" in r.err and "on the closed o/r#20, not reaped" in r.err,
+          f"a closed issue #20 whose body says Refs #25, its slot's pane on o/r#25 and one entry r-25: a Refs of an issue "
+          f"is related work, not its task, so no /exit, unit or comment, and the slot is named (#2387) ({r.rc}, "
+          f"{r.mutations()}, {r.err[-300:]})")
+    closes = {**live, "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Closes #25"), "state": "closed"}]},
+              "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
+    r = run(tmp, closes, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units()[:1] == [start("worker-snapshot-dev1@r-25.service")]
+          and r.units()[1:] == FREE[1:] and r.ghwrites() == [freed_on(21)] and "reaped, task r-25 freed" in r.err,
+          f"the same as a closed PR whose body says Closes #25: reaped and r-25 freed (#2387) ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     r = run(tmp, {**live, "comments": {}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and not r.mutations() and "acer-swift-dev1: 1 entries in its work dir, 1 panes in its session, "
                                                "no open claim" in r.err,
@@ -1983,7 +2009,7 @@ def check_merge(tmp):
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
-            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8) made on main {MAIN[:12]}, "
+            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8{LIVE_OK}) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
@@ -2039,6 +2065,24 @@ def check_merge(tmp):
     r = go(ready(files=("docs/x.md", "README.md", "CHANGELOG.md", {"filename": "docs/b.md", "previous_filename": "docs/a.md"})),
            limit)
     check(r.rc == 0 and r.merges() == [merge], f"at the WIP limit a prose-only PR is still merged ({r.merges()}, {r.err[-300:]})")
+    r = go(ready(files=("docs/x.md",), statuses=[status(live="")]))
+    check(r.rc == 0 and r.merges() == [merge], f"a prose-only PR whose proof reads no live check is merged "
+                                               f"({r.merges()}, {r.err[-300:]})")
+    named = "Live-check: open-webui\n"
+    r = go(ready(pr={"body": f"x\n{named}"}, statuses=[status(live=" live=ok:" + hashlib.sha256(
+        b"open-webui").hexdigest()[:8])]))
+    check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
+          f"a host-changing PR graded 9/10 naming a check its proof found declared on each changed host is merged "
+          f"({r.merges()}, {r.err[-300:]})")
+    edited = ready(pr={"body": named})
+    r = go(edited, a=args[:-1])
+    twice = ready(pr={"body": named}, comments=[*edited["comments"][f"{MERGE_REPO}#21"],
+                                                comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")])
+    again = go(twice, a=args[:-1])
+    check([p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"] and not r.merges()
+          and not [p for p in again.plan if p.get("job") == "prove"],
+          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it, "
+          f"not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
     window = ready()
     window["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     window["comments"][f"{MERGE_REPO}#21"] = [claim(10, "pi2", "review"),
@@ -2098,6 +2142,12 @@ def check_merge(tmp):
             ("a proof with a host term not at its end", ready(statuses=[{**status(), "description": status()[
                 "description"] + " x"}]), None, "no success proof"),
             ("no proof", ready(statuses=[]), None, "no success proof"),
+            ("a host-changing PR graded 9/10 whose proof found no declared live check",
+             ready(statuses=[status(live=" live=no:e3b0c442")]), None, "no live check"),
+            ("a host-changing PR graded 9/10 whose proof reads no live check", ready(statuses=[status(live="")]), None,
+             "no live check"),
+            ("a host-changing PR whose body's Live-check lines changed since its proof",
+             ready(pr={"body": "Live-check: open-webui\n"}), None, "no live check"),
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
@@ -2270,7 +2320,9 @@ def check_merge(tmp):
                                                              claim(95, "pi1", "review")]]}),
             ("a 4/10 on the head was posted",
              {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
-                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]})]:
+                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]}),
+            ("a Live-check: line was put in the body",
+             {f"repos/{MERGE_REPO}/pulls/21": [2, {"body": "Live-check: open-webui\n"}]})]:
         r = go(ready(issue_labels=("bug",), moved=moved))
         check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
               and "moved since the tick's read" in r.err,
@@ -2281,6 +2333,83 @@ def check_merge(tmp):
           and "a new review is due" in r.err,
           f"a head pushed after its review claim is due a new review, not a proof or a merge ({r.rc}, {r.plan}, "
           f"{r.err[-300:]})")
+    graded_old = reviewed(comment(1, EVIDENCED.replace(HEAD, OLD_HEAD)))
+    proved = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")
+    survives = comment(91, f"Grade survives: {OLD_HEAD} -> {HEAD}\nfirst parent: ok\nsecond parent: ok\n"
+                           f"remerge-diff: empty\nnarrow check: ok")
+    review_claim = [("acer-swift-pi1", f"{MERGE_REPO}#21", "review")]
+
+    def merged_main(comments, compare="ahead", statuses=None, **kw):
+        return {**ready(comments=comments, statuses=statuses, **kw),
+                "records": {f"{MERGE_REPO}#21": [[10, "acer-swift-pi2", OLD_HEAD]]},
+                "parents": {HEAD: [OLD_HEAD, OLD_MAIN]}, "compare": {OLD_MAIN: compare}}
+
+    r = go(merged_main([*graded_old, proved, survives]))
+    check(r.rc == 0 and r.merges() == [merge] and len(r.ghwrites()) == 1
+          and r.ghwrites()[0][2].endswith(f"; evidence nix build .#checks.x86_64-linux.x: ok, grade survives from {OLD_HEAD} "
+                                          "(unsigned Grade survives: after its proof): first parent: ok / second parent: "
+                                          "ok / remerge-diff: empty / narrow check: ok"),
+          f"a clean merge of main into a head graded 9/10, its second parent on main, proved and named by a Grade "
+          f"survives: line, merges on the old grade and says so ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
+    for what, w in [
+            ("no Grade survives: line after its proof (a hand-resolved merge)", merged_main([*graded_old, proved])),
+            ("a second parent not on main", merged_main([*graded_old, proved, survives], compare="diverged")),
+            ("a Grade survives: line naming another graded head",
+             merged_main([*graded_old, proved, comment(91, f"Grade survives: {MAIN} -> {HEAD}")])),
+            ("a first parent that is not the graded head",
+             {**merged_main([*graded_old, proved, survives]), "parents": {HEAD: [MAIN, OLD_MAIN]}}),
+            ("a Grade survives: line signed by a slot",
+             merged_main([*graded_old, proved, {**survives, "body": survives["body"] + "\n\n-- acer-swift-dev2"}])),
+            ("a Grade survives: line posted before its proof", merged_main([*graded_old, {**survives, "id": 89}, proved])),
+            ("a Grade survives: line naming another head",
+             merged_main([*graded_old, proved, {**survives, "body": survives["body"].replace(f"-> {HEAD}", f"-> {MAIN}")}])),
+            ("a newer Grade survives: line naming another graded head",
+             merged_main([*graded_old, proved, survives, comment(92, f"Grade survives: {MAIN} -> {HEAD}")]))]:
+        r = run(tmp, w, slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+        check(r.rc == 0 and r.merges() == [] and r.claims() == review_claim,
+              f"{what}: not merged, a review is due ({r.rc}, {r.plan}, {r.err[-300:]})")
+    for what, w, why in [
+            ("a later grade under 9 on the merge head", merged_main([*graded_old, proved, survives,
+                                                                     comment(95, f"Grade: 4/10 (head {HEAD})")]),
+             "a later or quoted grade under 9 on its head"),
+            ("a later grade under 9 on the graded head", merged_main([*graded_old, proved, survives,
+                                                                      comment(95, f"Grade: 4/10 (head {OLD_HEAD})")]),
+             "a later or quoted grade under 9 on its head"),
+            ("a grade under 9 on the graded head in a PR review",
+             {**merged_main([*graded_old, proved, survives]),
+              "reviews": {f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {OLD_HEAD})")]}},
+             "a grade under 9 on its head in a PR review")]:
+        r = go(w)
+        check(r.rc == 0 and r.merges() == [] and why in r.err, f"{what}: not merged ({r.rc}, {r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main(graded_old, statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"] and r.plan[0]["command"] == PROVE_CMD
+          and r.plan[1]["body"] == f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}",
+          f"an ungraded clean merge of main into a graded head is proved before any review ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main(reviewed(comment(1, EVIDENCED.replace(HEAD, OLD_HEAD).replace("9/10", "8/10"))),
+                             statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and r.claims() == review_claim and not any(p["do"] == "launch" and p.get("command") == PROVE_CMD
+                                                               for p in r.plan),
+          f"a merge of main into a head graded 8/10 is reviewed, not proved ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main([*graded_old, comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
+                             statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
+          f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
+            args=args[:-1])
+    check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
+    r = go(merged_main([*graded_old, proved, survives], moved={
+        f"repos/{MERGE_REPO}/issues/21/comments": [2, [*graded_old, proved]]}))
+    check(r.rc == 1 and r.merges() == [] and not r.ghwrites() and "moved since the tick's read" in r.err,
+          f"a Grade survives: line gone between the tick's read and the merge: refused ({r.rc}, {r.merges()}, "
+          f"{r.err[-300:]})")
+    for what, extra in [("in a comment", {"moved": {f"repos/{MERGE_REPO}/issues/21/comments": [
+            2, [*graded_old, proved, survives, comment(95, f"Grade: 4/10 (head {OLD_HEAD})")]]}}),
+                        ("in a PR review", {"moved": {f"repos/{MERGE_REPO}/pulls/21/reviews": [
+                            2, [comment(5, f"Grade: 4/10 (head {OLD_HEAD})")]]}})]:
+        r = go({**merged_main([*graded_old, proved, survives]), **extra})
+        check(r.rc == 1 and r.merges() == [] and "moved since the tick's read" in r.err,
+              f"a grade under 9 on the graded head {what} after the tick's read: refused ({r.rc}, {r.merges()}, "
+              f"{r.err[-300:]})")
     r = go(ready(moved={f"repos/{MERGE_REPO}/issues": [2, [issue(20, 1), issue(30, 3, "agent:pool-pause")]]}))
     check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
           and "paused by agent:pool-pause on [30] since the tick's read" in r.err,

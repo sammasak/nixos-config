@@ -220,7 +220,8 @@ pre-commit hooks hold the tree at zero statix findings (outside `statix.toml`'s 
 `nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) holds each changed file's glue to its text at the merge base: `python` statements (ast) and `shell`
 commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file, and any other with a `sh`, `bash`
 or `python` shebang, wherever it moves, and in `.nix` files
-(`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
+(`nix-instantiate --parse`, strings stripped) the `writeShellScript`, `writeShellApplication` and `extendModules` names (a
+seeded negative that re-evaluates a whole host, #2433: evaluate the module alone with `lib.evalModules`) and `Exec*`
 values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`

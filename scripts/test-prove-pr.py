@@ -102,7 +102,9 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").chmod(0o755)
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
+    gh_body = tmp / "gh-body"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+                                    f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
@@ -146,7 +148,7 @@ with tempfile.TemporaryDirectory() as t:
     check("one PR's status names main, its tree, seconds and the hosts evaluated", [re.sub(r" \d+s ", " Ns ", r) for r in
           gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
           f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
-          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1"])
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1 live=ok:e3b0c442"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
     main_fail = tmp / "host-main-fail"
     (tmp / "bin" / "nix").write_text(
@@ -159,7 +161,7 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "hosts: 1/2 toplevel drvPaths evaluated" in p.stdout, "evalboom" in p.stdout,
            p.stdout.splitlines()[-3:-2], [re.sub(r" \d+s ", " Ns ", r).split("description=")[1].split(" ", 2)[2]
                                           for r in gh_runs.read_text().splitlines()] if gh_runs.exists() else None),
-          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2"]))
+          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2 live=ok:e3b0c442"]))
     main_fail.touch()
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
@@ -177,7 +179,56 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [31], [])
     check("each host eval runs with no remote builder, so it never reaches a windowed host (rule 5)",
           (p.returncode, [ln.startswith("eval --option builders  ") for ln in nix_runs0.read_text().splitlines()
-                          if "nixosConfigurations" in ln] if nix_runs0.exists() else None), (0, [True, True]))
+                          if "nixosConfigurations" in ln or "liveChecks" in ln] if nix_runs0.exists() else None),
+          (0, [True, True, True]))
+    declared = tmp / "declared"
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"a\", \"b\"]';;\n*git+file*nixosConfigurations.a.*) echo /nix/store/old.drv;;\n"
+        f"*git+file*nixosConfigurations.b.*) [ -e {tmp / 'main-b-fails'} ] && exit 3; echo /nix/store/a.drv;;\n"
+        "*toplevel.drvPath*) "
+        f"echo /nix/store/a.drv;;\n*liveChecks*) cat {declared};;\nesac\nexit 0\n")
+
+    def described(body: str | None, checks: str | None) -> tuple[int, list[str], list[str]]:
+        for f, text in ((gh_body, body), (declared, checks)):
+            f.unlink(missing_ok=True)
+            if text is not None:
+                f.write_text(text)
+        gh_runs.unlink(missing_ok=True)
+        q = prove(tmp, "nixos-config", bare, [31], [])
+        return (q.returncode, [r.rsplit(" ", 1)[1] for r in gh_runs.read_text().splitlines()] if gh_runs.exists()
+                else [], [ln for ln in q.stdout.splitlines() if ln.startswith(("live:", "hosts:"))])
+
+    svc = "live=ok:" + __import__("hashlib").sha256(b"svc").hexdigest()[:8]
+    for what, body, checks, want in [
+            ("a changed host whose liveChecks declares the PR's Live-check is live=ok", "x\nLive-check: svc\n",
+             '{"a": ["svc"], "b": []}', (0, [svc], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a", "live: a: svc"])),
+            ("a changed host with no Live-check line is live=no", "x\n", '{"a": ["svc"]}',
+             (0, ["live=no:e3b0c442"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                         "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("a Live-check only another host declares is live=no", "Live-check: svc\n", '{"b": ["svc"]}',
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                             "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("a host whose toplevel evaluates on the tree and fails on main is changed", "x\n", '{"a": ["svc"]}',
+             None),
+            ("an unreadable liveChecks is live=no", "Live-check: svc\n", None,
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                             "live: [nix eval --option builders '' --json .#liveChecks --apply "
+                                             "'builtins.mapAttrs (_: builtins.attrNames)'] rc=0 read no liveChecks: "
+                                             "live=no"]))]:
+        if want is None:
+            (tmp / "main-b-fails").touch()
+            got = described(body, checks)
+            (tmp / "main-b-fails").unlink()
+            check(what, got[2][0], "hosts: 2/2 toplevel drvPaths evaluated, changed: a b")
+            continue
+        check(what, described(body, checks), want)
+    Path(f"{gh_body}-fail").touch()
+    check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
+          ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])
+    Path(f"{gh_body}-fail").unlink()
+    for f in (gh_body, declared):
+        f.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     prose, _ = remote(tmp, "prose0", {"scripts/lint_ratchet.py": "print('glue')\n"}, {32: {"docs/x.md": "1\n"}})
@@ -234,6 +285,89 @@ with tempfile.TemporaryDirectory() as t:
     bare_c, _ = remote(tmp, "clash2", {"f": "x\n"}, {23: {"f": "a\n"}, 24: {"f": "b\n"}})
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
+
+    gh_stub = (tmp / "bin" / "gh").read_text()
+    comments, posted, gh_cfail = tmp / "comments", tmp / "posted", tmp / "gh-cfail"
+    (tmp / "bin" / "gh").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {gh_runs}\ncase \"$*\" in\n*--paginate*) [ -e {gh_cfail} ] && echo nope >&2 && exit 1; "
+        f"cat {comments};;\n*\"/comments -f body=\"*) for x; do last=$x; done; printf '%s\\n=====\\n' \"${{last#body=}}\" >> {posted};;\n"
+        "esac\nexit 0\n")
+    src, gbare = tmp / "graded-src", tmp / "graded.git"
+    git(tmp, "init", "-q", "-b", "main", str(src))
+    m1 = commit(src, {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"}, "main")
+    git(src, "checkout", "-q", "--detach", m1)
+    side = commit(src, {"s": "side\n"}, "side")
+    git(src, "checkout", "-q", "main")
+    m2 = commit(src, {"m": "2\n", "f": "main\n"}, "main 2")
+    git(tmp, "init", "-q", "--bare", "-b", "main", str(gbare))
+    git(src, "push", "-q", str(gbare), "main")
+    firsts, merges = {}, {}
+    for n, files, other in ((101, {"g": "1\n"}, m2), (102, {"f": "pr\n"}, m2), (103, {"g": "3\n"}, side),
+                            (104, {"g": "4\n"}, m2)):
+        git(src, "checkout", "-q", "--detach", m1)
+        firsts[n] = commit(src, files, f"pr {n}")
+        if n == 102:
+            subprocess.run(["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q",
+                            "--no-ff", "--no-edit", other], env=GIT_ENV, capture_output=True)
+            merges[n] = commit(src, {"f": "both\n"}, "resolved")
+        else:
+            git(src, "merge", "-q", "--no-ff", "--no-edit", other)
+            merges[n] = git(src, "rev-parse", "HEAD")
+        git(src, "push", "-q", str(gbare), f"HEAD:refs/pull/{n}/head")
+    git(src, "checkout", "-q", "--detach", m2)
+    single = commit(src, {"g": "7\n"}, "pr 107")
+    git(src, "push", "-q", str(gbare), "HEAD:refs/pull/107/head")
+
+    def survival(n: int, bodies: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
+        comments.write_text("".join(json.dumps(b) + "\n" for b in bodies))
+        gh_runs.unlink(missing_ok=True)
+        posted.unlink(missing_ok=True)
+        return prove(tmp, "nixos-config", gbare, [n], []), posted.read_text() if posted.exists() else ""
+
+    p, body = survival(101, ["looks fine", f"Grade: 9/10 (head {firsts[101][:12]})\nEvidence: ran it"])
+    desc = re.search(r"description=(.*)$", gh_runs.read_text(), re.M)
+    check("a clean main merge into a head graded 9 posts the survival proof (rule 2, #2396)",
+          (p.returncode, body, f"grade survives: posted {firsts[101][:12]} -> {merges[101][:12]} rc=0" in p.stdout),
+          (0, f"Grade survives: {firsts[101]} -> {merges[101]}\n"
+              f"- first parent: `git rev-parse {merges[101]}^1` -> {firsts[101]}, graded Grade: 9/10 (head "
+              f"{firsts[101][:12]})\n- second parent: `git merge-base --is-ancestor {m2} origin/main` -> rc=0\n"
+              f"- remerge-diff: `git show --remerge-diff --format= {merges[101]}` -> empty\n"
+              f"- narrow check: prove/pr-plus-main success on {merges[101][:12]} ({desc and desc.group(1)})\n=====\n",
+              True))
+    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]})", f"Grade survives: {firsts[101]} -> {merges[101]}\n- x"])
+    check("an already posted survival line is not posted again",
+          (p.returncode, body, "grade survives: already posted" in p.stdout), (0, "", True))
+    p, body = survival(102, [f"Grade: 10/10 (head {firsts[102][:12]})"])
+    check("a hand-resolved merge is refused: its remerge-diff is not empty",
+          (p.returncode, body, "grade survives: refused, remerge-diff not empty" in p.stdout), (0, "", True))
+    p, body = survival(103, [f"Grade: 9/10 (head {firsts[103][:12]})"])
+    check("a merge whose second parent is not on origin/main is refused",
+          (p.returncode, body, f"grade survives: refused, second parent {side[:12]} is not on origin/main" in p.stdout),
+          (0, "", True))
+    for bodies, what in (([f"Grade: 9/10 (head {firsts[104][:12]})", f"Grade: 8/10 (head {firsts[104][:12]})"],
+                          "a newest grade of 8"), ([f"Grade: 9/10 (head {merges[104][:12]})"], "no grade")):
+        p, body = survival(104, bodies)
+        check(f"a first parent with {what} on it posts nothing",
+              (p.returncode, body, f"grade survives: none, no grade of 9 or more on first parent {firsts[104][:12]}"
+               in p.stdout), (0, "", True))
+    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]})") + "\n")
+    posted.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", gbare, [101], ["exit 3"])
+    check("a failed proof of a clean merge posts no survival line",
+          (p.returncode, posted.exists(), "grade survives" in p.stdout), (1, False, False))
+    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]})", f"> Grade: 10/10 (head {firsts[101]})"])
+    check("a grade quoted mid-line or in a quote block is no grade",
+          (p.returncode, body, "grade survives: none" in p.stdout), (0, "", True))
+    gh_cfail.touch()
+    p, body = survival(101, [])
+    gh_cfail.unlink()
+    check("a failed comment read is unknown and keeps rc",
+          (p.returncode, body, "grade survives: unknown, the comment read exited 1: nope" in p.stdout), (0, "", True))
+    p, body = survival(107, [f"Grade: 9/10 (head {single[:12]})"])
+    check("a single-parent head reads no comment and posts none",
+          (p.returncode, body, "issues/" in gh_runs.read_text(), "grade survives" in p.stdout), (0, "", False, False))
+    (tmp / "bin" / "gh").write_text(gh_stub)
+    gh_runs.unlink(missing_ok=True)
 
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
