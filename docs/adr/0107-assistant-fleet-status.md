@@ -26,7 +26,7 @@ parameters are substituted URL-quoted (lines 2389 to 2390), a `text/plain` answe
 
 One OpenAPI tool, `fleet_status(host, check)`, served by nixpkgs' `webhook` on acer's loopback. `host` is one of the
 fleet's hosts that never sleep (`sam.fleet.hosts`, `sleeps = false`): lenovo-21CB001PMX, acer-swift, black-pi.
-`check` is `uptime`, `failed` (`systemctl --failed`) or `generation` (`readlink /run/current-system`). Each hook only
+`check` is `uptime`, `failed` (`systemctl --failed`), `generation` (`readlink /run/current-system`) or `factory` (a fixed `grep` of the factory's state, slot, WIP, awaiting-live, merge and picker lines from lenovo's textfile metrics; empty on hosts without them). Each hook only
 copies a Unix socket to its answer with `socat`; no part of the request reaches a process. Each socket starts one
 `ssh` as a DynamicUser that alone loads acer's host key (LoadCredential), may only reach that host's address, and runs
 in `assistant-fleet.slice` (96M, OOMScoreAdjust 500), an expendable slice outside acer's counted budget (`sam.memory.expendable`), so the kernel and systemd-oomd kill there first and the assistant's cap is untouched. On each target a system user
