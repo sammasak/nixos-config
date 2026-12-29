@@ -1,0 +1,91 @@
+{
+  config,
+  lib,
+  inputs,
+  ...
+}:
+let
+  budget = 7287;
+  guestPlugins = [ "rust-analyzer-lsp@claude-plugins-official" ];
+  skills = lib.attrNames (
+    lib.filterAttrs (_: type: type == "directory") (builtins.readDir "${inputs.skills}/skills")
+  );
+  descriptionOf =
+    name:
+    let
+      lines = lib.splitString "\n" (builtins.readFile "${inputs.skills}/skills/${name}/SKILL.md");
+      end = lib.lists.findFirstIndex (l: l == "---") null (lib.tail lines);
+      front = if lib.head lines == "---" && end != null then lib.take end (lib.tail lines) else [ ];
+      found = lib.filter (lib.hasPrefix "description:") front;
+      raw = lib.trim (lib.removePrefix "description:" (lib.head found));
+      unquoted =
+        if lib.stringLength raw >= 2 && lib.hasPrefix "\"" raw && lib.hasSuffix "\"" raw then
+          lib.substring 1 (lib.stringLength raw - 2) raw
+        else
+          raw;
+    in
+    if
+      lib.length found == 1
+      && unquoted != ""
+      && !lib.elem unquoted [
+        ">"
+        "|"
+        ">-"
+        "|-"
+      ]
+    then
+      unquoted
+    else
+      null;
+  lengths = lib.genAttrs skills (
+    n:
+    let
+      d = descriptionOf n;
+    in
+    if d == null then null else lib.stringLength d
+  );
+  unread = lib.attrNames (lib.filterAttrs (_: v: v == null) lengths);
+  total = lib.foldl' (a: b: a + b) 0 (lib.filter (v: v != null) (lib.attrValues lengths));
+  slots = lib.concatMap (
+    host:
+    let
+      c = config.flake.nixosConfigurations.${host}.config;
+    in
+    map (n: {
+      name = "${host}/${n}";
+      plugins = lib.attrNames (
+        lib.filterAttrs (
+          _: on: on
+        ) c.containers.${n}.config.home-manager.users.lukas.programs.claude-code.settings.enabledPlugins
+      );
+    }) (lib.attrNames c.containers)
+  ) [ "msi-ms7758" ];
+  wrongSlots = lib.filter (s: s.plugins != guestPlugins) slots;
+  failures =
+    lib.optional (unread != [ ])
+      "no single-line description in the frontmatter of skills/${lib.concatStringsSep ", skills/" unread}/SKILL.md"
+    ++
+      lib.optional (total > budget)
+        "the skills input's descriptions sum to ${toString total} characters, above the budget of ${toString budget}: ${builtins.toJSON lengths}"
+    ++ lib.optional (slots == [ ]) "no slot guest on msi-ms7758 to read the enabled plugins of"
+    ++ map (
+      s: "slot ${s.name} enables ${builtins.toJSON s.plugins}, want ${builtins.toJSON guestPlugins}"
+    ) wrongSlots;
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        skill-listing-budget = pkgs.runCommand "skill-listing-budget" { } (
+          if failures == [ ] then
+            "echo ${lib.escapeShellArg "${toString (lib.length skills)} skill descriptions sum to ${toString total} of ${toString budget} characters; slots ${toString (map (s: s.name) slots)} enable ${toString guestPlugins} alone"} > $out"
+          else
+            ''
+              echo ${lib.escapeShellArg (lib.concatStringsSep "\n" failures)} >&2
+              exit 1
+            ''
+        );
+      };
+    };
+}
