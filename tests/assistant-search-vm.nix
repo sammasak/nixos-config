@@ -226,6 +226,25 @@ acerPkgs.testers.runNixOSTest {
           assert mode == "native", f"assistant-search-vm: chats do not default to native function calling: {text}"
           print(f"PASS: {got}")
 
+      with subtest("the owner's web search returns the stub result through SearXNG"):
+          status, text = api("POST", "/api/v1/retrieval/process/web/search", owner, {"queries": ["nixos"]})
+          assert status == 200, f"assistant-search-vm: the owner's web search failed: {status} {text[:300]}"
+          links = [i.get("link") for i in json.loads(text)["items"]]
+          assert links == [STUB], f"assistant-search-vm: the owner's web search did not return the stub result: {links}"
+          print(f"PASS: owner searched, got {links}")
+
+      with subtest("a chat with web search on under native function calling makes one model request carrying the results"):
+          machine.succeed(f"touch {GATEWAY_LOG}")
+          before = len(machine.succeed(f"cat {GATEWAY_LOG}").splitlines())
+          status, text = api("POST", "/api/chat/completions", owner, {
+              "model": "fake", "stream": False, "features": {"web_search": True},
+              "messages": [{"role": "user", "content": "nixos"}]})
+          assert status == 200, f"assistant-search-vm: a chat with web search on failed: {status} {text[:300]}"
+          sent = [json.loads(line) for line in machine.succeed(f"cat {GATEWAY_LOG}").splitlines()[before:]]
+          assert len(sent) == 1 and sent[0]["marked"], (
+              f"assistant-search-vm: a web search under native function calling did not reach the model as one request with its results: {sent}")
+          print(f"PASS: one model request with the stub snippet: {sent}")
+
       with subtest("an unchanged admin save of web search passes, one that changes a Nix-managed key is refused and changes nothing"):
           managed = json.loads(machine.succeed("cat ${nodes.machine.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG}"))
           print(f"assistant-search-vm: managed keys {managed}")
@@ -249,26 +268,10 @@ acerPkgs.testers.runNixOSTest {
           after = json.loads(text)["web"]
           assert status == 200 and after == before and after["WEB_SEARCH_RESULT_COUNT"] == 3, (
               f"assistant-search-vm: the refused save changed the web search configuration: {status} {after.get('WEB_SEARCH_RESULT_COUNT')}")
-          print("PASS: unchanged save 200 and unchanged; managed change 403 naming web.search.result_count and unchanged")
-
-      with subtest("the owner's web search returns the stub result through SearXNG"):
           status, text = api("POST", "/api/v1/retrieval/process/web/search", owner, {"queries": ["nixos"]})
-          assert status == 200, f"assistant-search-vm: the owner's web search failed: {status} {text[:300]}"
-          links = [i.get("link") for i in json.loads(text)["items"]]
-          assert links == [STUB], f"assistant-search-vm: the owner's web search did not return the stub result: {links}"
-          print(f"PASS: owner searched, got {links}")
-
-      with subtest("a chat with web search on under native function calling makes one model request carrying the results"):
-          machine.succeed(f"touch {GATEWAY_LOG}")
-          before = len(machine.succeed(f"cat {GATEWAY_LOG}").splitlines())
-          status, text = api("POST", "/api/chat/completions", owner, {
-              "model": "fake", "stream": False, "features": {"web_search": True},
-              "messages": [{"role": "user", "content": "nixos"}]})
-          assert status == 200, f"assistant-search-vm: a chat with web search on failed: {status} {text[:300]}"
-          sent = [json.loads(line) for line in machine.succeed(f"cat {GATEWAY_LOG}").splitlines()[before:]]
-          assert len(sent) == 1 and sent[0]["marked"], (
-              f"assistant-search-vm: a web search under native function calling did not reach the model as one request with its results: {sent}")
-          print(f"PASS: one model request with the stub snippet: {sent}")
+          links = [i.get("link") for i in json.loads(text)["items"]] if status == 200 else []
+          assert links == [STUB], f"assistant-search-vm: web search failed after a refused save: {status} {links}"
+          print("PASS: unchanged save 200 and unchanged; managed change 403 naming web.search.result_count and unchanged; search still returns the stub")
 
       with subtest("a pending or user-role account cannot search"):
           status, _ = api("POST", "/api/v1/retrieval/process/web/search", stranger, {"queries": ["nixos"]})
