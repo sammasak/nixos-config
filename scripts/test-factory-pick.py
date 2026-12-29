@@ -2558,11 +2558,12 @@ def check_unit(tmp, path, github_hosts):
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
     win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
     want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
-            for h, w in (("acer-swift", None), ("msi-ms7758", win)) for d in ("dev1", "dev2")]
+            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
+                             ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer around the clock and on msi inside its power window, implement, "
-          f"review and fix, no Pi slot, no asus slot ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer around the clock and on msi inside its power window, asus's dev1 "
+          f"alone inside its, implement, review and fix, no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
