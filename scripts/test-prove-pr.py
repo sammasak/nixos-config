@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "nix").chmod(0o755)
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     gh_body = tmp / "gh-body"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
                                     f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
@@ -184,7 +184,9 @@ with tempfile.TemporaryDirectory() as t:
     declared = tmp / "declared"
     (tmp / "bin" / "nix").write_text(
         f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
-        "echo '[\"a\", \"b\"]';;\n*git+file*nixosConfigurations.a.*) echo /nix/store/old.drv;;\n*toplevel.drvPath*) "
+        "echo '[\"a\", \"b\"]';;\n*git+file*nixosConfigurations.a.*) echo /nix/store/old.drv;;\n"
+        f"*git+file*nixosConfigurations.b.*) [ -e {tmp / 'main-b-fails'} ] && exit 3; echo /nix/store/a.drv;;\n"
+        "*toplevel.drvPath*) "
         f"echo /nix/store/a.drv;;\n*liveChecks*) cat {declared};;\nesac\nexit 0\n")
 
     def described(body: str | None, checks: str | None) -> tuple[int, list[str], list[str]]:
@@ -207,12 +209,24 @@ with tempfile.TemporaryDirectory() as t:
             ("a Live-check only another host declares is live=no", "Live-check: svc\n", '{"b": ["svc"]}',
              (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
                                              "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("a host whose toplevel evaluates on the tree and fails on main is changed", "x\n", '{"a": ["svc"]}',
+             None),
             ("an unreadable liveChecks is live=no", "Live-check: svc\n", None,
              (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
                                              "live: [nix eval --option builders '' --json .#liveChecks --apply "
                                              "'builtins.mapAttrs (_: builtins.attrNames)'] rc=0 read no liveChecks: "
                                              "live=no"]))]:
+        if want is None:
+            (tmp / "main-b-fails").touch()
+            got = described(body, checks)
+            (tmp / "main-b-fails").unlink()
+            check(what, got[2][0], "hosts: 2/2 toplevel drvPaths evaluated, changed: a b")
+            continue
         check(what, described(body, checks), want)
+    Path(f"{gh_body}-fail").touch()
+    check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
+          ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])
+    Path(f"{gh_body}-fail").unlink()
     for f in (gh_body, declared):
         f.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")

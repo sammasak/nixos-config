@@ -23,7 +23,8 @@ on that head is success on the current main (a carry included) and names `hosts=
 drvPath evaluated (#2352) and,
 unless every file is PROSE, ends `live=ok:<digest>` with the digest of the body's `Live-check:` names, read again
 before the merge (prove-pr found a check liveChecks declares on the tree for each host whose toplevel the PR changes,
-else `no live check`, #2427), that
+else `no live check`, #2427; a body whose names moved since a passing proof on the current main is proved once
+more on it), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
 labelled agent:pool-pause, and, under the WIP limit or
@@ -670,8 +671,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 + ", ".join(why))
             if moved:
                 return "review"
+            relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
+                          and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
             proved = bool(m) and not passed or fresh or it.main in proved_on(it)
-            return None if proved else "prove"
+            return "prove" if relive else None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
     def release(it: Item, c: Claim, ctx: Step, reaped: bool = False,
