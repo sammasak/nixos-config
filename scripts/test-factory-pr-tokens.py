@@ -63,7 +63,7 @@ sys.stdout.write(pathlib.Path(os.environ["FIXTURE"]).read_text())
 def pr(number, state, body):
     merged = state == "MERGED"
     at = MERGED.get(number, "2026-12-21T07:00:00Z")
-    return {"number": number, "state": state, "body": body, "createdAt": "2026-12-21T06:00:00Z",
+    return {"number": number, "author": {"login": "sammasak"}, "state": state, "body": body, "createdAt": "2026-12-21T06:00:00Z",
             "updatedAt": at, "mergedAt": at if merged else None, "closedAt": at if merged else None, "isDraft": False, "headRefOid": "9" * 40,
             "mergeCommit": {"oid": "8" * 40} if merged else None, "closingIssuesReferences": {"nodes": []},
             "comments": {"nodes": []}, "commits": {"nodes": [{"commit": {"oid": "9" * 40}}]}}

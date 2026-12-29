@@ -16,6 +16,7 @@ KEYS = {"columns", "state_columns", "states", "stages", "sizes", "aliases", "row
 MACHINES = {"work-item": "A", "slot": "B", "delivery": "C", "improvement": "D", "pane": "F"}
 OWNERS = {"picker", "slot", "pane", "coordinator", "timer", "nobody"}
 EDGE = "[*]"
+AUTHOR = "sammasak"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")
 SIZE = re.compile(r"size:[a-z]+")

@@ -9,6 +9,9 @@
     "nodes": [
      {
       "number": 1,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-21T00:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -97,6 +100,9 @@
      },
      {
       "number": 2,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-20T00:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -122,6 +128,9 @@
      },
      {
       "number": 4,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-21T09:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -175,6 +184,9 @@
      },
      {
       "number": 5,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-21T02:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -228,6 +240,9 @@
      },
      {
       "number": 7,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-11-01T00:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -281,6 +296,9 @@
      },
      {
       "number": 8,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-21T00:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -334,6 +352,9 @@
      },
      {
       "number": 9,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-12-21T06:00:00Z",
       "timelineItems": {
        "pageInfo": {
@@ -394,6 +415,9 @@
      },
      {
       "number": 11,
+      "author": {
+       "login": "sammasak"
+      },
       "createdAt": "2026-11-01T00:00:00Z",
       "timelineItems": {
        "pageInfo": {

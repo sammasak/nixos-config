@@ -10,3 +10,4 @@ python	+19	#2320	the epic table series: head-to-grade wait, merged by picker or 
 python	+13	#2397	no ready time while a review claim on the PR has no later Done: (any slot's, as closing reads it) and no Timeout: of its slot after it (#2381 merged under one, 28 Dec); retire with the #2091 row
 python	+1	#2151	no deployed stamp while STATE/HOST.boot exists; retire with the #2091 row
 python	+7	#2153	unattended() reads the PR's own comments and reviews for a Picker merge (#2101) comment and holds them to machine lines or a slot signature; retire with the #2091 row
+python	+10	#2412	the PRs, issues, comments and reviews kept only when AUTHOR wrote them (mine), the closing issues' comments too; retire with the #2091 row

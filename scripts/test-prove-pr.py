@@ -813,9 +813,10 @@ with tempfile.TemporaryDirectory() as t:
     gh = {"api repos/sammasak/herman": {"fork": False}}
     for n, rev in zip((5, 6, 7, 8), revs[1:], strict=True):
         gh[f"api repos/sammasak/herman/commits/{rev}/pulls"] = [
-            {"number": n, "merged_at": "2026-12-24T00:00:00Z", "merge_commit_sha": rev, "head": {"sha": heads[n]}}]
+            {"number": n, "merged_at": "2026-12-24T00:00:00Z", "merge_commit_sha": rev, "head": {"sha": heads[n]},
+             "user": {"login": "sammasak"}}]
         gh[f"pr view {n} -R sammasak/herman --json comments,files"] = {
-            "comments": [{"body": b} for b in graded[n]], "files": [{"path": f} for f in files[n]]}
+            "comments": [{"author": {"login": "sammasak"}, "body": b} for b in graded[n]], "files": [{"path": f} for f in files[n]]}
     (tmp / "gh.json").write_text(json.dumps(gh))
     (tmp / "bin" / "gh").write_text(f"#!{sys.executable}\nimport json, sys\nk = ' '.join(sys.argv[1:])\n"
                                     f"t = json.load(open({str(tmp / 'gh.json')!r}))\n"
@@ -947,9 +948,21 @@ with tempfile.TemporaryDirectory() as t:
 
     view7 = gh["pr view 7 -R sammasak/herman --json comments,files"]
     p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
-        {"body": f"Grade: 10/10 (head {heads[7][:12]})"}, {"body": f"Grade: 6/10 (head {heads[7][:12]})"}]}})
+        {"author": {"login": "sammasak"}, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
+        {"author": {"login": "sammasak"}, "body": f"Grade: 6/10 (head {heads[7][:12]})"}]}})
     check("pin: a newest grade below 9 exits 1", (p.returncode, f"#7 Grade: 6/10 (head {heads[7][:12]}): below 9, "
                                                   "REFUSED" in p.stdout), (1, True))
+    p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
+        {"author": {"login": "mallory"}, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
+        {"author": None, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
+        {"body": f"Grade: 10/10 (head {heads[7][:12]})"}]}})
+    check("pin: a grade in another login's or an authorless comment is no grade",
+          (p.returncode, f"#7 no grade found on head {heads[7][:12]}: REFUSED" in p.stdout), (1, True))
+    pulls7 = gh[f"api repos/sammasak/herman/commits/{revs[3]}/pulls"]
+    assert isinstance(pulls7, list)
+    p = pin_with({f"api repos/sammasak/herman/commits/{revs[3]}/pulls": [{**pulls7[0], "user": {"login": "mallory"}}]})
+    check("pin: a range commit merged only by another login's PR exits 1",
+          (p.returncode, f"{revs[3][:12]} reached main without a PR: REFUSED" in p.stdout), (1, True))
     p = pin_with({f"api repos/sammasak/herman/commits/{revs[2]}/pulls": []})
     check("pin: a range commit without a PR exits 1",
           (p.returncode, f"{revs[2][:12]} reached main without a PR: REFUSED" in p.stdout), (1, True))

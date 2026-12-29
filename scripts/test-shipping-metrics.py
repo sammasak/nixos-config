@@ -65,7 +65,12 @@ PRS = [pr(10, 5, 1), pr(11, 30, 2), pr(12, 3, 2.5), pr(13, 4.2, 0.2)]
 # PR 10 is a batch: opened 5 h ago, its lanes' commits authored 40 and 20 h ago; PR 11's oldest commit is on its
 # second page; PR 12's commits answer 404 (a deleted repo), so it falls back to its open time
 COMMITS = {10: [40, 20], 11: [30] * 100 + [60, 31], 13: [3, 2.5]}
-COMMENTS = {10: ["Grade: 9/10 (head a)"], 11: ["Grade: 6/10 (head b)", "Grade: 9/10 (head c)"], 12: ["looks fine"],
+
+def said(b):
+    login, body = b if isinstance(b, tuple) else ("sammasak", b)
+    return {"body": body, "user": {"login": login} if login else None}
+
+COMMENTS = {10: ["Grade: 9/10 (head a)"], 11: ["Grade: 6/10 (head b)", "Grade: 9/10 (head c)"], 12: ["looks fine", ("mallory", "Grade: 9/10 (head e)")],
             13: ["Grade: 9/10 (head d)"]}
 
 
@@ -110,7 +115,7 @@ EVIDENCE_GREEN = f"```pool-evidence\nhead: {HEAD40}\ncheck: nix build .#x rc=0 s
 EVIDENCE_RED = f"```pool-evidence\nhead: {HEAD41}\ncheck: nix build .#x rc=0 seconds=9\ncheck: test rc=10 seconds=1\ncloses: none\n```"
 OPEN_PRS = {40: (HEAD40, True, EVIDENCE_GREEN, [f"Grade: 9/10 (head {HEAD40.upper()})\n\nok"]),
             41: (HEAD41, False, EVIDENCE_RED, [f"Grade: 9/10 (head {OLD})", f"Grade: 4/10 (head {HEAD41})"]),
-            42: (HEAD42, True, EVIDENCE_GREEN, ["looks fine", f"Grade: 8/10 (head {OLD})", "Grade: 9/10 (head 4222222)"]),
+            42: (HEAD42, True, EVIDENCE_GREEN, ["looks fine", f"Grade: 8/10 (head {OLD})", "Grade: 9/10 (head 4222222)", (None, f"Grade: 10/10 (head {HEAD42})")]),
             43: (HEAD43, None, "no block", []),
             44: None}
 
@@ -206,12 +211,12 @@ class Fake(http.server.BaseHTTPRequestHandler):
             if OPEN_PRS[int(m.group(2))] is None:
                 return self.send_error(404)
             head, mergeable, text, comments = OPEN_PRS[int(m.group(2))]
-            body = [{"body": b} for b in comments] if m.group(3) else {"head": {"sha": head}, "mergeable": mergeable, "body": text}
+            body = [said(b) for b in comments] if m.group(3) else {"head": {"sha": head}, "mergeable": mergeable, "body": text}
         elif m := re.match(r"/repos/sammasak/nixos-config/pulls/(\d+)$", u.path):
             pull_calls.append(int(m.group(1)))
             body = {"merge_commit_sha": MERGES[int(m.group(1))]}
         elif m := re.match(r"/repos/sammasak/nixos-config/issues/(\d+)/comments", u.path):
-            body = [{"body": b} for b in COMMENTS[int(m.group(1))]]
+            body = [said(b) for b in COMMENTS[int(m.group(1))]]
         elif u.path == "/repos/sammasak/nixos-config/compare/abc1234...HEAD":
             body = {"ahead_by": 2, "commits": [{"parents": [1, 2], "commit": {"committer": {"date": iso(5)}}},
                                                {"parents": [1], "commit": {"committer": {"date": iso(8)}}}]}
