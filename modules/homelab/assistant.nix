@@ -67,6 +67,12 @@ let
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
     WEBUI_SESSION_COOKIE_SECURE = "True";
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
@@ -92,10 +98,6 @@ let
     };
     ollama.enable = false;
     openai.enable = true;
-    models.default_metadata.capabilities = {
-      builtin_tools = false;
-      file_context = true;
-    };
     system_model = {
       query = {
         retrieval.enable = false;

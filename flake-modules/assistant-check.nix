@@ -107,7 +107,6 @@ let
     "image_generation.prompt.enable"
     "images.edit.enable"
     "memories.enable"
-    "models.default_metadata"
     "notes.enable"
     "ollama.enable"
     "onedrive.enable"
