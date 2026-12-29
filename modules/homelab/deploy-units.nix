@@ -32,21 +32,25 @@ let
   times =
     spec:
     let
-      m = builtins.match "(.* )?([0-9]{2})(\\.\\.([0-9]{2}))?:([0-9]{2})" spec;
-      at = hour: lib.toIntBase10 hour * 60 + lib.toIntBase10 (lib.elemAt m 4);
+      m = builtins.match "(.* )?([0-9]{2})(\\.\\.([0-9]{2}))?:([0-9]{2})(/([0-9]+))?" spec;
+      minute = lib.toIntBase10 (lib.elemAt m 4);
+      step = if lib.elemAt m 6 == null then 60 else lib.max 1 (lib.toIntBase10 (lib.elemAt m 6));
+      at = hour: lib.toIntBase10 hour * 60 + minute;
     in
     if m == null then
       null
     else
       {
         first = at (lib.elemAt m 1);
-        last = at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3);
+        last =
+          at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3)
+          + (59 - minute) / step * step;
       };
   minutes = spec: (times spec).first or null;
   days =
     spec:
     let
-      m = builtins.match "(.*) [0-9]{2}(\\.\\.[0-9]{2})?:[0-9]{2}" spec;
+      m = builtins.match "(.*) [0-9]{2}(\\.\\.[0-9]{2})?:[0-9]{2}(/[0-9]+)?" spec;
     in
     if m == null then null else lib.head m;
   builderWindow = config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or null;
@@ -99,16 +103,21 @@ let
 in
 {
   options.homelab.deployUnits = {
-    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer, and the deployer's own deploy-<deployer> oneshot without a timer";
+    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer, and the deployer's own deploy-<deployer> oneshot, timed only by deployerCalendar";
     repo = lib.mkOption {
       type = lib.types.strMatching "[A-Za-z0-9-]+/[A-Za-z0-9._-]+";
       default = "sammasak/nixos-config";
       description = "The GitHub owner/name whose main the units deploy, over git+ssh with the deployer's key.";
     };
+    deployerCalendar = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The OnCalendar of a timer for the deployer's own deploy-<deployer> unit, which deploys main over loopback; null, no timer, and only just deploy runs it.";
+    };
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
@@ -152,7 +161,7 @@ in
       }
       {
         assertion = !(cfg.hosts ? ${toString deployerAttr});
-        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it has a deploy unit without a timer (just deploy ${toString deployerAttr}), never its own timer.";
+        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: its own unit's timer is homelab.deployUnits.deployerCalendar (and just deploy ${toString deployerAttr}).";
       }
       {
         assertion = !builderOpensLate || builderOpens != null;
@@ -311,6 +320,15 @@ in
           };
         }
       ) cfg.hosts
+      // lib.optionalAttrs (cfg.deployerCalendar != null) {
+        "deploy-${deployerAttr}" = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = cfg.deployerCalendar;
+            Persistent = false;
+          };
+        };
+      }
       // lib.mapAttrs' (
         h: _:
         lib.nameValuePair "deploy-${h}-reboot" {

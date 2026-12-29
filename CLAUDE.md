@@ -33,7 +33,7 @@ just diff   [HOST]            # Build and print the package diff vs the running 
 
 # Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
 # rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
-just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (no timer); just switch writes no deploy record
+just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (its timer: deployUnits.deployerCalendar); just switch writes no deploy record
 #   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
 #   inside it
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
@@ -85,6 +85,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
 | `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key, rendered into assistant.service's environment file by `modules/homelab/assistant-secrets.nix` |
+| `homelab/brave-search.yaml` | Personal + acer-swift | the owner's Brave Search API key for the assistant's SearXNG braveapi engine (`modules/homelab/assistant-search.nix`), rendered into a root-only environment file searx-init substitutes into SearXNG's runtime settings; the owner creates it with `just rotate-secret brave-search`, and without it acer declares no braveapi engine and no secret |
 | `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
@@ -100,8 +101,8 @@ fails any recipient that is not the personal key, a fleet host key or naked-pi's
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK) and the assistant's read-only GitHub token (`github-assistant`, whose first run creates its file with
-`sops encrypt` under its creation rule) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+Wi-Fi PSK), the assistant's read-only GitHub token (`github-assistant`) and its Brave Search API key (`brave-search`),
+whose first run creates its file with `sops encrypt` under its creation rule, rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
 (`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
 `sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
 with no cable drops off the LAN from the router change until it reads the new PSK.

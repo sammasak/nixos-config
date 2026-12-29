@@ -649,6 +649,18 @@ def check_states(fo, exe):
                   "pause-unknown": None},
           f"a 9 on the head is ready to merge only when GitHub says MERGEABLE and the repository is read as not paused: "
           f"a CONFLICTING, UNKNOWN or unread mergeable, a paused repository or an unknown pause give no ready time ({got})")
+    claimed = [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-pi1\nJob: review")]
+    cases = {"open": claimed, "own-open": [(9, "Slot: acer-swift-pi2\nJob: review"), (8, f"Grade: 9/10 (head {head})")],
+             "done": [*claimed, (4, "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1")],
+             "timeout": [*claimed, (4, "Timeout: acer-swift-pi1")],
+             "other-timeout": [*claimed, (5, "Slot: acer-swift-dev2\nJob: review"), (4, "Timeout: acer-swift-dev2")],
+             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")]}
+    got = {k: fo.ready(pr(27, comments=c) | {"mergeable": "MERGEABLE"}, good, False) for k, c in cases.items()}
+    check(got == {"open": None, "own-open": None, "done": now - 300, "timeout": now - 300, "other-timeout": None,
+                  "implement": now - 300},
+          f"a 9 on the head is not ready while a review claim (Slot:/Job: review) on the PR has no Done: or Timeout: of "
+          f"its slot after it, its own reviewer's included; the same PR after Done: or the picker's Timeout: is ready, "
+          f"another slot's Timeout: closes no claim and a claim of another job blocks nothing ({got})")
     nine = pr(27) | {"mergeable": "MERGEABLE"}
     got = {m: fo.pr_state(nine | {"mergeable": m}, good, False, None, now) for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
     kept = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 120), now)
@@ -1893,6 +1905,30 @@ def check_loop(exe, fo, tmp, src, shas):
     check(r.returncode == 0 and same == ["nixos-config#102@acer-swift"] and owed == ["black-pi"],
           f"through the CLI, acer's .top saying its deploy of c4 kept c3's toplevel drvPath takes 102 off acer, kept "
           f"in the state file ({same}, {owed}, {r.stderr[-300:]})")
+    boot, boot_state, boot_out = tmp / "boot-deploy", tmp / "boot-state", tmp / "boot" / "factory.prom"
+    for d in (boot, boot_state, boot_out.parent):
+        d.mkdir()
+    (boot / "acer-swift.sha").write_text(c4 + "\n")
+    os.utime(boot / "acer-swift.sha", (1797850000, 1797850000))
+    (boot / "acer-swift.boot").write_text(f"{c3} -> {c4[:12]}: systemd and kernel a b -> c d\n")
+    (boot_state / "deployed.json").write_text(json.dumps({"deployed": {"nixos-config#101@acer-swift": 1797840000},
+                                                          "hosts": ["acer-swift"]}))
+
+    def stamps():
+        r = run(exe, tmp, boot, clone, boot_state, boot_out, "nixos-config", prometheus=url)
+        rows = series(boot_out.read_text() if boot_out.exists() else "")
+        return r, {k.split('pr="')[1].split('"')[0]: v for k, v in rows.items()
+                   if k.startswith("factory_pr_deployed_timestamp_seconds") and 'host="acer-swift"' in k}
+    r, got = stamps()
+    kept_keys = sorted(json.loads((boot_state / "deployed.json").read_text())["deployed"])
+    check(r.returncode == 0 and "102" not in got and got.get("101") == 1797840000
+          and kept_keys == ["nixos-config#101@acer-swift"],
+          f"through the CLI, while acer-swift.boot exists 102 gets no deployed stamp on acer and none is kept, the "
+          f"stamp of an earlier deploy stays ({got}, {kept_keys}, {r.stderr[-300:]})")
+    (boot / "acer-swift.boot").unlink()
+    r, got = stamps()
+    check(r.returncode == 0 and got.get("102") == 1797850000,
+          f"through the CLI, once acer-swift.boot is gone 102 gets its deployed stamp on acer ({got}, {r.stderr[-300:]})")
     server.shutdown()
 
 

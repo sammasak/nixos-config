@@ -99,11 +99,10 @@ let
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
-    ENABLE_TOOLS = "False";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
-    MACHINE_CONNECTIONS = "[]";
+    MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
     ENABLE_TETHER = "True";
     USER_PERMISSIONS_FEATURES_TETHER = "False";
     ENABLE_APPS = "True";
@@ -124,7 +123,6 @@ let
     AUDIO_STT_ENGINE = "";
     WHISPER_MODEL = "${whisper}";
     WHISPER_COMPUTE_TYPE = "int8";
-    AUDIO_TTS_ENGINE = "";
     AUDIO_REALTIME_ENABLED = "False";
   };
   connection =
@@ -161,6 +159,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-tools.nix
   ];
 
   options.homelab.assistant = {

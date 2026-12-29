@@ -161,8 +161,9 @@ gets a ticket naming the patch it hit.
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
 newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, GitHub calls it `MERGEABLE` (not
 `CONFLICTING` or `UNKNOWN`), its repository is read as not paused (no open issue labelled `agent:pool-pause`, the
-whole issue list read: `factory_repo_paused` 0), and that verdict is over 15 min old. A push, a lower verdict on the
-head, a conflict or a pause clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+whole issue list read: `factory_repo_paused` 0), no review claim on it is open (a `Slot:`/`Job: review` comment with
+no `Done:` or `Timeout: <slot>` after it, #2397), and that verdict is over 15 min old. A push, a lower verdict on the
+head, a conflict, a pause or a new review claim clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
 page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging; the
 shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears it within one exporter run, one

@@ -17,6 +17,7 @@ rs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rs)
 
 SAMPLES = {
+    "brave-search": "BSA" + "k9Z_" * 8,
     "claude": "sk-ant-oat01-" + "a1_B-" * 20,
     "cloudflare": "Cf0" * 14,
     "github": "github_pat_" + "Z9_" * 20,
@@ -24,7 +25,7 @@ SAMPLES = {
     "tailscale": "tskey-auth-k1A2b3C4d5-" + "x" * 30,
     "wifi": "c0rrect horse!#%&()~",
 }
-WRONG = {"claude": "sk-ant-api03-xyz", "cloudflare": "short", "github": "gho_" + "a" * 36,
+WRONG = {"brave-search": "https://api-dashboard.search.brave.com/app/keys", "claude": "sk-ant-api03-xyz", "cloudflare": "short", "github": "gho_" + "a" * 36,
          "github-assistant": "ghp_" + "a" * 36,
          "tailscale": "tskey-client-abc123456789", "wifi": "has$dollar1"}
 

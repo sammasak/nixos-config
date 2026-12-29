@@ -472,6 +472,27 @@
         "type": "github"
       }
     },
+    "open-webui": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798481404,
+        "narHash": "sha256-UOpSUcpbPYTA0a+3PK2+mWqUZ6mVqF+OolWkSo7tGbc=",
+        "owner": "sammasak",
+        "repo": "open-webui",
+        "rev": "f981b2f4423869ea82dbcad85e124a104861f637",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sammasak",
+        "ref": "homelab",
+        "repo": "open-webui",
+        "type": "github"
+      }
+    },
     "paddock": {
       "inputs": {
         "nixpkgs": "nixpkgs_2",
@@ -544,6 +565,7 @@
         "nix-index-database": "nix-index-database",
         "nixpkgs": "nixpkgs",
         "nur": "nur",
+        "open-webui": "open-webui",
         "paddock": "paddock",
         "paddock-serve": "paddock-serve",
         "pi-harness": "pi-harness",
@@ -598,11 +620,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1798250939,
-        "narHash": "sha256-Y4YWNp1xEI5Yj2jRFn3q7/yLSQVPyUpw/KWtHc6tjvo=",
+        "lastModified": 1798444182,
+        "narHash": "sha256-LssOCMw0t9cNMUMjiOzMQ33Dx9kT0qoEjLbS/whJNFM=",
         "ref": "refs/heads/main",
-        "rev": "9c9cc0f30f4b6d8f720211c9689df4c9ea7a7003",
-        "revCount": 652,
+        "rev": "8d76c7ce1718f20883cccc2857f08e15c8b26093",
+        "revCount": 653,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },
