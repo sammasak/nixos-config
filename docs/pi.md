@@ -212,7 +212,11 @@ and `modules/homelab/assistant-port.nix`), in `assistant-embeddings.slice` with 
 (`sam.memory.expendable`, `OOMScoreAdjust=500`): it holds no state, so a kill fails one upload or query and the unit
 restarts. The user role gets no Knowledge workspace and no chat upload (`USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS=False`,
 `USER_PERMISSIONS_CHAT_FILE_UPLOAD=False`); 0.14.3 enforces the first on the server, the second only in the interface
-and its built-in file tools, not on `/api/v1/files/`. A reranker is off: the smallest multilingual one,
+and its built-in file tools, not on `/api/v1/files/`. These and the other user-role permissions on this page are
+declared in `modules/homelab/assistant-permissions.nix` through `homelab.assistant.settings`, which makes the whole
+`user.permissions` object Nix-managed (#2479): Admin, Users, Groups, Default permissions is read-only in effect, since a
+save that changes any value gets 403 and changes nothing, while a group's own permissions stay editable
+(`assistant-tools-vm`). A reranker is off: the smallest multilingual one,
 BAAI/bge-reranker-v2-m3, is 568M parameters (about 2.3 GB) and a second pass per query. Chroma's vectors are not in
 the nightly backup: after a restore, the admin's Knowledge reindex rebuilds them from the uploads. `assistant-vm`
 creates a Knowledge collection as the owner, uploads one document of two English paragraphs and one Swedish, and with

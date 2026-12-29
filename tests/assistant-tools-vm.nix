@@ -271,6 +271,32 @@ acerPkgs.testers.runNixOSTest {
           assert "fetch:" not in final, f"assistant-tools-vm: http_request reached a loopback address after a refused save: {final[:600]}"
           print("PASS: unchanged save 200 and unchanged; sandbox off 403 naming tools.sandbox.enable and unchanged; the fetch tool is still sandboxed")
 
+      with subtest("default permissions: the page's unchanged save passes, a changed leaf is refused and changes nothing, a group still saves its own"):
+          assert "user.permissions" in managed, f"assistant-tools-vm: the default user permissions are not Nix-managed: {managed}"
+          status, text = api("GET", "/api/v1/users/default/permissions", owner)
+          assert status == 200, f"assistant-tools-vm: the owner cannot read the default permissions: {status} {text[:300]}"
+          before = json.loads(text)
+          status, text = api("POST", "/api/v1/users/default/permissions", owner, before)
+          print(f"assistant-tools-vm: unchanged default permissions save: {status} {text[:300]}")
+          assert status == 200, f"assistant-tools-vm: an unchanged save of the default permissions is refused: {status} {text[:300]}"
+          changed = json.loads(json.dumps(before))
+          changed["features"]["tether"] = True
+          status, text = api("POST", "/api/v1/users/default/permissions", owner, changed)
+          print(f"assistant-tools-vm: default permissions save with features.tether on: {status} {text[:300]}")
+          status_after, after = api("GET", "/api/v1/users/default/permissions", owner)
+          rows = machine.succeed(f"runuser -u assistant -- sqlite3 {DB} \"SELECT count(*) FROM config WHERE key='user.permissions'\"").strip()
+          assert status == 403 and "user.permissions" in text and status_after == 200 and json.loads(after) == before and rows == "0", (
+              f"assistant-tools-vm: an admin changed the default user permissions: {status} {text[:300]}; after {status_after} {after[:300]}; rows {rows}")
+          status, text = api("POST", "/api/v1/groups/create", owner, {"name": "friends", "description": "assistant-tools-vm", "permissions": before})
+          assert status == 200, f"assistant-tools-vm: the owner cannot create a group: {status} {text[:300]}"
+          group = json.loads(text)["id"]
+          status, text = api("POST", f"/api/v1/groups/id/{group}/update", owner, {"name": "friends", "description": "assistant-tools-vm", "permissions": changed})
+          print(f"assistant-tools-vm: group permissions save with features.tether on: {status} {text[:300]}")
+          status_after, saved = api("GET", f"/api/v1/groups/id/{group}", owner)
+          assert status == 200 and status_after == 200 and json.loads(saved)["permissions"]["features"]["tether"] is True, (
+              f"assistant-tools-vm: a group's own permissions cannot be saved: {status} {text[:300]}; {status_after} {saved[:300]}")
+          print("PASS: unchanged default permissions save 200; features.tether on 403 naming user.permissions, unchanged and not stored; a group's own permissions save")
+
       with subtest("a pending or user-role account cannot create or list tools"):
           stranger = signin("stranger")
           for method, path in (("GET", "/api/v1/tools/"), ("GET", "/api/v1/tools/list")):
