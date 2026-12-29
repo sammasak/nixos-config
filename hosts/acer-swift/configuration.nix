@@ -21,6 +21,7 @@ in
     ../../modules/homelab/assistant-secrets.nix
     ../../modules/homelab/assistant-search.nix
     ../../modules/homelab/assistant-fleet.nix
+    ../../modules/homelab/assistant-maps.nix
     ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/assistant-knowledge.nix
     ../../modules/homelab/assistant-speech.nix
