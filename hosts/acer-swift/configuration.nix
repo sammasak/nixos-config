@@ -25,6 +25,7 @@ in
     ../../modules/homelab/assistant-knowledge.nix
     ../../modules/homelab/assistant-speech.nix
     ../../modules/homelab/assistant-models.nix
+    ../../modules/homelab/assistant-settings.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
