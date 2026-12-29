@@ -86,14 +86,21 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue("--bogus")
     expect(r.returncode == 2 and "unrecognized arguments: --bogus" in r.stderr and "usage: lint_ratchet.py" in r.stderr,
            f"glue --bogus: {r.returncode} {r.stdout} {r.stderr}")
+    r = glue("--he")
+    expect(r.returncode == 2 and "unrecognized arguments: --he" in r.stderr, f"glue --he, no abbreviation: {r.returncode} {r.stderr}")
+    r = lint(repo, "bogus")
+    expect(r.returncode == 2 and "invalid choice: 'bogus'" in r.stderr, f"a check other than glue: {r.returncode} {r.stderr}")
+    r = glue("--", "-y.py")
+    expect(r.returncode == 2 and "not a tracked file (a path from the repo root): -y.py" in r.stderr,
+           f"glue -- -y.py, a FILE after --: {r.returncode} {r.stderr}")
     r = glue("scripts/a.py", "-x")
     expect(r.returncode == 2 and "unrecognized arguments: -x" in r.stderr, f"glue FILE -x: {r.returncode} {r.stderr}")
     r = glue("no/such/file.py")
-    expect(r.returncode == 2 and "not a tracked file: no/such/file.py" in r.stderr and "file(s) checked" not in r.stdout,
+    expect(r.returncode == 2 and "not a tracked file (a path from the repo root): no/such/file.py" in r.stderr and "file(s) checked" not in r.stdout,
            f"glue no/such/file.py: {r.returncode} {r.stdout} {r.stderr}")
     (repo / "scripts" / "new.py").write_text("x = 1\n")
     r = glue("scripts/a.py", "scripts/new.py")
-    expect(r.returncode == 2 and "not a tracked file: scripts/new.py" in r.stderr,
+    expect(r.returncode == 2 and "not a tracked file (a path from the repo root): scripts/new.py" in r.stderr,
            f"glue, an untracked file among tracked ones: {r.returncode} {r.stderr}")
     (repo / "scripts" / "new.py").unlink()
     r = glue("scripts/a.py")

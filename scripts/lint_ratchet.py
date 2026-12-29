@@ -316,7 +316,7 @@ def main(argv: list[str]) -> int:
     cli.add_argument("files", nargs="*", metavar="FILE")
     files = cli.parse_args(argv).files
     if untracked := sorted(set(files) - set(git_lines(["ls-files", "-z", "--", *files]))):
-        cli.error(f"not a tracked file: {', '.join(untracked)}")
+        cli.error(f"not a tracked file (a path from the repo root): {', '.join(untracked)}")
     return glue_check(files)
 
 
