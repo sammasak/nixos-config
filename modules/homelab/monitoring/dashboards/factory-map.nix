@@ -434,7 +434,7 @@ let
           row = 1;
           title = "Stuck";
           next = "Coordinator runs worker-reset";
-          limit = "30 min";
+          limit = "15 min";
           count = "stuck slots";
           status = "stuck alarm";
           rows = [
@@ -1786,6 +1786,49 @@ let
     };
   };
 
+  picker = ''${mine},repo=~"herman|nixos-config|skills"'';
+  failed = alarm [
+    (step status.ok null)
+    (step status.over 1)
+  ];
+  failures = [
+    {
+      title = "1 Review not started";
+      description = "Longest time in 24 h that an open PR with no grade on its head had no reviewer, when over 20 min (FactoryReviewUnclaimed); 0 when every review started within 20 min.";
+      expr = "max(max_over_time(factory_state_unassigned_oldest_seconds{${picker},state=\"review\"}[24h]) > 1200)";
+      present = "count(factory_state_unassigned_oldest_seconds{${picker},state=\"review\"})";
+    }
+    {
+      title = "7 Ready, slot free";
+      description = "Longest time in 24 h that an issue sat in Ready while a worker slot was free, when over 30 min (FactoryReadyUnclaimed names the WIP count that holds implement back); 0 when none did.";
+      expr = "max_over_time((max(factory_state_unassigned_oldest_seconds{${picker},state=\"ready\"}) and on () (sum(factory_slots{${job},state=\"free\"}) > 0))[24h:5m]) > 1800";
+      present = "count(factory_state_unassigned_oldest_seconds{${picker},state=\"ready\"})";
+    }
+    {
+      title = "4 Worker pane blocked";
+      description = "Longest time in 24 h a worker pane sat blocked on a prompt, a question or a usage limit, when over 10 min (HerdrPaneBlocked); 0 when none did. An exit dialog Herdr does not call blocked is not counted yet.";
+      expr = "max(max_over_time(herdr_pane_blocked_seconds{role=\"worker\"}[24h]) > 600)";
+      present = "count(herdr_panes)";
+      unit = "s";
+      raw = true;
+    }
+    {
+      title = "5 Deploy failed";
+      description = "Hosts whose deploy unit on lenovo failed in 24 h (the deploy failure page and NodeSystemdUnitFailed); 0 when every deploy ran clean or was skipped.";
+      expr = "count(max_over_time(node_systemd_unit_state{${job},name=~\"deploy-[a-z0-9-]+[.]service\",name!~\"deploy-.+-(failed|reboot|reboot-pending|reboot-failed)[.]service\",state=\"failed\"}[24h]) == 1)";
+      present = "count(node_systemd_unit_state{${job},name=~\"deploy-[a-z0-9-]+[.]service\",state=\"failed\"})";
+      unit = "none";
+      raw = true;
+    }
+    {
+      title = "8 Heavy-lock wait";
+      description = "Longest time in 24 h a check, review or build waited for a host's heavy-work lock, when over 20 min (FactoryHeavyLockWait); 0 when none did.";
+      expr = "max(max_over_time(worker_heavy_lock_wait_seconds{${job}}[24h]) > 1200)";
+      present = "count(worker_heavy_lock_wait_seconds{${job}})";
+      unit = "s";
+      raw = true;
+    }
+  ];
   flow = [
     {
       title = "Wait for a worker";
@@ -2069,6 +2112,19 @@ in
         2
       ) "percentunit" "factory:slots_busy:ratio" { })
       byHost
+      {
+        type = "row";
+        title = "Transition failures, 24 h";
+        collapsed = false;
+        gridPos = grid 0 58 24 1;
+        panels = [ ];
+      }
     ]
+    ++ lib.imap0 (
+      i: f:
+      (if f.raw or false then rawTile else tile) f.title f.description (grid (i * 3) 59 3 3) (f.unit
+        or "s"
+      ) "(${f.expr}) or on () (0 * ${f.present})" failed
+    ) failures
   );
 }

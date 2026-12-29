@@ -49,11 +49,23 @@ modules/workers/default.nix secrets/codex/api-key.yaml
 CLAUDE.md github/egress.yaml
 modules/workers/default.nix ../../secrets/github/egress.yaml
 modules/workers/default.nix secrets/github/egress.yaml
+# the public half of acer's assistant-machines key, pinned once assistant-machines-key.service generated it on acer (docs/adr/0108-assistant-machines.md)
+modules/homelab/open-terminal.nix ../../hosts/acer-swift/assistant-machines.pub
+modules/homelab/open-terminal.nix hosts/acer-swift/assistant-machines.pub
+docs/adr/0108-assistant-machines.md hosts/acer-swift/assistant-machines.pub
+# the owner's read-only GitHub token for the assistant, encrypted by `just rotate-secret github-assistant` after its rule and gated consumer land (#2305)
+CLAUDE.md github/assistant-read.yaml
+docs/pi.md secrets/github/assistant-read.yaml
+modules/homelab/assistant-secrets.nix ../../secrets/github/assistant-read.yaml
+modules/homelab/assistant-github.nix secrets/github/assistant-read.yaml
+flake-modules/assistant-github-check.nix secrets/github/assistant-read.yaml
+flake-modules/assistant-github-check.nix ../secrets/github/assistant-read.yaml
+CLAUDE.md homelab/brave-search.yaml
+modules/homelab/assistant-secrets.nix ../../secrets/homelab/brave-search.yaml
+flake-modules/assistant-search-brave-check.nix secrets/homelab/brave-search.yaml
+flake-modules/assistant-search-brave-check.nix ../secrets/homelab/brave-search.yaml
 # Open WebUI's OIDC client secret and session key, encrypted after its rule and gated consumers land (#2174)
 CLAUDE.md homelab/assistant.yaml
 modules/homelab/authentik.nix ../../secrets/homelab/assistant.yaml
 # deleted with dev-init (#1818), named in the dated modernization record as history
 docs/modernization.md flake-modules/templates.nix
-# pydantic-monty-client's disabledTestPaths, paths in the pydantic/monty source tree (#2168)
-pkgs/open-webui/pydantic-monty-client.nix tests/test_readme_examples.py
-pkgs/open-webui/pydantic-monty-client.nix tests/test_threading.py

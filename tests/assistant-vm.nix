@@ -61,7 +61,9 @@ acerPkgs.testers.runNixOSTest {
   nodes.machine = {
     imports = [
       ../modules/core/fleet.nix
+      ../modules/core/memory-budget.nix
       ../modules/homelab/assistant.nix
+      ../modules/homelab/assistant-knowledge.nix
       seed
     ];
     virtualisation = {
@@ -95,6 +97,7 @@ acerPkgs.testers.runNixOSTest {
     };
     environment.systemPackages = [
       acerPkgs.sqlite
+      acerPkgs.espeak-ng
       signin
     ];
     networking.hosts."127.0.0.1" = [ idp ];
@@ -104,8 +107,10 @@ acerPkgs.testers.runNixOSTest {
   testScript = ''
     import json
     import shlex
+    import time
 
     PORT = ${toString port}
+    EMBED = 8116
     BASE = f"http://127.0.0.1:{PORT}"
     RETIRED = ${builtins.toJSON retired}
     DB = "/var/lib/assistant/data/webui.db"
@@ -118,6 +123,35 @@ acerPkgs.testers.runNixOSTest {
         "ui.enable_signup": "true",
         "ui.enable_login_form": "true",
         "auth.enable_api_keys": "true",
+        "web.search.enable": "true",
+        "image_generation.enable": "true",
+        "subagents.enable": "true",
+        "google_drive.enable": "true",
+        "code_execution.enable": "false",
+    }
+    DECLARED = {
+        "enable_web_search": False,
+        "enable_image_generation": False,
+        "enable_video_generation": False,
+        "enable_subagents": False,
+        "enable_google_drive_integration": False,
+        "enable_onedrive_integration": False,
+        "enable_tools": True,
+        "enable_functions": False,
+        "enable_tool_servers": True,
+        "enable_code_execution": True,
+        "tether": True,
+        "enable_memories": True,
+        "enable_notes": True,
+        "enable_canvas": True,
+        "enable_artifacts": True,
+        "enable_calendar": True,
+        "enable_automations": True,
+        "enable_apps": True,
+        "enable_channels": True,
+        "enable_comments": True,
+        "enable_tasks": True,
+        "enable_context_compaction": True,
     }
 
 
@@ -232,7 +266,7 @@ acerPkgs.testers.runNixOSTest {
 
     def api(method, path, token, body=None, bearer=False):
         auth = f"Authorization: Bearer {token}" if bearer else f"Cookie: token={token}"
-        data = f"-H 'Content-Type: application/json' -d '{json.dumps(body)}' " if body is not None else ""
+        data = f"-H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))} " if body is not None else ""
         out = machine.succeed(f"curl -s -w '\\n%{{http_code}}' -X {method} -H 'Origin: {ORIGIN}' -H '{auth}' {data}{BASE}{path}")
         text, _, status = out.rpartition("\n")
         return int(status), text
@@ -270,6 +304,157 @@ acerPkgs.testers.runNixOSTest {
         assert signin("friend")["token"] is None
 
 
+    def prompt_cut(owner):
+        status, text = api("GET", "/api/config", owner)
+        features = json.loads(text)["features"]
+        names = ["enable_follow_up_generation", "enable_tags_generation", "enable_code_interpreter"]
+        got = {n: features.get(n) for n in names + ["enable_title_generation"]}
+        assert status == 200 and got == {**dict.fromkeys(names, False), "enable_title_generation": True}, (
+            f"assistant-vm: a chat feature that adds prompt tokens or requests is on: {got}")
+        status, text = api("GET", "/api/v1/configs/models/defaults", owner)
+        metadata = json.loads(text).get("DEFAULT_MODEL_METADATA")
+        assert status == 200 and metadata == {"capabilities": {"builtin_tools": False, "file_context": True}}, (
+            f"assistant-vm: built-in tools are not off or file context is not on by default: {status} {text}")
+        machine.succeed("printf %s assistant-vm-attachment > /tmp/attachment.txt")
+        out = machine.succeed(
+            f"curl -s -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' -F file=@/tmp/attachment.txt "
+            f"'{BASE}/api/v1/files/?process_in_background=false'"
+        )
+        file_id = json.loads(out).get("id")
+        row = machine.succeed(
+            f"runuser -u assistant -- sqlite3 {DB} "
+            f"\"SELECT json_extract(data, '$.status') || '|' || json_extract(data, '$.content') FROM file WHERE id='{file_id}'\""
+        ).strip()
+        assert row == "completed|assistant-vm-attachment", f"assistant-vm: an attached text file is not kept as text: {row} {out}"
+
+
+    def declared(owner):
+        status, text = api("GET", "/api/config", owner)
+        config = json.loads(text)
+        got = {n: config["features"].get(n) for n in DECLARED}
+        got["code"] = config["code"]["engine"]
+        got["audio"] = {k: config["audio"][k]["engine"] for k in ("stt", "tts")}
+        want = {**DECLARED, "code": "pyodide", "audio": {"stt": "", "tts": ""}}
+        assert status == 200 and got == want, f"assistant-vm: a setting differs from the declared environment: {got}"
+        status, text = api("GET", "/api/v1/users/default/permissions", owner)
+        assert status == 200 and json.loads(text)["features"]["tether"] is False, (
+            f"assistant-vm: the user role may use Tether: {status} {text}")
+        perms = json.loads(text)
+        assert perms["workspace"]["knowledge"] is False and perms["chat"]["file_upload"] is False, (
+            f"assistant-vm: the user role may open Knowledge or upload files: {text}")
+
+
+    def cgroup(path, name):
+        return dict(line.split(" ", 1) for line in machine.succeed(f"cat /sys/fs/cgroup/{path}/{name}").splitlines())
+
+
+    def memory_reading(label):
+        for unit, capped in (("assistant.service", "assistant.service"), ("llama-cpp.service", "assistant-embeddings.slice")):
+            path = show(unit, "ControlGroup")["ControlGroup"].lstrip("/")
+            peak = int(show(unit, "MemoryPeak")["MemoryPeak"])
+            cap = int(show(capped, "MemoryMax")["MemoryMax"])
+            stat = cgroup(path, "memory.stat")
+            events = cgroup(path, "memory.events")
+            mib = {k: int(stat[k]) >> 20 for k in ("anon", "file")}
+            print(f"assistant-vm: {label}: {unit} MemoryPeak {peak >> 20} MiB of {cap >> 20} MiB ({capped}), now {mib} MiB, oom_kill {events['oom_kill']}")
+            assert events["oom_kill"].strip() == "0" and peak < cap, f"assistant-vm: {label}: {unit} hit MemoryMax: {peak} {events}"
+
+
+    def knowledge(owner, stranger, name):
+        failed = "assistant-vm: knowledge retrieval failed offline"
+        try:
+            machine.wait_until_succeeds(f"curl -fsS http://127.0.0.1:{EMBED}/health", timeout=180)
+        except Exception as e:
+            raise AssertionError(f"{failed}: the embedding server on {EMBED} is not healthy: {e}")
+        listen = [line.split()[3] for line in machine.succeed(f"ss -Htln 'sport = :{EMBED}'").strip().splitlines()]
+        assert listen == [f"127.0.0.1:{EMBED}"], f"assistant-vm: the embedding server is not on loopback only: {listen}"
+        refused, _ = machine.execute(f"runuser -u nobody -- curl -sS -o /dev/null --max-time 10 http://127.0.0.1:{EMBED}/health")
+        assert refused == 7, f"assistant-vm: a local user other than root and assistant reached the embedding server: curl exit {refused}"
+        machine.succeed(f"runuser -u assistant -- curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:{EMBED}/health")
+        status, text = api("POST", "/api/v1/knowledge/create", owner, {"name": name, "description": "assistant-vm"})
+        assert status == 200, f"{failed}: create {status} {text}"
+        kb = json.loads(text)["id"]
+        paragraphs = [
+            "The spare key to the garden shed hangs on a brass hook behind the blue door in the hallway. " * 6,
+            "Sourdough needs a ripe starter, flour, water and salt, folded every half hour and baked hot. " * 6,
+            "Cykelkedjan oljades i mars, och däcken ska pumpas till fyra och en halv bar innan långa turer. " * 6,
+        ]
+        machine.succeed(f"printf %s {shlex.quote((chr(10) * 2).join(paragraphs))} > /tmp/{name}.txt")
+        start = time.monotonic()
+        out = machine.succeed(
+            f"curl -s -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' "
+            f"-F file=@/tmp/{name}.txt '{BASE}/api/v1/files/?process_in_background=false'"
+        )
+        text, _, status = out.rpartition("\n")
+        assert int(status) == 200, f"{failed}: upload {status} {text}"
+        file_id = json.loads(text)["id"]
+        status, text = api("POST", f"/api/v1/knowledge/{kb}/file/add", owner, {"file_id": file_id})
+        assert status == 200, f"{failed}: add {status} {text}"
+        embedded = time.monotonic() - start
+        for query, want, other in (("Var hänger reservnyckeln till förrådet?", "spare key", "Sourdough"),
+                                   ("What pressure do the bicycle tyres need?", "Cykelkedjan", "spare key")):
+            status, text = api("POST", "/api/v1/retrieval/query/collection", owner,
+                               {"collection_names": [kb], "query": query, "k": 1})
+            result = json.loads(text) if text.startswith("{") else {"detail": text}
+            top = (result.get("documents") or [[""]])[0]
+            print(f"assistant-vm: knowledge {name}: embedded in {embedded:.1f} s, {query!r} -> {top} {result.get('distances')}")
+            assert status == 200 and len(top) == 1 and want in top[0] and other not in top[0], (
+                f"{failed}: {query!r} did not retrieve {want!r}: {status} {text}")
+        for method, path, body in (("GET", "/api/v1/knowledge/", None), ("GET", f"/api/v1/knowledge/{kb}", None),
+                                   ("POST", "/api/v1/retrieval/query/collection",
+                                    {"collection_names": [kb], "query": "spare key"})):
+            got = api(method, path, stranger, body)[0]
+            assert got == 401, f"assistant-vm: a pending user reaches the owner's knowledge at {path}: {got}"
+
+
+    def admin_write(owner):
+        status, text = api("GET", "/api/v1/configs/subagents", owner)
+        form = json.loads(text)
+        assert status == 200 and form["ENABLE_SUBAGENTS"] is False, (status, text)
+        status, text = api("POST", "/api/v1/configs/subagents", owner, {**form, "ENABLE_SUBAGENTS": True})
+        assert status == 200 and json.loads(text)["ENABLE_SUBAGENTS"] is True, (status, text)
+        stored = machine.succeed(
+            f"runuser -u assistant -- sqlite3 {DB} \"SELECT count(*) FROM config WHERE key='subagents.enable'\""
+        ).strip()
+        assert stored == "0", "assistant-vm: an admin write reached the database"
+        machine.succeed("systemctl restart assistant.service")
+        serving()
+        owner = signin("owner")["token"]
+        status, text = api("GET", "/api/v1/configs/subagents", owner)
+        assert status == 200 and json.loads(text)["ENABLE_SUBAGENTS"] is False, (
+            f"assistant-vm: an admin write outlived a restart: {status} {text}")
+        declared(owner)
+        return owner
+
+
+    def speech_to_text(owner):
+        got = {}
+        texts: dict[str, str] = {}
+        for lang, words in (("en", "Hello, this is a test of the assistant."), ("sv", "Hej, vi testar assistenten idag.")):
+            machine.succeed(f"espeak-ng -v {lang} -w /tmp/speech-{lang}.wav {shlex.quote(words)}")
+            seconds = int(machine.succeed(f"stat -c %s /tmp/speech-{lang}.wav")) / 44100
+            start = time.monotonic()
+            out = machine.succeed(
+                f"curl -s -w '\\n%{{http_code}}' -X POST -H 'Origin: {ORIGIN}' -H 'Cookie: token={owner}' "
+                f"-F 'file=@/tmp/speech-{lang}.wav;type=audio/wav' {BASE}/api/v1/audio/transcriptions"
+            )
+            elapsed = time.monotonic() - start
+            text, _, status = out.rpartition("\n")
+            body = json.loads(text) if text.startswith("{") else {"detail": text}
+            texts[lang] = str(body.get("text", ""))
+            got[lang] = {"status": int(status), "body": body, "audio_s": round(seconds, 1), "elapsed_s": round(elapsed, 1)}
+        peak = show("assistant.service", "MemoryPeak")["MemoryPeak"]
+        stat = machine.succeed("cat /sys/fs/cgroup/system.slice/assistant.service/memory.stat")
+        memory: dict[str, int] = {}
+        for line in stat.splitlines():
+            key, value = line.split(" ", 1)
+            if key in ("anon", "file"):
+                memory[key] = int(value)
+        print(f"assistant-vm: speech to text {got}, MemoryPeak {peak}, after {memory}")
+        assert got["en"]["status"] == 200 and "test" in texts["en"].lower(), (
+            f"assistant-vm: speech to text failed offline: {got}")
+
+
     machine.start()
     machine.wait_for_unit("multi-user.target")
 
@@ -281,6 +466,14 @@ acerPkgs.testers.runNixOSTest {
 
     with subtest("empty database: a non-owner signing in first gets no admin and no access, the owner gets admin"):
         owner, stranger = first_signins()
+        knowledge(owner, stranger, "notes")
+        memory_reading("knowledge after boot")
+        prompt_cut(owner)
+        declared(owner)
+        owner = admin_write(owner)
+        speech_to_text(owner)
+        knowledge(owner, stranger, "notes-after-voice")
+        memory_reading("knowledge after voice")
         status, text = api("POST", "/api/v1/chats/new", owner, {"chat": {"title": "owner-only", "messages": []}})
         assert status == 200, (status, text)
         chat = json.loads(text)["id"]
@@ -314,6 +507,7 @@ acerPkgs.testers.runNixOSTest {
         effective_paths()
         serving()
         assert rows() == OVERRIDES, rows()
+        declared(signin("owner")["token"])
         assert machine.succeed("cat /var/lib/assistant/data/uploads/sentinel").strip() == "kept"
         after = snapshot()
         assert after == before, f"assistant-vm: a retired path changed:\n{before}\n{after}"

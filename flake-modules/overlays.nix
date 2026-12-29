@@ -39,7 +39,7 @@ let
           src = inputs.pi-harness;
           inherit (inputs.pi-harness) rev;
         };
-        openWebui = final.callPackage ../pkgs/open-webui { };
+        openWebui = (inputs.open-webui.overlays.default final { }).open-webui;
         authentik = final.callPackage ../pkgs/authentik/package.nix { };
         artex = inputs.artex.packages.${final.stdenv.hostPlatform.system}.default;
         piOffload = final.callPackage ../pkgs/pi-offload/package.nix {

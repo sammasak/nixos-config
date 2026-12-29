@@ -16,7 +16,7 @@
   ["slot", "off", "coordinator", 15],
   ["slot", "exiting", "picker", 15],
   ["slot", "working", "slot", 90],
-  ["slot", "stuck", "coordinator", 30],
+  ["slot", "stuck", "coordinator", 15],
   ["slot", "closing", "picker", 33],
   ["slot", "dead", "picker", 90],
   ["slot", "free", "picker", 15],
@@ -34,7 +34,20 @@
   ["improvement", "delivered", "coordinator", 1440],
   ["improvement", "held", "coordinator", null],
   ["improvement", "released", "picker", null],
-  ["improvement", "filed", "coordinator", 1440]
+  ["improvement", "filed", "coordinator", 1440],
+  ["pane", "gone", "nobody", null],
+  ["pane", "typed", "coordinator", 5],
+  ["pane", "dialog", "coordinator", null],
+  ["pane", "idle", "coordinator", 30],
+  ["pane", "done_unposted", "coordinator", 15],
+  ["pane", "waiting", "pane", null],
+  ["pane", "working", "pane", null]
+ ],
+ "stages": [
+  [1, "working", "Is it safe, and does it do its one thing?"],
+  [2, "integration", "Stage 1, and: does it keep its contracts with the services around it?"],
+  [3, "quality", "Stage 2, and: are the failure modes handled and the numbers real?"],
+  [4, "maintainability", "Everything: glue, structure, docs, tests."]
  ],
  "sizes": [
   ["work-item", "running", "size:xs", 45],
@@ -56,6 +69,7 @@
   ["work-item", "untriaged", "pr_linked", "", "review", "coordinator", null],
   ["work-item", "untriaged", "unparsed", "", "hold", "picker", null],
   ["work-item", "untriaged", "hold", "", "hold", "picker", "3x"],
+  ["work-item", "ready", "implement", "paused", "ready", "picker", null],
   ["work-item", "ready", "implement", "", "running", "picker", null],
   ["work-item", "ready", "hold", "", "hold", "picker", "3x"],
   ["work-item", "running", "close", "done_pr", "review", "picker", null],
@@ -81,6 +95,7 @@
   ["work-item", "mergeable", "grade", "", "fix", "slot", null],
   ["work-item", "mergeable", "head_pushed", "", "review", "coordinator", null],
   ["work-item", "mergeable", "prove", "", "mergeable", "picker", null],
+  ["work-item", "mergeable", "merge", "paused", "mergeable", "coordinator", null],
   ["work-item", "mergeable", "merge", "deploy_repo", "merged_not_live", "coordinator", null],
   ["work-item", "mergeable", "merge", "", "completed", "coordinator", null],
   ["work-item", "mergeable", "unparsed", "", "hold", "picker", null],
@@ -137,6 +152,25 @@
   ["improvement", "reverting", "reverted", "", "reverted", "coordinator", null],
   ["improvement", "kept", "archived", "", "[*]", "nobody", null],
   ["improvement", "reverted", "archived", "", "[*]", "nobody", null],
-  ["improvement", "dropped", "archived", "", "[*]", "nobody", null]
+  ["improvement", "dropped", "archived", "", "[*]", "nobody", null],
+  ["pane", "[*]", "opened", "", "working", "coordinator", null],
+  ["pane", "working", "lock_wait", "", "waiting", "pane", null],
+  ["pane", "working", "outbox_written", "", "done_unposted", "pane", null],
+  ["pane", "working", "finished", "", "idle", "pane", null],
+  ["pane", "working", "dialog_opened", "", "dialog", "pane", null],
+  ["pane", "working", "typed", "", "typed", "coordinator", null],
+  ["pane", "working", "closed", "", "gone", "coordinator", null],
+  ["pane", "waiting", "resumed", "", "working", "pane", null],
+  ["pane", "waiting", "typed", "", "typed", "coordinator", null],
+  ["pane", "waiting", "closed", "", "gone", "coordinator", null],
+  ["pane", "done_unposted", "posted", "", "idle", "coordinator", null],
+  ["pane", "done_unposted", "closed", "", "gone", "coordinator", null],
+  ["pane", "idle", "prompted", "", "working", "coordinator", null],
+  ["pane", "idle", "closed", "", "gone", "coordinator", null],
+  ["pane", "dialog", "answered", "", "working", "coordinator", null],
+  ["pane", "dialog", "closed", "", "gone", "coordinator", null],
+  ["pane", "typed", "ran", "", "working", "pane", null],
+  ["pane", "typed", "closed", "", "gone", "coordinator", null],
+  ["pane", "gone", "archived", "", "[*]", "nobody", null]
  ]
 }

@@ -117,7 +117,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
-  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+  the WIP limit (2 by day, 1 in the fleet's night) of deployed batches awaiting live, `factory_wip_batches_total`, or,
+  while the textfile lacks that series, of PRs awaiting live; or when it is missing, stale or not finite, or the batch
+  total is no count.
 - **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
   in flight (a latest claim on a slot outside `--slots` counts as in flight: the pass cannot see it); an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
@@ -163,10 +165,23 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
-  skips the wipe with `Result=exec-condition`, so Stuck:, not Freed:), then comments `Freed: <host>-<slot>`
-  on the item (#1879). With `worker_work_entries` at exactly 0 it starts `container-idle-restart-<slot>` alone (no
-  reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no reading nothing; a slot being freed takes
-  no new job in that pass (#1933). Host, slot, repository and N
+  skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
+  `InactiveExitTimestampMonotonic` not older than its `ConditionTimestampMonotonic`), its `~/work` condition passed, so
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, for up to 90 min
+  after the claim's last comment, then Stuck:, #2176), then
+  comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
+  `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
+  reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,
+  #2176); a slot being freed takes no new job in that pass (#1933). A slot with entries in `~/work`, no pane, the
+  heavy-work lock closed and no claim on an open item takes the same full chain through its last claim on one of each
+  repository's 30 most recently updated closed items (read only while such a slot exists): the task of that item, or
+  for a PR of its `pool/<repo>-<N>` branch or first `Closes #N`, and `Freed:` or `Stuck:` on that item; a last claim
+  stuck twice, or none found, is logged and left (#2298). A slot whose last claim, on an open or a closed item, already has its
+  `Freed:` takes the chain too when an `Unmatched:` after that `Freed:` names the pane's item, for that item's task
+  (a session started after the free and reaped, acer dev1, 27 Dec), or with no such `Unmatched:`, when `~/work` holds one
+entry and worker-metrics' `worker_work_entry_info` names it `<name>-<N>`, for that task (a session started by hand
+after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A reap whose pane still runs its session 30 s
+  after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
   line, and the pass goes on to the other slots and still exits 0 (#1879); a `Freed:` after the claim ends the freeing for that claim. One `Stuck:` is retried once on the next pass, with
@@ -183,7 +198,12 @@ pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
 `implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
-build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue. Each
+build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
+repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
+(#2176): the first comments `Unmatched: <host>-<slot>` and `Pane: <repo>#<N>` on the claimed item, the next exits the
+pane and frees the slot with the snapshot of the pane's task `<repo>-<N>` before the reset, so the reset still refuses
+to discard anything the snapshot lacks. A pane whose session names no item is never reaped; one started by hand with `worker-start <repo> <N>` names one, so on a slot whose latest claim is closed it is reaped after two ticks, its task snapshot first, and an open
+claim is never counted. A `/exit` or process read that herdr answers `pane_not_found` counts as exited. Each
 step is a JSON line in the journal
 (`journalctl --user -u factory-pick`). The
 `factory-pick` check runs it against a fake gh and herdr and reads the unit's own command.

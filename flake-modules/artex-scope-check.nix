@@ -456,6 +456,7 @@ in
               lib.attrNames caddy.virtualHosts == lib.sort lib.lessThan (
                 map (name: "${name}.${edge.sam.fleet.domain}") sites
                 ++ [
+                  edge.sam.fleet.domain
                   "*.${edge.sam.fleet.domain}"
                   "http://:${toString listeners.edge-metrics.port}"
                 ]

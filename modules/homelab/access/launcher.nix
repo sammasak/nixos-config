@@ -3,7 +3,11 @@
   linkFarm,
   writeText,
 }:
-{ table, domain }:
+{
+  table,
+  domain,
+  sites,
+}:
 let
   inherit (lib)
     attrValues
@@ -37,7 +41,19 @@ let
         ) table.networks
       )
     );
-  url = n: "https://${n}.${domain}${rows.${n}.launcher.path}";
+  url =
+    n:
+    let
+      inherit (rows.${n}.launcher) path;
+    in
+    if !elem n sites || builtins.match "[a-z0-9-]+" n == null then
+      throw "launcher: ${n} is not a fleet site"
+    else if builtins.match "[a-z0-9-]+(\\.[a-z0-9-]+)+" domain == null then
+      throw "launcher: ${domain} is not a plain domain"
+    else if builtins.match "/[A-Za-z0-9._~/-]*" path == null then
+      throw "launcher: ${n}: path ${path} is not a plain absolute path"
+    else
+      "https://${n}.${domain}${path}";
   card =
     n:
     let
