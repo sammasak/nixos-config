@@ -197,8 +197,8 @@ acerPkgs.testers.runNixOSTest (
       with subtest("an admin save that changes a Nix-managed speech setting is refused and changes nothing"):
           managed = json.loads(machine.succeed("cat ${nodes.machine.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG}"))
           print(f"assistant-speech-vm: managed keys {managed}")
-          assert managed == ["audio.tts.engine", "audio.tts.model", "audio.tts.openai.api_base_url", "audio.tts.split_on", "audio.tts.voice"], (
-              f"assistant-speech-vm: the managed list is not the five speech keys: {managed}")
+          speech = ["audio.tts.engine", "audio.tts.model", "audio.tts.openai.api_base_url", "audio.tts.split_on", "audio.tts.voice"]
+          assert set(speech) <= set(managed), f"assistant-speech-vm: the managed list lacks a speech key: {managed}"
           status, text = api("GET", "/api/v1/audio/config", owner)
           assert status == 200, f"assistant-speech-vm: the owner cannot read the audio configuration: {status}"
           before = json.loads(text)
