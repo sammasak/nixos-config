@@ -49,14 +49,20 @@ let
   rawRating =
     service:
     extend {
-      homelab.assistant.settings.ui.enable_message_rating = true;
+      homelab.assistant.settings.ui = {
+        enable_message_rating = true;
+        enable_user_webhooks = true;
+      };
       systemd.services.assistant = service;
     };
   twiceFunction = rawRating (_: {
-    environment.ENABLE_MESSAGE_RATING = "True";
+    environment = {
+      ENABLE_MESSAGE_RATING = "True";
+      ENABLE_USER_WEBHOOKS = lib.mkIf false "True";
+    };
   });
   twiceServiceConfig = rawRating {
-    serviceConfig.Environment = [ "ENABLE_MESSAGE_RATING=True" ];
+    serviceConfig.Environment = ''"WEBHOOK_NOTE=ENABLE_USER_WEBHOOKS ENABLE_USER_WEBHOOKS=True" ENABLE_MESSAGE_RATING=True'';
   };
   managedUnion = lib.foldl' (
     acc: keys:

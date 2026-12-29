@@ -40,10 +40,16 @@ let
     lib.concatMap (
       t:
       let
-        m = builtins.match ''"?([A-Za-z_][A-Za-z0-9_]*)=.*'' t;
+        q = lib.elem (lib.substring 0 1 t) [
+          "\""
+          "'"
+        ];
+        m = builtins.match "([A-Za-z_][A-Za-z0-9_]*)=.*" (
+          if q then lib.substring 1 (lib.stringLength t - 2) t else t
+        );
       in
       lib.optional (m != null) (lib.head m)
-    ) (lib.splitString " " s);
+    ) (lib.concatMap lib.toList (lib.filter lib.isList (builtins.split ''("[^"]*"|'[^']*'|[^ ]+)'' s)));
   raw =
     if out.environment == { } then
       [ ]
