@@ -31,7 +31,9 @@ With --pin (nixos-config, one PR, #1899) it prints the rule 2 pin-bump merge com
 PR's one `?rev=` and its lock node, or by a flake.lock-only change of one root input's node when
 flake.nix pins no rev for it (#1916) (the weekly lane's refusal rule), the ancestry and first-parent facts in a clone of
 the sammasak input, each PR merged in the first-parent range with its newest grade on its own head or prose-only, and
-the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools).
+the consumer eval on the PR head (default acer-swift's drvPath; it serves herman and carries the other tools). Only
+AUTHOR's PRs and comments count (#2412): a range commit whose merged PRs are all another login's reached main without
+a PR, and a grade in another login's comment, or one with no author, is no grade.
 
 With --carry M --head H (nixos-config, one PR, #2101) a passing proof made on main M is carried to origin/main without
 running the selected checks when the fetched head is H, M is an ancestor of origin/main and no file main changed
@@ -101,6 +103,7 @@ TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
 TOPLEVEL = "nix eval --option builders '' --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
+AUTHOR = "sammasak"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
 GH_SEC = 120
@@ -412,7 +415,8 @@ def gh(*args: str) -> object:
 
 def graded(slug: str, sha: str) -> list[str]:
     pulls = gh("api", f"repos/{slug}/commits/{sha}/pulls")
-    merged = [pr for pr in pulls if pr.get("merged_at")] if isinstance(pulls, list) else []
+    merged = [pr for pr in pulls if pr.get("merged_at") and (pr.get("user") or {}).get("login") == AUTHOR] \
+        if isinstance(pulls, list) else []
     if not merged:
         return [f"  - {sha[:12]} reached main without a PR: REFUSED"]
     rows = []
@@ -421,7 +425,8 @@ def graded(slug: str, sha: str) -> list[str]:
         view = gh("pr", "view", str(n), "-R", slug, "--json", "comments,files")
         assert isinstance(view, dict)
         files = [f["path"] for f in view["files"]]
-        grades = [m for c in view["comments"] for m in GRADE.finditer(c["body"]) if head.startswith(m.group(2))]
+        mine = [c for c in view["comments"] if (c.get("author") or {}).get("login") == AUTHOR]
+        grades = [m for c in mine for m in GRADE.finditer(c["body"]) if head.startswith(m.group(2))]
         if grades and int(grades[-1].group(1)) >= 9:
             rows.append(f"  - #{n} {grades[-1].group(0)}")
         elif files and all(PROSE.fullmatch(f) for f in files):
