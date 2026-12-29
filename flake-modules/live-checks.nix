@@ -8,6 +8,7 @@ let
   inherit (config.flake.nixosConfigurations.acer-swift.pkgs) openWebui;
   acer = config.flake.nixosConfigurations.acer-swift;
   inherit (acer.config.homelab.assistant) speech port models;
+  inherit (acer.config.homelab.assistant.toolServers) maps;
   database = "${acer.config.systemd.services.assistant.environment.DATA_DIR}/webui.db";
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
 in
@@ -95,6 +96,41 @@ in
                   f"-d {body} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
               )
               assert code == "401", (i, code)
+        '';
+        assistant-maps = pkgs.writers.writePython3Bin "assistant-maps" { flakeIgnore = [ "E501" ]; } ''
+          import json
+          import shlex
+          import subprocess
+          import sys
+
+          OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
+
+
+          def remote(script):
+              return subprocess.run(
+                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                   f"deploy@{sys.argv[1]}", script],
+                  capture_output=True, text=True, timeout=60, check=True,
+              ).stdout
+
+
+          def rpc(method, params):
+              body = shlex.quote(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+              return json.loads(remote(
+                  "sudo curl -fsS -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "
+                  f"-H 'MCP-Protocol-Version: 2025-06-18' -d {body} ${maps.url}"
+              ))["result"]
+
+
+          remote("systemctl is-active --quiet assistant-maps.service")
+          tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
+          assert tools == sorted(json.loads('${builtins.toJSON maps.functions}')), tools
+          trip = rpc("tools/call", {"name": "plan_trip", "arguments": {"trip": "live check", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}]}})
+          assert trip["content"][0]["text"] == OFF and trip["_meta"]["map"]["pins"] == [], trip
+          peak, cap = remote(
+              "systemctl show -P MemoryPeak assistant-maps.slice; systemctl show -P MemoryMax assistant-maps.slice"
+          ).split()
+          assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
       };
       lenovo = {
