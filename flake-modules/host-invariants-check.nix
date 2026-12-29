@@ -437,6 +437,7 @@ in
         build-bounds-acer-swift =
           let
             c = hosts.acer-swift.config;
+            d = c.systemd.services.nix-daemon.serviceConfig;
             x = expect "build-bounds-acer-swift";
             pool = bytes c.systemd.slices.environments.sliceConfig.MemoryMax;
             units = lib.mapAttrs (
@@ -448,7 +449,14 @@ in
               ({ lib, ... }: { services.devEnvironments.instances.dev1.memory.max = lib.mkForce "8G"; })
             ];
           in
-          assert daemonBound "acer-swift" "6G";
+          assert daemonBound "acer-swift" "10G";
+          assert x
+            "acer-swift's daemon high mark is at least the 9G an Open WebUI frontend build peaked at (#2415) and below its max, in a slice capped as the daemon (${toString d.MemoryHigh}, ${toString d.MemoryMax}, ${toString c.systemd.slices.system-nixwork.sliceConfig.MemoryMax})"
+            (
+              bytes d.MemoryHigh >= 9 * GiB
+              && bytes d.MemoryHigh < bytes d.MemoryMax
+              && c.systemd.slices.system-nixwork.sliceConfig.MemoryMax == d.MemoryMax
+            );
           assert x
             "every slot directly in environments.slice (${toString (lib.attrNames slots)}) is killed at its own MemoryMax, which with every other instance's reserve fits in the pool, so one slot's evaluation cannot bring the slice to its ceiling while its neighbours hold their reserves"
             (
