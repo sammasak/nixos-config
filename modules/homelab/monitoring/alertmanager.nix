@@ -132,7 +132,7 @@ in
               group_by = [
                 "alertname"
                 "node"
-                "host"
+                "sha"
               ];
             }
             {

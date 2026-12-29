@@ -497,8 +497,9 @@ in
                 exit 1
               }
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"coordinator\""])]
-                | length == 1 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
-                echo "monitoring-alert-routes: the coordinator route is muted at night" >&2
+                | length == 1 and .[0].group_by == ["alertname", "node", "sha"]
+                and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the coordinator route is muted at night, or not one group per alert, host and batch" >&2
                 exit 1
               }
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"improvements\""])]

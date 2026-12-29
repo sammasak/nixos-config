@@ -218,7 +218,7 @@ in
       type = lib.types.listOf lib.types.str;
       readOnly = true;
       default = alertTopics;
-      defaultText = lib.literalMD "the topics of `sam.fleet.pageUrl` and `sam.fleet.improvementsUrl`, and cluster-watchdog's topic";
+      defaultText = lib.literalMD "the topics of `sam.fleet.pageUrl`, `sam.fleet.improvementsUrl` and `sam.fleet.coordinatorUrl`, and cluster-watchdog's topic";
       description = "The ntfy topics whose publish lines ship as receipts; derived, not set.";
     };
   };
