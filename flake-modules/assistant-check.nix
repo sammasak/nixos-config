@@ -105,7 +105,7 @@ in
             want = builtins.toJSON wanted;
           }
           ''
-            if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
+            if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | length > 0 and all(.value.pinned and .value.value == $w[.key])'; then
               echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting of ${toString (lib.attrNames config.assistantPins)} (each set is beside its feature's check): $facts"
               exit 1
             fi
