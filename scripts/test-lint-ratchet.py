@@ -3,9 +3,9 @@
 more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
-Nix writer and an inline-shell Exec with flags, exceptions (at and over the ceiling, malformed, citing an ADR, staged
-or not, a line main dropped coming back, increment rows), a syntax error, a union merge of two PRs' monitoring.md
-bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
+Nix writer, an extendModules call (new, in a string, held to its base, a row) and an inline-shell Exec with flags,
+exceptions (at and over the ceiling, malformed, citing an ADR, staged or not, a line main dropped coming back,
+increment rows), a syntax error, a union merge of two PRs' monitoring.md bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
 
 import importlib.util
 import os
@@ -44,6 +44,7 @@ def lint(repo: pathlib.Path, *args: str, staged: bool = False, env: dict[str, st
 
 
 WRITER = '{ pkgs, ... }:\n{\n  a = pkgs.writeShellScript "a" "echo writeShellApplication";\n}\n'
+EXTEND = '{ h, ... }:\n{\n  c = (h.extendModules { modules = [ ]; }).config;\n}\n'
 EXEC = '{ pkgs, ... }:\n{\n  ExecStart = "${pkgs.bash}/bin/bash -c \'true; x\'";\n  ExecStop = "true";\n}\n'
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -233,6 +234,30 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "x.nix: writeShellApplication 1, 0 at" in r.stderr
            and "e.nix: exec-inline-shell 2, 1 at" in r.stderr, f"glue, Nix writers and Exec: {r.stderr}")
+    reset()
+    (repo / "flake-modules").mkdir()
+    (repo / "flake-modules" / "x-check.nix").write_text(EXTEND)
+    (repo / "m.nix").write_text(EXTEND.replace("h.extendModules", '"extendModules"'))
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "flake-modules/x-check.nix: extendModules 1, 0 at" in r.stderr
+           and "m.nix" not in r.stderr, f"glue, a new check file with one extendModules call: {r.returncode} {r.stderr}")
+    rows("flake-modules/x-check.nix", "extendModules\t1\t#2433\twhen the check evaluates the module alone\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, an extendModules row up to its count: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "an extendModules call")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "flake-modules" / "x-check.nix").write_text(EXTEND + "\n")
+    r = glue()
+    expect(r.returncode == 0 and "totals extendModules: 1" in r.stdout,
+           f"glue, a file kept at its base count: {r.returncode} {r.stdout} {r.stderr}")
+    (repo / "flake-modules" / "x-check.nix").write_text(EXTEND.replace("[ ]", "(h.extendModules { modules = [ ]; })"))
+    r = glue()
+    expect(r.returncode == 1 and "flake-modules/x-check.nix: extendModules 2, 1 at" in r.stderr,
+           f"glue, a second call over the base and its row: {r.returncode} {r.stderr}")
+    git(repo, "reset", "-q", "--hard", "HEAD~1")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
     allow = rows("scripts/a.py", "python\t3\t#1116\twhen a.py goes\n")
