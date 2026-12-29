@@ -128,9 +128,13 @@ acerPkgs.testers.runNixOSTest {
           print(f"assistant-maps-vm: slice MemoryMax {machine.succeed('systemctl show -P MemoryMax assistant-maps.slice').strip()}")
 
       with subtest("only root and the assistant user open the port"):
-          machine.succeed(f"curl -s -o /dev/null -m 5 http://127.0.0.1:{PORT}/mcp")
-          machine.succeed(f"runuser -u assistant -- curl -s -o /dev/null -m 5 http://127.0.0.1:{PORT}/mcp")
-          machine.fail(f"runuser -u probe -- curl -s -o /dev/null -m 5 http://127.0.0.1:{PORT}/mcp")
+          listing = shlex.quote(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}))
+          probe = f"curl -sSf -m 10 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d {listing} {MCP}"
+          assert "plan_trip" in machine.succeed(probe)
+          assert "plan_trip" in machine.succeed(f"runuser -u assistant -- {probe}")
+          status, out = machine.execute(f"runuser -u probe -- {probe}")
+          assert status != 0 and "plan_trip" not in out, f"assistant-maps-vm: a non-assistant user reached the maps port: {status} {out}"
+          print(f"assistant-maps-vm: the probe user's call: rc {status} {out.strip()[:120]}")
 
       with subtest("as on acer: the tools are listed, both searches answer not configured, nothing is requested, no tiles"):
           idle = int(machine.succeed(f"cat {SLICE}/memory.current").strip())
