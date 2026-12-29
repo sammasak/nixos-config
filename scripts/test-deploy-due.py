@@ -24,8 +24,9 @@ target or a cache has, signed by a trusted key, are not counted, nor is anything
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
 its own substituters and keys, never the target's; a failing cache makes the count unknown; every cache answers
 Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
---refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs asks the builder window and its
-nodes only above 0 heavy builds or unknown, and leaves a known count that --run reuses.
+--refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs passes when the store (this host's
+with --build-on local, else the target's over ssh-ng) already holds deploy.nodes.HOST.profiles.system.path at the due
+rev, and otherwise, or when that path does not evaluate, asks the builder window and its nodes (#2354).
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
