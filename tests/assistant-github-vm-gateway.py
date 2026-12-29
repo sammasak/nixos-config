@@ -3,6 +3,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port, log = int(sys.argv[1]), sys.argv[2]
+MARK = sys.argv[3].encode() if len(sys.argv) > 3 else None
 REPLY = "assistant-github-vm-reply"
 
 
@@ -23,7 +24,7 @@ class Gateway(BaseHTTPRequestHandler):
         request = json.loads(body)
         tools = [t.get("function", {}).get("name") for t in request.get("tools") or []]
         with open(log, "a") as f:
-            f.write(json.dumps({"bytes": len(body), "tools": tools}) + "\n")
+            f.write(json.dumps({"bytes": len(body), "tools": tools, "marked": MARK is not None and MARK in body}) + "\n")
         self.reply({
             "id": "assistant-github-vm",
             "object": "chat.completion",

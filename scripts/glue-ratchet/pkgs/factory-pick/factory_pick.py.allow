@@ -4,7 +4,17 @@ python	+8	#2101	the Prove-retry: count per head and main, so a proof that found 
 python	+20	#2111	the transition events: each picker-owned move prints one factory-transition line and counts in a textfile (#2111); retire with its base row
 python	+17	#2216	the --stamp textfile: the tick's seconds and the count of ticks past the deadline, carried from the last stamp, beside the time of success the unit's gawk wrote before; retire with the base row
 python	+8	#2176	the Unmatched: count and the second-tick reap of a slot whose pane runs another item than its closed claim, with the pane's task snapshot first, and a pane_not_found on /exit counted as exited (#2176)
+python	+1	#2139	the deploy repository named once, so the merge edge can carry its deploy_repo guard (#2139)
 python	+12	#2176	the Waits: result of an idle-restart its ExecCondition skipped in this start (~/work empty), retried next tick for up to 90 min after the claim's last comment, then Stuck, and the free of a slot with no pane and an empty work dir under the heavy-work lock (#2176)
 python	+43	#2298	the free of a slot with leftover work, no pane and no open claim, through its last claim on a recently closed item read only while such a slot exists, and a reap still waiting on /exit as a wait, not a failed tick (#2298)
 python	+8	#2298	the leftover free of a slot whose open claim was already freed, by the task of the last Unmatched: pane after that Freed: (acer dev1, 27 Dec) (#2298)
 python	+11	#2320	the leftover free of a slot whose claim was already freed with no Unmatched: pane, by the one work entry worker_work_entry_info names (acer dev1 and dev2, 28 Dec), and the shared Prometheus sample read (#2320)
+python	+10	#2320	the WIP count read from factory_wip_batches_total when the exporter writes it, a non-count unknown (#2320)
+python	+2	#2320	the agent:no-auto-merge kill switch and the grade's Evidence: line quoted in the picker's squash-merge comment (#2320 slice 1)
+python	+12	#2324	the power window of a slot host read from its slot entry, so a windowed host is read only inside it, from 15 min after its wake, and gets no implement or fix in the 90 min before its off time (msi, 28 Dec); retire with the base row
+python	+28	#2324	the reap and free of a slot whose newest claim, read from open and closed items, closed while its pane stayed in the session of the task its one work entry names (acer dev2, #2313, 28 Dec), and one line for each slot with work left that the tick does not free (#2324)
+python	+4	#2320	the sub-9 grade in a PR review or review comment refused in the tick and the merge re-read (rule 2, #2320 gap 3)
+python	+1	#2320	the hotfix label first in the job order (#2320 slice 3)
+python	+55	#2402	the merge only inside a review claim the picker recorded in --reviews with its comment id, slot and head, the slot one of --slots and the head the PR's, and the more-than-one-Grade: refusal inside that claim (#2402 merged with no row, 29 Dec)
+python	+12	#2397	an open review claim (a review Slot: claim with no later Done: (any slot's, as closing reads it) and no Timeout: of its slot after it) refused in the tick and the merge re-read (#2381 merged under one, 28 Dec)
+python	+30	#2396	the unsigned Grade survives: line posted after the head's proof accepted in place of a new grade when the head's parents, read by API, are the graded sha and a commit on main, and an ungraded clean-merge head proved before a review (rule 2, #2396)

@@ -127,7 +127,7 @@ rec {
         )
         "${name}: a machine endpoint must grant no person, stay off the launcher and admit no visitor network"
     ++
-      optional ((e.groups or [ ]) != [ ] && !(l.eligible or false))
+      optional (name != "@apex" && (e.groups or [ ]) != [ ] && !(l.eligible or false))
         "${name}: grants ${toString e.groups} but is hidden from the launcher, so a reachable app shows no card"
     ++ optional (
       (l.eligible or false) && ((l.path or null) == null || (e.groups or [ ]) == [ ])
@@ -168,7 +168,7 @@ rec {
     ++ map (n: "${n} is served but its access rule is inactive") (
       intersectLists sites (subtractLists active (attrNames table.sites))
     )
-    ++ optional (table.apex.status != "inactive") "@apex: stays inactive until it has its own route"
+    ++ optional table.apex.launcher.eligible "@apex: is the page the cards sit on, so it is never a card"
     ++ concatMap (
       n:
       optional (!named ? ${n}) "${n}: a fleet-only row names no row"
@@ -183,4 +183,23 @@ rec {
       ) "${n}: enforced by fleet credential alone, so it must be listed fleet-only"
     ) (attrNames named)
     ++ denied;
+
+  apexFailures =
+    table: edge:
+    optional ((table.apex.status == "active") != edge.served)
+      "@apex: the edge ${
+        if edge.served then "serves" else "does not serve"
+      } the apex, but its row is ${table.apex.status}"
+    ++
+      optional
+        (edge.served && table.apex.networks != (if edge.lanOnly then [ "lan" ] else table.networks))
+        "@apex: admits ${toString table.apex.networks}, but the edge ${
+          if edge.lanOnly then "answers the LAN alone" else "has no network guard"
+        }"
+    ++
+      optional (sorted table.apex.groups != sorted edge.groups)
+        "@apex: grants ${toString (sorted table.apex.groups)}, but the domain gate admits ${toString (sorted edge.groups)}"
+    ++ map (p: "@apex: the domain gate also admits by policy ${p}, which no row models") (
+      subtractLists [ "superusers" ] edge.policies
+    );
 }

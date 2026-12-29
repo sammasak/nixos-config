@@ -189,8 +189,10 @@ in
         # The complete intended set — anything not listed here is uninstalled.
         # Declared here because interactive `/plugin` toggles cannot save
         # against the read-only settings.json.
-        "superpowers@claude-plugins-official" = true;
         "rust-analyzer-lsp@claude-plugins-official" = true;
+      }
+      // lib.optionalAttrs (!worker.enable) {
+        "superpowers@claude-plugins-official" = true;
         "frontend-design@claude-plugins-official" = true;
         # in daily use as a slash command, which a grep for Skill invocations does not see: keep it
         "ralph-loop@claude-plugins-official" = true;

@@ -6,7 +6,7 @@ let
     extra:
     (acer.extendModules {
       modules = [
-        { homelab.assistant.github.configFile = fixture; }
+        { homelab.assistant.github.configFile = lib.mkForce fixture; }
         extra
       ];
     }).config;
@@ -24,7 +24,8 @@ let
     assistantMax = c.systemd.services.assistant.serviceConfig.MemoryMax;
     expendable = c.sam.memory.expendable ? "assistant-github.slice";
   };
-  absent = facts acer.config;
+  live = facts acer.config;
+  keyFile = builtins.pathExists ../secrets/github/assistant-read.yaml;
   on = present { };
   onFacts = facts on;
   unit = on.systemd.services.assistant-github.serviceConfig;
@@ -50,15 +51,20 @@ in
         assistant-github-eval =
           assert lib.assertMsg
             (
-              !absent.unit
-              && !absent.secret
-              && absent.server == null
-              && absent.connections == [ ]
-              && !absent.attached
-              && absent.assistantMax == "1920M"
-              && !absent.expendable
+              if keyFile then
+                live.unit && live.secret && live.server != null && live.expendable && live.assistantMax == "1920M"
+              else
+                !live.unit
+                && !live.secret
+                && live.server == null
+                && live.connections == [ ]
+                && !live.attached
+                && live.assistantMax == "1920M"
+                && !live.expendable
             )
-            "assistant-github-eval: acer without secrets/github/assistant-read.yaml declares a GitHub server, secret, connection or tool: ${builtins.toJSON absent}";
+            "assistant-github-eval: acer does not follow secrets/github/assistant-read.yaml (${
+              if keyFile then "present" else "absent"
+            }): with it a GitHub server, its secret and its slice; without it none of them: ${builtins.toJSON live}";
           assert lib.assertMsg
             (
               failed on == [ ]
@@ -139,6 +145,16 @@ in
               ];
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-github-vm: a write tool is served" ];
+        };
+        assistant-github-vm-legacy-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-github-vm-legacy-seed";
+          drv =
+            (test {
+              systemd.services.assistant.environment.DEFAULT_MODEL_PARAMS = ''{"function_calling":"legacy"}'';
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-github-vm: a chat with a tool server selected is not one model request carrying its tools"
+          ];
         };
       };
     };

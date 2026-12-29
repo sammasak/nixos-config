@@ -117,7 +117,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   on the PR by a slot with no earlier `implement` or `fix` claim on it or its issue, and before that claim's `Done:` or the next claim; any other grade line is ignored. At three grades, the last under 9, the PR is labelled
   `agent:pool-parked`. An issue with a linked open PR is no triage or implement job. Pi slots take `triage` and
   `review` and fill first; dev slots take all four. `implement` and `fix` wait while factory-outcomes' textfile shows
-  the WIP limit of PRs awaiting live (2 by day, 1 in the fleet's night), or is missing, stale or not finite.
+  the WIP limit (2 by day, 1 in the fleet's night) of deployed batches awaiting live, `factory_wip_batches_total`, or,
+  while the textfile lacks that series, of PRs awaiting live; or when it is missing, stale or not finite, or the batch
+  total is no count.
 - **Bound.** A claim is fruitless when no valid closing comment follows it before the next claim and it is no longer
   in flight (a latest claim on a slot outside `--slots` counts as in flight: the pass cannot see it); an implement claim closed with `Next: none`, or with `Next: review` and no open linked PR; a review
   claim closed with no counted grade; or a fix claim closed with the PR's head still that of the last grade before
@@ -194,9 +196,9 @@ after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is l
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
-`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
-`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
-build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
+`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of acer and msi and on asus's dev1 alone, msi and asus inside their power window, for
+`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's dev1 has no GPU device and its 4 GiB `environments.slice`
+kills a job's build that outgrows it before Paddock feels it. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
 repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
 (#2176): the first comments `Unmatched: <host>-<slot>` and `Pane: <repo>#<N>` on the claimed item, the next exits the
 pane and frees the slot with the snapshot of the pane's task `<repo>-<N>` before the reset, so the reset still refuses
@@ -363,10 +365,11 @@ only when the slot's snapshot holds it: take a
 fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
 stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
 target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
-times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
+times and sizes count for nothing. A path the snapshot lacks may go only when it lies in a worktree directly under the
+task dir, `repo` or another dir holding a `.git` (a reviewer's `merge-wt`, #2275), a component of it below that root is a
 real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
-exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
-`repo` down to it is a git dir (a `.git` entry in any case, a `packed-refs`, `gitdir` or `commondir` file, `HEAD`
+exclusions, which the `worker-reset` check holds equal), `git ls-files` in that worktree lists nothing there as tracked or as untracked and not ignored, and no dir
+below the worktree's root down to it is a git dir (a `.git` entry in any case, a `packed-refs`, `gitdir` or `commondir` file, `HEAD`
 with `objects` or `refs`, or a `refs` holding `heads`, so rustdoc's module dir `refs/` is no git dir, #1872) and the path is no git pack, index or reverse index (by name and magic) and no
 loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,

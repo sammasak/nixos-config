@@ -38,6 +38,7 @@ let
     || minutes calendar + timeout * 60 <= minutes power.off && minutes calendar >= minutes power.wake;
   laneUnit = description: window: extra: {
     inherit description;
+    restartIfChanged = false;
     path = [
       config.nix.package
       pkgs.git

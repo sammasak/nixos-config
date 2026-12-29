@@ -44,7 +44,7 @@ let
     };
     paths."/{host}-{check}".get = {
       operationId = "fleet_status";
-      description = "Read one status check of the owner's NixOS host, read-only. uptime: uptime and load; failed: failed systemd units; generation: the running system's store path. msi-ms7758 and asus-b460m are not reachable.";
+      description = "Read one status check of the owner's NixOS host, read-only. uptime: uptime and load; failed: failed systemd units; generation: the running system's store path; factory: the software factory's metrics (item counts by state, worker slots, WIP batches, PRs awaiting a live check, unattended merges, PRs merged in 24 h, the picker's last tick), answered by lenovo-21CB001PMX only. msi-ms7758 and asus-b460m are not reachable.";
       parameters = [
         {
           name = "host";

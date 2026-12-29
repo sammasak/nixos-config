@@ -51,6 +51,10 @@ def wifi(new: str, old: Callable[[], str]) -> str:
 
 
 ROTATIONS = {
+    "brave-search": Rotation(
+        "homelab/brave-search.yaml", ("key",), "https://api-dashboard.search.brave.com/app/keys",
+        "create a Search API key (a card is required; the monthly free credit covers light use), paste it",
+        re.compile(r"[A-Za-z0-9_-]{20,}")),
     "claude": Rotation(
         "claude/oauth.yaml", ("claude_oauth_token",), "https://claude.ai/login",
         "sign in, run `claude setup-token` in a second ssh session, paste the sk-ant-oat01- token it shows",

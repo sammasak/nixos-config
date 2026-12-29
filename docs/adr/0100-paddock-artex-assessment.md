@@ -416,7 +416,10 @@ The per-run "Process and state" list does not apply by reference. This is the st
 - **PostgreSQL** inside the container, one auth line, `local artex artex peer`. No password exists.
 - **Environment, a named list held by a build check.** Set: `ARTEX_PG_DSN` (the socket), `ARTEX_JWT_KEY_DIR`,
   `ARTEX_LLM_PROVIDER=ollama`, `ARTEX_LLM_BASE_URL` (from the fleet listener), `ARTEX_LLM_MODEL` (from
-  `homelab.paddock`), the four budget variables below, `NORMA_DISABLE_RIPGREP=1`, `ARTEX_METRICS_ADDR` (see
+  `homelab.paddock`), the four budget variables below, `NORMA_DISABLE_RIPGREP=1`, `ARTEX_SKILL_DIR` (an empty
+  directory in the store: the default, `skills` beside the binary, is in the read-only store and does not exist, so
+  `GET /api/skills` answered 500, #2269; the empty one lists no skill, gives the agents none and takes no write),
+  `ARTEX_METRICS_ADDR` (see
   "Metrics"), and the three edge identity settings: `ARTEX_EDGE_USER_HEADER=X-Authentik-Username`,
   `ARTEX_EDGE_PEERS=10.234.0.1` and `ARTEX_EDGE_USERS` from `homelab.artex.edgeUsers` (see "Sign-in"). Nothing
   else. In particular
@@ -540,7 +543,8 @@ untouched. For each served route one concrete instance must arrive unchanged.
 
 **How the served `GET` handlers were vetted.** Each handler body was searched for a subprocess, an outbound
 request, a file write, a settings write and an engine start. Three matches, all harmless: a temp directory
-removed after an export (`server/server.go:2443`), the skills directory created if missing, and an error name.
+removed after an export (`server/server.go:2443`), the skills directory created if missing (a no-op: it is the
+empty store directory `ARTEX_SKILL_DIR` names), and an error name.
 The search did not follow calls into helpers, and it missed one that the review found: `GET /api/health` with a
 session calls the update check, which asks api.github.com when `ARTEX_UPDATE_CHECK` is set
 (`server/server.go:1086`, `server/update_check.go:18-44`). The variable is not in the standing environment list

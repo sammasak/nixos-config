@@ -6,6 +6,15 @@
 }:
 let
   port = 8888;
+  inherit (lib) mkOption types;
+  braveKeyFile = config.homelab.assistant.search.braveKeyFile;
+  brave = braveKeyFile != null;
+  keyless = [
+    "bing"
+    "seznam"
+    "mwmbl"
+  ];
+  engines = keyless ++ lib.optional brave "braveapi";
   secret = "/run/assistant-search.env";
   nft = lib.getExe pkgs.nftables;
   table = pkgs.writeText "assistant-search-port.nft" ''
@@ -18,27 +27,49 @@ let
       }
     }
   '';
-  pinned = {
-    ENABLE_WEB_SEARCH = "True";
-    WEB_SEARCH_ENGINE = "searxng";
-    SEARXNG_QUERY_URL = "http://127.0.0.1:${toString port}/search";
-    WEB_SEARCH_RESULT_COUNT = "3";
-    BYPASS_WEB_SEARCH_WEB_LOADER = "True";
-    BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
-    USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
-    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "legacy"; };
+  settings = {
+    web.search = {
+      enable = true;
+      engine = "searxng";
+      searxng_query_url = "http://127.0.0.1:${toString port}/search";
+      result_count = 3;
+      bypass_web_loader = true;
+      bypass_embedding_and_retrieval = true;
+    };
+    models.default_params.function_calling = "native";
   };
+  pinned = {
+    USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
+    CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
+  };
+  expected =
+    pinned
+    // (pkgs.openWebuiSettings.render {
+      inherit settings;
+      secretFiles = { };
+    }).environment;
   env = config.systemd.services.assistant.environment;
-  overridden = lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned);
+  overridden = lib.filter (n: env.${n} or null != expected.${n}) (lib.attrNames expected);
   after = {
     requires = [ "assistant-search-secret.service" ];
     after = [ "assistant-search-secret.service" ];
   };
 in
 {
-  imports = [ ./assistant.nix ];
+  imports = [
+    ./assistant.nix
+    ./assistant-settings.nix
+  ];
+
+  options.homelab.assistant.search.braveKeyFile = mkOption {
+    type = types.nullOr (types.strMatching "/.+");
+    default = null;
+    description = "An environment file outside the store with BRAVE_API_KEY, the owner's Brave Search API key; searx-init substitutes it into SearXNG's runtime settings and the braveapi engine is enabled. Null: no braveapi engine, only the keyless engines.";
+  };
 
   config = lib.mkIf config.homelab.assistant.enable {
+    homelab.assistant = { inherit settings; };
+
     sam.memory.expendable."assistant-search.slice" =
       "the assistant's web search: stateless, so a kill fails one search and the unit restarts; the assistant keeps answering";
 
@@ -46,21 +77,18 @@ in
       enable = true;
       environmentFile = secret;
       settings = {
-        use_default_settings.engines.keep_only = [
-          "duckduckgo"
-          "brave"
-          "bing"
-        ];
-        engines = [
-          {
-            name = "brave";
+        use_default_settings.engines.keep_only = engines;
+        engines =
+          map (name: {
+            inherit name;
             disabled = false;
-          }
-          {
-            name = "bing";
+          }) keyless
+          ++ lib.optional brave {
+            name = "braveapi";
             disabled = false;
-          }
-        ];
+            inactive = false;
+            api_key = "$BRAVE_API_KEY";
+          };
         outgoing = {
           request_timeout = 4.0;
           max_request_timeout = 6.0;
@@ -103,7 +131,14 @@ in
           ];
         };
       };
-      searx-init = after;
+      searx-init = after // {
+        serviceConfig.EnvironmentFile = lib.mkIf brave (
+          lib.mkForce [
+            secret
+            braveKeyFile
+          ]
+        );
+      };
       searx = after // {
         serviceConfig = {
           Slice = "assistant-search.slice";
@@ -135,6 +170,10 @@ in
           && !config.services.searx.openFirewall
           && !config.services.searx.configureUwsgi;
         message = "homelab assistant search: SearXNG must listen on 127.0.0.1 only, from its own searx.service.";
+      }
+      {
+        assertion = !brave || !lib.hasPrefix builtins.storeDir braveKeyFile;
+        message = "homelab.assistant.search.braveKeyFile holds the owner's Brave Search API key and must lie outside the Nix store.";
       }
       {
         assertion = overridden == [ ];

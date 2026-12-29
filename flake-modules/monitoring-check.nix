@@ -592,6 +592,7 @@ in
               cd rules
               cp ${homelabRules.file} homelab.yaml
               cp ${paddockRules.file} paddock.yaml
+              cp ${(import ../modules/homelab/monitoring/rules/factory.nix { inherit lib; }).file} factory.yaml
               cd tests
               substituteInPlace paddock.yaml --replace-fail @STABLE_ARM@ ${paddockArms.stem paddockArms.stable}
               for t in *.yaml; do promtool test rules "$t"; done

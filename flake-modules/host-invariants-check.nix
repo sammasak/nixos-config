@@ -326,8 +326,33 @@ in
           let
             c = hosts.asus-b460m.config;
             user = c.systemd.slices.user.sliceConfig;
+            pool = c.systemd.slices.environments.sliceConfig;
             msg = "hosts/asus-b460m: with homelab.paddock on";
             x = expect "ram-budget-asus";
+            gpuPaths =
+              c:
+              lib.concatMap (
+                n:
+                let
+                  ct = c.containers.${n};
+                  sc = c.systemd.services."container@${n}".serviceConfig;
+                in
+                map (d: d.node) ct.allowedDevices
+                ++ lib.concatLists (
+                  lib.mapAttrsToList (k: b: [
+                    k
+                    (toString (b.hostPath or ""))
+                    (toString (b.mountPoint or ""))
+                  ]) ct.bindMounts
+                )
+                ++ ct.extraFlags
+                ++ lib.concatMap (k: lib.toList (sc.${k} or [ ])) [
+                  "DeviceAllow"
+                  "BindPaths"
+                  "BindReadOnlyPaths"
+                ]
+              ) (lib.attrNames c.services.devEnvironments.instances);
+            gpuFree = c: !lib.any (p: builtins.match ".*(nvidia|/dri|opengl-driver).*" p != null) (gpuPaths c);
           in
           assert x "asus's RAM assertion holds" (!fails msg c);
           assert x "user.slice is throttled before its 2G cap" (
@@ -343,6 +368,41 @@ in
             fails msg (
               extend "asus-b460m" [
                 ({ lib, ... }: { systemd.slices.user.sliceConfig.MemoryMax = lib.mkForce (3 * GiB); })
+              ]
+            )
+          );
+          assert x "the dev guests' pool is capped at 4G, with at most a quarter of it as swap" (
+            pool.MemoryMax == 4 * GiB
+            && pool.MemoryMax == c.services.devEnvironments.pool.memory
+            && pool.MemorySwapMax * 4 <= pool.MemoryMax
+            && lib.all (n: c.systemd.services."container@${n}".serviceConfig.Slice == "environments.slice") (
+              lib.attrNames c.services.devEnvironments.instances
+            )
+          );
+          assert x "no dev guest is allowed or bound an nvidia, dri or driver-library path" (gpuFree c);
+          assert x "seeded: an nvidia node allowed to dev1 is caught" (
+            !gpuFree (
+              extend "asus-b460m" [
+                {
+                  containers.dev1.allowedDevices = [
+                    {
+                      node = "/dev/nvidia0";
+                      modifier = "rw";
+                    }
+                  ];
+                }
+              ]
+            )
+          );
+          assert x "seeded: /dev/dri bound into dev1 is caught" (
+            !gpuFree (
+              extend "asus-b460m" [
+                {
+                  containers.dev1.bindMounts."/dev/dri" = {
+                    hostPath = "/dev/dri";
+                    isReadOnly = false;
+                  };
+                }
               ]
             )
           );
@@ -437,6 +497,7 @@ in
         build-bounds-acer-swift =
           let
             c = hosts.acer-swift.config;
+            d = c.systemd.services.nix-daemon.serviceConfig;
             x = expect "build-bounds-acer-swift";
             pool = bytes c.systemd.slices.environments.sliceConfig.MemoryMax;
             units = lib.mapAttrs (
@@ -448,7 +509,14 @@ in
               ({ lib, ... }: { services.devEnvironments.instances.dev1.memory.max = lib.mkForce "8G"; })
             ];
           in
-          assert daemonBound "acer-swift" "6G";
+          assert daemonBound "acer-swift" "10G";
+          assert x
+            "acer-swift's daemon high mark is at least the 9G an Open WebUI frontend build peaked at (#2415) and below its max, in a slice capped as the daemon (${toString d.MemoryHigh}, ${toString d.MemoryMax}, ${toString c.systemd.slices.system-nixwork.sliceConfig.MemoryMax})"
+            (
+              bytes d.MemoryHigh >= 9 * GiB
+              && bytes d.MemoryHigh < bytes d.MemoryMax
+              && c.systemd.slices.system-nixwork.sliceConfig.MemoryMax == d.MemoryMax
+            );
           assert x
             "every slot directly in environments.slice (${toString (lib.attrNames slots)}) is killed at its own MemoryMax, which with every other instance's reserve fits in the pool, so one slot's evaluation cannot bring the slice to its ceiling while its neighbours hold their reserves"
             (

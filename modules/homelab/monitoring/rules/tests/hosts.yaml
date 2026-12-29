@@ -26,6 +26,28 @@ tests:
       - eval_time: 26m
         alertname: NodeChronicNotReady
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'node:pressure_memory_full:ratio5m{node="acer-swift"}'
+        values: '0.1x4 0.8x25 0.1x10'
+      - series: 'node:pressure_memory_full:ratio5m{node="lenovo-21CB001PMX"}'
+        values: '0.4x40'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: NodeMemoryStalled
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: NodeMemoryStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "acer-swift has stalled on memory for 15 minutes"
+              description: "Every task on acer-swift was stalled on memory 80% of the last 5 minutes, over 50% for 15 minutes: the host is thrashing short of an OOM kill. Run systemd-cgtop -m -n 1 and cat /proc/pressure/memory there for the cgroup holding it."
+              query: 'node:pressure_memory_full:ratio5m{node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememorystalled"
+      - eval_time: 35m
+        alertname: NodeMemoryStalled
+        exp_alerts: []
   # one OOM kill at 11m: pending for 2 minutes, so UnitOOMKilled's journal line can inhibit it
   - interval: 1m
     input_series:

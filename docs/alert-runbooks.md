@@ -71,6 +71,14 @@ for the same host, which names the unit; so it pages alone only for a kill whose
 First: on the host, `journalctl -k --since -1h | grep -i 'killed process'` names the process and its cgroup.
 Do not: raise a `MemoryMax` before the journal shows which unit hit it.
 
+## NodeMemoryStalled
+
+Fires: `node:pressure_memory_full:ratio5m` (PSI memory full, every task stalled) over 0.5 for 15 minutes. A host
+thrashing on reclaim answers its scrape and kills nothing, so NodeOOMKill stays silent.
+First: on the host, `systemd-cgtop -m -n 1` and `cat /proc/pressure/memory`; the cgroup at its `MemoryHigh` or the
+host short of memory is the one to pause.
+Do not: kill a slot's work to clear it; pause it.
+
 ## UnitOOMKilled
 
 Fires: systemd logged "A process of this unit has been killed by the OOM killer" for a system unit in the last 15
@@ -88,6 +96,10 @@ Fires: a service, socket, timer, target or path unit is in the failed state for 
 (cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
+A `deploy-<host>.service` on lenovo also pages at once (`homelab.failurePages`). When main broke the host's build
+(#2299, lenovo's mypy, 80 min on 27 Dec), revert the newest merge that touches the failing package (`gh pr` for that
+merge, `git revert -m 1 <merge>` on a branch, one PR) rather than fix forward under a failing deploy; the factory map's
+row 5 counts the hosts.
 
 ## FlakeCheckHostDeferred
 
@@ -105,6 +117,8 @@ Fires: the newest `mode=scheduled` gate record of a host in 7 days says `result=
 (`node:flake_check_gate_red:last7d`, recorded by Loki's ruler from the platform records). It clears when a later
 scheduled run passes, the retry of the same head included. The check units themselves never show as failed:
 they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
+The description names the checks with a gate failure in 24 h (`shipping_gate_step_last_failure_timestamp_seconds`,
+step `nixos-flake-check`, from lenovo's shipping metrics; #2324 row 9), and none recorded when that series is empty.
 First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
 `jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
 in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
@@ -113,12 +127,19 @@ Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
 
 ## FlakeCheckStuck
 
-Fires: `flake-check.service` has been activating for 6 hours. It runs its check units one at a time, each holding
+Fires: `flake-check.service` has been activating for 4 hours. It runs its check units one at a time, each holding
 the heavy-work lock only while it runs (up to 6 hours' wait per unit, each wait in its gate-step record's
 `wait_seconds`), so reviews interleave and stretch the run; `TimeoutStartSec` kills it at 12 hours, and its
 `ExecStopPost` stops the check units with it.
 First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
 and `journalctl -u flake-check -n 50`.
+
+## DeployUnitStuck
+
+Fires: a `deploy-<host>` oneshot on the deployer has been activating for 30 minutes: waiting on
+`/run/deploy/lane.lock`, a build, the target's `is-system-running --wait` or its live check (`TimeoutStartSec` kills
+it later). Its `-failed`, `-reboot` and `-reboot-pending` units are left out.
+First: on the deployer, `journalctl -u deploy-<host> -n 50` and `systemctl list-units 'deploy-*'`.
 
 ## FlakeCheckTimerSilent
 
@@ -155,8 +176,9 @@ gets a ticket naming the patch it hit.
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
 newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, GitHub calls it `MERGEABLE` (not
 `CONFLICTING` or `UNKNOWN`), its repository is read as not paused (no open issue labelled `agent:pool-pause`, the
-whole issue list read: `factory_repo_paused` 0), and that verdict is over 15 min old. A push, a lower verdict on the
-head, a conflict or a pause clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+whole issue list read: `factory_repo_paused` 0), no review claim on it is open (a `Slot:`/`Job: review` comment with
+no `Done:` or `Timeout: <slot>` after it, #2397), and that verdict is over 15 min old. A push, a lower verdict on the
+head, a conflict, a pause or a new review claim clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
 page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging; the
 shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears it within one exporter run, one
@@ -180,11 +202,22 @@ for the PR; then take the reading and post the `Live:` line.
 ## FactoryStateOverLimit
 
 Fires: for 15 min, `factory_state_oldest_seconds` (pkgs/factory-outcomes on lenovo) says the oldest item of herman,
-nixos-config or skills in `review` is over 90 min (twice its 45 min limit in `LIMITS`) or in `merged_not_live` over
-180 min (twice 90 min). One alert per repo and state, not per item, to homelab-improvements and not to the owner.
-Other repositories are left out: paddock holds a review item days old that would fire for ever.
-First: for review, `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head and a reviewer on a free
-slot; for merged_not_live, the FactoryNotLiveOnHost runbook above.
+nixos-config or skills in a work-item state has waited over twice that state's limit in
+pkgs/factory-machine/table.json (`states`; for running the largest of its `sizes`, 120 min), each state the exporter
+ages (`ITEM_STATES`: not untriaged or unlinked, which an item enters first).
+modules/homelab/monitoring/rules/factory.nix renders the rule from the table, so every state with a limit has a term
+and a changed limit moves the threshold. One alert per repo and state, not per item, to homelab-improvements and not
+to the owner. Other repositories are left out: paddock holds a review item days old that would fire for ever. The
+series has no class label, so a `needs-owner`, `epic` or `tracking` hold older than 14 days fires the hold alert too,
+though the exporter gives those no limit: read `factory_state_items{state="hold"}` and the repo's holds.
+First, by `state`:
+- review: `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head, and a reviewer on a free slot.
+- merged_not_live: the FactoryNotLiveOnHost runbook above.
+- ready: no slot took it; read FactoryReadyUnclaimed and `factory_slots`.
+- running: the claim is past the picker's `Timeout:`; read the slot and its host's power window.
+- fix: the newest grade on the head is under 9; start a fix job.
+- mergeable: merge it under rule 2 (FactoryPrReadyToMerge), or say on the PR why not.
+- hold: read its reason; clear it and relabel ready, close it with `Drop:`, or record the owner gate.
 
 ## FactoryPinBehind
 
@@ -215,8 +248,10 @@ prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The li
 
 ## FactoryPickStale
 
-Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 15 min old; the picker's `--stamp` writes it
-after each tick that succeeded, every 5 min, so three ticks in a row failed or did not run.
+Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 10 min old; the picker's `--stamp` writes it
+after each tick that succeeded, every 5 min, and a tick takes at most 150 s, so at least one tick failed or did not run
+(#2324 row 6: a tick exited 1 on a slow /exit for 3 ticks). In the 3 days to 28 Dec the age passed 10 min for 25
+minutes in all and never passed 15 min.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
 `herdr --machine` call or `gh` exiting non-zero, the unit's MemoryMax).
 It goes to homelab-improvements, not the owner page, so the night mute does not hold it.
@@ -286,8 +321,10 @@ First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.s
 ## FactoryBranchWithoutPr
 
 Fires: for 5 min, a branch under `refs/heads/pool/` of a `--repos` repository holds commits its default branch lacks,
-is the head of no pull request (any state) at its tip commit, and its head commit is over 30 min old
-(`factory_pool_branch_without_pr_oldest_seconds`, `factory_pool_branches_without_pr`). A worker pushed and opened no
+is the head of no pull request (any state) at its tip commit, and its head commit is over 30 min and under 14 days old
+(`factory_pool_recent_branch_without_pr_oldest_seconds`; all ages: `factory_pool_branch_without_pr_oldest_seconds`,
+`factory_pool_branches_without_pr`). Older strays stay counted there but no longer fire it, so it shows new ones and no
+branch need be deleted (#2319). A worker pushed and opened no
 PR: one with no gh sat 5 h (#2091). Only pool branches count, so the owner's own branches never fire it. Who acts: the
 coordinator, by opening the PR from the branch, until the outbox relay of #2091 does. A failed or cut read is
 `factory_outcomes_source_failed` or `_truncated` with source `<repo>-branches`. It goes to homelab-improvements.
@@ -296,7 +333,7 @@ First: `gh api repos/sammasak/<repo>/branches --paginate -q '.[].name' | grep '^
 
 ## FactorySlotStuck
 
-Fires: for 30 min, a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
+Fires: for 15 min (#2324 row 2: a slot with leftover work and no pane sat 81 min), a slot holds work entries with no live claim (`factory_slots{state="stuck"}`) and its guest's CPU
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
 background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
@@ -311,6 +348,165 @@ none) has not risen. A delivery ageing out of the window lowers the count and do
 The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
+
+## FactoryFixRoundsOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item fix head_pushed row than 3 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 fix rounds,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and factory-outcomes observes this row, so it is counted today. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="fix",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the item with the most fix rounds (the most Grade: comments on its PR), then park it or hold it with a
+comment naming why it loops.
+
+## FactoryMergeableReviewOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item mergeable head_pushed row than 3 times the
+items dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 pushes after a
+passing grade, `pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The
+counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and factory-outcomes observes this row, so it is counted today. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="mergeable",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the PR whose head moved most after a 9/10 grade, then merge it on its graded head or hold it.
+
+## FactoryProofOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item mergeable prove row than 3 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 proofs,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the picker owns this row but fires no edge for prove, so it has no series
+today and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="mergeable",event="prove"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the PR proved most often and read why its proof did not lead to a merge, then merge it or hold it.
+
+## FactoryImplementOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item ready implement row than 3 times the items
+triaged to ready (work-item untriaged close to ready), floored at 1: at least one went past the row's bound (3
+implement dispatches, `pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under
+it. The counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile; the picker fires this row and the triage row, so both are counted today. An
+item labelled ready by hand skips triage and is not in the denominator, so many of those can fire it early. It goes
+to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="untriaged",event="close",to="ready"}[7d])) or vector(0), 1)`,
+then find the item dispatched most often (the most claims on its issue), then hold it with a comment naming why its
+runs do not finish.
+
+## FactoryReviewClosedOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item review closed row than 2 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (2 closed PRs,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the coordinator owns this row and fires no edge, so it has no series today
+and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="closed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the issue with the most closed PRs, then rewrite its scope or hold it.
+
+## FactoryHoldReleasedOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item hold released row than 3 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 releases,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and factory-outcomes observes this row, so it is counted today. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="hold",event="released"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the item released from hold most often, then leave it on hold until the owner decides it.
+
+## FactorySlotOffOverBound
+
+Fires: in a day `factory_transition_total` rose more on the slot free host_off row than 1 times the slots
+(factory_slots), floored at 1: at least one went past the row's bound (1 host_off per slot per day,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the coordinator owns this row and fires no edge, so it has no series today
+and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="slot",from="free",event="host_off"}[1d])) / clamp_min(sum(factory_slots{job="node-exporter"}) or vector(0), 1)`,
+then read the slot hosts' power windows and deploy journals for the host that goes off by day, then fix its window or
+its power.
+
+## FactoryLiveUnknownOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the delivery deployed live_unknown row than 3 times the
+deliveries merged (delivery [*] merge), floored at 1: at least one went past the row's bound (3 unknown live readings,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, so this row is not counted and
+this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="deployed",event="live_unknown"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)`,
+then find the delivery whose live reading stays unknown, then fix its probe or read it live by hand.
+
+## FactoryCanaryHeldOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the delivery merged canary_held row than 3 times the
+deliveries merged (delivery [*] merge), floored at 1: at least one went past the row's bound (3 canary holds,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, so this row is not counted and
+this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="merged",event="canary_held"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)`,
+then find the delivery the canary holds most often, then read the canary host's deploy journal and revert or fix it.
+
+## FactoryDeployRetryOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the delivery deploy_failed deployed (to staged and to
+deployed) row than 2 times the deliveries merged (delivery [*] merge), floored at 1: at least one went past the row's
+bound (2 deploy retries, `pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under
+it. The counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, so these rows are not counted and
+this alert stays silent until it does. deploy-due fires a retry from `merged` (`pkgs/deploy-due/deploy_due.py`), never from `deploy_failed`, so this row
+waits on that too. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="deploy_failed",event="deployed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)`,
+then find the host whose deploy fails most often in its deploy unit's journal on lenovo, then fix the failure or
+revert the delivery.
+
+## FactoryImprovementHeldOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the improvement held released row than 3 times the
+improvements filed (improvement [*] filed), floored at 1: at least one went past the row's bound (3 releases,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the coordinator owns this row and fires no edge, so it has no series today
+and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="improvement",from="held",event="released"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="improvement",from="[*]",event="filed"}[7d])) or vector(0), 1)`,
+then find the improvement released from held most often, then drop it or leave it held until the owner decides it.
+
+## FactoryUnlinkedPr
+
+Fires: `factory_transition_total` rose on the work-item unlinked unlinked row in the last hour. The row's bound is 1x:
+the picker fires it once per PR, when it posts `Unlinked:` on a PR that names no issue, so any rise is the bound. The
+counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile; the picker fires this row (`pkgs/factory-pick/factory_pick.py`, the `Unlinked:`
+comment), so it is counted today. It resolves an hour after the last rise. It goes to homelab-improvements.
+First: the PRs with an `Unlinked:` comment from the picker; add `Refs #N` (or `Closes #N`) of their issue to each
+body, or close it.
+
+## FactoryLoopAtBound
+
+Fires: in the last hour `factory_transition_total` rose on a row that is a loop's exit at its bound
+(`pkgs/factory-machine/table.json`): work-item running timeout and fix timeout (90 min), slot working timeout and dead
+timeout (90 min), work-item fix park (3x), work-item review grade to hold (rounds_spent, 3x), the six work-item `hold`
+rows (3x) and slot closing stuck (2x). One alert per machine, from and event. The counter has a series only for the
+rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due fires the delivery rows to its journal only, with no textfile: today that is
+work-item running timeout, work-item fix park, slot working timeout and slot closing stuck; the other rows have no
+series, and their part of this alert stays silent until they do. It resolves an hour after the last rise. It goes to
+homelab-improvements.
+First: `sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))`,
+then the item's issue and PR or the slot's `worker_work_entries`, and why its loop did not finish.
 
 ## FactoryCanScaleUp
 
@@ -331,6 +527,16 @@ Fires: `factory:host_overcommitted` holds for the host: `resource="memory"` when
 over 20 min in the last hour (its sampled maximum, not a p90). A host with a reason is scale down in
 `factory:host_scale_verdict`, as is one whose configured slots exceed its capacity, which does not fire this. Info.
 First: `factory:host_scale_input{node="<host>"}`, then hold new work on that host or remove a slot.
+
+## FactoryHeavyLockWait
+
+Fires: for 5 min, a process on a host has waited over 20 min for `/run/work-locks/heavy-work.lock`
+(`worker_heavy_lock_wait_seconds{waiter}` from `scripts/worker-metrics.py`; `host` is the host's own processes, a slot
+name a guest's). FactoryOverCommitted reads the same wait but is info and pages no one; this one goes to
+homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The series has no
+holder yet (asked on #2324).
+First: `lslocks | grep heavy-work` on that host for the holder's pid, `ps -o pid,etime,args -p <pid>`; then run a
+waiting review's check on another host, or stop a build that can wait.
 
 ## LocalLaneRescueHigh
 

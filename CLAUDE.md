@@ -33,7 +33,7 @@ just diff   [HOST]            # Build and print the package diff vs the running 
 
 # Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
 # rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
-just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (no timer); just switch writes no deploy record
+just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (its timer: deployUnits.deployerCalendar); just switch writes no deploy record
 #   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
 #   inside it
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
@@ -44,7 +44,7 @@ just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); B
 ```
 
 Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts; it
-builds through msi, so only in msi's window).
+builds through msi, so a deploy that builds runs only in msi's window; one whose closure is built runs without msi).
 naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
 brings it back.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
@@ -85,6 +85,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
 | `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
 | `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key, rendered into assistant.service's environment file by `modules/homelab/assistant-secrets.nix` |
+| `homelab/brave-search.yaml` | Personal + acer-swift | the owner's Brave Search API key for the assistant's SearXNG braveapi engine (`modules/homelab/assistant-search.nix`), rendered into a root-only environment file searx-init substitutes into SearXNG's runtime settings; the owner creates it with `just rotate-secret brave-search`, and without it acer declares no braveapi engine and no secret |
 | `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
@@ -100,8 +101,8 @@ fails any recipient that is not the personal key, a fleet host key or naked-pi's
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK) and the assistant's read-only GitHub token (`github-assistant`, whose first run creates its file with
-`sops encrypt` under its creation rule) rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
+Wi-Fi PSK), the assistant's read-only GitHub token (`github-assistant`) and its Brave Search API key (`brave-search`),
+whose first run creates its file with `sops encrypt` under its creation rule, rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
 (`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
 `sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
 with no cable drops off the LAN from the router change until it reads the new PSK.
@@ -118,7 +119,7 @@ Configuration lives in `modules/programs/cli/claude-code/`:
 | `default.nix` | All `devTools` hosts (shared HM module) | Tool-permissions block, `programs.fish.enable` |
 | `skills.nix` | All `devTools` hosts (shared HM module) | Symlinks skills and agents from the `skills` flake input; an agent's `agents/...` paths point at that input in the store (`role-adapters` check) |
 
-**Plugin configuration** (`mcp.nix`): Declares `enabledPlugins` (superpowers, rust-analyzer-lsp, frontend-design, ralph-loop) and MCP servers (playwright/chromium) in `programs.claude-code.settings`.
+**Plugin configuration** (`mcp.nix`): Declares `enabledPlugins` (superpowers, rust-analyzer-lsp, frontend-design, ralph-loop; a worker guest enables rust-analyzer-lsp alone, which `checks.x86_64-linux.skill-listing-budget` holds with the summed skill-description length of the `skills` input) and MCP servers (playwright/chromium) in `programs.claude-code.settings`.
 
 **Personal skills and agents** are managed via the [`sammasak/skills`](https://github.com/sammasak/skills) repo, added as a non-flake input (`flake = false`). The `skills.nix` module auto-discovers all directories in `skills/` and `.md` files in `agents/` from that input and creates Home Manager symlinks:
 
@@ -219,7 +220,8 @@ pre-commit hooks hold the tree at zero statix findings (outside `statix.toml`'s 
 `nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) holds each changed file's glue to its text at the merge base: `python` statements (ast) and `shell`
 commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file, and any other with a `sh`, `bash`
 or `python` shebang, wherever it moves, and in `.nix` files
-(`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
+(`nix-instantiate --parse`, strings stripped) the `writeShellScript`, `writeShellApplication` and `extendModules` names (a
+seeded negative that re-evaluates a whole host, #2433: evaluate the module alone with `lib.evalModules`) and `Exec*`
 values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`

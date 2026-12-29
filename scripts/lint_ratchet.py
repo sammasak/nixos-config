@@ -2,12 +2,15 @@
 """The glue ratchet on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main),
 held to its own text there (the blob of the same path, or of the path it was renamed from).
 
-  lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers and inline-shell Exec* values
+  lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers, extendModules names and
+                                    inline-shell Exec* values
 
 The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
 also prints the repo's totals. Without a merge base the hook compares with HEAD and the gate exits 2. Exit 0 clean,
-1 on a finding, 2 when a file, a tool or git cannot be read. The policy is in CLAUDE.md, Comment Ban."""
+1 on a finding, 2 when a file, a tool or git cannot be read, on an unknown option or on a FILE git does not track.
+The policy is in CLAUDE.md, Comment Ban."""
 
+import argparse
 import ast
 import os
 import re
@@ -35,10 +38,11 @@ def read(path: str) -> str:
         raise Unreadable(f"{path}: {e}") from e
 
 
-def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str:
-    """argv's stdout; a status outside ok, undecodable output, or with quiet any stderr, is Unreadable."""
+def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False, env: dict[str, str] | None = None) -> str:
+    """argv's stdout (env None: this process's environment); a status outside ok, undecodable output, or with quiet any
+    stderr, is Unreadable."""
     try:
-        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
     except UnicodeDecodeError as e:
         raise Unreadable(f"{' '.join(argv[:3])}: {e}") from e
     except FileNotFoundError as e:
@@ -118,7 +122,7 @@ def blob(ref: str, path: str) -> str:
 
 GLUE_COVERED = (".nix", ".py", ".sh")
 NIX_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
-NIX_WRITER = re.compile(r"\b(writeShellScript|writeShellApplication)\b")
+NIX_COUNTED = re.compile(r"\b(writeShellScript|writeShellApplication|extendModules)\b")
 NIX_EXEC = re.compile(r"\bExec\w+ = ")
 INLINE_SHELL = re.compile(r"\b(?:ba)?sh -[a-z]*c[a-z]*\b")
 SHEBANG = re.compile(r"#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(sh|bash|python[0-9.]*)(?:\s|$)")
@@ -150,7 +154,7 @@ def allow_rows(name: str, text: str) -> dict[tuple[str, str], int]:
     for n, line in enumerate(text.splitlines(), 1):
         fields = line.split("\t")
         if len(fields) != 4 or not all(f.strip() for f in fields) or not re.fullmatch(r"\+?[0-9]+", fields[1]) or not (
-                re.fullmatch(r"(python|shell)(-test)?|writeShell(Script|Application)|exec-inline-shell", fields[0])
+                re.fullmatch(r"(python|shell)(-test)?|writeShell(Script|Application)|extendModules|exec-inline-shell", fields[0])
         ) or not (
                 re.fullmatch(r"#[0-9]+", fields[2]) or (ROOT / fields[2]).resolve().parent == (ROOT / "docs" / "adr")
                 .resolve() and (ROOT / fields[2]).is_file()):
@@ -205,8 +209,8 @@ def shell_commands(text: str) -> int:
 def nix_glue(name: str, text: str) -> Counter:
     with tempfile.TemporaryDirectory() as tmp:
         pathlib.Path(tmp, "f.nix").write_text(text)
-        parsed = run(["nix-instantiate", "--parse", f"{tmp}/f.nix"])
-    found = Counter(m.group(1) for m in NIX_WRITER.finditer(NIX_STRING.sub('""', parsed)))
+        parsed = run(["nix-instantiate", "--parse", f"{tmp}/f.nix"], env=os.environ | {"HEAVY_LOCK_HELD": "1"})
+    found = Counter(m.group(1) for m in NIX_COUNTED.finditer(NIX_STRING.sub('""', parsed)))
     for m in NIX_EXEC.finditer(parsed):
         value, depth, i = [], 0, m.end()
         while i < len(parsed) and not (parsed[i] == ";" and depth == 0):
@@ -307,10 +311,14 @@ def glue_check(files: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["glue"]:
-        return glue_check(argv[1:])
-    print(__doc__, file=sys.stderr)
-    return 2
+    cli = argparse.ArgumentParser("lint_ratchet.py", description=__doc__, allow_abbrev=False,
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    cli.add_argument("check", choices=["glue"])
+    cli.add_argument("files", nargs="*", metavar="FILE")
+    files = cli.parse_args(argv).files
+    if untracked := sorted(set(files) - set(git_lines(["ls-files", "-z", "--", *files]))):
+        cli.error(f"not a tracked file (a path from the repo root): {', '.join(untracked)}")
+    return glue_check(files)
 
 
 if __name__ == "__main__":

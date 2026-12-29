@@ -21,30 +21,36 @@ let
     ${deployerAttr} = {
       calendar = null;
       needs = [ ];
+      needsOnlyToBuild = false;
     };
   };
   target = h: table.${h}.deploy.hostname or h;
   fleetName = h: table.${h}.hostDir or h;
   windowed = h: (fleet.hosts.${fleetName h}.power or null) != null;
+  gating = hc: lib.optionals (!hc.needsOnlyToBuild) hc.needs;
   rebooting = lib.filterAttrs (h: _: !windowed h) cfg.hosts;
   times =
     spec:
     let
-      m = builtins.match "(.* )?([0-9]{2})(\\.\\.([0-9]{2}))?:([0-9]{2})" spec;
-      at = hour: lib.toIntBase10 hour * 60 + lib.toIntBase10 (lib.elemAt m 4);
+      m = builtins.match "(.* )?([0-9]{2})(\\.\\.([0-9]{2}))?:([0-9]{2})(/([0-9]+))?" spec;
+      minute = lib.toIntBase10 (lib.elemAt m 4);
+      step = if lib.elemAt m 6 == null then 60 else lib.max 1 (lib.toIntBase10 (lib.elemAt m 6));
+      at = hour: lib.toIntBase10 hour * 60 + minute;
     in
     if m == null then
       null
     else
       {
         first = at (lib.elemAt m 1);
-        last = at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3);
+        last =
+          at (if lib.elemAt m 3 == null then lib.elemAt m 1 else lib.elemAt m 3)
+          + (59 - minute) / step * step;
       };
   minutes = spec: (times spec).first or null;
   days =
     spec:
     let
-      m = builtins.match "(.*) [0-9]{2}(\\.\\.[0-9]{2})?:[0-9]{2}" spec;
+      m = builtins.match "(.*) [0-9]{2}(\\.\\.[0-9]{2})?:[0-9]{2}(/[0-9]+)?" spec;
     in
     if m == null then null else lib.head m;
   builderWindow = config.systemd.timers.nix-builder-window.timerConfig.OnCalendar or null;
@@ -79,13 +85,13 @@ let
         || early h n power.wake at.first
         || at.last + timeout * 60 + 120 > minutes power.off
       )
-    ) ([ h ] ++ hc.needs);
+    ) ([ h ] ++ gating hc);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
   onDuty = n: (fleet.hosts.${fleetName n}.alwaysOnUntilOwnerSays or null) != null;
   everyDay =
     h: hc:
     let
-      nodes = lib.filter windowed ([ h ] ++ hc.needs);
+      nodes = lib.filter windowed ([ h ] ++ gating hc);
     in
     days hc.calendar != null && nodes != [ ] && lib.all onDuty nodes;
   onCalendar =
@@ -97,16 +103,21 @@ let
 in
 {
   options.homelab.deployUnits = {
-    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer, and the deployer's own deploy-<deployer> oneshot without a timer";
+    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer, and the deployer's own deploy-<deployer> oneshot, timed only by deployerCalendar";
     repo = lib.mkOption {
       type = lib.types.strMatching "[A-Za-z0-9-]+/[A-Za-z0-9._-]+";
       default = "sammasak/nixos-config";
       description = "The GitHub owner/name whose main the units deploy, over git+ssh with the deployer's key.";
     };
+    deployerCalendar = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The OnCalendar of a timer for the deployer's own deploy-<deployer> unit, which deploys acer's last good sha over loopback; null, no timer, and only just deploy runs it.";
+    };
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM or an hourly HH..HH:MM; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
@@ -118,6 +129,11 @@ in
               type = lib.types.listOf lib.types.str;
               default = [ ];
               description = "Deploy nodes besides the target that the deploy needs up, such as its builder: each unreachable one skips the run, as the target does.";
+            };
+            needsOnlyToBuild = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Ask the needs only when the deploy would build: deploy-due --needs runs with none of them when the building store already holds the deploy profile at the due rev, else needs nix-builder-window active (for the fleet builder) and each one reachable; the timer need not sit inside their windows.";
             };
           };
         }
@@ -145,7 +161,7 @@ in
       }
       {
         assertion = !(cfg.hosts ? ${toString deployerAttr});
-        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it has a deploy unit without a timer (just deploy ${toString deployerAttr}), never its own timer.";
+        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: its own unit's timer is homelab.deployUnits.deployerCalendar (and just deploy ${toString deployerAttr}).";
       }
       {
         assertion = !builderOpensLate || builderOpens != null;
@@ -167,7 +183,9 @@ in
     systemd.services =
       lib.concatMapAttrs (h: hc: {
         "deploy-${h}" = {
-          description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
+          description = "Deploy ${
+            if h == "acer-swift" then "origin/main" else "acer's last good sha"
+          } to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
           restartIfChanged = false;
           environment = {
             GH_NO_UPDATE_NOTIFIER = "1";
@@ -199,11 +217,44 @@ in
                 fleetName n == fleet.builder && builderWindow != null
               ) "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet nix-builder-window.service"
               ++ [ "${due} --reachable ${target n}" ]
-            ) hc.needs
+            ) (gating hc)
             ++ [
-              "${due} --repo ${remote} ${h}"
-              "${due} --healthy ${target h}"
+              "${due} --repo ${remote}${
+                lib.optionalString (h != "acer-swift") " --follow acer-swift --github ${cfg.repo}"
+              } ${h}"
             ]
+            ++ lib.optional (hc.needsOnlyToBuild && hc.needs != [ ]) (
+              lib.escapeShellArgs (
+                [
+                  due
+                  "--needs"
+                  h
+                  "--flake"
+                  flake
+                  "--target"
+                  (target h)
+                  "--build-on"
+                  (if table.${h}.deploy.remoteBuild then "target" else "local")
+                ]
+                ++ lib.optionals (lib.any (n: fleetName n == fleet.builder) hc.needs && builderWindow != null) [
+                  "--unit"
+                  "nix-builder-window.service"
+                ]
+                ++ lib.concatMap (n: [
+                  "--node"
+                  (target n)
+                ]) hc.needs
+                ++ [
+                  "--"
+                  "${pkgs.util-linux}/bin/flock"
+                  "-w"
+                  "3600"
+                  "/run/deploy/lane.lock"
+                  "${config.nix.package}/bin/nix"
+                ]
+              )
+            )
+            ++ [ "${due} --healthy ${target h}" ]
             ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
             ExecStart = "${due} --run ${h} --flake ${flake} --target ${target h} --build-on ${
               if table.${h}.deploy.remoteBuild then "target" else "local"
@@ -275,6 +326,15 @@ in
           };
         }
       ) cfg.hosts
+      // lib.optionalAttrs (cfg.deployerCalendar != null) {
+        "deploy-${deployerAttr}" = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = cfg.deployerCalendar;
+            Persistent = false;
+          };
+        };
+      }
       // lib.mapAttrs' (
         h: _:
         lib.nameValuePair "deploy-${h}-reboot" {

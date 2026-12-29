@@ -15,6 +15,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent / "prove-pr.py"
 FAILED: list[str] = []
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+HOSTS_SH = ("case \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\"]'; exit 0;; "
+            "*toplevel.drvPath*) echo /nix/store/a.drv; exit 0;; esac\n")
 
 
 def check(name: str, got: object, want: object) -> None:
@@ -97,6 +99,8 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin").mkdir()
     (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\n")
     (tmp / "bin" / "devenv").chmod(0o755)
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
+    (tmp / "bin" / "nix").chmod(0o755)
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
@@ -139,11 +143,49 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
     tree12 = re.findall(r"tree=([0-9a-f]{12})", p.stdout)
-    check("one PR's status names main, its tree and seconds", [re.sub(r" \d+s$", " Ns", r) for r in
+    check("one PR's status names main, its tree, seconds and the hosts evaluated", [re.sub(r" \d+s ", " Ns ", r) for r in
           gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
           f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
-          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns"])
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
+    main_fail = tmp / "host-main-fail"
+    (tmp / "bin" / "nix").write_text(
+        "#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\", \"b\"]';;\n"
+        f"*git+file*nixosConfigurations.b.*) [ -e {main_fail} ] && exit 3; echo /nix/store/b.drv;;\n"
+        "*nixosConfigurations.b.*) echo evalboom >&2; exit 4;;\n*toplevel.drvPath*) echo /nix/store/a.drv;;\nesac\nexit 0\n")
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    check("a host whose toplevel fails on the tree and evaluates on main fails the proof (rule 2, #2352)",
+          (p.returncode, "hosts: 1/2 toplevel drvPaths evaluated" in p.stdout, "evalboom" in p.stdout,
+           p.stdout.splitlines()[-3:-2], [re.sub(r" \d+s ", " Ns ", r).split("description=")[1].split(" ", 2)[2]
+                                          for r in gh_runs.read_text().splitlines()] if gh_runs.exists() else None),
+          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2"]))
+    main_fail.touch()
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    check("a host whose toplevel fails on main too makes the verdict UNKNOWN, posted as failure",
+          (p.returncode, p.stdout.splitlines()[-3:-2], "state=failure" in gh_runs.read_text() if gh_runs.exists()
+           else None), (0, ["verdict: UNKNOWN, not run: host b, whose toplevel fails on main too; --check ran: none"],
+                        True))
+    (tmp / "bin" / "nix").write_text("#!/bin/sh\ncase \"$*\" in *attrNames*) echo '{}';; esac\nexit 0\n")
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    check("a host list that is no list of names makes the verdict UNKNOWN",
+          (p.returncode, p.stdout.splitlines()[-3:-2]),
+          (0, ["verdict: UNKNOWN, not run: the host list; --check ran: none"]))
+    nix_runs0 = tmp / "nix-runs0"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\n{HOSTS_SH}exit 0\n")
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    check("each host eval runs with no remote builder, so it never reaches a windowed host (rule 5)",
+          (p.returncode, [ln.startswith("eval --option builders  ") for ln in nix_runs0.read_text().splitlines()
+                          if "nixosConfigurations" in ln] if nix_runs0.exists() else None), (0, [True, True]))
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
+    prose, _ = remote(tmp, "prose0", {"scripts/lint_ratchet.py": "print('glue')\n"}, {32: {"docs/x.md": "1\n"}})
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", prose, [32], [])
+    check("a prose-only tree evaluates no host and posts hosts=0/0",
+          (p.returncode, "toplevel drvPaths" in p.stdout, gh_runs.read_text().rstrip().endswith(" hosts=0/0")
+           if gh_runs.exists() else None), (0, False, True))
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
     gh_fail.unlink()
@@ -193,6 +235,89 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
 
+    gh_stub = (tmp / "bin" / "gh").read_text()
+    comments, posted, gh_cfail = tmp / "comments", tmp / "posted", tmp / "gh-cfail"
+    (tmp / "bin" / "gh").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {gh_runs}\ncase \"$*\" in\n*--paginate*) [ -e {gh_cfail} ] && echo nope >&2 && exit 1; "
+        f"cat {comments};;\n*\"/comments -f body=\"*) for x; do last=$x; done; printf '%s\\n=====\\n' \"${{last#body=}}\" >> {posted};;\n"
+        "esac\nexit 0\n")
+    src, gbare = tmp / "graded-src", tmp / "graded.git"
+    git(tmp, "init", "-q", "-b", "main", str(src))
+    m1 = commit(src, {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"}, "main")
+    git(src, "checkout", "-q", "--detach", m1)
+    side = commit(src, {"s": "side\n"}, "side")
+    git(src, "checkout", "-q", "main")
+    m2 = commit(src, {"m": "2\n", "f": "main\n"}, "main 2")
+    git(tmp, "init", "-q", "--bare", "-b", "main", str(gbare))
+    git(src, "push", "-q", str(gbare), "main")
+    firsts, merges = {}, {}
+    for n, files, other in ((101, {"g": "1\n"}, m2), (102, {"f": "pr\n"}, m2), (103, {"g": "3\n"}, side),
+                            (104, {"g": "4\n"}, m2)):
+        git(src, "checkout", "-q", "--detach", m1)
+        firsts[n] = commit(src, files, f"pr {n}")
+        if n == 102:
+            subprocess.run(["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q",
+                            "--no-ff", "--no-edit", other], env=GIT_ENV, capture_output=True)
+            merges[n] = commit(src, {"f": "both\n"}, "resolved")
+        else:
+            git(src, "merge", "-q", "--no-ff", "--no-edit", other)
+            merges[n] = git(src, "rev-parse", "HEAD")
+        git(src, "push", "-q", str(gbare), f"HEAD:refs/pull/{n}/head")
+    git(src, "checkout", "-q", "--detach", m2)
+    single = commit(src, {"g": "7\n"}, "pr 107")
+    git(src, "push", "-q", str(gbare), "HEAD:refs/pull/107/head")
+
+    def survival(n: int, bodies: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
+        comments.write_text("".join(json.dumps(b) + "\n" for b in bodies))
+        gh_runs.unlink(missing_ok=True)
+        posted.unlink(missing_ok=True)
+        return prove(tmp, "nixos-config", gbare, [n], []), posted.read_text() if posted.exists() else ""
+
+    p, body = survival(101, ["looks fine", f"Grade: 9/10 (head {firsts[101][:12]})\nEvidence: ran it"])
+    desc = re.search(r"description=(.*)$", gh_runs.read_text().splitlines()[0])
+    check("a clean main merge into a head graded 9 posts the survival proof (rule 2, #2396)",
+          (p.returncode, body, f"grade survives: posted {firsts[101][:12]} -> {merges[101][:12]} rc=0" in p.stdout),
+          (0, f"Grade survives: {firsts[101]} -> {merges[101]}\n"
+              f"- first parent: `git rev-parse {merges[101]}^1` -> {firsts[101]}, graded Grade: 9/10 (head "
+              f"{firsts[101][:12]})\n- second parent: `git merge-base --is-ancestor {m2} origin/main` -> rc=0\n"
+              f"- remerge-diff: `git show --remerge-diff --format= {merges[101]}` -> empty\n"
+              f"- narrow check: prove/pr-plus-main success on {merges[101][:12]} ({desc and desc.group(1)})\n=====\n",
+              True))
+    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]})", f"Grade survives: {firsts[101]} -> {merges[101]}\n- x"])
+    check("an already posted survival line is not posted again",
+          (p.returncode, body, "grade survives: already posted" in p.stdout), (0, "", True))
+    p, body = survival(102, [f"Grade: 10/10 (head {firsts[102][:12]})"])
+    check("a hand-resolved merge is refused: its remerge-diff is not empty",
+          (p.returncode, body, "grade survives: refused, remerge-diff not empty" in p.stdout), (0, "", True))
+    p, body = survival(103, [f"Grade: 9/10 (head {firsts[103][:12]})"])
+    check("a merge whose second parent is not on origin/main is refused",
+          (p.returncode, body, f"grade survives: refused, second parent {side[:12]} is not on origin/main" in p.stdout),
+          (0, "", True))
+    for bodies, what in (([f"Grade: 9/10 (head {firsts[104][:12]})", f"Grade: 8/10 (head {firsts[104][:12]})"],
+                          "a newest grade of 8"), ([f"Grade: 9/10 (head {merges[104][:12]})"], "no grade")):
+        p, body = survival(104, bodies)
+        check(f"a first parent with {what} on it posts nothing",
+              (p.returncode, body, f"grade survives: none, no grade of 9 or more on first parent {firsts[104][:12]}"
+               in p.stdout), (0, "", True))
+    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]})") + "\n")
+    posted.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", gbare, [101], ["exit 3"])
+    check("a failed proof of a clean merge posts no survival line",
+          (p.returncode, posted.exists(), "grade survives" in p.stdout), (1, False, False))
+    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]})", f"> Grade: 10/10 (head {firsts[101]})"])
+    check("a grade quoted mid-line or in a quote block is no grade",
+          (p.returncode, body, "grade survives: none" in p.stdout), (0, "", True))
+    gh_cfail.touch()
+    p, body = survival(101, [])
+    gh_cfail.unlink()
+    check("a failed comment read is unknown and keeps rc",
+          (p.returncode, body, "grade survives: unknown, the comment read exited 1: nope" in p.stdout), (0, "", True))
+    p, body = survival(107, [f"Grade: 9/10 (head {single[:12]})"])
+    check("a single-parent head reads no comment and posts none",
+          (p.returncode, body, "issues/" in gh_runs.read_text(), "grade survives" in p.stdout), (0, "", False, False))
+    (tmp / "bin" / "gh").write_text(gh_stub)
+    gh_runs.unlink(missing_ok=True)
+
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
               "tool-check": ["tool", "kit"], "fx-check": ["fx", "fy"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],
@@ -207,7 +332,7 @@ with tempfile.TemporaryDirectory() as t:
     pkgs_main, pkgs_head, pkgs_fail = tmp / "pkgs-main.json", tmp / "pkgs-head.json", tmp / "pkgs-fail"
     pkgs_main.write_text('{"tool": "/nix/store/t.drv"}\n')
     pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}echo \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*liveChecks*) [ -e {live_empty} ] || echo '.#liveChecks.h.n';;\n"
                                      f"eval*pkgsDir*) [ -e {pkgs_fail} ] && cat {pkgs_fail} && exit 3; case \"$*\" in *rev=*) "
                                      f"cat {pkgs_main};; *) cat {pkgs_head};; esac;;\n"
@@ -536,14 +661,14 @@ with tempfile.TemporaryDirectory() as t:
     check("an empty liveChecks builds nothing, never the default package",
           (p.returncode, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]), (0, []))
     nix_runs.unlink(missing_ok=True)
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}echo \"$*\" >> {nix_runs}\n"
                                      f"[ \"$1\" = eval ] && cat {defs}\nexit 0\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
     check("a check already in the store is rebuilt, never a cache hit",
           (p.returncode, nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
           (0, "build --no-link --rebuild .#checks.x86_64-linux.foo"))
     pidfile = tmp / "nix-build-pid"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
                                      f"build) echo $$ > {pidfile}; exec sleep 30;;\nesac\n")
     start = time.monotonic()
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--timeout", "2"))
@@ -574,7 +699,7 @@ with tempfile.TemporaryDirectory() as t:
                                                           "timed out" in p.stdout), (1, True, False))
 
     marker, flaky = tmp / "after-failure", tmp / "flaky-build"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\ncase \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
                                      f"build) seq 1 40 | sed 's/^/build line /'; exit 7;;\nesac\n")
     stops = []
     for extra in ((), ("--keep-going",)):
@@ -599,7 +724,7 @@ with tempfile.TemporaryDirectory() as t:
     drv_main.write_text(json.dumps({n: f"/nix/store/{n}.drv" for n in every}))
     drv_head.write_text(json.dumps({**{n: f"/nix/store/{n}{'-2' * (n not in ('kit', 'other'))}.drv" for n in every},
                                     "fresh": "/nix/store/fresh.drv"}))
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}echo \"$*\" >> {nix_runs}\ncase \"$*\" in\n"
                                      f"*git+file*drvPath*) [ -e {fail_main} ] && exit 3; cat {drv_main};;\n"
                                      f"*drvPath*) [ -e {fail_head} ] && {{ echo evalboom >&2; exit 4; }}; [ -e {hang} ] && sleep 30; "
                                      f"cat {drv_head};;\neval*) cat {defs};;\nesac\nexit 0\n")
@@ -771,9 +896,10 @@ with tempfile.TemporaryDirectory() as t:
     gh = {"api repos/sammasak/herman": {"fork": False}}
     for n, rev in zip((5, 6, 7, 8), revs[1:], strict=True):
         gh[f"api repos/sammasak/herman/commits/{rev}/pulls"] = [
-            {"number": n, "merged_at": "2026-12-24T00:00:00Z", "merge_commit_sha": rev, "head": {"sha": heads[n]}}]
+            {"number": n, "merged_at": "2026-12-24T00:00:00Z", "merge_commit_sha": rev, "head": {"sha": heads[n]},
+             "user": {"login": "sammasak"}}]
         gh[f"pr view {n} -R sammasak/herman --json comments,files"] = {
-            "comments": [{"body": b} for b in graded[n]], "files": [{"path": f} for f in files[n]]}
+            "comments": [{"author": {"login": "sammasak"}, "body": b} for b in graded[n]], "files": [{"path": f} for f in files[n]]}
     (tmp / "gh.json").write_text(json.dumps(gh))
     (tmp / "bin" / "gh").write_text(f"#!{sys.executable}\nimport json, sys\nk = ' '.join(sys.argv[1:])\n"
                                     f"t = json.load(open({str(tmp / 'gh.json')!r}))\n"
@@ -905,9 +1031,21 @@ with tempfile.TemporaryDirectory() as t:
 
     view7 = gh["pr view 7 -R sammasak/herman --json comments,files"]
     p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
-        {"body": f"Grade: 10/10 (head {heads[7][:12]})"}, {"body": f"Grade: 6/10 (head {heads[7][:12]})"}]}})
+        {"author": {"login": "sammasak"}, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
+        {"author": {"login": "sammasak"}, "body": f"Grade: 6/10 (head {heads[7][:12]})"}]}})
     check("pin: a newest grade below 9 exits 1", (p.returncode, f"#7 Grade: 6/10 (head {heads[7][:12]}): below 9, "
                                                   "REFUSED" in p.stdout), (1, True))
+    p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
+        {"author": {"login": "mallory"}, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
+        {"author": None, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
+        {"body": f"Grade: 10/10 (head {heads[7][:12]})"}]}})
+    check("pin: a grade in another login's or an authorless comment is no grade",
+          (p.returncode, f"#7 no grade found on head {heads[7][:12]}: REFUSED" in p.stdout), (1, True))
+    pulls7 = gh[f"api repos/sammasak/herman/commits/{revs[3]}/pulls"]
+    assert isinstance(pulls7, list)
+    p = pin_with({f"api repos/sammasak/herman/commits/{revs[3]}/pulls": [{**pulls7[0], "user": {"login": "mallory"}}]})
+    check("pin: a range commit merged only by another login's PR exits 1",
+          (p.returncode, f"{revs[3][:12]} reached main without a PR: REFUSED" in p.stdout), (1, True))
     p = pin_with({f"api repos/sammasak/herman/commits/{revs[2]}/pulls": []})
     check("pin: a range commit without a PR exits 1",
           (p.returncode, f"{revs[2][:12]} reached main without a PR: REFUSED" in p.stdout), (1, True))
