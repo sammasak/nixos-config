@@ -3,7 +3,8 @@
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
 each under the heavy-work lock, stopping at the first failure unless --keep-going (#2087), and for nixos-config
 what each changed file selects (#1979), each run bounded by --timeout once it holds the lock: what a test file selects
-first, each check a `--rebuild` build (a cache hit is not a run), then nixos:push-eval and the --check commands, then
+first, each check built unless its output on the tree's drvPath is already in the store (#2501: a built check counts as
+run, the same derivation gives the same result), then nixos:push-eval and the --check commands, then
 what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
 host; a cached result on the same
 derivation is the same evidence), flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
@@ -50,7 +51,7 @@ origin/main, until a part passes or one PR's own verdict is posted; a PR that co
 named. It exits 1 when a PR's own proof failed, else 8 when a PR was dropped, else 0.
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--proof-lock FILE] [--timeout S]
-                   [--pin] [--carry M --head H] [--batch] REPO N...
+                   [--total S] [--pin] [--carry M --head H] [--batch] REPO N...
 One proof per host is in flight (#2101): it holds --proof-lock from before its clone to its exit, and a second one
 prints `prove-pr: proof already running on <host>` and exits 7 at once, no clone and no build queued. A host without
 the lock file says so and runs unserialised.
@@ -60,8 +61,10 @@ tree, none for herman), then for nixos-config with a host ` live=ok:<digest>` or
 each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line in the PR
 body, read with gh, whose NAME the tree's liveChecks.<host> declares, no when one has none or the body or liveChecks
 is unread; the digest is the first 8 hex of sha256 over the body's sorted distinct names joined by newlines, so the
-picker can tell the body it judged; an UNKNOWN verdict posts failure, described
-`UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack
+picker can tell the body it judged; then ` built=<n> reused=<n>` when a check was selected (a check in a
+`--keep-going` call counts as built); an UNKNOWN verdict posts failure, described `UNKNOWN main=...`, never success;
+a proof past --total seconds (default 3600, #2501) starts no further check or eval and posts failure on each PR not
+yet posted, described `TIMEOUT total=<S>s main=...`; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack
 without --batch posts none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
 checks set it. After a success posted for one PR whose head is a merge, it posts the rule 2 `Grade survives:
 <first> -> <head>` comment (#2396) when the newest sammasak grade on the first parent is 9 or more, the second parent
@@ -79,6 +82,7 @@ import functools
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -102,6 +106,8 @@ CHECK_DEFS = f"nix eval --impure --json --expr {shlex.quote(DEFS)}"
 LIVE = "liveChecks"
 FLAKE = ("flake.nix", "flake.lock")
 CHUNK = 8
+REUSED = "reused"
+DEADLINE = math.inf
 DRVS = "nix eval --json {ref}#{attr} --apply 'builtins.mapAttrs (_: c: c.drvPath)'"
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
@@ -158,10 +164,22 @@ def stack(clone: Path, prs: list[int], kept: list[int] | None = None) -> int:
     return git(clone, "checkout", "-q", running).returncode and 9
 
 
-def rebuild(name: str, timeout: int, attr: str = "checks.x86_64-linux") -> str:
+def build(name: str, timeout: int, attr: str = "checks.x86_64-linux") -> str:
     c = f".#{attr}.{name}"
     return f"timeout -k 30 {timeout} bash -c " + shlex.quote(
-        f"if nix path-info {c} >/dev/null 2>&1; then nix build --no-link --rebuild {c}; else nix build --no-link {c}; fi")
+        f"if nix path-info {c} >/dev/null 2>&1; then echo {REUSED}; else nix build --no-link {c}; fi")
+
+
+def expired() -> bool:
+    return time.monotonic() >= DEADLINE
+
+
+def bounded(lock: str, cmd: str) -> list[str]:
+    left = max(1, math.ceil(DEADLINE - time.monotonic()))
+    m = re.match(r"timeout -k 30 (\d+) ", cmd)
+    inner = f"timeout -k 30 {min(int(m.group(1)), left)} {cmd[m.end():]}" if m else \
+        f"timeout -k 30 {left} bash -c {shlex.quote(cmd)}"
+    return ["timeout", "-k", "30", str(left), "flock", "-o", lock, "bash", "-c", inner]
 
 
 def defined(text: str, names: list[str]) -> list[tuple[int, str]]:
@@ -211,7 +229,7 @@ def drv_diff(clone: Path, lock: str, timeout: int, attr: str) -> tuple[dict[str,
     sides: list[dict[str, str]] = []
     for r in (ref, "."):
         cmd = f"timeout -k 30 {timeout} " + DRVS.format(ref=shlex.quote(r), attr=attr)
-        p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, capture_output=True, text=True)
+        p = subprocess.run(bounded(lock, cmd), cwd=clone, capture_output=True, text=True)
         ok = not p.returncode and p.stdout.lstrip().startswith("{")
         print(f"[{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * (not ok)))
         if not ok:
@@ -224,8 +242,7 @@ def toplevels(clone: Path, lock: str, timeout: int) -> tuple[int, int, list[str]
     main = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
 
     def ev(cmd: str) -> subprocess.CompletedProcess[str]:
-        p = subprocess.run(["flock", "-o", lock, "bash", "-c", f"timeout -k 30 {timeout} {cmd}"], cwd=clone,
-                           capture_output=True, text=True)
+        p = subprocess.run(bounded(lock, f"timeout -k 30 {timeout} {cmd}"), cwd=clone, capture_output=True, text=True)
         print(f"[{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * bool(p.returncode)))
         return p
 
@@ -261,8 +278,7 @@ def live(clone: Path, repo: str, pr: int, lock: str, timeout: int, changed: list
     digest = hashlib.sha256("\n".join(names).encode()).hexdigest()[:8]
     if not changed:
         return f"ok:{digest}"
-    p = subprocess.run(["flock", "-o", lock, "bash", "-c", f"timeout -k 30 {timeout} {DECLARED}"], cwd=clone,
-                       capture_output=True, text=True)
+    p = subprocess.run(bounded(lock, f"timeout -k 30 {timeout} {DECLARED}"), cwd=clone, capture_output=True, text=True)
     try:
         declared = json.loads(p.stdout) if not p.returncode else None
     except ValueError:
@@ -290,8 +306,8 @@ def command(label: str, timeout: int) -> str:
     if label.startswith("devenv:"):
         return f"timeout -k 30 {timeout} devenv tasks run {label[7:]}"
     if label.startswith("pkg:"):
-        return rebuild(label[4:], timeout, PKGS)
-    return rebuild(label, timeout)
+        return build(label[4:], timeout, PKGS)
+    return build(label, timeout)
 
 
 def shown(label: str) -> str:
@@ -302,7 +318,7 @@ def shown(label: str) -> str:
 
 @functools.cache
 def owners_of(clone: Path, lock: str) -> dict[str, list[str]] | None:
-    p = subprocess.run(["flock", "-o", lock, "bash", "-c", CHECK_DEFS], cwd=clone, capture_output=True, text=True)
+    p = subprocess.run(bounded(lock, CHECK_DEFS), cwd=clone, capture_output=True, text=True)
     if p.returncode:
         print(f"[{CHECK_DEFS}] rc={p.returncode}")
         print("\n".join(p.stderr.splitlines()[-8:]))
@@ -404,7 +420,7 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
 
 
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, keep_going: bool = False,
-           old: str = "", head: str = "") -> tuple[int, list[str], str, tuple[int, int, list[str]] | None]:
+           old: str = "", head: str = "") -> tuple[int, list[str], str, tuple[int, int, list[str]] | None, tuple[int, int]]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -413,8 +429,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
-        return 0, [], "", (0, 0, [])
-    carried = ""
+        return 0, [], "", (0, 0, []), (0, 0)
+    carried, built, reused = "", 0, 0
     if old and repo != "nixos-config":
         print(f"needs proof on new main: {repo} has no path rules")
     if repo == "nixos-config":
@@ -427,10 +443,14 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
             carried, own, rest = old[:12], [], []
         extra, cmds = [*own, *rest], [*own, *cmds, *rest] if keep_going or not failed else []
     for cmd in cmds:
-        p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, env=env, capture_output=True,
-                           text=True)
+        p = subprocess.run(bounded(lock, cmd), cwd=clone, env=env, capture_output=True, text=True)
         lines = (p.stdout + p.stderr).splitlines()
-        print(f"[{cmd}] rc={p.returncode}" + (f" (timed out after {timeout} s)" if p.returncode == 124 and cmd in extra else ""))
+        if cmd in extra and not p.returncode:
+            hit = REUSED in p.stdout.splitlines()
+            reused += hit
+            built += 0 if hit else len(re.findall(r" \.#\S+", cmd)) if " --keep-going " in cmd else 1
+        print(f"[{cmd}] rc={p.returncode}" + (f" (timed out after {timeout} s)" if p.returncode == 124 and cmd in extra else "")
+              + (" (the proof's total time limit)" if expired() else ""))
         if repo in SUMMARY:
             print("\n".join([ln for ln in lines if SUMMARY[repo].search(ln)][-3:]))
         if p.returncode:
@@ -439,8 +459,13 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
             if not keep_going:
                 print(f"stopped at the first failure, [{cmd}] rc={p.returncode}; --keep-going runs the rest")
                 break
+        if expired():
+            break
     hosts = None
-    if repo == "nixos-config" and (keep_going or not failed):
+    if expired():
+        failed = 1
+        print("stopped: the proof's total time limit was hit")
+    elif repo == "nixos-config" and (keep_going or not failed):
         ok, total, more, changed = toplevels(clone, lock, timeout)
         failed |= ok + len(more) < total
         unknown, hosts = [*unknown, *more], (ok, total, changed)
@@ -451,7 +476,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         failed |= p.returncode != 0
         print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
-    return failed, unknown, carried, hosts
+    return failed, unknown, carried, hosts, (built, reused)
 
 
 def gh(*args: str) -> object:
@@ -567,7 +592,7 @@ def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
     git(clone, "checkout", "-q", head)
     failed = 0
     for cmd in cmds or [CONSUMER]:
-        p = subprocess.run(["flock", "-o", lock, "bash", "-c", cmd], cwd=clone, capture_output=True, text=True)
+        p = subprocess.run(bounded(lock, cmd), cwd=clone, capture_output=True, text=True)
         print(f"- Consumer eval on head {head[:12]}: `{cmd}` rc={p.returncode}")
         print("\n".join((p.stdout.strip().splitlines() or [""])[-1:] + p.stderr.splitlines()[-8:] * bool(p.returncode)))
         failed |= p.returncode != 0
@@ -642,20 +667,23 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
 
 
 def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknown: list[str], seconds: int,
-             carried: str = "", hosts: tuple[int, int, list[str]] | None = None, members: int = 0) -> None:
+             carried: str = "", hosts: tuple[int, int, list[str]] | None = None, members: int = 0,
+             counts: tuple[int, int] = (0, 0)) -> None:
     if not shutil.which("gh"):
         print("status: none posted, no gh on this host; rc is the checks' own")
         return
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
-    state = "failure" if rc or unknown else "success"
+    state = "failure" if rc or unknown or expired() else "success"
     top = f"refs/prove/{prs[0]}" if a.pin else "HEAD"
     tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
     for n in prs:
         head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
-        seen = f" live={live(clone, a.repo, n, a.lock, a.timeout, hosts[2])}" if hosts and hosts[1] else ""
-        desc = (f"{'UNKNOWN ' if unknown else ''}main={main} {f'from={carried} ' if carried else ''}"
-                f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}{seen}"
-                f"{f' batch={members}' if members else ''}")
+        seen = f" live={live(clone, a.repo, n, a.lock, a.timeout, hosts[2])}" if hosts and hosts[1] and not expired() \
+            else ""
+        desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown else ''}main={main} "
+                f"{f'from={carried} ' if carried else ''}tree={tree} {seconds}s"
+                f"{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}{seen}"
+                f"{f' built={counts[0]} reused={counts[1]}' if any(counts) else ''}{f' batch={members}' if members else ''}")
         p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
                             f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
                            capture_output=True, text=True)
@@ -673,6 +701,9 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
     dropped, failed, first = False, False, bool(kept)
     parts = [*([kept] if kept else []), *([n] for n in a.prs if n not in kept)]
     while parts:
+        if expired():
+            statuses(clone, a, [n for p in parts for n in p], 1, [], a.total)
+            return 1
         part = parts.pop(0)
         start = time.monotonic()
         print(f"batch: proving {' '.join(f'#{n}' for n in part)}")
@@ -690,25 +721,25 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
                     parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
                 continue
         first = False
-        rc, unknown, _, hosts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
-        if (rc or unknown) and len(part) > 1:
+        rc, unknown, _, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
+        if (rc or unknown) and len(part) > 1 and not expired():
             print(f"batch: {' '.join(f'#{n}' for n in part)} not passed, split in two")
             parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
             continue
         failed |= bool(rc)
-        statuses(clone, a, part, rc, unknown, round(time.monotonic() - start), "", hosts, len(part))
+        statuses(clone, a, part, rc, unknown, round(time.monotonic() - start), "", hosts, len(part), counts)
     return 1 if failed else 8 if dropped else 0
 
 
 def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
-           hosts: tuple[int, int, list[str]] | None = None) -> int:
+           hosts: tuple[int, int, list[str]] | None = None, counts: tuple[int, int] = (0, 0)) -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
     if rc in (0, 1) and a.batch:
         print("status: posted per proved part above")
     elif rc in (0, 1) and len(a.prs) > 1:
         print("status: none posted, a stack's tree is no single PR's")
     elif rc in (0, 1):
-        statuses(clone, a, a.prs, rc, unknown, seconds, carried, hosts)
+        statuses(clone, a, a.prs, rc, unknown, seconds, carried, hosts, 0, counts)
     print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
     return rc
 
@@ -723,6 +754,8 @@ def main() -> int:
     ap.add_argument("--proof-lock", default="/run/work-locks/prove-pr.lock",
                     help="held for the whole run without waiting; a second proof on this host exits 7")
     ap.add_argument("--timeout", type=int, default=1500, help="seconds for each test check once it holds the lock")
+    ap.add_argument("--total", type=int, default=3600,
+                    help="seconds for the whole proof; past it no check starts and each status posted is a failure")
     ap.add_argument("--keep-going", action="store_true", help="run every check after a failure, not stop at the first")
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("--carry", default="",
@@ -766,7 +799,9 @@ def main() -> int:
     except BlockingIOError:
         print(f"prove-pr: proof already running on {os.uname().nodename}")
         return 7
+    global DEADLINE
     start = time.monotonic()
+    DEADLINE = start + a.total
     workdir = Path(a.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     clone = workdir / f"prove-{a.repo}-{'-'.join(map(str, a.prs))}"
@@ -777,7 +812,7 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
-        carried, hosts = "", None
+        carried, hosts, counts = "", None, (0, 0)
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
@@ -789,9 +824,9 @@ def main() -> int:
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
-                rc, unknown, carried, hosts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going, a.carry,
-                                                     a.head)
-        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried, hosts)
+                rc, unknown, carried, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going,
+                                                             a.carry, a.head)
+        return report(clone, a, rc, unknown, round(time.monotonic() - start), carried, hosts, counts)
     finally:
         shutil.rmtree(clone, ignore_errors=True)
 

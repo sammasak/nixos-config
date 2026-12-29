@@ -2088,7 +2088,9 @@ def check_merge(tmp):
                         f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {HEAD})", user="stranger")]}}),
                     ("an Evidence: line with a command and an arrow result", ready(
                         grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS")),
-                    ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")]))]:
+                    ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")])),
+                    ("a proof naming built and reused checks", ready(
+                        statuses=[status(live=LIVE_OK + " built=2 reused=5 batch=3")]))]:
         r = go(w)
         check(r.rc == 0 and r.merges() == [merge], f"{what}: merged ({r.rc}, {r.merges()}, {r.err[-200:]})")
     r = go(ready())

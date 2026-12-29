@@ -177,6 +177,13 @@ with tempfile.TemporaryDirectory() as t:
         check(f"batch: {what} is bad usage", (p.returncode, "--batch takes" in p.stderr), (2, True))
     p = prove(tmp, "batchok", bare, [51, 51], ["true"], ("--batch",))
     check("batch: a repeated PR is bad usage", p.returncode, 2)
+    runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "batchok", bare, [51, 52], [f"echo run >> {runs}; sleep 20"], ("--batch", "--total", "2"))
+    check("batch: a stack past --total is not split, each member posted failure naming the timeout, exit 1 (#2501)",
+          (p.returncode, runs.read_text().count("run") if runs.exists() else None, posted(),
+           re.findall(r"description=(TIMEOUT total=2s) main=", gh_runs.read_text()) if gh_runs.exists() else None),
+          (1, 1, [(heads[51], "failure"), (heads[52], "failure")], ["TIMEOUT total=2s"] * 2))
 
     bare, _ = remote(tmp, "nixos-config", {"scripts/lint_ratchet.py": "import sys\nprint('glue', sys.argv[1:])\n"},
                      {31: {"g": "1\n"}})
@@ -444,12 +451,14 @@ with tempfile.TemporaryDirectory() as t:
                       39: {"flake-modules/x-check.nix": module.replace("true", "false")},
                       40: {"flake-modules/x-check.nix": module.replace("true", "false"), "scripts/test-foo.py": "3\n"}})
     foo = "timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo"
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [35], [])
-    check("an edited test file appends its one check, built with --rebuild once valid",
+    check("an edited test file appends its one check, built when not in the store, the status saying built=1",
           (p.returncode, "test scripts/test-foo.py -> checks.x86_64-linux.foo" in p.stdout,
-           re.search(rf"^\[{re.escape(foo)}[^\n]*--rebuild[^\n]*\] rc=0$", p.stdout, re.M) is not None,
-           nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
-          (0, True, True, "build --no-link .#checks.x86_64-linux.foo"))
+           re.search(rf"^\[{re.escape(foo)}[^\n]*else nix build --no-link [^\n]*\] rc=0$", p.stdout, re.M) is not None,
+           nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None,
+           re.findall(r" built=\d+ reused=\d+", gh_runs.read_text()) if gh_runs.exists() else None),
+          (0, True, True, "build --no-link .#checks.x86_64-linux.foo", [" built=1 reused=0"]))
     check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-3:-2], ["verdict: PASS"])
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [36], [])
@@ -759,10 +768,13 @@ with tempfile.TemporaryDirectory() as t:
     nix_runs.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}echo \"$*\" >> {nix_runs}\n"
                                      f"[ \"$1\" = eval ] && cat {defs}\nexit 0\n")
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
-    check("a check already in the store is rebuilt, never a cache hit",
-          (p.returncode, nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
-          (0, "build --no-link --rebuild .#checks.x86_64-linux.foo"))
+    check("a check already in the store counts as run, never rebuilt, the status saying reused=1 (#2501)",
+          (p.returncode, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith(("build", "path-info"))]
+           if nix_runs.exists() else None, p.stdout.splitlines()[-3:-2],
+           re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text()) if gh_runs.exists() else None),
+          (0, ["path-info .#checks.x86_64-linux.foo"], ["verdict: PASS"], [("success", "0", "1")]))
     pidfile = tmp / "nix-build-pid"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
                                      f"build) echo $$ > {pidfile}; exec sleep 30;;\nesac\n")
@@ -780,10 +792,26 @@ with tempfile.TemporaryDirectory() as t:
         except BlockingIOError:
             free = False
     check("a hung test check is bounded: rc 124 printed as a timeout, the proof fails",
-          (p.returncode, re.search(r"--rebuild[^\n]*\] rc=124 \(timed out after 2 s\)$", p.stdout, re.M) is not None,
+          (p.returncode, re.search(r"else nix build[^\n]*\] rc=124 \(timed out after 2 s\)$", p.stdout, re.M) is not None,
            p.stdout.splitlines()[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
     check("on timeout the child nix build is terminated and the heavy lock released",
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
+    pidfile.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    start = time.monotonic()
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--total", "2"))
+    took = time.monotonic() - start
+    pid = int(pidfile.read_text()) if pidfile.exists() else 0
+    deadline = time.monotonic() + 5
+    while pid and Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    check("a proof past --total stops, kills its build, skips push-eval and posts failure naming the timeout (#2501)",
+          (p.returncode, "stopped: the proof's total time limit was hit" in p.stdout,
+           "[devenv tasks run nixos:push-eval]" in p.stdout, pid > 0 and Path(f"/proc/{pid}").exists(), took < 25,
+           [bool(re.fullmatch(r"state=failure -f context=prove/pr-plus-main -f description=TIMEOUT total=2s main="
+                               rf"{git(tmp / 'mapped.git', 'rev-parse', 'main')[:12]} tree=[0-9a-f]{{12}} \d+s",
+                               r.split(" -f ", 1)[1])) for r in gh_runs.read_text().splitlines()]
+           if gh_runs.exists() else None), (1, True, False, False, True, [True]))
     (tmp / "bin" / "nix").write_text("#!/bin/sh\necho boom >&2\nexit 5\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
     check("a failed check-definition eval fails the proof and names push-eval as not run",
@@ -810,8 +838,8 @@ with tempfile.TemporaryDirectory() as t:
         check(f"a failed check prints its last 30 lines{' (--keep-going)' if extra else ''}",
               ("build line 11" in out, "build line 40" in out, "build line 10" in out), (True, True, False))
     check("the stop names the check that failed and its rc",
-          stops, [f"stopped at the first failure, [{foo} >/dev/null 2>&1; then nix build --no-link --rebuild "
-                  ".#checks.x86_64-linux.foo; else nix build --no-link .#checks.x86_64-linux.foo; fi'] rc=7; "
+          stops, [f"stopped at the first failure, [{foo} >/dev/null 2>&1; then echo reused; "
+                  "else nix build --no-link .#checks.x86_64-linux.foo; fi'] rc=7; "
                   "--keep-going runs the rest"])
     nix_runs.unlink(missing_ok=True)
     every = sorted({n for v in owners.values() for n in v})
@@ -838,12 +866,12 @@ with tempfile.TemporaryDirectory() as t:
           ("[timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo ", "[devenv tasks run nixos:push-eval]",
            "[timeout -k 30 1500 nix build --no-link --keep-going ")]
     builds = [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
-    check("flake.nix with a test file: the test's check rebuilt first, then push-eval, then the other checks whose "
-          "drvPath moved, in two builds with no --rebuild",
-          (p.returncode, built(p.stdout), batched(p.stdout), -1 not in at and at == sorted(at), builds[:1],
-           [b for b in builds[1:] if "--rebuild" in b], len(builds), out[-3:-2]),
-          (0, moved, [n for n in moved if n != "foo"], True, ["build --no-link --rebuild .#checks.x86_64-linux.foo"],
-           [], 3, ["verdict: PASS"]))
+    check("flake.nix with a test file: the test's check first, reused from the store, then push-eval, then the other "
+          "checks whose drvPath moved, in two builds with no --rebuild",
+          (p.returncode, built(p.stdout), batched(p.stdout), -1 not in at and at == sorted(at),
+           "path-info .#checks.x86_64-linux.foo" in nix_runs.read_text().splitlines(),
+           [b for b in builds if "--rebuild" in b or b.endswith(".foo")], len(builds), out[-3:-2]),
+          (0, moved, [n for n in moved if n != "foo"], True, True, [], 2, ["verdict: PASS"]))
     check("the drvPath diff evaluates main's rev and the tree, and names its count",
           ([ln.split("#")[0].rsplit("?rev=", 1)[-1] for ln in nix_runs.read_text().splitlines() if "drvPath" in ln],
            "flake: 14 of 16 checks' drvPath differ from main's" in out),
@@ -878,10 +906,10 @@ with tempfile.TemporaryDirectory() as t:
           (0, [], True, True, False, True))
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [101], [])
-    check("a failed eval leaves flake.nix unmapped and still rebuilds the check a changed test file selects",
+    check("a failed eval leaves flake.nix unmapped and still runs the check a changed test file selects",
           ("unmapped: flake.nix (the checks' drvPaths did not evaluate)" in p.stdout, "unmapped: scripts/test-foo.py"
-           in p.stdout, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]),
-          (True, False, ["build --no-link --rebuild .#checks.x86_64-linux.foo"]))
+           in p.stdout, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith(("build", "path-info"))]),
+          (True, False, ["path-info .#checks.x86_64-linux.foo"]))
     fail_head.unlink()
     hang.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
