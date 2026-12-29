@@ -223,10 +223,11 @@ acerPkgs.testers.runNixOSTest {
           try:
               _, final = chat(token, "fetcher")
               seen["fetch reached loopback"] = "fetch:" in final or any("canary" in r["path"] for r in requests())
+              seen["fetch ran with plain exec"] = "http_request' is not defined" in final
           except AssertionError as e:
               seen["fetch reached loopback"] = f"unknown: {e}"
           status, text = create(token, reader_id, READER)
-          seen["reader create"] = status
+          seen["reader create"] = f"{status} {text[:200]}" if status != 200 else 200
           if status == 200:
               try:
                   _, final = chat(token, reader_id)
@@ -239,7 +240,8 @@ acerPkgs.testers.runNixOSTest {
 
 
       def sandboxed(seen):
-          return seen["fetch reached loopback"] is False and seen["reader read /run"] is False and seen["reader create"] in (200, 400)
+          return (seen["fetch reached loopback"] is False and seen.get("fetch ran with plain exec") is False
+                  and seen["reader create"] == 200 and seen["reader read /run"] is False)
 
 
       machine.start()
@@ -345,7 +347,7 @@ acerPkgs.testers.runNixOSTest {
           status, text = api("POST", "/api/v1/configs/import", owner, {"config": {"tools.sandbox.engine": None}})
           print(f"assistant-tools-vm: admin import of tools.sandbox.engine null: {status} {text[:300]}")
           imported = (status, text)
-          after_import = probe(owner, "reader-import")
+          after_import = probe(owner, "reader_import")
           print(f"assistant-tools-vm: after the import: {after_import}")
           machine.succeed("systemctl stop assistant.service")
           machine.succeed(
@@ -357,7 +359,7 @@ acerPkgs.testers.runNixOSTest {
           machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
           machine.succeed("runuser -u assistant -- sh -c 'echo assistant-tools-vm-run-canary > /run/assistant/canary'")
           owner = signin("owner")
-          after_row = probe(owner, "reader-row")
+          after_row = probe(owner, "reader_row")
           print(f"assistant-tools-vm: after a restart over a planted null engine row: {after_row}")
           cap = int(machine.succeed("systemctl show -P MemoryMax assistant.service").strip())
           peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
