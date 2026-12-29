@@ -157,7 +157,7 @@ STORE = "/nix/store/"
 MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-LIVE_ANY = re.compile(r"^Live-check:.*$", re.MULTILINE)
+LIVE_ANY = re.compile(r"^[ \t]*[*_]*[ \t]*live-check[*_ \t]*:.*$", re.MULTILINE | re.IGNORECASE)
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
 CGROUP = pathlib.Path(os.environ.get("DEPLOY_DUE_CGROUP", "/proc/self/cgroup"))
 
@@ -582,7 +582,7 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
             checks[pr] = None
             continue
         line, bad = LIVE_LINE.search(body), LIVE_ANY.search(body)
-        checks[pr] = line[1] if line else bad[0].strip() if bad else ""
+        checks[pr] = line[1] if line else bad[0] if bad else ""
     return checks
 
 
@@ -652,7 +652,7 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     for pr, name in checks.items():
         known = name is not None and LIVE_NAME.fullmatch(name) and isinstance(programs, dict) and name in programs
         if name is not None and not known:
-            say(f"#{pr} names Live-check {name}, not in liveChecks.{host} at {new[:12]}: unknown")
+            say(f"#{pr} names Live-check {name[:80]!r}, not in liveChecks.{host} at {new[:12]}: unknown")
         if known and staged:
             say(f"{host} runs {new[:12]} only after its next boot: #{pr} unknown")
         results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),

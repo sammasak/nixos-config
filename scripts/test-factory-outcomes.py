@@ -190,7 +190,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
                 "factory_repo_paused", "factory_slot_host_deployed_info", "factory_pr_stage"}
-BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
+BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
+                  "factory_pool_recent_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -878,17 +879,33 @@ def check_assignment(fo):
               {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"]}]
     states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
               ("asus-b460m", "dev1"): "free"}
-    got = fo.free_by_kind(states, picked)
+    noon = datetime(2026, 12, 21, 12, 0).astimezone()
+    got = fo.free_by_kind(states, picked, noon)
     check(got == {"implement": 1, "review": 1, "fix": 0}, f"free slots by the kinds they take: a busy, stuck or "
           f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
-    check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
-          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+    check(fo.free_by_kind({}, picked, noon) == {"implement": 0, "review": 0, "fix": 0},
+          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked, noon)})")
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    picked = [{"host": "acer-swift", "slot": "dev1", "kinds": ["implement", "review"]},
+              {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"], "window": win}]
+    states = {("acer-swift", "dev1"): "free", ("msi-ms7758", "dev1"): "free"}
+    for what, at, implement, fix in [("inside its window", (21, 12, 0), 2, 1),
+                                     ("91 min before its off", (21, 19, 29), 2, 1),
+                                     ("60 min before its off, read but given no new job", (21, 20, 0), 1, 0),
+                                     ("after its off", (21, 22, 0), 1, 0),
+                                     ("10 min after its wake", (21, 8, 40), 1, 0),
+                                     ("on a Saturday", (26, 12, 0), 1, 0)]:
+        got = fo.free_by_kind(states, picked, datetime(2026, 12, at[0], at[1], at[2]).astimezone())
+        check(got == {"implement": implement, "review": implement, "fix": fix},
+              f"#2389: a free windowed msi slot {what} counts for the kinds the picker would give it, a kind only it "
+              f"takes stays 0, not absent ({got})")
 
 
 def check_branches(exe, tmp):
     """#2091 and #2250, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR
     whose head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its
-    tip and one not ahead do not; a repository with none writes 0 and 0; one whose refs or compare query fails writes
+    tip and one not ahead do not; the recent oldest counts only heads younger than 14 days (#2319); a repository with
+    none writes 0 and 0; one whose refs or compare query fails writes
     neither and marks <repo>-branches failed; refs are read under refs/heads/ with query pool/ (under refs/heads/pool/
     the fake, like GitHub, finds no PR) and kept only when named pool/, page by page to the last, so branches on later pages count,
     the oldest may sit on the last page, compare is asked at most 100 refs a query and a failed later batch marks the
@@ -915,6 +932,8 @@ def check_branches(exe, tmp):
                      ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
                      ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1),
                      ref("skills-8", "2026-12-01T10:00:00Z", [], None, top="fix/spool/")])
+    write("aged", [ref("aged-1", "2026-12-07T12:00:01Z", [], 1), ref("aged-2", "2026-12-07T12:00:00Z", [], 1),
+                   ref("aged-3", "2026-11-01T12:00:00Z", [], 1)])
     write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)])
     write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
     write("wide", many("wide", 249) + [ref("wide-last", "2026-12-20T12:00:00Z", [], 1)])
@@ -924,24 +943,27 @@ def check_branches(exe, tmp):
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
     r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out,
-            "skills,herman,nixos-config,paddock,wide,exact,capped,split", "--max-pages", "3",
+            "skills,herman,nixos-config,paddock,wide,exact,capped,split,aged", "--max-pages", "3",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
     failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
     count, oldest = "factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"
-    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600,
-            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0,
-            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600,
-            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600,
-            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600,
-            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped")},
-            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact")},
+    recent = "factory_pool_recent_branch_without_pr_oldest_seconds"
+    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600, key(recent, repo="skills"): 5 * 3600,
+            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0, key(recent, repo="herman"): 0,
+            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600, key(recent, repo="wide"): 24 * 3600,
+            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600, key(recent, repo="exact"): 10 * 3600,
+            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600, key(recent, repo="capped"): 3600,
+            key(count, repo="aged"): 3, key(oldest, repo="aged"): 50 * 86400, key(recent, repo="aged"): 14 * 86400 - 1,
+            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped", "aged")},
+            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "aged")},
             key(truncated, source="capped-branches"): 1,
             **{key(failed, source=f"{repo}-branches"): 1 for repo in ("nixos-config", "paddock", "split")}}
     check(r.returncode == 0 and got == want,
           f"pool branches without a PR, read under refs/heads/ where GitHub finds their PRs: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR, one "
-          f"not ahead and a fix/spool/ ref the query also matches left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
+          f"not ahead and a fix/spool/ ref the query also matches left out; aged's three all count, the oldest 50 d, "
+          f"but its recent oldest is the one 1 s under 14 d, the one at 14 d and the one at 50 d left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
           f"oldest from the last page and are not truncated; exact's two full pages and an empty third read whole; capped's "
           f"fourth page past --max-pages 3 is left out and truncated; nixos-config's failed refs query, paddock's failed "
           f"compare query and split's failed second compare batch write no series and mark it failed "

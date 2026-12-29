@@ -58,8 +58,9 @@ in
               ];
             }
             ''
-              mkdir -p scripts pkgs/factory-outcomes pkgs/factory-machine
+              mkdir -p scripts pkgs/factory-outcomes pkgs/factory-machine pkgs/factory-pick
               cp ${../pkgs/factory-outcomes/factory_outcomes.py} pkgs/factory-outcomes/factory_outcomes.py
+              cp ${../pkgs/factory-pick/factory_pick.py} pkgs/factory-pick/factory_pick.py
               cp ${../pkgs/factory-machine/table.json} pkgs/factory-machine/table.json
               cp ${../scripts/gate_probe.py} scripts/gate_probe.py
               cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py

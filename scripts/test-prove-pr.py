@@ -286,6 +286,89 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
 
+    gh_stub = (tmp / "bin" / "gh").read_text()
+    comments, posted, gh_cfail = tmp / "comments", tmp / "posted", tmp / "gh-cfail"
+    (tmp / "bin" / "gh").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {gh_runs}\ncase \"$*\" in\n*--paginate*) [ -e {gh_cfail} ] && echo nope >&2 && exit 1; "
+        f"cat {comments};;\n*\"/comments -f body=\"*) for x; do last=$x; done; printf '%s\\n=====\\n' \"${{last#body=}}\" >> {posted};;\n"
+        "esac\nexit 0\n")
+    src, gbare = tmp / "graded-src", tmp / "graded.git"
+    git(tmp, "init", "-q", "-b", "main", str(src))
+    m1 = commit(src, {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"}, "main")
+    git(src, "checkout", "-q", "--detach", m1)
+    side = commit(src, {"s": "side\n"}, "side")
+    git(src, "checkout", "-q", "main")
+    m2 = commit(src, {"m": "2\n", "f": "main\n"}, "main 2")
+    git(tmp, "init", "-q", "--bare", "-b", "main", str(gbare))
+    git(src, "push", "-q", str(gbare), "main")
+    firsts, merges = {}, {}
+    for n, files, other in ((101, {"g": "1\n"}, m2), (102, {"f": "pr\n"}, m2), (103, {"g": "3\n"}, side),
+                            (104, {"g": "4\n"}, m2)):
+        git(src, "checkout", "-q", "--detach", m1)
+        firsts[n] = commit(src, files, f"pr {n}")
+        if n == 102:
+            subprocess.run(["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q",
+                            "--no-ff", "--no-edit", other], env=GIT_ENV, capture_output=True)
+            merges[n] = commit(src, {"f": "both\n"}, "resolved")
+        else:
+            git(src, "merge", "-q", "--no-ff", "--no-edit", other)
+            merges[n] = git(src, "rev-parse", "HEAD")
+        git(src, "push", "-q", str(gbare), f"HEAD:refs/pull/{n}/head")
+    git(src, "checkout", "-q", "--detach", m2)
+    single = commit(src, {"g": "7\n"}, "pr 107")
+    git(src, "push", "-q", str(gbare), "HEAD:refs/pull/107/head")
+
+    def survival(n: int, bodies: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
+        comments.write_text("".join(json.dumps(b) + "\n" for b in bodies))
+        gh_runs.unlink(missing_ok=True)
+        posted.unlink(missing_ok=True)
+        return prove(tmp, "nixos-config", gbare, [n], []), posted.read_text() if posted.exists() else ""
+
+    p, body = survival(101, ["looks fine", f"Grade: 9/10 (head {firsts[101][:12]})\nEvidence: ran it"])
+    desc = re.search(r"description=(.*)$", gh_runs.read_text(), re.M)
+    check("a clean main merge into a head graded 9 posts the survival proof (rule 2, #2396)",
+          (p.returncode, body, f"grade survives: posted {firsts[101][:12]} -> {merges[101][:12]} rc=0" in p.stdout),
+          (0, f"Grade survives: {firsts[101]} -> {merges[101]}\n"
+              f"- first parent: `git rev-parse {merges[101]}^1` -> {firsts[101]}, graded Grade: 9/10 (head "
+              f"{firsts[101][:12]})\n- second parent: `git merge-base --is-ancestor {m2} origin/main` -> rc=0\n"
+              f"- remerge-diff: `git show --remerge-diff --format= {merges[101]}` -> empty\n"
+              f"- narrow check: prove/pr-plus-main success on {merges[101][:12]} ({desc and desc.group(1)})\n=====\n",
+              True))
+    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]})", f"Grade survives: {firsts[101]} -> {merges[101]}\n- x"])
+    check("an already posted survival line is not posted again",
+          (p.returncode, body, "grade survives: already posted" in p.stdout), (0, "", True))
+    p, body = survival(102, [f"Grade: 10/10 (head {firsts[102][:12]})"])
+    check("a hand-resolved merge is refused: its remerge-diff is not empty",
+          (p.returncode, body, "grade survives: refused, remerge-diff not empty" in p.stdout), (0, "", True))
+    p, body = survival(103, [f"Grade: 9/10 (head {firsts[103][:12]})"])
+    check("a merge whose second parent is not on origin/main is refused",
+          (p.returncode, body, f"grade survives: refused, second parent {side[:12]} is not on origin/main" in p.stdout),
+          (0, "", True))
+    for bodies, what in (([f"Grade: 9/10 (head {firsts[104][:12]})", f"Grade: 8/10 (head {firsts[104][:12]})"],
+                          "a newest grade of 8"), ([f"Grade: 9/10 (head {merges[104][:12]})"], "no grade")):
+        p, body = survival(104, bodies)
+        check(f"a first parent with {what} on it posts nothing",
+              (p.returncode, body, f"grade survives: none, no grade of 9 or more on first parent {firsts[104][:12]}"
+               in p.stdout), (0, "", True))
+    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]})") + "\n")
+    posted.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", gbare, [101], ["exit 3"])
+    check("a failed proof of a clean merge posts no survival line",
+          (p.returncode, posted.exists(), "grade survives" in p.stdout), (1, False, False))
+    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]})", f"> Grade: 10/10 (head {firsts[101]})"])
+    check("a grade quoted mid-line or in a quote block is no grade",
+          (p.returncode, body, "grade survives: none" in p.stdout), (0, "", True))
+    gh_cfail.touch()
+    p, body = survival(101, [])
+    gh_cfail.unlink()
+    check("a failed comment read is unknown and keeps rc",
+          (p.returncode, body, "grade survives: unknown, the comment read exited 1: nope" in p.stdout), (0, "", True))
+    p, body = survival(107, [f"Grade: 9/10 (head {single[:12]})"])
+    check("a single-parent head reads no comment and posts none",
+          (p.returncode, body, "issues/" in gh_runs.read_text(), "grade survives" in p.stdout), (0, "", False, False))
+    (tmp / "bin" / "gh").write_text(gh_stub)
+    gh_runs.unlink(missing_ok=True)
+
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
               "tool-check": ["tool", "kit"], "fx-check": ["fx", "fy"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],

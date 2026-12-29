@@ -57,7 +57,10 @@ is unread; the digest is the first 8 hex of sha256 over the body's sorted distin
 picker can tell the body it judged; an UNKNOWN verdict posts failure, described
 `UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack posts
 none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
-checks set it. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
+checks set it. After a success posted for one PR whose head is a merge, it posts the rule 2 `Grade survives:
+<first> -> <head>` comment (#2396) when the newest sammasak grade on the first parent is 9 or more, the second parent
+is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
+not. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
 7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
@@ -109,6 +112,8 @@ DECLARED = "nix eval --option builders '' --json .#liveChecks --apply 'builtins.
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 AUTHOR = "sammasak"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
+GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
+GH_SEC = 120
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
@@ -578,6 +583,52 @@ def held_by_ancestor(lock: str) -> int | None:
     return None
 
 
+def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
+    parents = git(clone, "rev-list", "--parents", "-n", "1", head).stdout.split()[1:]
+    if len(parents) != 2:
+        return
+    first, second = parents
+    try:
+        p = subprocess.run(["gh", "api", "--paginate", f"repos/{slug}/issues/{n}/comments", "--jq",
+                            '.[] | select(.user.login == "sammasak") | .body | @json'], capture_output=True, text=True,
+                           timeout=GH_SEC)
+        bodies = None if p.returncode else [str(json.loads(ln)) for ln in p.stdout.splitlines() if ln.strip()]
+    except subprocess.TimeoutExpired:
+        print(f"grade survives: unknown, the comment read ran over {GH_SEC}s")
+        return
+    except ValueError:
+        bodies = None
+    if bodies is None:
+        print("grade survives: unknown, " + (f"the comment read exited {p.returncode}: {p.stderr.strip()[-300:]}"
+                                             if p.returncode else "a comment line is not JSON"))
+        return
+    line = f"Grade survives: {first} -> {head}"
+    grades = [m for b in bodies for m in GRADED.finditer(b) if first.startswith(m.group(2))]
+    remerge = git(clone, "show", "--remerge-diff", "--format=", head)
+    why = (f"none, no grade of 9 or more on first parent {first[:12]}" if not grades or int(grades[-1].group(1)) < 9
+           else "already posted" if any((b.splitlines() or [""])[0] == line for b in bodies)
+           else f"refused, second parent {second[:12]} is not on origin/main"
+           if git(clone, "merge-base", "--is-ancestor", second, "origin/main").returncode
+           else f"refused, remerge-diff rc={remerge.returncode}" if remerge.returncode
+           else "refused, remerge-diff not empty (a hand-resolved merge needs a scoped re-grade)" if remerge.stdout
+           else "")
+    if why:
+        print(f"grade survives: {why}")
+        return
+    body = (f"{line}\n- first parent: `git rev-parse {head}^1` -> {first}, graded {grades[-1].group(0)}\n"
+            f"- second parent: `git merge-base --is-ancestor {second} origin/main` -> rc=0\n"
+            f"- remerge-diff: `git show --remerge-diff --format= {head}` -> empty\n"
+            f"- narrow check: prove/pr-plus-main success on {head[:12]} ({desc})")
+    try:
+        post = subprocess.run(["gh", "api", "--silent", f"repos/{slug}/issues/{n}/comments", "-f", f"body={body}"],
+                              capture_output=True, text=True, timeout=GH_SEC)
+    except subprocess.TimeoutExpired:
+        print(f"grade survives: post of {first[:12]} -> {head[:12]} ran over {GH_SEC}s, unknown")
+        return
+    print(f"grade survives: posted {first[:12]} -> {head[:12]} rc={post.returncode}"
+          + (f"\n{post.stderr.strip()[-300:]}" if post.returncode else ""))
+
+
 def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
            hosts: tuple[int, int, list[str]] | None = None) -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
@@ -592,14 +643,15 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
         seen = f" live={live(clone, a.repo, a.prs[0], a.lock, a.timeout, hosts[2])}" if hosts and hosts[1] else ""
         for n in a.prs:
             head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+            desc = (f"{'UNKNOWN ' if unknown else ''}main={main} {f'from={carried} ' if carried else ''}"
+                    f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}{seen}")
             p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
-                                f"state={state}", "-f", "context=prove/pr-plus-main", "-f",
-                                f"description={'UNKNOWN ' if unknown else ''}main={main} "
-                                f"{f'from={carried} ' if carried else ''}"
-                                f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}{seen}"],
+                                f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
                                capture_output=True, text=True)
             print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
                   + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
+            if state == "success" and not p.returncode:
+                survives(clone, f"sammasak/{a.repo}", n, head, desc)
     print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
     return rc
 
