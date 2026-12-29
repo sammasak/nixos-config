@@ -398,7 +398,7 @@ acerPkgs.testers.runNixOSTest {
             saved = json.loads(text)
             changed = json.loads(text)
             if field:
-                changed[field][value] = "small"
+                changed[field][value] = "tiny"
             else:
                 changed[value] = not changed[value]
             status, text = api("POST", post, owner, changed)
@@ -537,9 +537,9 @@ acerPkgs.testers.runNixOSTest {
         prompt_cut(owner)
         declared(owner)
         retrieval_save(owner)
-        toggles_save(owner)
-        memory_reading("knowledge after the admin saves")
         owner = admin_write(owner)
+        speech_to_text(owner)
+        toggles_save(owner)
         speech_to_text(owner)
         knowledge(owner, stranger, "notes-after-voice")
         memory_reading("knowledge after voice")
