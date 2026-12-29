@@ -171,6 +171,7 @@ let
       backend = "grafana";
       caddy = ''
         route {
+          header >Content-Security-Policy "frame-ancestors 'self' https://${domain}"
           import authentik
           reverse_proxy ${dial backends.${backend}}
         }
@@ -257,6 +258,26 @@ let
         ./monitoring/dashboards/home.nix
       ];
       probes = lib.importJSON ./monitoring/dashboards/edge.json;
+      live = [
+        (panelOf ./monitoring/dashboards/fleet.json "Who was up, asleep or down")
+        (panelOf ./monitoring/dashboards/edge.json "Public names now")
+      ];
+      status = lib.importJSON ./monitoring/dashboards/hosts.json;
+    };
+  panelOf =
+    file: title:
+    let
+      d = lib.importJSON file;
+    in
+    {
+      inherit (d) uid;
+      inherit title;
+      inherit
+        (lib.findFirst (
+          p: p.title or null == title
+        ) (throw "apex-map: ${toString file} has no panel ${title}") d.panels)
+        id
+        ;
     };
 in
 {
@@ -472,6 +493,10 @@ in
           ${lib.concatMapStrings (n: ''
             grep -qF 'href="https://${n}/"' ${apexMap c}/index.html || { echo "${apexMap c}/index.html misses ${n}"; exit 1; }
           '') (declared c)}
+          ${lib.concatMapStrings (h: ''
+            grep -qF 'var-node=${h}"' ${apexMap c}/index.html || { echo "${apexMap c}/index.html links no live status for ${h}"; exit 1; }
+          '') (lib.attrNames c.sam.fleet.hosts)}
+          test "$(grep -c '<iframe src="https://grafana.${domain}/d-solo/' ${apexMap c}/index.html)" = 2 || { echo "${apexMap c}/index.html embeds not both live panels"; exit 1; }
         '';
         moved =
           (extendModules {

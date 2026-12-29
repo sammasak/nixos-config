@@ -3,7 +3,7 @@ Caddy matches them: the admin API is a socket only caddy may write to; every ser
 route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; artex, auth and
 grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik, and artex and grafana 400 to a
 request target holding a raw # or no leading / before forward auth copies it to Authentik; grafana passes
-forward auth before its backend with the five X-Authentik-* fields; chat is native OIDC: the LAN alone, client-sent
+forward auth before its backend with the five X-Authentik-* fields, and lets only itself and the apex map frame it; chat is native OIDC: the LAN alone, client-sent
 X-Authentik-* deleted, then its backend, with no forward auth or Authentik call; otlp admits the fleet alone;
 llm-gateway serves /v1 only; the apex is the LAN alone, then forward auth, then the map's files from its Nix build and
 no other backend, while any other name under the wildcard is 404; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to
@@ -133,6 +133,11 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
                     or {k for c in copies for k in c.get("set", {})} != HEADERS
                     or outpost != [({"path": ["/outpost.goauthentik.io/*"]},)]):
                 found.add("forward-auth")
+    framing = [h.get("response", {}).get("set", {}).get("Content-Security-Policy")
+               for h, m in flatten(route("grafana").get("handle", [])) if h.get("handler") == "headers" and m == ()
+               and h.get("response", {}).get("deferred")]
+    if framing != [[f"frame-ancestors 'self' https://{domain}"]]:
+        found.add("framing")
     for name in ("artex", "auth", "grafana"):
         steps = list(flatten(route(name).get("handle", [])))
         refused = [i for i, (h, m) in enumerate(steps)
@@ -200,6 +205,8 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
          "outpost-checks"),
         ("apex-without-forward-auth", text.replace(f"\timport authentik\n\t\troot * {P['apexRoot']}\n",
                                                    f"\troot * {P['apexRoot']}\n", 1), "apex"),
+        ("grafana-framed-anywhere", text.replace("header >Content-Security-Policy \"frame-ancestors 'self' "
+                                                 f"https://{d}\"\n", "", 1), "framing"),
         ("raw-fragment-reaches-authentik", text.replace("respond @fragment 400\n", "", 1), "outpost-checks"),
     ]
 
@@ -210,7 +217,7 @@ def main(path: str) -> int:
     got = problems(P["caddyfile"], P)
     want = set(P["planted"])
     check(got == want, ("seeded, each planted break caught: " if want else "") + "the edge's Caddyfile: admin on its "
-          "socket, one host-scoped route per name, forward auth before grafana, chat native OIDC on the LAN, otlp "
+          "socket, one host-scoped route per name, forward auth before grafana, grafana framed by the apex alone, chat native OIDC on the LAN, otlp "
           "fleet-only, llm-gateway /v1 only, the apex map on the LAN behind forward auth, the metrics server metrics only "
           f"(found {sorted(got)}, planted {sorted(want)})")
     if not want:
