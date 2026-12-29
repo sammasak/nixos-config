@@ -43,3 +43,21 @@ addEventListener("keydown", (event) => {
     query.focus();
   }
 });
+
+const [first, ...rest] = document.querySelectorAll(".live iframe");
+const signedIn = () =>
+  new Promise((done) => {
+    const probe = new Image();
+    probe.onload = () => done(true);
+    probe.onerror = () => done(false);
+    probe.src = new URL("/signed-in.svg", first.src).href;
+  });
+const others = async () => {
+  if (rest.length && (await signedIn())) {
+    for (const frame of rest.splice(0)) frame.src = frame.dataset.src;
+  }
+};
+if (first) {
+  first.addEventListener("load", others);
+  others();
+}
