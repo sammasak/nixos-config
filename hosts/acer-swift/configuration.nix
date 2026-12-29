@@ -73,7 +73,7 @@ in
           swapMax = "2G";
         };
         "system-nixwork.slice" = {
-          max = "6G";
+          max = "10G";
           swapMax = "1536M";
         };
         "heavy.slice".high = "10G";
@@ -150,7 +150,8 @@ in
         nix-daemon.serviceConfig = {
           Slice = "system-nixwork.slice";
           OOMScoreAdjust = 250;
-          MemoryHigh = "5800M";
+          MemoryHigh = "9G";
+          MemoryMax = "10G";
         };
         wifi-selfheal = {
           description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
