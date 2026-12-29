@@ -30,6 +30,7 @@
     ../../modules/homelab/deploy-units.nix
     ../../modules/homelab/nixpkgs-weekly-lane.nix
     ../../modules/homelab/alert-finding.nix
+    ../../modules/homelab/assistant-notes-server.nix
     ./switch-safety-check.nix
   ];
 
@@ -154,6 +155,7 @@
   ];
 
   homelab = {
+    assistant.notes.serve = true;
     deployUnits = {
       enable = true;
       deployerCalendar = "*-*-* 09..19:07/15";

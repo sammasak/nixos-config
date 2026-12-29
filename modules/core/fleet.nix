@@ -597,6 +597,11 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
+      assistant-notes = {
+        host = "lenovo-21CB001PMX";
+        port = 8098;
+        from = [ "acer-swift" ];
+      };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {
         host = "asus-b460m";

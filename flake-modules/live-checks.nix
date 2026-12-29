@@ -8,7 +8,9 @@ let
   inherit (config.flake.nixosConfigurations.acer-swift.pkgs) openWebui;
   acer = config.flake.nixosConfigurations.acer-swift;
   inherit (acer.config.homelab.assistant) speech port models;
-  inherit (acer.config.homelab.assistant.toolServers) maps;
+  inherit (acer.config.homelab.assistant.toolServers) maps notes;
+  lenovo = config.flake.nixosConfigurations.lenovo;
+  notesListener = lenovo.config.sam.fleet.listeners.assistant-notes;
   database = "${acer.config.systemd.services.assistant.environment.DATA_DIR}/webui.db";
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
 in
@@ -132,8 +134,58 @@ in
           ).split()
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
+        assistant-notes = pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
+          import json
+          import shlex
+          import subprocess
+          import sys
+
+
+          def remote(script):
+              return subprocess.run(
+                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                   f"deploy@{sys.argv[1]}", script],
+                  capture_output=True, text=True, timeout=60, check=True,
+              ).stdout
+
+
+          def rpc(method, params):
+              body = shlex.quote(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+              out = remote(
+                  "sudo curl -fsS -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "
+                  f"-H 'MCP-Protocol-Version: 2025-06-18' -d {body} ${notes.url}"
+              )
+              if "data:" in out:
+                  out = "\n".join(line[5:] for line in out.splitlines() if line.startswith("data:"))
+              return json.loads(out)["result"]
+
+
+          tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
+          assert set(json.loads('${builtins.toJSON notes.functions}')) <= set(tools) and "write_file" not in tools, tools
+          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": "${lenovo.config.homelab.assistant.notes.directory}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
+          assert not read.get("isError") and "remember" in json.dumps(read).lower(), str(read)[:300]
+          code = remote("curl -s -o /dev/null -w '%{http_code}' -m 10 ${notes.url}; echo \" $?\"").split()
+          assert code[-1] == "7", code
+        '';
       };
       lenovo = {
+        assistant-notes = pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
+          import subprocess
+
+
+          def run(*argv):
+              return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=True).stdout
+
+
+          SYSTEMCTL = "${lib.getExe' pkgs.systemd "systemctl"}"
+          run(SYSTEMCTL, "is-active", "--quiet", "assistant-notes.service")
+          listen = [line.split()[3] for line in run("${lib.getExe' pkgs.iproute2 "ss"}", "-Htln", "sport = :${toString notesListener.port}").splitlines()]
+          assert listen == ["${
+            lenovo.config.sam.fleet.hosts.${notesListener.host}.address
+          }:${toString notesListener.port}"], listen
+          peak, cap = (run(SYSTEMCTL, "show", "-P", p, "assistant-notes.slice").strip() for p in ("MemoryPeak", "MemoryMax"))
+          assert int(peak) < int(cap) * 9 // 10, (peak, cap)
+        '';
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
