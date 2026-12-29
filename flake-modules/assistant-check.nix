@@ -56,7 +56,15 @@ let
     acc // set
   ) { } (lib.attrValues config.assistantPins);
   pinnedMessage =
-    name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
+    name:
+    lib.any (
+      m:
+      (
+        lib.hasInfix "overrides a pinned Open WebUI setting" m
+        || lib.hasInfix "whose environment variable ${name} assistant.service also sets raw" m
+      )
+      && lib.hasInfix name m
+    );
   promptFacts =
     env:
     lib.mapAttrs (n: _: {

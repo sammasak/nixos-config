@@ -1,10 +1,23 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
+  declared = (rendered acer.config).managed;
+  blankModule = {
+    homelab.assistant.settings = lib.foldl' lib.recursiveUpdate { } (
+      map (k: lib.setAttrByPath (lib.splitString "." k) (lib.mkForce null)) declared
+    );
+  };
+  blank =
+    (acer.extendModules {
+      modules = [ blankModule ];
+    }).config;
   extend =
     module:
     (acer.extendModules {
-      modules = [ module ];
+      modules = [
+        blankModule
+        module
+      ];
     }).config;
   failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   rendered =
@@ -22,14 +35,17 @@ let
     {
       inherit (out) managed environment;
       failed = failed c;
-      added = lib.subtractLists (lib.attrNames acer.config.systemd.services.assistant.environment) (
+      added = lib.subtractLists (lib.attrNames blank.systemd.services.assistant.environment) (
         lib.attrNames env
       );
       values = lib.mapAttrs (n: _: env.${n} or null) out.environment;
       file = env.OPEN_WEBUI_MANAGED_CONFIG or "";
     };
   rating = extend { homelab.assistant.settings.ui.enable_message_rating = true; };
-  twice = extend { homelab.assistant.settings.ui.enable_community_sharing = false; };
+  twice =
+    (acer.extendModules {
+      modules = [ { homelab.assistant.settings.ui.enable_community_sharing = false; } ];
+    }).config;
   twiceMessage = lib.any (
     m:
     lib.hasInfix "declares ui.enable_community_sharing, whose environment variable ENABLE_COMMUNITY_SHARING" m
@@ -48,7 +64,7 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" '$f.managed == [] and $f.environment == {} and $f.file == ""'; then
-              echo "assistant-settings-neutral: acer's assistant.service carries Nix-managed Open WebUI settings: $facts"
+              echo "assistant-settings-neutral: acer with its declared settings forced unset still carries Nix-managed Open WebUI settings: $facts"
               exit 1
             fi
             touch $out
@@ -77,16 +93,18 @@ in
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
-        assistant-settings-neutral = neutralCheck "assistant-settings-neutral" acer.config;
+        assistant-settings-neutral = neutralCheck "assistant-settings-neutral" blank;
         assistant-settings-neutral-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-settings-neutral-seed";
           drv = neutralCheck "assistant-settings-neutral-declared" rating;
-          expectedBuilderLogEntries = [ "assistant-settings-neutral: acer's assistant.service carries" ];
+          expectedBuilderLogEntries = [
+            "assistant-settings-neutral: acer with its declared settings forced unset"
+          ];
         };
         assistant-settings-render = renderCheck "assistant-settings-render" rating;
         assistant-settings-render-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-settings-render-seed";
-          drv = renderCheck "assistant-settings-render-unset" acer.config;
+          drv = renderCheck "assistant-settings-render-unset" blank;
           expectedBuilderLogEntries = [ "assistant-settings-render: declaring ui.enable_message_rating" ];
         };
         assistant-settings-twice-seed =
