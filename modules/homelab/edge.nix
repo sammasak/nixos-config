@@ -478,7 +478,7 @@ in
             modules = [ { sam.fleet.listeners.grafana.host = lib.mkForce "msi-ms7758"; } ];
           }).config;
         under = c: hostName: site: ''
-          awk '/<section class="host" data-text="[^"]*${hostName}/{on=1} on&&/<\/section>/{on=0} on' ${apexMap c}/index.html \
+          awk '/<section class="host" data-text="([^"]* )?${hostName} /{on=1} on&&/<\/section>/{on=0} on' ${apexMap c}/index.html \
             | grep -qF 'href="https://${site}.${domain}/"' \
             || { echo "${apexMap c}/index.html lists ${site}.${domain} outside ${hostName}"; exit 1; }
         '';
