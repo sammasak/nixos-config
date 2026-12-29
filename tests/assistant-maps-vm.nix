@@ -29,9 +29,14 @@ acerPkgs.testers.runNixOSTest {
         enable = true;
         secretsFile = "/run/assistant-vm.env";
       };
+      services.prometheus.exporters.node = {
+        enable = true;
+        extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+      };
       users.users.probe.isNormalUser = true;
       systemd = {
         tmpfiles.rules = [
+          "d /run/node-exporter-textfile 0755 root root -"
           "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-maps-vm\\n"
         ];
         services = {
