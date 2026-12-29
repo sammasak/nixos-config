@@ -14,8 +14,25 @@ in
 {
   flake.liveChecks = withSystem "x86_64-linux" (
     { pkgs, ... }:
+    let
+      host-healthy = pkgs.writers.writePython3Bin "host-healthy" { flakeIgnore = [ "E501" ]; } ''
+        import subprocess
+        import sys
+
+        out = subprocess.run(
+            ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+             f"deploy@{sys.argv[1]}", "systemctl --failed --no-legend --plain; systemctl is-system-running"],
+            capture_output=True, text=True, timeout=60, check=False,
+        ).stdout
+        assert out.splitlines() == ["running"], out
+      '';
+    in
     {
+      black-pi = { inherit host-healthy; };
+      msi-ms7758 = { inherit host-healthy; };
+      asus-b460m = { inherit host-healthy; };
       acer-swift = {
+        inherit host-healthy;
         open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
           import subprocess
           import sys
@@ -98,6 +115,7 @@ in
         '';
       };
       lenovo = {
+        inherit host-healthy;
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
