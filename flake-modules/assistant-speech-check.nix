@@ -36,6 +36,30 @@ let
     (acer.extendModules {
       modules = [ { systemd.services.assistant-speech.serviceConfig.OOMScoreAdjust = lib.mkForce 0; } ];
     }).config;
+  speechKeys = [
+    "audio.tts.engine"
+    "audio.tts.model"
+    "audio.tts.openai.api_base_url"
+    "audio.tts.split_on"
+    "audio.tts.voice"
+  ];
+  managedFacts = c: {
+    managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
+    rendered =
+      (acer.pkgs.openWebuiSettings.render {
+        inherit (c.homelab.assistant) settings;
+        secretFiles = { };
+      }).managed;
+  };
+  unmanaged =
+    (acer.extendModules {
+      modules = [
+        {
+          homelab.assistant.settings.audio.tts.voice = lib.mkForce null;
+          systemd.services.assistant.environment.AUDIO_TTS_VOICE = "en_US-ljspeech-medium";
+        }
+      ];
+    }).config;
 in
 {
   assistantPins.speech = {
@@ -65,9 +89,36 @@ in
             fi
             touch $out
           '';
+      managedCheck =
+        name: c:
+        pkgs.runCommand name
+          {
+            nativeBuildInputs = [ pkgs.jq ];
+            facts = builtins.toJSON (managedFacts c);
+            want = builtins.toJSON speechKeys;
+          }
+          ''
+            fail() {
+              echo "assistant-speech-managed: acer's Nix-managed Open WebUI settings are not exactly the five speech keys: $1 $facts"
+              exit 1
+            }
+            jq -en --argjson f "$facts" --argjson w "$want" '$f.rendered == $w' || fail "declared"
+            file=$(jq -rn --argjson f "$facts" '$f.managed')
+            [ -n "$file" ] || fail "no OPEN_WEBUI_MANAGED_CONFIG"
+            jq -e --argjson w "$want" '. == $w' "$file" || fail "managed list"
+            touch $out
+          '';
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
+        assistant-speech-managed = managedCheck "assistant-speech-managed" acer.config;
+        assistant-speech-managed-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-speech-managed-seed";
+          drv = managedCheck "assistant-speech-managed-raw" unmanaged;
+          expectedBuilderLogEntries = [
+            "assistant-speech-managed: acer's Nix-managed Open WebUI settings are not"
+          ];
+        };
         assistant-speech-assertion = speechCheck "assistant-speech-assertion" acer.config;
         assistant-speech-assertion-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-speech-assertion-seed";

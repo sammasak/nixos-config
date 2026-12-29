@@ -55,14 +55,18 @@ let
       "assistant-prompt-assertion: two features pin ${toString (lib.attrNames (builtins.intersectAttrs acc set))}";
     acc // set
   ) { } (lib.attrValues config.assistantPins);
-  pinnedNames = lib.concatMap (
-    m:
+  namesAfter =
+    marker: chars: m:
     let
-      parts = lib.splitString "overrides a pinned Open WebUI setting: " m;
+      parts = lib.splitString marker m;
     in
     lib.optionals (lib.length parts > 1) (
-      lib.splitString " " (lib.head (builtins.match "([A-Za-z0-9_ ]*).*" (lib.last parts)))
-    )
+      lib.splitString " " (lib.head (builtins.match "([${chars} ]*).*" (lib.last parts)))
+    );
+  pinnedNames = lib.concatMap (
+    m:
+    namesAfter "overrides a pinned Open WebUI setting: " "A-Za-z0-9_" m
+    ++ namesAfter "whose environment variable " "A-Z0-9_" m
   ) (failed (lib.mapAttrs (_: _: "seed") wanted));
   promptFacts =
     env:
