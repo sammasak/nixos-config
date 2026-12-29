@@ -60,7 +60,7 @@ in
       environment.OPEN_WEBUI_MANAGED_MODELS = "${pkgs.writeText "assistant-models.json" (
         builtins.toJSON models
       )}";
-      serviceConfig.ExecStartPre = "${pkgs.coreutils}/bin/env FRONTEND_BUILD_DIR=${pkgs.openWebui.frontend}/share/open-webui ${python.interpreter} -m open_webui.utils.managed_models apply";
+      serviceConfig.ExecStartPre = "${pkgs.coreutils}/bin/env FROM_INIT_PY=true FRONTEND_BUILD_DIR=${pkgs.openWebui.frontend}/share/open-webui ${python.interpreter} -m open_webui.utils.managed_models apply";
     };
 
     assertions = [
