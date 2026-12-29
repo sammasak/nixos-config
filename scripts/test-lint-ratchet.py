@@ -79,6 +79,26 @@ with tempfile.TemporaryDirectory() as tmp:
            and "totals writeShellScript: 1" in r.stdout and "totals exec-inline-shell: 1" in r.stdout
            and "writeShellApplication" not in r.stdout, f"glue totals: {r.stdout} {r.stderr}")
     (repo / "scripts" / "a.py").write_text("x = 1; y = 2; z = 3\n")
+    for flag in ("--help", "-h"):
+        r = glue(flag)
+        expect(r.returncode == 0 and "usage: lint_ratchet.py" in r.stdout and "lint_ratchet.py glue [FILE...]" in r.stdout and "file(s) checked" not in r.stdout
+               and not r.stderr, f"glue {flag}: the usage, nothing checked: {r.returncode} {r.stdout} {r.stderr}")
+    r = glue("--bogus")
+    expect(r.returncode == 2 and "unrecognized arguments: --bogus" in r.stderr and "usage: lint_ratchet.py" in r.stderr,
+           f"glue --bogus: {r.returncode} {r.stdout} {r.stderr}")
+    r = glue("scripts/a.py", "-x")
+    expect(r.returncode == 2 and "unrecognized arguments: -x" in r.stderr, f"glue FILE -x: {r.returncode} {r.stderr}")
+    r = glue("no/such/file.py")
+    expect(r.returncode == 2 and "not a tracked file: no/such/file.py" in r.stderr and "file(s) checked" not in r.stdout,
+           f"glue no/such/file.py: {r.returncode} {r.stdout} {r.stderr}")
+    (repo / "scripts" / "new.py").write_text("x = 1\n")
+    r = glue("scripts/a.py", "scripts/new.py")
+    expect(r.returncode == 2 and "not a tracked file: scripts/new.py" in r.stderr,
+           f"glue, an untracked file among tracked ones: {r.returncode} {r.stderr}")
+    (repo / "scripts" / "new.py").unlink()
+    r = glue("scripts/a.py")
+    expect(r.returncode == 1 and "scripts/a.py: python 3, 2 at" in r.stderr, f"glue, a tracked file: {r.returncode} {r.stderr}")
+    (repo / "scripts" / "a.py").write_text("x = 1; y = 2; z = 3\n")
     r = glue()
     expect(r.returncode == 1 and "scripts/a.py: python 3, 2 at" in r.stderr,
            f"glue, a statement more on one line: {r.returncode} {r.stderr}")
