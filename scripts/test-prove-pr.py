@@ -202,6 +202,13 @@ with tempfile.TemporaryDirectory() as t:
           f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
           f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1 live=ok:e3b0c442"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
+    slow, _ = remote(tmp, "slow-ratchet", {"scripts/lint_ratchet.py": "import time\ntime.sleep(3)\nprint('glue')\n"},
+                     {31: {"g": "1\n"}})
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", slow, [31], [], ("--total", "2"))
+    check("a deadline passed after every check passed still posts failure naming the timeout (#2501)",
+          re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(TIMEOUT total=2s) ",
+                     gh_runs.read_text()) if gh_runs.exists() else None, [("failure", "TIMEOUT total=2s")])
     main_fail = tmp / "host-main-fail"
     (tmp / "bin" / "nix").write_text(
         "#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\", \"b\"]';;\n"
@@ -796,22 +803,27 @@ with tempfile.TemporaryDirectory() as t:
            p.stdout.splitlines()[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
     check("on timeout the child nix build is terminated and the heavy lock released",
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
-    pidfile.unlink(missing_ok=True)
-    gh_runs.unlink(missing_ok=True)
-    start = time.monotonic()
-    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--total", "2"))
-    took = time.monotonic() - start
-    pid = int(pidfile.read_text()) if pidfile.exists() else 0
-    deadline = time.monotonic() + 5
-    while pid and Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    check("a proof past --total stops, kills its build, skips push-eval and posts failure naming the timeout (#2501)",
-          (p.returncode, "stopped: the proof's total time limit was hit" in p.stdout,
-           "[devenv tasks run nixos:push-eval]" in p.stdout, pid > 0 and Path(f"/proc/{pid}").exists(), took < 25,
-           [bool(re.fullmatch(r"state=failure -f context=prove/pr-plus-main -f description=TIMEOUT total=2s main="
-                               rf"{git(tmp / 'mapped.git', 'rev-parse', 'main')[:12]} tree=[0-9a-f]{{12}} \d+s",
-                               r.split(" -f ", 1)[1])) for r in gh_runs.read_text().splitlines()]
-           if gh_runs.exists() else None), (1, True, False, False, True, [True]))
+    for extra in ((), ("--keep-going",)):
+        pidfile.unlink(missing_ok=True)
+        gh_runs.unlink(missing_ok=True)
+        marker = tmp / "after-total"
+        marker.unlink(missing_ok=True)
+        start = time.monotonic()
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [f"touch {marker}"], ("--total", "2", *extra))
+        took = time.monotonic() - start
+        pid = int(pidfile.read_text()) if pidfile.exists() else 0
+        deadline = time.monotonic() + 5
+        while pid and Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        check(f"a proof past --total{' with --keep-going' if extra else ''} stops, kills its build, skips push-eval and "
+              "the --check and posts failure naming the timeout (#2501)",
+              (p.returncode, "stopped: the proof's total time limit was hit" in p.stdout,
+               "[devenv tasks run nixos:push-eval]" in p.stdout, marker.exists(),
+               pid > 0 and Path(f"/proc/{pid}").exists(), took < 25,
+               [bool(re.fullmatch(r"state=failure -f context=prove/pr-plus-main -f description=TIMEOUT total=2s main="
+                                   rf"{git(tmp / 'mapped.git', 'rev-parse', 'main')[:12]} tree=[0-9a-f]{{12}} \d+s",
+                                   r.split(" -f ", 1)[1])) for r in gh_runs.read_text().splitlines()]
+               if gh_runs.exists() else None), (1, True, False, False, False, True, [True]))
     (tmp / "bin" / "nix").write_text("#!/bin/sh\necho boom >&2\nexit 5\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
     check("a failed check-definition eval fails the proof and names push-eval as not run",
@@ -877,12 +889,16 @@ with tempfile.TemporaryDirectory() as t:
            "flake: 14 of 16 checks' drvPath differ from main's" in out),
           ([git(flakes, "rev-parse", "main"), "eval --json ."], True))
     nix_runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [102], [])
     out, builds = p.stdout.splitlines(), [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
     check("flake.lock selects the checks whose drvPath moved or is new, in calls of at most 8 with no --rebuild",
           (p.returncode, batched(p.stdout), [len(b.split()) - 3 for b in builds], any("--rebuild" in b for b in builds),
            "path-info" in nix_runs.read_text(), out[-3:-2]),
           (0, moved, [8, len(moved) - 8], False, False, ["verdict: PASS"]))
+    check("a --keep-going call counts each of its checks as built, not the call as one (#2501)",
+          re.findall(r" built=(\d+) reused=(\d+)", gh_runs.read_text()) if gh_runs.exists() else None,
+          [(str(len(moved)), "0")])
     drv_head.write_text(drv_main.read_text())
     p = prove(tmp, "nixos-config", flakes, [102], [])
     check("flake.lock that moves no check's drvPath runs push-eval and builds nothing",
@@ -961,6 +977,25 @@ with tempfile.TemporaryDirectory() as t:
     wait_group(holder, 10)
     wait_group(waiting, 60)
     check("the run proceeds once the unrelated holder releases", (waiting.returncode, ran.exists()), (0, True))
+
+    held, release, ran = tmp / "held-total", tmp / "release-total", tmp / "ran-past-total"
+    holder = subprocess.Popen(["flock", str(lock), "sh", "-c",
+                               f"touch {held}; while [ ! -e {release} ]; do sleep 0.1; done"], text=True,
+                              start_new_session=True)
+    deadline = time.monotonic() + 10
+    while not held.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    gh_runs.unlink(missing_ok=True)
+    start = time.monotonic()
+    p = prove(tmp, "herman", bare, [41], [f"touch {ran}"], ("--total", "2"))
+    took = time.monotonic() - start
+    release.touch()
+    wait_group(holder, 10)
+    check("the wait for a held heavy lock counts toward --total: the proof fails within seconds, posting TIMEOUT (#2501)",
+          (p.returncode, took < 10, ran.exists(),
+           re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(TIMEOUT total=2s) ",
+                      gh_runs.read_text()) if gh_runs.exists() else None),
+          (1, True, False, [("failure", "TIMEOUT total=2s")]))
 
     held, release, ran = tmp / "proof-held", tmp / "proof-release", tmp / "ran-second-proof"
     argv, env = argv_env(tmp, "herman", bare, [41], [f"touch {held}; while [ ! -e {release} ]; do sleep 0.1; done"])
