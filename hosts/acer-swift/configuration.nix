@@ -150,6 +150,7 @@ in
         nix-daemon.serviceConfig = {
           Slice = "system-nixwork.slice";
           OOMScoreAdjust = 250;
+          MemoryHigh = "5800M";
         };
         wifi-selfheal = {
           description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
