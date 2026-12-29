@@ -99,14 +99,14 @@ fails a hand edit.
 | [*] | opened |  | untriaged | nobody |  |
 | [*] | pr_opened |  | unlinked | nobody |  |
 | unlinked | linked |  | review | coordinator |  |
-| unlinked | unlinked |  | unlinked | picker |  |
+| unlinked | unlinked |  | unlinked | picker | 1x |
 | untriaged | close | triage_ready | ready | picker |  |
 | untriaged | close |  | hold | picker |  |
 | untriaged | pr_linked |  | review | coordinator |  |
 | untriaged | unparsed |  | hold | picker |  |
 | untriaged | hold |  | hold | picker | 3x |
 | ready | implement | paused | ready | picker |  |
-| ready | implement |  | running | picker |  |
+| ready | implement |  | running | picker | 3x |
 | ready | hold |  | hold | picker | 3x |
 | running | close | done_pr | review | picker |  |
 | running | close | next_hold | hold | picker |  |
@@ -119,25 +119,25 @@ fails a hand edit.
 | review | grade | rounds_spent | hold | slot | 3x |
 | review | grade |  | fix | slot |  |
 | review | merge | prose_or_pin | merged_not_live | coordinator |  |
-| review | closed |  | untriaged | coordinator |  |
+| review | closed |  | untriaged | coordinator | 2x |
 | review | unparsed |  | hold | picker |  |
 | review | hold |  | hold | picker | 3x |
-| fix | head_pushed |  | review | slot |  |
+| fix | head_pushed |  | review | slot | 3x |
 | fix | park |  | hold | picker | 3x |
 | fix | unparsed |  | hold | picker |  |
 | fix | timeout |  | fix | picker | 90m |
 | fix | hold |  | hold | picker | 3x |
 | mergeable | conflict |  | fix | coordinator |  |
 | mergeable | grade |  | fix | slot |  |
-| mergeable | head_pushed |  | review | coordinator |  |
-| mergeable | prove |  | mergeable | picker |  |
+| mergeable | head_pushed |  | review | coordinator | 3x |
+| mergeable | prove |  | mergeable | picker | 3x |
 | mergeable | merge | paused | mergeable | coordinator |  |
 | mergeable | merge | deploy_repo | merged_not_live | picker |  |
 | mergeable | merge |  | completed | picker |  |
 | mergeable | unparsed |  | hold | picker |  |
 | mergeable | hold |  | hold | picker | 3x |
 | merged_not_live | settled |  | completed | timer |  |
-| hold | released |  | ready | coordinator |  |
+| hold | released |  | ready | coordinator | 3x |
 | hold | drop |  | dropped | coordinator |  |
 | completed | archived |  | [*] | nobody |  |
 | dropped | archived |  | [*] | nobody |  |
@@ -267,7 +267,7 @@ stateDiagram-v2
 | free | review |  | working | picker |  |
 | free | fix |  | working | picker |  |
 | free | triage |  | working | picker |  |
-| free | host_off |  | off | coordinator |  |
+| free | host_off |  | off | coordinator | 1x |
 | off | host_read |  | free | picker |  |
 | working | close |  | exiting | picker |  |
 | working | timeout |  | exiting | picker | 90m |
@@ -358,7 +358,7 @@ stateDiagram-v2
 | failed_live | Newest line for the host is `Live: FAIL (<sha>) <host>` | coordinator | A revert PR, or a fix issue that names this PR, then a new `Live: PASS` | 60 min (choice) | MISSING: the exporter treats a FAIL as settled and stops counting it |
 | staged | `STATE/<host>.boot` exists | coordinator | A reboot. `deploy-<host>-reboot` does it only for a host with no power window, once idle. black-pi has no power window and reboots so (`deploy-black-pi-reboot`); msi and asus boot it at their next wake. `deploy-<host>-reboot-pending` pages. The live check wrote `unknown` and never runs again, so after the boot only a hand `Live: PASS` line ends the delivery: MISSING | 2 h after deploy | EXISTS: alert `FactoryNotLiveOnHost` (2 h) |
 | deployed | `STATE/<host>.sha` contains the merge; no `.boot` file | timer, then coordinator | The PR body line `Live-check: <name>` runs in the deploy and writes pass, fail or unknown to `STATE/<host>.live`. Or the coordinator reads it as a user would and posts the `Live:` line. A reading that needs a rare event: the coordinator causes the event, or reverts. Waiting is not an exit | 90 min from merge; alert at 2 h after deploy | EXISTS: `factory_pr_deployed_timestamp_seconds`, alert `FactoryNotLiveOnHost` |
-| deploy_failed | The host's newest deploy record says `result=fail` | timer, then coordinator | The next timer run tries again. Or a revert PR | 2 runs (choice) | EXISTS: the deploy record and `deploy-<host>-failed`. No factory series: MISSING |
+| deploy_failed | The host's newest deploy record says `result=fail` | timer, then coordinator | The next timer run tries again. Or a revert PR | 2 runs: the `2x` bound of its `deployed` rows, alert `FactoryDeployRetryOverBound` | EXISTS: the deploy record and `deploy-<host>-failed`. No factory series: MISSING |
 | merged | None of the above: merge commit on main, not in `STATE/<host>.sha` | timer; coordinator when main is red | `deploy-<host>.timer` runs `deploy-due`. It skips while the host is unreachable or unhealthy, the builder window is shut, main is red on the gate, or (every host but acer) `deploy-acer-swift.service` is failed | 90 min from merge; alert at 4 days | EXISTS: `factory_pr_merged_timestamp_seconds`, `factory_pr_awaiting_live_timestamp_seconds`, alert `FactoryNotLiveOnHost` (4 days) |
 
 | State | Event | Guard | Next | Owner | Bound |
@@ -368,14 +368,14 @@ stateDiagram-v2
 | merged | deployed |  | deployed | timer |  |
 | merged | failed |  | deploy_failed | timer |  |
 | merged | skipped |  | merged | timer |  |
-| merged | canary_held |  | merged | timer |  |
-| deploy_failed | deployed | mode_boot | staged | timer |  |
-| deploy_failed | deployed |  | deployed | timer |  |
+| merged | canary_held |  | merged | timer | 3x |
+| deploy_failed | deployed | mode_boot | staged | timer | 2x |
+| deploy_failed | deployed |  | deployed | timer | 2x |
 | deploy_failed | reverted |  | reverted | coordinator |  |
 | staged | rebooted |  | deployed | coordinator |  |
 | deployed | live_pass |  | live | timer |  |
 | deployed | live_fail |  | failed_live | timer |  |
-| deployed | live_unknown |  | deployed | timer |  |
+| deployed | live_unknown |  | deployed | timer | 3x |
 | deployed | reverted |  | reverted | coordinator |  |
 | failed_live | reverted |  | reverted | coordinator |  |
 | failed_live | live_pass |  | live | coordinator |  |
@@ -469,7 +469,7 @@ stateDiagram-v2
 | filed | stop_label |  | held | coordinator |  |
 | filed | released |  | released | coordinator |  |
 | filed | drop |  | dropped | coordinator |  |
-| held | released |  | released | coordinator |  |
+| held | released |  | released | coordinator | 3x |
 | held | drop |  | dropped | coordinator |  |
 | released | held |  | held | picker |  |
 | released | delivered |  | delivered | picker |  |
