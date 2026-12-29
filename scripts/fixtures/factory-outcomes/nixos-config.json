@@ -5,6 +5,9 @@
         "nodes": [
           {
             "number": 101,
+            "author": {
+              "login": "sammasak"
+            },
             "body": "Closes #90.\n\nHarness: claude\nModel: claude-opus-5-5\n",
             "createdAt": "2026-12-20T08:00:00Z",
             "updatedAt": "2026-12-21T10:00:00Z",
@@ -16,6 +19,9 @@
               "nodes": [
                 {
                   "number": 90,
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "createdAt": "2026-12-19T08:00:00Z"
                 }
               ]
@@ -23,30 +29,51 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Review.\nGrade: 6/10 (head 1111111111111111111111111111111111111111)\nEvidence: nix build .#checks.x86_64-linux.x rc=0",
                   "createdAt": "2026-12-20T09:00:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "> Grade: 10/10 (head 2222222222222222222222222222222222222222)\nquoted, not a verdict",
                   "createdAt": "2026-12-20T09:30:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 without a head is not a verdict",
                   "createdAt": "2026-12-20T09:40:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 (head 3333333333333333333333333333333333333333)\nEvidence: just parity rc=0",
                   "createdAt": "2026-12-20T10:00:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 10/10 (head 4444444444444444444444444444444444444444)",
                   "createdAt": "2026-12-20T11:00:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Live: FAIL (@C2@) acer-swift curl -fsS https://x",
                   "createdAt": "2026-12-20T13:00:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Live: PASS (@C2@) acer-swift curl -fsS https://x",
                   "createdAt": "2026-12-20T14:00:00Z"
                 }
@@ -88,6 +115,9 @@
           },
           {
             "number": 102,
+            "author": {
+              "login": "sammasak"
+            },
             "body": "No harness line here. Harness: claude in prose does not count.\n",
             "createdAt": "2026-12-21T08:00:00Z",
             "updatedAt": "2026-12-21T09:00:00Z",
@@ -111,6 +141,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 (head 5555555555555555555555555555555555555555)",
                   "createdAt": "2026-12-21T08:30:00Z"
                 }
@@ -137,6 +170,9 @@
           },
           {
             "number": 103,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: gpt\nModel: local qwen\n",
             "createdAt": "2026-12-21T09:00:00Z",
@@ -147,6 +183,9 @@
               "nodes": [
                 {
                   "number": 95,
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "createdAt": "2026-12-21T07:00:00Z"
                 }
               ]
@@ -154,10 +193,16 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 7/10 (head 6666666666666666666666666666666666666666)",
                   "createdAt": "2026-12-21T09:10:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 8/10 (head 7777777777777777777777777777777777777777)",
                   "createdAt": "2026-12-21T09:20:00Z"
                 }
@@ -189,6 +234,9 @@
           },
           {
             "number": 105,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
@@ -203,10 +251,16 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 (head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)",
                   "createdAt": "2026-12-21T10:00:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 10/10 (head abcdef1)",
                   "createdAt": "2026-12-21T10:30:00Z"
                 }
@@ -231,6 +285,9 @@
           },
           {
             "number": 112,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "createdAt": "2026-12-21T09:45:00Z",
@@ -243,6 +300,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 6/10 (head cccccccc)",
                   "createdAt": "2026-12-21T10:00:00Z"
                 }
@@ -251,14 +311,23 @@
             "reviews": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 4/10 (head cccccccc)",
                   "createdAt": "2026-12-21T09:50:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "",
                   "createdAt": "2026-12-21T10:10:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Looks right now.\n\nGrade: 9/10 (head cccccccc)\nEvidence: ran it",
                   "createdAt": "2026-12-21T10:30:00Z"
                 }
@@ -280,6 +349,9 @@
           },
           {
             "number": 106,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
@@ -294,10 +366,16 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 (head abcdef1222222222222222222222222222222222)",
                   "createdAt": "2026-12-21T10:00:00Z"
                 },
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 6/10 (head abcdef1222222222222222222222222222222222)",
                   "createdAt": "2026-12-21T10:20:00Z"
                 }
@@ -317,6 +395,9 @@
           },
           {
             "number": 107,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": true,
@@ -331,6 +412,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 10/10 (head abcdef1222222222222222222222222222222222)",
                   "createdAt": "2026-12-21T10:00:00Z"
                 }
@@ -350,6 +434,9 @@
           },
           {
             "number": 108,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
@@ -364,6 +451,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 (head cccccccccccccccccccccccccccccccccccccccc)",
                   "createdAt": "2026-12-21T10:00:00Z"
                 }
@@ -388,6 +478,9 @@
           },
           {
             "number": 104,
+            "author": {
+              "login": "sammasak"
+            },
             "body": "Harness: claude\nModel: claude-opus-5-5\n",
             "isDraft": false,
             "headRefOid": "abcdef1222222222222222222222222222222222",
@@ -403,6 +496,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 9/10 (head dddddddddddddddddddddddddddddddddddddddd)",
                   "createdAt": "2026-12-20T19:00:00Z"
                 }
@@ -427,6 +523,9 @@
           },
           {
             "number": 111,
+            "author": {
+              "login": "sammasak"
+            },
             "mergeable": "MERGEABLE",
             "body": "Harness: codex\n",
             "isDraft": false,
@@ -452,6 +551,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 4/10 (head eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee)",
                   "createdAt": "2026-12-21T09:00:00Z"
                 }

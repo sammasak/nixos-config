@@ -40,6 +40,10 @@ let
           inherit (inputs.pi-harness) rev;
         };
         openWebui = (inputs.open-webui.overlays.default final { }).open-webui;
+        openWebuiSettings = import "${inputs.open-webui}/nix/settings/render.nix" {
+          inherit (final) lib formats;
+          registry = lib.importJSON "${inputs.open-webui}/nix/settings/v${(lib.importJSON "${inputs.open-webui}/package.json").version}.json";
+        };
         authentik = final.callPackage ../pkgs/authentik/package.nix { };
         artex = inputs.artex.packages.${final.stdenv.hostPlatform.system}.default;
         piOffload = final.callPackage ../pkgs/pi-offload/package.nix {

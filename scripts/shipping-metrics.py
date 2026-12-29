@@ -68,6 +68,7 @@ EVIDENCE_LINE = re.compile(r"(check|head|parity|closes):\s*(.*)")
 CHECK = re.compile(r"\S.*?\s+rc=(-?[0-9]+)\s+seconds=[0-9]+")
 EVIDENCE_VALUE = {"parity": re.compile(r"same|n/a|moved(\s+\S+)+"), "closes": re.compile(r"none|#0*[1-9][0-9]*")}
 OPEN_BUDGET = 40
+AUTHOR = "sammasak"
 LOKI_DAYS = 14  # how far back a host's last good deploy is looked for; Loki keeps the platform stream 720 h
 DEADLINE = time.monotonic() + 240  # the unit's TimeoutStartSec is above this; a slow API ends a run, not the timer
 # seconds a run may spend on commits calls for PRs not yet in the lead cache: a week holds hundreds of merged PRs
@@ -293,6 +294,7 @@ def reviews(gh, out, merged, want, grade):
         if len(rounds) == want:
             break
         comments = gh.get(f"/repos/{it['repository_url'].split('/repos/', 1)[1]}/issues/{it['number']}/comments", per_page=100)
+        comments = [c for c in comments if (c.get("user") or {}).get("login") == AUTHOR]
         grades = [int(m.group(1)) for c in comments for m in [GRADE.search(c.get("body") or "")] if m]
         if not grades:
             unreviewed += 1
@@ -340,6 +342,7 @@ def open_prs(gh, out, owner, parked, grade, now):
                 raise TimeoutError("open_prs budget spent")
             pull = gh.get(f"/repos/{path}/pulls/{it['number']}")
             comments = gh.get(f"/repos/{path}/issues/{it['number']}/comments", per_page=100)
+            comments = [c for c in comments if (c.get("user") or {}).get("login") == AUTHOR]
         except (OSError, ValueError) as e:
             print(f"shipping-metrics: open PR {path}#{it['number']} unread: {e!r}", file=sys.stderr)
             unread += 1

@@ -2,7 +2,49 @@
 let
   matrix = import ../modules/homelab/access/matrix.nix lib;
   table = import ../modules/homelab/access/table.nix;
-  inherit (config.flake.nixosConfigurations.acer-swift.config.sam.fleet) sites;
+  acerSystem = config.flake.nixosConfigurations.acer-swift;
+  acer = acerSystem.config;
+  inherit (acer.sam.fleet) sites domain lanCidr;
+  gate = lib.splitString "\n" (
+    builtins.readFile ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml
+  );
+  bound =
+    key:
+    lib.concatMap (
+      l:
+      let
+        m = builtins.match " *${key}: !KeyOf ([a-z-]+)" l;
+      in
+      lib.optional (m != null) (lib.head m)
+    ) gate;
+  edgeOf =
+    c:
+    let
+      apexHost = c.services.caddy.virtualHosts.${domain} or null;
+      has = t: apexHost != null && lib.hasInfix t apexHost.extraConfig;
+    in
+    {
+      served = apexHost != null;
+      lanOnly = has "@outside not remote_ip ${lanCidr}\n" && has "respond @outside 403\n";
+      groups = bound "group";
+      policies = bound "policy";
+    };
+  edge = edgeOf acer;
+  unguarded =
+    edgeOf
+      (acerSystem.extendModules {
+        modules = [
+          {
+            services.caddy.virtualHosts.${domain}.extraConfig = lib.mkForce ''
+              route {
+                @outside not remote_ip ${lanCidr}
+                import authentik
+                file_server
+              }
+            '';
+          }
+        ];
+      }).config;
   human = type: groups: network: {
     kind = "human";
     inherit type groups network;
@@ -71,6 +113,7 @@ let
     grafana-viewer = {
       who = internal [ "grafana-viewers" ] "lan";
       allow = [
+        "@apex"
         "auth"
         "grafana"
       ];
@@ -79,6 +122,7 @@ let
     grafana-admin = {
       who = internal [ "grafana-admins" ] "lan";
       allow = [
+        "@apex"
         "auth"
         "grafana"
       ];
@@ -92,6 +136,7 @@ let
     artex-operator = {
       who = internal [ "artex-operators" ] "lan";
       allow = [
+        "@apex"
         "artex"
         "auth"
       ];
@@ -176,14 +221,17 @@ let
         ) "${id}: cards ${toString (matrix.cards t f.who)}, expected ${toString f.cards}"
       ) fixtures
     );
-  verdict = t: s: matrix.failures t s ++ mismatches t;
+  verdict =
+    t: s: e:
+    matrix.failures t s ++ matrix.apexFailures t e ++ mismatches t;
   site = name: patch: lib.recursiveUpdate table { sites.${name} = patch; };
-  red =
-    what: t: s: reason:
+  redAt =
+    e: what: t: s: reason:
     let
-      v = verdict t s;
+      v = verdict t s e;
     in
     lib.assertMsg (lib.any (lib.hasInfix reason) v) "home-access-matrix: ${what} passes; got ${toString v}";
+  red = redAt edge;
   expect = what: ok: lib.assertMsg ok "home-access-matrix: ${what}";
 in
 {
@@ -192,9 +240,19 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         home-access-matrix = pkgs.writeText "home-access-matrix" (
-          assert expect "the table fails: ${lib.concatStringsSep "; " (verdict table sites)}" (
-            verdict table sites == [ ]
+          assert expect "the table fails: ${lib.concatStringsSep "; " (verdict table sites edge)}" (
+            verdict table sites edge == [ ]
           );
+          assert expect "the edge facts read nothing: ${builtins.toJSON edge}" (
+            edge.served && edge.lanOnly && edge.groups != [ ]
+          );
+          assert redAt unguarded "an apex vhost whose LAN guard answers nothing" table sites
+            "@apex: admits lan, but the edge has no network guard";
+          assert redAt (edge // { policies = edge.policies ++ [ "anyone" ]; })
+            "a domain-gate policy binding the table does not model"
+            table
+            sites
+            "@apex: the domain gate also admits by policy anyone";
           assert red "an unclassified new site" table (
             sites ++ [ "wiki" ]
           ) "wiki is served (sam.fleet.sites) but has no access rule";
@@ -252,9 +310,29 @@ in
           assert red "an unknown field" (site "herman" {
             owner = "me";
           }) sites "herman: its fields must be exactly";
-          assert red "an apex with a route" (lib.recursiveUpdate table {
-            apex.status = "active";
-          }) sites "@apex: stays inactive";
+          assert red "a served apex whose row is inactive" (lib.recursiveUpdate table {
+            apex.status = "inactive";
+          }) sites "@apex: the edge serves the apex, but its row is inactive";
+          assert redAt (edge // { served = false; }) "an active apex row the edge does not serve" table sites
+            "@apex: the edge does not serve the apex, but its row is active";
+          assert red "an apex group the domain gate does not admit" (lib.recursiveUpdate table {
+            apex.groups = table.apex.groups ++ [ "home-owners" ];
+          }) sites "@apex: grants";
+          assert red "an apex opened beyond the edge's LAN guard" (lib.recursiveUpdate table {
+            apex.networks = [
+              "lan"
+              "home-wifi"
+            ];
+          }) sites "@apex: admits lan home-wifi, but the edge answers the LAN alone";
+          assert redAt (edge // { lanOnly = false; }) "an apex row narrower than an unguarded edge" table
+            sites
+            "@apex: admits lan, but the edge has no network guard";
+          assert red "an apex as a launcher card" (lib.recursiveUpdate table {
+            apex.launcher.eligible = true;
+          }) sites "@apex: is the page the cards sit on";
+          assert red "a friend granted the apex map" (lib.recursiveUpdate table {
+            apex.groups = table.apex.groups ++ [ "home-friends" ];
+          }) sites "@apex: denied to friends, but grants it";
           assert red "a group grant with no authentication and no issue" (site "herman" {
             pending = [ ];
           }) sites "herman: grants by group with no authentication";

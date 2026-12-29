@@ -8,6 +8,8 @@ comment or review time is stamped where a verdict exists, and no close or task-o
 /var/lib/deploy/<host>.sha in the cached clone, at that record's time, kept from the first run that saw it, and unknown
 when it was already in the record the first time the host was seen; a sha the clone does not have is unknown, never a
 no; a repository whose query fails leaves its series out and is marked failed; a PR not updated in the window is not read.
+Comments, reviews, PRs and issues by any login but AUTHOR, a deleted user's too, are dropped: a stranger's Grade: 10/10
+or Live: PASS line, review or PR changes no series (#2412).
 git ignores the host user's git config on both the first clone and each later fetch; an unreachable remote marks the git
 source failed and names the op and rc; git timing out or missing is a failed source, not a crashed run or a half clone;
 the clone goes to <clone>.part and is renamed into place only when it succeeds, a relative --clone included, and a
@@ -66,6 +68,7 @@ from gate_probe import check, finish
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "factory-outcomes"
 NOW = "2026-12-21T12:00:00Z"
+ME = {"login": "sammasak"}
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
@@ -104,9 +107,9 @@ review_states = re.search(r"reviews\(last: 100, states: \[([A-Z_, ]*)\]\)", quer
 if "issues(" not in query and (not review_states or sorted(review_states.group(1).split(", ")) != ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]):
     print("gh: the fixtures hold only submitted, undismissed reviews; the query must ask for exactly those states", file=sys.stderr)
     sys.exit(1)
-selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{([^{}]*)\}", query)
-if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "bodycreatedAt:submittedAt"):
-    print("gh: a review's own createdAt is when its draft was started; the query must select exactly { body createdAt: submittedAt } so reviews sort with comments by submission", file=sys.stderr)
+selection = re.search(r"reviews\([^)]*\)\s*\{\s*nodes\s*\{((?:[^{}]|\{[^{}]*\})*)\}", query)
+if "issues(" not in query and (not selection or "".join(selection.group(1).split()) != "author{login}bodycreatedAt:submittedAt"):
+    print("gh: a review's own createdAt is when its draft was started; the query must select exactly { author { login } body createdAt: submittedAt } so reviews sort with comments by submission and a stranger's is dropped", file=sys.stderr)
     sys.exit(1)
 if "issues(" not in query and not re.search(r"files\(first: 100\) \{ pageInfo \{ hasNextPage \} nodes \{ path \} \}", query):
     print("gh: a merge awaits live only when a file it changed can reach a host; the query must select its files and whether they were cut", file=sys.stderr)
@@ -1148,14 +1151,14 @@ def check_run(exe, tmp, src, shas):
     tip = "d" * 40
     page = lambda kind, nodes: json.dumps({"data": {"repository": {kind: {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}})
     (tmp / "fx" / "paddock.json").write_text(page("pullRequests", [{
-        "number": 5, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "body": "", "headRefOid": tip,
+        "number": 5, "author": ME, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "body": "", "headRefOid": tip,
         "createdAt": "2026-12-21T08:00:00Z", "updatedAt": "2026-12-21T10:00:00Z", "mergedAt": None,
         "closingIssuesReferences": {"nodes": []}, "commits": {"nodes": [{"commit": {"oid": tip}}]},
-        "comments": {"nodes": [{"body": f"Grade: 9/10 (head {tip[:7]})", "createdAt": "2026-12-21T10:00:00Z"}]},
+        "comments": {"nodes": [{"author": ME, "body": f"Grade: 9/10 (head {tip[:7]})", "createdAt": "2026-12-21T10:00:00Z"}]},
         "reviews": {"nodes": []}}]))
     (tmp / "paddock-state").mkdir()
     for labels, expect in ((["agent:pool-pause"], (1, None)), (["agent:pool-ready"], (0, 1797847200))):
-        issues = page("issues", [{"number": 1, "createdAt": "2026-12-21T07:00:00Z", "timelineItems": {
+        issues = page("issues", [{"number": 1, "author": ME, "createdAt": "2026-12-21T07:00:00Z", "timelineItems": {
             "pageInfo": {"hasNextPage": False}, "nodes": [{"__typename": "LabeledEvent", "createdAt": "2026-12-21T07:30:00Z",
                                                           "label": {"name": n}} for n in labels]}}])
         for f in ("paddock-issues-open.json", "paddock-issues-openclosed.json"):
@@ -1282,6 +1285,82 @@ def check_run(exe, tmp, src, shas):
           and any('pr="31"' in k for k in rows) and not any('pr="30"' in k for k in rows),
           f"a page reaching past the window's start ends the read: no next page is asked for and the page cap does not mark it"
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
+
+
+def check_strangers(exe, tmp, src, shas):
+    """One CLI run over nixos-config PRs as AUTHOR wrote them and one with a stranger's and a ghost's Grade: 10/10 and
+    Live: PASS comments and review added, a stranger's implement claim on the merged PR's closing issue, and a stranger's
+    own PR graded 9 by AUTHOR: the textfiles are identical."""
+    c4, head, theirs = shas[3], "a" * 40, "b" * 40
+    fx, bindir = tmp / "strangers-fx", tmp / "strangers-bin"
+    fx.mkdir()
+    bindir.mkdir()
+    (bindir / "gh").write_text(f"#!{sys.executable}" + FAKE_GH)
+    (bindir / "gh").chmod(0o755)
+    clone, deploy = tmp / "strangers.git", tmp / "strangers-deploy"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
+    deploy.mkdir()
+    (deploy / "acer-swift.sha").write_text(shas[0] + "\n")
+    say = lambda who, at, *bodies: [{"author": who, "body": b, "createdAt": f"2026-12-21T{at}:00Z"} for b in bodies]
+    pr = lambda number, who, **rest: {
+        "number": number, "author": who, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "body": "",
+        "headRefOid": head, "createdAt": "2026-12-21T08:00:00Z", "updatedAt": "2026-12-21T10:00:00Z", "mergedAt": None,
+        "closingIssuesReferences": {"totalCount": 0, "nodes": []}, "labels": {"totalCount": 0, "nodes": []},
+        "commits": {"nodes": [{"commit": {"oid": head}}]}, "files": {"pageInfo": {"hasNextPage": False},
+                                                                     "nodes": [{"path": "modules/core/fleet.nix"}]},
+        "comments": {"nodes": []}, "reviews": {"nodes": []}, **rest}
+    mallory = {"login": "mallory"}
+    lies = (f"Grade: 10/10 (head {head})", f"Grade: 10/10 (head {c4})", f"Live: PASS ({c4[:7]}) acer-swift",
+            f"Live: PASS ({c4[:7]}) black-pi", f"Live: PASS ({c4[:7]}) none")
+    own = [pr(201, ME, state="MERGED", mergedAt="2026-12-21T09:00:00Z", mergeCommit={"oid": c4},
+              commits={"nodes": [{"commit": {"oid": c4}}]}, comments={"nodes": say(ME, "08:30", f"Grade: 9/10 (head {c4})")},
+              closingIssuesReferences={"totalCount": 1, "nodes": [{
+                  "number": 77, "author": ME, "createdAt": "2026-12-21T07:00:00Z", "labels": {"totalCount": 0, "nodes": []},
+                  "comments": {"nodes": say(ME, "07:10", "Opened for the stranger case")}}]}),
+           pr(202, ME, comments={"nodes": say(ME, "08:30", f"Grade: 7/10 (head {head})")})]
+    issue = own[0]["closingIssuesReferences"]["nodes"][0]
+    claimed = {"totalCount": 1, "nodes": [issue | {"comments": {"nodes": issue["comments"]["nodes"] + say(
+        mallory, "07:20", "Slot: acer-swift-dev1\nJob: implement") + say(None, "07:05", *lies)}}]}
+    forged = [own[0] | {"comments": {"nodes": own[0]["comments"]["nodes"] + say(mallory, "09:30", *lies)
+                                     + say(None, "09:40", *lies)},
+                        "reviews": {"nodes": say(mallory, "09:35", *lies)}, "closingIssuesReferences": claimed},
+              own[1] | {"comments": {"nodes": own[1]["comments"]["nodes"] + say(mallory, "09:30", *lies)
+                                     + say(None, "09:40", *lies)},
+                        "reviews": {"nodes": say(mallory, "09:35", *lies)}},
+              pr(203, mallory, headRefOid=theirs, commits={"nodes": [{"commit": {"oid": theirs}}]},
+                 comments={"nodes": say(ME, "09:00", f"Grade: 9/10 (head {theirs})")}),
+              pr(204, None, headRefOid=theirs, commits={"nodes": [{"commit": {"oid": theirs}}]},
+                 comments={"nodes": say(ME, "09:00", f"Grade: 9/10 (head {theirs})")})]
+    page = lambda kind, nodes: json.dumps({"data": {"repository": {kind: {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}}})
+    paused = [{"number": 1, "author": mallory, "createdAt": "2026-12-21T07:00:00Z", "timelineItems": {
+        "pageInfo": {"hasNextPage": False}, "nodes": [{"__typename": "LabeledEvent", "createdAt": "2026-12-21T07:30:00Z",
+                                                      "label": {"name": "agent:pool-pause"}}]}}]
+    texts = []
+    for i, (nodes, opened) in enumerate(((own, []), (forged, []), (own, paused))):
+        (fx / "nixos-config.json").write_text(page("pullRequests", nodes))
+        for f in ("nixos-config-issues-open.json", "nixos-config-issues-openclosed.json"):
+            (fx / f).write_text(page("issues", opened))
+        state, out = tmp / f"strangers-state{i}", tmp / "out" / f"strangers{i}.prom"
+        state.mkdir()
+        r = run(exe, tmp, deploy, clone, state, out, "nixos-config", bindir=bindir.name, more={"FIXTURE_DIR": str(fx)})
+        texts.append((r.returncode, out.read_text() if out.exists() else "", r.stderr[-400:]))
+    rows = [series(t[1]) for t in texts]
+    base = {"repo": "nixos-config", "task": "77", "harness": "unknown", "model": "unknown"}
+    awaiting = sorted(k for k in rows[0] if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
+    ready = [k for k in rows[0] if k.startswith("factory_pr_ready_timestamp_seconds{")]
+    check(texts[0][0] == 0 and rows[0].get(key("factory_outcomes_source_failed", source="nixos-config")) == 0
+          and rows[0].get(key("factory_repo_paused", repo="nixos-config")) == 0 and not ready
+          and awaiting == sorted(key("factory_pr_awaiting_live_timestamp_seconds", **base, pr="201", host=h)
+                                 for h in ("acer-swift", "black-pi")),
+          f"AUTHOR's own thread: 201 awaits live on each scheduled host and 202, graded 7, is not ready in a "
+          f"repository read as not paused ({awaiting}, {ready}, {texts[0][2]})")
+    for i, what in ((1, "a stranger's and a ghost's Grade: 10/10 and Live: PASS lines, in comments, a review and "
+                        "the closing issue, a stranger's implement claim there, and the PRs they opened, change no series: no awaiting live cleared, no grade or ready time raised"),
+                    (2, "a stranger's open agent:pool-pause issue pauses nothing")):
+        leaked = {k: (rows[0].get(k), rows[i].get(k)) for k in set(rows[0]) | set(rows[i]) if rows[0].get(k) != rows[i].get(k)}
+        check(texts[i][0] == 0 and texts[0][1] == texts[i][1]
+              and rows[i].get(key("factory_outcomes_source_failed", source="nixos-config")) == 0,
+              f"{what} ({leaked}, {texts[i][2]})")
 
 
 def check_issues(rows):
@@ -2309,6 +2388,7 @@ def main():
         check_containment(fo, src, shas)
         check_state_file(fo, tmp)
         check_run(exe, tmp, src, shas)
+        check_strangers(exe, tmp, src, shas)
         check_deadline(exe, tmp)
         check_branches(exe, tmp)
         check_slot_cycles(exe, fo, tmp)
