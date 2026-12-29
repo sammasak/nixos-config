@@ -100,7 +100,7 @@ elif TOOL == "gh":
     elif parts[3] == "pulls" and parts[5:] == ["files"]:
         pages(world.get("files", {}).get(key, []), query)
     elif parts[3] == "pulls" and parts[5:] in (["reviews"], ["comments"]):
-        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query)
+        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query, route)
     elif parts[3] == "issues" and len(parts) == 5:
         served(route, next(i for i in world.get("issues", {}).get(repo, []) if str(i["number"]) == parts[4]))
     elif parts[3] == "commits" and parts[5:] == ["statuses"]:
@@ -2299,7 +2299,9 @@ def check_merge(tmp):
 
     r = go(merged_main([*graded_old, proved, survives]))
     check(r.rc == 0 and r.merges() == [merge] and len(r.ghwrites()) == 1
-          and r.ghwrites()[0][2].endswith(f"; evidence nix build .#checks.x86_64-linux.x: ok, grade survives from {OLD_HEAD}"),
+          and r.ghwrites()[0][2].endswith(f"; evidence nix build .#checks.x86_64-linux.x: ok, grade survives from {OLD_HEAD} "
+                                          "(unsigned Grade survives: after its proof): first parent: ok / second parent: "
+                                          "ok / remerge-diff: empty / narrow check: ok"),
           f"a clean merge of main into a head graded 9/10, its second parent on main, proved and named by a Grade "
           f"survives: line, merges on the old grade and says so ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
     for what, w in [
@@ -2308,7 +2310,14 @@ def check_merge(tmp):
             ("a Grade survives: line naming another graded head",
              merged_main([*graded_old, proved, comment(91, f"Grade survives: {MAIN} -> {HEAD}")])),
             ("a first parent that is not the graded head",
-             {**merged_main([*graded_old, proved, survives]), "parents": {HEAD: [MAIN, OLD_MAIN]}})]:
+             {**merged_main([*graded_old, proved, survives]), "parents": {HEAD: [MAIN, OLD_MAIN]}}),
+            ("a Grade survives: line signed by a slot",
+             merged_main([*graded_old, proved, {**survives, "body": survives["body"] + "\n\n-- acer-swift-dev2"}])),
+            ("a Grade survives: line posted before its proof", merged_main([*graded_old, {**survives, "id": 89}, proved])),
+            ("a Grade survives: line naming another head",
+             merged_main([*graded_old, proved, {**survives, "body": survives["body"].replace(f"-> {HEAD}", f"-> {MAIN}")}])),
+            ("a newer Grade survives: line naming another graded head",
+             merged_main([*graded_old, proved, survives, comment(92, f"Grade survives: {MAIN} -> {HEAD}")]))]:
         r = run(tmp, w, slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
         check(r.rc == 0 and r.merges() == [] and r.claims() == review_claim,
               f"{what}: not merged, a review is due ({r.rc}, {r.plan}, {r.err[-300:]})")
@@ -2329,6 +2338,15 @@ def check_merge(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"] and r.plan[0]["command"] == PROVE_CMD
           and r.plan[1]["body"] == f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}",
           f"an ungraded clean merge of main into a graded head is proved before any review ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main(reviewed(comment(1, EVIDENCED.replace(HEAD, OLD_HEAD).replace("9/10", "8/10"))),
+                             statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and r.claims() == review_claim and not any(p["do"] == "launch" and p.get("command") == PROVE_CMD
+                                                               for p in r.plan),
+          f"a merge of main into a head graded 8/10 is reviewed, not proved ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main([*graded_old, comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
+                             statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
+          f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
     r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
             args=args[:-1])
     check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
@@ -2337,6 +2355,14 @@ def check_merge(tmp):
     check(r.rc == 1 and r.merges() == [] and not r.ghwrites() and "moved since the tick's read" in r.err,
           f"a Grade survives: line gone between the tick's read and the merge: refused ({r.rc}, {r.merges()}, "
           f"{r.err[-300:]})")
+    for what, extra in [("in a comment", {"moved": {f"repos/{MERGE_REPO}/issues/21/comments": [
+            2, [*graded_old, proved, survives, comment(95, f"Grade: 4/10 (head {OLD_HEAD})")]]}}),
+                        ("in a PR review", {"moved": {f"repos/{MERGE_REPO}/pulls/21/reviews": [
+                            2, [comment(5, f"Grade: 4/10 (head {OLD_HEAD})")]]}})]:
+        r = go({**merged_main([*graded_old, proved, survives]), **extra})
+        check(r.rc == 1 and r.merges() == [] and "moved since the tick's read" in r.err,
+              f"a grade under 9 on the graded head {what} after the tick's read: refused ({r.rc}, {r.merges()}, "
+              f"{r.err[-300:]})")
     r = go(ready(moved={f"repos/{MERGE_REPO}/issues": [2, [issue(20, 1), issue(30, 3, "agent:pool-pause")]]}))
     check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
           and "paused by agent:pool-pause on [30] since the tick's read" in r.err,

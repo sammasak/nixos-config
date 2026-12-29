@@ -299,6 +299,14 @@ with tempfile.TemporaryDirectory() as t:
         check(f"a first parent with {what} on it posts nothing",
               (p.returncode, body, f"grade survives: none, no grade of 9 or more on first parent {firsts[104][:12]}"
                in p.stdout), (0, "", True))
+    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]})") + "\n")
+    posted.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", gbare, [101], ["exit 3"])
+    check("a failed proof of a clean merge posts no survival line",
+          (p.returncode, posted.exists(), "grade survives" in p.stdout), (1, False, False))
+    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]})", f"> Grade: 10/10 (head {firsts[101]})"])
+    check("a grade quoted mid-line or in a quote block is no grade",
+          (p.returncode, body, "grade survives: none" in p.stdout), (0, "", True))
     gh_cfail.touch()
     p, body = survival(101, [])
     gh_cfail.unlink()

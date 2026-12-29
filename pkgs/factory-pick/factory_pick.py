@@ -81,6 +81,7 @@ TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
 EVIDENCE = re.compile(r"^Evidence: \S[^\n]*?[ \t]*(?:->|→|:)[ \t]+\S", re.MULTILINE)
 SURVIVES = re.compile(r"Grade survives: ([0-9a-f]{40}) -> ([0-9a-f]{40})")
+SIGNED = re.compile(r"\n\n-- \S+$")
 PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=([0-9a-f]{12}) )?tree=[0-9a-f]{12} [0-9]+s"
                    r"(?: hosts=([0-9]+)/([0-9]+))?")
 PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-context\.md)"
@@ -218,9 +219,12 @@ def failing(comments: list[tuple[int, str]], sha: str, after: int) -> bool:
     return any(int(g) < 9 and sha.startswith(h) for i, b in comments if i >= after for g, h in GRADE.findall(b))
 
 
-def survivor(comments: list[tuple[int, str]], sha: str) -> str:
-    return next((m.group(1) for _, b in sorted(comments, reverse=True)
-                 if (m := SURVIVES.fullmatch(b.split("\n", 1)[0].rstrip())) and m.group(2) == sha), "")
+def survivor(comments: list[tuple[int, str]], sha: str) -> tuple[str, str]:
+    proved = max((i for i, b in comments if (m := TRY.match(b)) and m.group(1) == "Prove" and m.group(2) == sha),
+                 default=math.inf)
+    return next(((m.group(1), b) for i, b in sorted(comments, reverse=True) if i > proved
+                 and (m := SURVIVES.fullmatch(b.split("\n", 1)[0].rstrip())) and m.group(2) == sha
+                 and not SIGNED.search(b.rstrip())), ("", ""))
 
 
 def reviewing(comments: list[tuple[int, str]]) -> bool:
@@ -579,7 +583,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         return [g for c in claims if c.item is pr and c.id < before for g in graded(c)]
 
     def credited(it: Item) -> str:
-        if not it.base or any(it.sha.startswith(g[1]) for g in grades(it)) or survivor(it.comments, it.sha) != it.base:
+        if not it.base or any(it.sha.startswith(g[1]) for g in grades(it)) or survivor(it.comments, it.sha)[0] != it.base:
             return it.sha
         return it.base
 
@@ -633,9 +637,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not on_head:
             base = [g for g in graded if it.base and it.base.startswith(g[1])]
             if base and base[-1][0] >= 9 and it.repo in PROVEN:
-                if not proved_on(it):
+                if it.main not in proved_on(it):
                     return "prove"
                 if it.proof is None:
+                    log(f"{it.key}: an ungraded merge of main into a graded head, its proof on main {it.main[:12]} "
+                        "has posted no status yet")
                     return None
             return "review"
         if on_head[-1][0] >= 9:
@@ -827,7 +833,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 f"this head, prove/pr-plus-main success ({desc}) made on main "
                 + (f"{made.group(2)}, carried to main {made.group(1)}" if made and made.group(2) else
                    f"{made and made.group(1)}") + f", merged into main {it.main}; evidence {evidence.strip()[:QUOTE]}"
-                + (f", grade survives from {base}" if base else ""))
+                + (f", grade survives from {base} (unsigned Grade survives: after its proof): "
+                   + " / ".join(survivor(it.comments, it.sha)[1].strip().split("\n")[1:])[:QUOTE] if base else ""))
         groups.append([{**ctx, "do": "merge", "sha": it.sha, "main": it.main, "labels": sorted(it.labels),
                         "issue": linked[it.key].number, "issue_labels": sorted(linked[it.key].labels),
                         "proof": list(it.proof or ("", "")), "graded": counted_at, "base": base,
@@ -1039,7 +1046,7 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
                     sorted(lb["name"] for lb in pr["labels"]), linked["state"],
                     sorted(lb["name"] for lb in linked["labels"]), main_sha(repo)[0], proofs[:1],
                     failing(said, step["sha"], step["graded"]), failing(rv, step["sha"], 0), reviewing(said),
-                    *([survivor(said, step["sha"]) == base, failing(said, base, step["graded"]), failing(rv, base, 0)]
+                    *([survivor(said, step["sha"])[0] == base, failing(said, base, step["graded"]), failing(rv, base, 0)]
                       if base else [])]
             paused = [r["number"] for r in gh_list(f"repos/{repo}/issues?state=open&labels={PAUSE}&per_page=100")
                       if "pull_request" not in r and PAUSE in {str(lb["name"]) for lb in r["labels"]}]

@@ -102,6 +102,8 @@ CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
 TOPLEVEL = "nix eval --option builders '' --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
+GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
+GH_SEC = 120
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
@@ -544,10 +546,14 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
     if len(parents) != 2:
         return
     first, second = parents
-    p = subprocess.run(["gh", "api", "--paginate", f"repos/{slug}/issues/{n}/comments", "--jq",
-                        '.[] | select(.user.login == "sammasak") | .body | @json'], capture_output=True, text=True)
     try:
+        p = subprocess.run(["gh", "api", "--paginate", f"repos/{slug}/issues/{n}/comments", "--jq",
+                            '.[] | select(.user.login == "sammasak") | .body | @json'], capture_output=True, text=True,
+                           timeout=GH_SEC)
         bodies = None if p.returncode else [str(json.loads(ln)) for ln in p.stdout.splitlines() if ln.strip()]
+    except subprocess.TimeoutExpired:
+        print(f"grade survives: unknown, the comment read ran over {GH_SEC}s")
+        return
     except ValueError:
         bodies = None
     if bodies is None:
@@ -555,7 +561,7 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
                                              if p.returncode else "a comment line is not JSON"))
         return
     line = f"Grade survives: {first} -> {head}"
-    grades = [m for b in bodies for m in GRADE.finditer(b) if first.startswith(m.group(2))]
+    grades = [m for b in bodies for m in GRADED.finditer(b) if first.startswith(m.group(2))]
     remerge = git(clone, "show", "--remerge-diff", "--format=", head)
     why = (f"none, no grade of 9 or more on first parent {first[:12]}" if not grades or int(grades[-1].group(1)) < 9
            else "already posted" if any((b.splitlines() or [""])[0] == line for b in bodies)
@@ -571,8 +577,12 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
             f"- second parent: `git merge-base --is-ancestor {second} origin/main` -> rc=0\n"
             f"- remerge-diff: `git show --remerge-diff --format= {head}` -> empty\n"
             f"- narrow check: prove/pr-plus-main success on {head[:12]} ({desc})")
-    post = subprocess.run(["gh", "api", "--silent", f"repos/{slug}/issues/{n}/comments", "-f", f"body={body}"],
-                          capture_output=True, text=True)
+    try:
+        post = subprocess.run(["gh", "api", "--silent", f"repos/{slug}/issues/{n}/comments", "-f", f"body={body}"],
+                              capture_output=True, text=True, timeout=GH_SEC)
+    except subprocess.TimeoutExpired:
+        print(f"grade survives: post of {first[:12]} -> {head[:12]} ran over {GH_SEC}s, unknown")
+        return
     print(f"grade survives: posted {first[:12]} -> {head[:12]} rc={post.returncode}"
           + (f"\n{post.stderr.strip()[-300:]}" if post.returncode else ""))
 
