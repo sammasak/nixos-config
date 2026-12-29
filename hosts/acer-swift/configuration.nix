@@ -140,7 +140,7 @@ in
         shell = true;
       })
       // lib.genAttrs (map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots)) (_: {
-        memory.max = "4G";
+        memory.max = "6G";
       });
   };
 

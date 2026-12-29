@@ -288,6 +288,15 @@ with tempfile.TemporaryDirectory() as tmp:
     (kept / "link.tar.zst").symlink_to(host / "outside.tar.zst")
     (kept / "sub").mkdir()
     (kept / "sub" / "inner.tar.zst").write_bytes(b"w" * 7000)
+    events = {"dev1": "low 0\nhigh 0\nmax 12\noom 4\noom_kill 3\noom_group_kill 0\n", "dev2": "oom 0\noom_kill 0\n",
+              "odd": "oom_kill x\n", "dev3": "oom 2\n", "pi1": "oom_kill 9\n", "dev4": "oom_kill 5\n"}
+    for slot, text in events.items():
+        (cg / f"{slot}.service").mkdir(parents=True, exist_ok=True)
+        (cg / f"{slot}.service" / "memory.events").write_text(text)
+    (cg / "thaw.service").mkdir(parents=True, exist_ok=True)
+    os.mkfifo(cg / "thaw.service" / "memory.events")
+    (cg / "nest.service").mkdir(parents=True, exist_ok=True)
+    (cg / "nest.service" / "memory.events").symlink_to(cg / "dev1.service" / "memory.events")
     out = root / "worker.prom"
     run = [sys.executable, HERE / "worker-metrics.py", "--out", out, "--state-dir", state, "--systemctl", fake,
            "--cgroup-root", cg, "--proc", "/proc"]
@@ -346,8 +355,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check("each odd value is one stderr line naming the slot, the property and the value",
           [sum(f"{p}={v!r}" in line for line in odd) for p, v in
            (("FreezerState", "melting"), ("MemoryCurrent", "\u00b2"), ("CPUUsageNSec", "1e9"),
-            ("ActiveEnterTimestamp", "@17975e5"))] + [len(odd)],
-          [1, 1, 1, 1, 4])
+            ("ActiveEnterTimestamp", "@17975e5"), ("oom_kill", "x"))] + [len(odd)],
+          [1, 1, 1, 1, 1, 5])
+    check("worker_oom_kills is the oom_kill of a running slot's memory.events, 0 included (nixos-config#2502)",
+          [rows.get(f'worker_oom_kills{{slot="{s}"}}') for s in ("dev1", "dev2")], ["3", "0"])
+    check("a stopped or stopping slot, an oom_kill missing or no integer, a memory.events that is absent, a FIFO or a"
+          " symlink give no worker_oom_kills (unknown, never 0), without blocking the run",
+          [k for k in rows if k.startswith("worker_oom_kills") and 'slot="dev1"' not in k and 'slot="dev2"' not in k], [])
+    check("each running slot whose memory.events gives no oom_kill is one stderr line",
+          {s: sum(f"container@{s} " in line and ("memory.events" in line or "oom_kill" in line)
+                  for line in done.stderr.splitlines()) for s in ("dev1", "dev3", "thaw", "nest", "crowd", "pi1", "dev4")},
+          {"dev1": 0, "dev3": 1, "thaw": 1, "nest": 1, "crowd": 1, "pi1": 0, "dev4": 0})
     check("a finished task's leftover checkout, a pool branch no process in the slot works in, gives no series",
           [k for k in rows if 'repo="leftover"' in k], [])
     check("a checkout is busy while a process in the slot's cgroup tree has its cwd in it or below it (repo/a/b/c,"

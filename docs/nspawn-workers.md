@@ -82,9 +82,11 @@ the reserves only protect the containers against each other (reclaim inside the 
 and systemd-oomd kills inside the slice under sustained memory pressure (ADR 0019, #1195). The `agent<n>` containers run in
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 An evaluation runs in the guest: on acer one grew to 9 GB, the slice reached its ceiling and the kernel killed small
-processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are capped at 4G and its `pi<n>` at 2560M
-(`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. msi
-and asus set none yet.
+processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are capped at 6G and its `pi<n>` at 2560M
+(`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. At 4G
+a slot could not evaluate one host's toplevel beside its session (7 kills of `nix` on 29 Dec, #2502); the heavy-work
+lock lets one evaluation run on the host at a time. msi and asus set none yet. worker-metrics' `worker_oom_kills{slot}`
+is the `oom_kill` count of a running slot's `memory.events`, since it started.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
 ## Picking the next job (factory-pick)

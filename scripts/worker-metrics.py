@@ -2,7 +2,9 @@
 
 Per slot, from one `systemctl show container@<slot>...`, the series METRICS names. A slot systemctl cannot read or
 has not loaded gets no series: unknown, never a 0. So does a FreezerState outside FREEZER or a MemoryCurrent,
-CPUUsageNSec or start time that is no plain ASCII integer, with one stderr line naming it. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
+CPUUsageNSec or start time that is no plain ASCII integer, with one stderr line naming it. An active slot's worker_oom_kills is
+the oom_kill line of memory.events in its ControlGroup (nixos-config#2502); a file that cannot be read or an oom_kill
+that is missing or no plain integer gives no series, with one stderr line. A task is a checkout home/work/<dir>/repo whose .git/HEAD names a
 branch pool/<repo>-<issue>; a detached HEAD, a linked worktree, another branch or a malformed name is none. A task
 counts only while it is busy: the slot is active and a process in its unit's cgroup tree has its working directory
 in the checkout or below it, so a finished task's leftover checkout counts for nothing. The guest owns its home:
@@ -46,7 +48,7 @@ from typing import Literal
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds",
                  "worker_work_entries", "worker_work_entry_info", "worker_task_info", "worker_kept_bytes", "worker_kept_archives",
                  "worker_heavy_lock_held", "worker_heavy_lock_waiters", "worker_heavy_lock_wait_seconds",
-                 "worker_heavy_lock_open"]
+                 "worker_heavy_lock_open", "worker_oom_kills"]
 METRICS: dict[Metric, str] = {
     "worker_up": "1 when the slot's container@ unit is active, else 0.",
     "worker_frozen": "1 when systemd froze the slot's container@ unit (systemctl freeze: a paused task), else 0.",
@@ -61,6 +63,7 @@ METRICS: dict[Metric, str] = {
     "worker_heavy_lock_held": "1 when /proc/locks lists a granted lock on the host's heavy-work lock file, else 0.",
     "worker_heavy_lock_waiters": "The blocked requests on the host's heavy-work lock, by waiter: the slot whose cgroup the blocked process is in, or host.",
     "worker_heavy_lock_open": "1 when a process in the slot's cgroup is blocked on the host's heavy-work lock or has its file open (holding it), else 0.",
+    "worker_oom_kills": "oom_kill of the slot's container@ unit's memory.events, while it runs: its processes the kernel killed out of memory since it started.",
     "worker_heavy_lock_wait_seconds": "The age in seconds of the oldest process blocked on the host's heavy-work lock, by waiter (slot or host), 0 with none.",
 }
 PROPS = ("Id", "LoadState", "ActiveState", "FreezerState", "MemoryCurrent", "CPUUsageNSec", "ActiveEnterTimestamp",
@@ -338,6 +341,16 @@ def integer(slot: str, props: dict[str, str], key: str, prefix: str = "") -> int
     return int(digits)
 
 
+def oom_kills(slot: str, cgroup: str) -> int | None:
+    try:
+        with open(os.open(f"{cgroup}/memory.events", OPEN | os.O_NONBLOCK), encoding="ascii", errors="replace") as f:
+            words = f.read(4096).split()
+    except OSError as e:
+        print(f"worker-metrics: container@{slot} memory.events unreadable ({e.strerror}): no series", file=sys.stderr)
+        return None
+    return integer(slot, {"oom_kill": "?", **dict(zip(words[::2], words[1::2]))}, "oom_kill")
+
+
 def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_root: str, proc: str) -> list[Row]:
     active = props["ActiveState"] == "active"
     rows: list[Row] = [("worker_up", int(active), {})]
@@ -360,6 +373,8 @@ def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_
                  for e in sorted(e for e in entries if CHECKOUT_NAME.fullmatch(e))[:MAX_TASKS]]
     if not active or not props.get("ControlGroup", "").startswith("/"):
         return rows
+    if (kills := oom_kills(slot, cgroup_root + props["ControlGroup"])) is not None:
+        rows.append(("worker_oom_kills", kills, {}))
     return rows + [("worker_task_info", 1, t) for t in tasks(state_dir / slot / "home", cgroup_root + props["ControlGroup"], proc)]
 
 
