@@ -581,7 +581,7 @@ let
       found =
         caught
           [
-            "sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts"
+            "sam.herdr.machines targets acer-swift msi-ms7758 lenovo-21CB001PMX, not the runtime hosts"
           ]
           (
             failing (
@@ -610,10 +610,15 @@ let
           };
         in
         table.configurations.nixos ? asus-b460m
-        && caught [ "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" ] (
-          failing
-            (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
-        );
+        &&
+          caught
+            [
+              "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m lenovo-21CB001PMX, not the runtime hosts"
+            ]
+            (
+              failing
+                (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
+            );
     };
     inside-job-narrowed = {
       what = "black-pi's inside-names job without ntfy, which insideNames names";

@@ -125,6 +125,7 @@ let
       runtime = lib.elem host [
         "acer-swift"
         "asus-b460m"
+        "lenovo"
         "msi-ms7758"
       ];
       piTicketHost = lib.elem host [
