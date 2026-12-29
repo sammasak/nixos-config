@@ -75,12 +75,11 @@ let
       pinned = lib.elem n pinnedNames;
     }) wanted;
   acerEnv = acer.config.systemd.services.assistant.environment;
+  extend = m: (acer.extendModules { modules = [ m ]; }).config;
   flippedEnv =
-    (acer.extendModules {
-      modules = [
-        { systemd.services.assistant.environment.ENABLE_TAGS_GENERATION = lib.mkForce "True"; }
-      ];
-    }).config.systemd.services.assistant.environment;
+    (extend {
+      systemd.services.assistant.environment.ENABLE_TAGS_GENERATION = lib.mkForce "True";
+    }).systemd.services.assistant.environment;
   test =
     seed:
     import ../tests/assistant-vm.nix {
@@ -125,7 +124,6 @@ let
     "video_generation.enable"
     "webui.url"
   ];
-  extend = m: (acer.extendModules { modules = [ m ]; }).config;
   managedFacts = c: {
     managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
     rendered =
