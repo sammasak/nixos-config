@@ -112,6 +112,7 @@ in
           ++ plainYaml ./rules
           ++ [
             (import ./rules/homelab.nix { inherit lib hosts; }).file
+            (import ./rules/factory.nix { inherit lib; }).file
             (import ./rules/paddock.nix {
               inherit lib;
               inherit (config.sam) fleet;
