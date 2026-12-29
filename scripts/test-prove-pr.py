@@ -102,7 +102,9 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").chmod(0o755)
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
+    gh_body = tmp / "gh-body"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+                                    f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
@@ -146,7 +148,7 @@ with tempfile.TemporaryDirectory() as t:
     check("one PR's status names main, its tree, seconds and the hosts evaluated", [re.sub(r" \d+s ", " Ns ", r) for r in
           gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
           f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
-          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1"])
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1 live=ok:e3b0c442"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
     main_fail = tmp / "host-main-fail"
     (tmp / "bin" / "nix").write_text(
@@ -159,7 +161,7 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "hosts: 1/2 toplevel drvPaths evaluated" in p.stdout, "evalboom" in p.stdout,
            p.stdout.splitlines()[-3:-2], [re.sub(r" \d+s ", " Ns ", r).split("description=")[1].split(" ", 2)[2]
                                           for r in gh_runs.read_text().splitlines()] if gh_runs.exists() else None),
-          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2"]))
+          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2 live=ok:e3b0c442"]))
     main_fail.touch()
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
@@ -177,7 +179,42 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [31], [])
     check("each host eval runs with no remote builder, so it never reaches a windowed host (rule 5)",
           (p.returncode, [ln.startswith("eval --option builders  ") for ln in nix_runs0.read_text().splitlines()
-                          if "nixosConfigurations" in ln] if nix_runs0.exists() else None), (0, [True, True]))
+                          if "nixosConfigurations" in ln or "liveChecks" in ln] if nix_runs0.exists() else None),
+          (0, [True, True, True]))
+    declared = tmp / "declared"
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"a\", \"b\"]';;\n*git+file*nixosConfigurations.a.*) echo /nix/store/old.drv;;\n*toplevel.drvPath*) "
+        f"echo /nix/store/a.drv;;\n*liveChecks*) cat {declared};;\nesac\nexit 0\n")
+
+    def described(body: str | None, checks: str | None) -> tuple[int, list[str], list[str]]:
+        for f, text in ((gh_body, body), (declared, checks)):
+            f.unlink(missing_ok=True)
+            if text is not None:
+                f.write_text(text)
+        gh_runs.unlink(missing_ok=True)
+        q = prove(tmp, "nixos-config", bare, [31], [])
+        return (q.returncode, [r.rsplit(" ", 1)[1] for r in gh_runs.read_text().splitlines()] if gh_runs.exists()
+                else [], [ln for ln in q.stdout.splitlines() if ln.startswith(("live:", "hosts:"))])
+
+    svc = "live=ok:" + __import__("hashlib").sha256(b"svc").hexdigest()[:8]
+    for what, body, checks, want in [
+            ("a changed host whose liveChecks declares the PR's Live-check is live=ok", "x\nLive-check: svc\n",
+             '{"a": ["svc"], "b": []}', (0, [svc], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a", "live: a: svc"])),
+            ("a changed host with no Live-check line is live=no", "x\n", '{"a": ["svc"]}',
+             (0, ["live=no:e3b0c442"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                         "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("a Live-check only another host declares is live=no", "Live-check: svc\n", '{"b": ["svc"]}',
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                             "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("an unreadable liveChecks is live=no", "Live-check: svc\n", None,
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                             "live: [nix eval --option builders '' --json .#liveChecks --apply "
+                                             "'builtins.mapAttrs (_: builtins.attrNames)'] rc=0 read no liveChecks: "
+                                             "live=no"]))]:
+        check(what, described(body, checks), want)
+    for f in (gh_body, declared):
+        f.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     prose, _ = remote(tmp, "prose0", {"scripts/lint_ratchet.py": "print('glue')\n"}, {32: {"docs/x.md": "1\n"}})
