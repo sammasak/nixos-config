@@ -382,9 +382,11 @@ def _(name, home):
     gone(name, home)
 
 
-@case("a tracked file under a second worktree's .devenv/, left out of the snapshot, keeps the task")
+@case("a tracked file under a second worktree's .devenv/, beside repo's ignored target/, both left out, keeps the task")
 def _(name, home):
-    wt = merge_wt(home)
+    wt = merge_wt(home, ".devenv/\ntarget/\n")
+    (wt.parent / "repo" / "target").mkdir()
+    (wt.parent / "repo" / "target" / "out").write_text("build\n")
     (wt / ".devenv" / "keep.txt").write_text("tracked\n")
     commit(wt, ".devenv/keep.txt")
     snapshot(home, "t1")
@@ -396,6 +398,16 @@ def _(name, home):
     merge_wt(home, "target/\n")
     snapshot(home, "t1")
     kept(name, home, "merge-wt/.devenv/state/db is tracked or not ignored, and not in the snapshot")
+
+
+@case("a tracked file under repo's target/ beside a second worktree's ignored .devenv/, both left out, keeps the task")
+def _(name, home):
+    repo = merge_wt(home, ".devenv/\ntarget/\n").parent / "repo"
+    (repo / "target").mkdir()
+    (repo / "target" / "keep.txt").write_text("tracked\n")
+    commit(repo, "target/keep.txt")
+    snapshot(home, "t1")
+    kept(name, home, "repo/target/keep.txt is tracked or not ignored, and not in the snapshot")
 
 
 @case("a nested repo under a second worktree's .devenv/, left out of the snapshot, keeps the task")
