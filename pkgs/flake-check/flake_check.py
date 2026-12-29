@@ -52,7 +52,7 @@ UNIT_PROPERTIES = (
     "-p", "MemorySwapMax=0",
     "-p", "OOMScoreAdjust=600",
     "-p", "Nice=10",
-    "-p", "RuntimeMaxSec=1h",
+    "-p", "RuntimeMaxSec=2h",
 )
 UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
