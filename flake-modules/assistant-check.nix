@@ -47,6 +47,10 @@ let
     homelab.assistant.settings.ui.default_user_role = lib.mkForce null;
     systemd.services.assistant.environment.DEFAULT_USER_ROLE = "pending";
   };
+  signinUnlisted = extended {
+    systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG =
+      lib.mkForce "${acer.pkgs.writeText "open-webui-managed-none.json" "[]"}";
+  };
   signinOverridden = extended {
     homelab.assistant.settings.ui.default_user_role = lib.mkForce "user";
   };
@@ -192,7 +196,14 @@ in
             name = "assistant-signin-managed-seed";
             drv = signinCheck "assistant-signin-managed-raw" signinUnmanaged;
             expectedBuilderLogEntries = [
-              "assistant-signin-managed: acer's Nix-managed Open WebUI settings lack a sign-in key"
+              "assistant-signin-managed: acer's Nix-managed Open WebUI settings lack a sign-in key: declared"
+            ];
+          };
+          assistant-signin-managed-list-seed = pkgs.testers.testBuildFailure' {
+            name = "assistant-signin-managed-list-seed";
+            drv = signinCheck "assistant-signin-managed-unlisted" signinUnlisted;
+            expectedBuilderLogEntries = [
+              "assistant-signin-managed: acer's Nix-managed Open WebUI settings lack a sign-in key: managed list"
             ];
           };
           assistant-signin-settings-guard-seed =
