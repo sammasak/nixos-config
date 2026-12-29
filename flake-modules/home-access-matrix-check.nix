@@ -2,27 +2,49 @@
 let
   matrix = import ../modules/homelab/access/matrix.nix lib;
   table = import ../modules/homelab/access/table.nix;
-  acer = config.flake.nixosConfigurations.acer-swift.config;
+  acerSystem = config.flake.nixosConfigurations.acer-swift;
+  acer = acerSystem.config;
   inherit (acer.sam.fleet) sites domain lanCidr;
-  apexHost = acer.services.caddy.virtualHosts.${domain} or null;
-  edge = {
-    served = apexHost != null;
-    lanOnly = apexHost != null && lib.hasInfix "not remote_ip ${lanCidr}\n" apexHost.extraConfig;
-    groups =
-      lib.concatMap
-        (
-          l:
-          let
-            m = builtins.match " *group: !KeyOf ([a-z-]+)" l;
-          in
-          lib.optional (m != null) (lib.head m)
-        )
-        (
-          lib.splitString "\n" (
-            builtins.readFile ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml
-          )
-        );
-  };
+  gate = lib.splitString "\n" (
+    builtins.readFile ../modules/homelab/authentik/blueprints/custom/domain-gate.yaml
+  );
+  bound =
+    key:
+    lib.concatMap (
+      l:
+      let
+        m = builtins.match " *${key}: !KeyOf ([a-z-]+)" l;
+      in
+      lib.optional (m != null) (lib.head m)
+    ) gate;
+  edgeOf =
+    c:
+    let
+      apexHost = c.services.caddy.virtualHosts.${domain} or null;
+      has = t: apexHost != null && lib.hasInfix t apexHost.extraConfig;
+    in
+    {
+      served = apexHost != null;
+      lanOnly = has "@outside not remote_ip ${lanCidr}\n" && has "respond @outside 403\n";
+      groups = bound "group";
+      policies = bound "policy";
+    };
+  edge = edgeOf acer;
+  unguarded =
+    edgeOf
+      (acerSystem.extendModules {
+        modules = [
+          {
+            services.caddy.virtualHosts.${domain}.extraConfig = lib.mkForce ''
+              route {
+                @outside not remote_ip ${lanCidr}
+                import authentik
+                file_server
+              }
+            '';
+          }
+        ];
+      }).config;
   human = type: groups: network: {
     kind = "human";
     inherit type groups network;
@@ -224,6 +246,13 @@ in
           assert expect "the edge facts read nothing: ${builtins.toJSON edge}" (
             edge.served && edge.lanOnly && edge.groups != [ ]
           );
+          assert redAt unguarded "an apex vhost whose LAN guard answers nothing" table sites
+            "@apex: admits lan, but the edge has no network guard";
+          assert redAt (edge // { policies = edge.policies ++ [ "anyone" ]; })
+            "a domain-gate policy binding the table does not model"
+            table
+            sites
+            "@apex: the domain gate also admits by policy anyone";
           assert red "an unclassified new site" table (
             sites ++ [ "wiki" ]
           ) "wiki is served (sam.fleet.sites) but has no access rule";

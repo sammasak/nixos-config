@@ -198,5 +198,8 @@ rec {
         }"
     ++
       optional (sorted table.apex.groups != sorted edge.groups)
-        "@apex: grants ${toString (sorted table.apex.groups)}, but the domain gate admits ${toString (sorted edge.groups)}";
+        "@apex: grants ${toString (sorted table.apex.groups)}, but the domain gate admits ${toString (sorted edge.groups)}"
+    ++ map (p: "@apex: the domain gate also admits by policy ${p}, which no row models") (
+      subtractLists [ "superusers" ] edge.policies
+    );
 }
