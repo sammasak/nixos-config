@@ -6,8 +6,9 @@ pull request and issue writes to that socket alone: the socket is the slot, no h
 A push into a repository not on that slot's `repos` is refused unread; otherwise every ref update must create or move
 a branch under `refs/heads/<one of the slot's branches>/` that git's ref-name rules accept, never delete one. A pull
 request is opened only from such a branch of the same repository. No issue or pull request write may name an
-AUTHORIZING label (nixos-config#1224), nor an agent:* label: every agent writes as the owner's one account, so the
-label is all that tells the owner's or the host picker's decision apart. For the same reason the filter signs what a
+AUTHORIZING label (nixos-config#1224), nor an agent:* or stage:* label (docs/adr/0104-staged-review.md): every
+agent writes as the owner's one account, so the label is all that tells the owner's or the host picker's decision
+apart. For the same reason the filter signs what a
 slot writes as text: a new issue's and a comment's body gets the last line `-- <slot id>`, the full slot id
 `<host>-<instance>` (acer-swift-dev1, or acer-swift-host for the host's own site), and a body holding a line break
 other than "\n", a line shaped like that signature (an instance in any script; `host` in any case or as four letters
@@ -213,7 +214,7 @@ def check_json(kind: str, method: str, m: re.Match[str], req: Any, slot: str, br
                          "shaped like the filter's signature `-- <slot>`")
         else:
             labels = req.get("labels", [])
-    if held := sorted(n for n in label_names(labels) if n in AUTHORIZING or n.startswith("agent:")):
+    if held := sorted(n for n in label_names(labels) if n in AUTHORIZING or n.startswith(("agent:", "stage:"))):
         raise Refused(f"label {', '.join(held)}: only the owner or the host's picker applies these")
     return (req | {"body": f"{text.rstrip(chr(10))}\n\n-- {slot}".lstrip("\n")}
             if kind == "issue" and sub in ("", "/comments") else req)

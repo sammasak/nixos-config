@@ -18,7 +18,8 @@ pins as a root input of its flake.lock, the age of the oldest merged PR read tha
 merged after its lastModified, 0 when none. Labels: repo, task (closing issue or none), pr, harness and model (whole
 `Harness:` and `Model:` lines of the PR body, else unknown), and host where one applies. A repository whose query
 fails leaves its series out and is marked failed, one cut short by the page cap is marked truncated; a sha the clone
-does not have is unknown, never a no.
+does not have is unknown, never a no. Comments, reviews, PRs and issues by any login but AUTHOR (factory-machine's)
+are dropped as read, a deleted user's too (nixos-config#2412).
 
 The deploy loop (nixos-config#1688 assignment 10): a deploy-repository merge since --live-since is live on a host of
 --probes (read for its hosts and which are scheduled) only on its own reading: a `Live: PASS (<sha>) <host>` line in
@@ -92,7 +93,7 @@ from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "factory-machine"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from factory_machine import EDGE, TABLE, fire
+from factory_machine import AUTHOR, EDGE, TABLE, fire
 
 HARNESSES = ("claude", "codex", "pi")
 UNKNOWN = "unknown"
@@ -109,20 +110,22 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
                  orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number state body createdAt updatedAt mergedAt closedAt headRefOid isDraft mergeable
+        number state author { login } body createdAt updatedAt mergedAt closedAt headRefOid isDraft mergeable
         mergeCommit { oid }
         labels(first: 20) { totalCount nodes { name } }
         closingIssuesReferences(first: 1) {
           totalCount
           nodes {
-            number createdAt labels(first: 20) { totalCount nodes { name } }
-            comments(last: 100) { nodes { body createdAt } }
+            number author { login } createdAt labels(first: 20) { totalCount nodes { name } }
+            comments(last: 100) { nodes { author { login } body createdAt } }
           }
         }
         commits(last: 100) { nodes { commit { oid committedDate } } }
         files(first: 100) { pageInfo { hasNextPage } nodes { path } }
-        comments(last: 100) { nodes { body createdAt } }
-        reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) { nodes { body createdAt: submittedAt } }
+        comments(last: 100) { nodes { author { login } body createdAt } }
+        reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) {
+          nodes { author { login } body createdAt: submittedAt }
+        }
       }
     }
   }
@@ -148,7 +151,7 @@ ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $sinc
     issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number createdAt
+        number author { login } createdAt
         timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
           pageInfo { hasNextPage }
           nodes {
@@ -501,15 +504,32 @@ def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) 
     return repository
 
 
+def mine(nodes: list[dict[str, Any]], login: str) -> list[dict[str, Any]]:
+    """The nodes `login` opened, each with only the comments and reviews `login` wrote, its closing issues' too."""
+    def by(n: dict[str, Any]) -> bool:
+        return bool((n.get("author") or {}).get("login") == login)
+
+    def said(n: dict[str, Any]) -> dict[str, Any]:
+        return n | {k: n[k] | {"nodes": [c for c in n[k].get("nodes") or [] if by(c)]}
+                    for k in ("comments", "reviews") if n.get(k)}
+
+    def closing(n: dict[str, Any]) -> dict[str, Any]:
+        refs = n.get("closingIssuesReferences")
+        return {"closingIssuesReferences": refs | {"nodes": [said(i) for i in refs.get("nodes") or []]}} if refs else {}
+
+    return [said(n) | closing(n) for n in nodes if by(n)]
+
+
 def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dict[str, Any]], bool]:
     """The PRs updated since `since`, newest first, page by page; True when the page cap stopped short of it."""
     nodes: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(max_pages):
         page = graphql(QUERY, owner, repo, after)["pullRequests"]
-        nodes += page["nodes"]
+        nodes += mine(page["nodes"], AUTHOR)
         recent = [n for n in nodes if epoch(n["updatedAt"]) >= since]
-        if not page["pageInfo"]["hasNextPage"] or len(recent) < len(nodes) or not page["nodes"]:
+        past = any(epoch(n["updatedAt"]) < since for n in page["nodes"])
+        if not page["pageInfo"]["hasNextPage"] or past or not page["nodes"]:
             return recent, False
         after = page["pageInfo"]["endCursor"]
     return [n for n in nodes if epoch(n["updatedAt"]) >= since], True
@@ -525,7 +545,7 @@ def issues(owner: str, repo: str, since: str, max_pages: int) -> tuple[list[dict
         after: str | None = None
         for _ in range(max_pages):
             page = graphql(ISSUES, owner, repo, after, *fields)["issues"]
-            found |= {n["number"]: n for n in page["nodes"]}
+            found |= {n["number"]: n for n in mine(page["nodes"], AUTHOR)}
             if not page["pageInfo"]["hasNextPage"]:
                 break
             after = page["pageInfo"]["endCursor"]

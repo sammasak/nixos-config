@@ -6,8 +6,10 @@ held to its own text there (the blob of the same path, or of the path it was ren
 
 The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
 also prints the repo's totals. Without a merge base the hook compares with HEAD and the gate exits 2. Exit 0 clean,
-1 on a finding, 2 when a file, a tool or git cannot be read. The policy is in CLAUDE.md, Comment Ban."""
+1 on a finding, 2 when a file, a tool or git cannot be read, on an unknown option or on a FILE git does not track.
+The policy is in CLAUDE.md, Comment Ban."""
 
+import argparse
 import ast
 import os
 import re
@@ -308,10 +310,14 @@ def glue_check(files: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["glue"]:
-        return glue_check(argv[1:])
-    print(__doc__, file=sys.stderr)
-    return 2
+    cli = argparse.ArgumentParser("lint_ratchet.py", description=__doc__, allow_abbrev=False,
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    cli.add_argument("check", choices=["glue"])
+    cli.add_argument("files", nargs="*", metavar="FILE")
+    files = cli.parse_args(argv).files
+    if untracked := sorted(set(files) - set(git_lines(["ls-files", "-z", "--", *files]))):
+        cli.error(f"not a tracked file (a path from the repo root): {', '.join(untracked)}")
+    return glue_check(files)
 
 
 if __name__ == "__main__":

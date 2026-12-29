@@ -1,0 +1,1 @@
+python	535	#2412	the shipping collector (lead time, review rounds, open PRs, gates, deploys), its review and open-PR reads keeping only AUTHOR's comments (#2412); retire when a GitHub exporter reaches Prometheus with these labels directly

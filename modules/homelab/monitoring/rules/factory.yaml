@@ -31,20 +31,18 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read the deploy unit's journal on lenovo, deploy the host and read the change live there, or revert it."
       - alert: FactoryStateOverLimit
-        expr: |
-          factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 2 * 45 * 60
-          or factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="merged_not_live"} > 2 * 90 * 60
+        expr: '@OVER_LIMIT@'
         for: 15m
         labels:
           severity: warning
           team: shipping
         annotations:
           summary: "{{ $labels.repo }} has an item in {{ $labels.state }} for {{ $value | humanizeDuration }}"
-          description: "The oldest {{ $labels.repo }} item in {{ $labels.state }} has waited {{ $value | humanizeDuration }}, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
-          query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
+          description: "The oldest {{ $labels.repo }} item in {{ $labels.state }} has waited {{ $value | humanizeDuration }}, over twice the state's limit in pkgs/factory-machine/table.json (@STATE_LIMITS@) for 15 min. The runbook names the action for each state."
+          query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"@LIMITED_STATES@"} / 60'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
-          next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+          next_action: "Coordinator: take the runbook's step for the alert's state."
       - alert: FactoryPinBehind
         expr: factory_pin_behind_seconds{job="node-exporter"} > 3 * 86400
         labels:

@@ -204,3 +204,38 @@ footer {
     filter: brightness(0);
   }
 }
+
+.panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1rem;
+  max-width: 72rem;
+  margin: 0 auto 1rem;
+  padding: 0 1rem;
+}
+
+.live {
+  margin: 0;
+}
+
+.live iframe {
+  display: block;
+  width: 100%;
+  height: 16rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--card);
+}
+
+.live figcaption {
+  color: var(--soft);
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.now {
+  margin-left: auto;
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
