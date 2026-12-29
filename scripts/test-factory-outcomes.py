@@ -278,7 +278,7 @@ def check_table(fo, exe):
 PICK = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-pick" / "factory_pick.py"
 WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade",
         ("fix", "review"): "head_pushed", ("mergeable", "fix"): "grade", ("mergeable", "review"): "head_pushed",
-        ("mergeable", "merged_not_live"): "merge", ("hold", "ready"): "released"}
+        ("hold", "ready"): "released"}
 RUNS = []
 
 
@@ -311,7 +311,7 @@ def quiet_problems(fo, tmp):
     owned = [(f"{was}->{new}", {"r#1": (was, 1e9)}, {"r#1": (new, 1.5e9)}) for was, new in sorted(
         {(r.state, r.next) for r in rows} - {(r.state, r.next) for r in rows if r.owner not in ("picker", "timer")})
              if {was, new} <= set(fo.ITEM_STATES)]
-    bad = [] if len(owned) == 7 else [f"owned pairs {owned}"]
+    bad = [] if len(owned) == 8 else [f"owned pairs {owned}"]
     for name, kept, current in (("since-only", {"r#1": ("review", 1e9)}, {"r#1": ("review", 1.5e9)}), *owned,
                                 ("first-seen", {}, {"r#1": ("review", 1.5e9)}),
                                 ("vanished", {"r#1": ("mergeable", 1e9)}, {}),
@@ -512,8 +512,9 @@ def check_states(fo, exe):
     counted once per entry into a state, a left state adds its time to the dwell sum, count and buckets, all kept through the
     state file across runs, and an unread repository's items are kept as they were. A slot is busy with a live claim
     (running or fix), free with an empty work dir, else stuck. A merged PR with a closing issue is unattended when every
-    issue comment from the implement claim to the merge is only Slot:, Job:, Grade: and Evidence: lines or a merge
-    comment. Two merged PRs sharing a Session: export
+    issue comment from the implement claim to the merge is only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:,
+    Prove:, Prove-retry: and Main: lines or a merge comment, and, when the PR holds a Picker merge (#2101) comment, so is
+    every comment of the PR's own to the merge. Two merged PRs sharing a Session: export
     tokens unknown and no number, never a query, even over a kept known row (#1856)."""
     now = datetime.fromisoformat(NOW).timestamp()
 
@@ -649,6 +650,18 @@ def check_states(fo, exe):
                   "pause-unknown": None},
           f"a 9 on the head is ready to merge only when GitHub says MERGEABLE and the repository is read as not paused: "
           f"a CONFLICTING, UNKNOWN or unread mergeable, a paused repository or an unknown pause give no ready time ({got})")
+    claimed = [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-pi1\nJob: review")]
+    cases = {"open": claimed, "own-open": [(9, "Slot: acer-swift-pi2\nJob: review"), (8, f"Grade: 9/10 (head {head})")],
+             "done": [*claimed, (4, "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1")],
+             "timeout": [*claimed, (4, "Timeout: acer-swift-pi1")],
+             "other-timeout": [*claimed, (5, "Slot: acer-swift-dev2\nJob: review"), (4, "Timeout: acer-swift-dev2")],
+             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")]}
+    got = {k: fo.ready(pr(27, comments=c) | {"mergeable": "MERGEABLE"}, good, False) for k, c in cases.items()}
+    check(got == {"open": None, "own-open": None, "done": now - 300, "timeout": now - 300, "other-timeout": None,
+                  "implement": now - 300},
+          f"a 9 on the head is not ready while a review claim (Slot:/Job: review) on the PR has no Done: or Timeout: of "
+          f"its slot after it, its own reviewer's included; the same PR after Done: or the picker's Timeout: is ready, "
+          f"another slot's Timeout: closes no claim and a claim of another job blocks nothing ({got})")
     nine = pr(27) | {"mergeable": "MERGEABLE"}
     got = {m: fo.pr_state(nine | {"mergeable": m}, good, False, None, now) for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
     kept = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 120), now)
@@ -712,6 +725,35 @@ def check_states(fo, exe):
     check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
           f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
           f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
+    sha = "c" * 40
+    issued = [(60, "Slot: msi-ms7758-dev2\nJob: implement"),
+              (40, f"Done: PR #38 (head {sha})\n\nThe check passed.\n\n-- msi-ms7758-dev2"),
+              (39, "Freed: msi-ms7758-dev2")]
+    reviewed = [(30, "Slot: msi-ms7758-dev1\nJob: review"), (20, f"Review by an independent worker.\n\nGrade: 9/10 "
+                f"(head {sha})\nEvidence: ran the test\n- rc=0\n\n-- msi-ms7758-dev1"),
+                (12, f"Prove: acer-swift (head {sha})\nMain: {'d' * 40}"),
+                (3, f"Picker merge (#2101): head {sha}, graded 9/10 with Evidence: by an independent review")]
+    cases = [pr(38, issue=9, merged=4, on_issue=issued, comments=reviewed),
+             pr(39, issue=9, merged=4, on_issue=[*issued, (35, "Timeout: msi-ms7758-dev2")],
+                comments=[*reviewed, (11, f"Prove-retry: acer-swift (head {sha})\nMain: {'d' * 40}")]),
+             pr(40, issue=9, merged=4, on_issue=issued, comments=[*reviewed, (15, "Also fix x.")]),
+             pr(41, issue=9, merged=4, on_issue=[*issued, (15, "Also fix x.")], comments=reviewed),
+             pr(42, issue=9, merged=4, on_issue=issued, comments=[*reviewed, (1, "Merged, thanks.")]),
+             pr(43, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, "Also fix x.")]),
+             pr(44, issue=9, merged=4, on_issue=[*issued, (35, f"Done: PR #44 (head {sha})\nAlso fix x.")],
+                comments=reviewed),
+             pr(45, issue=9, merged=4, on_issue=[*issued, (35, "Looks good.\n-- sammasak")], comments=reviewed),
+             pr(46, issue=9, merged=4, on_issue=issued, comments=reviewed)
+             | {"reviews": {"nodes": [{"body": "Also fix x.", "createdAt": ago(15)}]}},
+             pr(47, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, f"> {fo.PICKED}\nWhy?")])]
+    got = [fo.unattended(p) for p in cases]
+    check(got == [True, True, False, False, True, True, False, False, False, True], f"unattended picker merge: "
+          f"Done:, Freed:, Timeout:, Prove:, Prove-retry: and Main: lines are machine lines, a comment whose last line is "
+          f"a slot's push-filter signature `-- <slot>` is a slot's, and a PR holding a Picker merge (#2101) comment "
+          f"counts only when its own comments and reviews to the merge are such comments too; a human comment on the "
+          f"issue or on such a PR before the merge makes it attended, one after the merge, on a PR without that comment "
+          f"or quoting it does not, and neither a Done: line beside unsigned prose nor a signature naming no slot is "
+          f"a slot's ({got})")
 
     sys.path.insert(0, str(pathlib.Path(exe).resolve().parent))
     import pr_tokens

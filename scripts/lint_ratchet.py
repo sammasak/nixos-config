@@ -35,10 +35,11 @@ def read(path: str) -> str:
         raise Unreadable(f"{path}: {e}") from e
 
 
-def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str:
-    """argv's stdout; a status outside ok, undecodable output, or with quiet any stderr, is Unreadable."""
+def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False, env: dict[str, str] | None = None) -> str:
+    """argv's stdout (env None: this process's environment); a status outside ok, undecodable output, or with quiet any
+    stderr, is Unreadable."""
     try:
-        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
     except UnicodeDecodeError as e:
         raise Unreadable(f"{' '.join(argv[:3])}: {e}") from e
     except FileNotFoundError as e:
@@ -205,7 +206,7 @@ def shell_commands(text: str) -> int:
 def nix_glue(name: str, text: str) -> Counter:
     with tempfile.TemporaryDirectory() as tmp:
         pathlib.Path(tmp, "f.nix").write_text(text)
-        parsed = run(["nix-instantiate", "--parse", f"{tmp}/f.nix"])
+        parsed = run(["nix-instantiate", "--parse", f"{tmp}/f.nix"], env=os.environ | {"HEAVY_LOCK_HELD": "1"})
     found = Counter(m.group(1) for m in NIX_WRITER.finditer(NIX_STRING.sub('""', parsed)))
     for m in NIX_EXEC.finditer(parsed):
         value, depth, i = [], 0, m.end()

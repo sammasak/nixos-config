@@ -10,6 +10,7 @@ bullets, and row files kept off the union (a row main rewords or drops against a
 import importlib.util
 import os
 import pathlib
+import select
 import shutil
 import subprocess
 import sys
@@ -414,6 +415,40 @@ with tempfile.TemporaryDirectory() as tmp:
         tree = git_run("merge-tree", "--write-tree", "main2", "pr")
         expect(tree.returncode == 1 and "CONFLICT (content): Merge conflict in scripts/glue-ratchet/" in tree.stdout,
                f"union: {what} on main against an appended row conflicts, no summed ceiling: {tree.stdout}")
+
+wrappers = os.environ.get("HEAVY_LOCK_WRAPPERS")
+expect(bool(wrappers), "heavy lock: HEAVY_LOCK_WRAPPERS unset, run devenv tasks run nixos:lint-ratchet-test")
+if wrappers:
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = pathlib.Path(tmp)
+        (repo / "scripts").mkdir()
+        shutil.copy(HERE / "lint_ratchet.py", repo / "scripts")
+        (repo / "w.nix").write_text(WRITER)
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "day one")
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        (repo / "w.nix").write_text(WRITER + "\n")
+        lock = repo / "heavy-work.lock"
+        lock.touch()
+        held = {k: v for k, v in CLEAN.items() if k not in ("HEAVY_LOCK_HELD", "NIXOS_QA_LOCKED")} | {
+            "PATH": f"{wrappers}:{CLEAN['PATH']}", "HEAVY_LOCK": str(lock), "HEAVY_LOCK_WAIT_MAX": "2"}
+        holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1]); "
+                                   "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(120)",
+                                   str(lock)], stdout=subprocess.PIPE, text=True)
+        try:
+            ready = holder.stdout is not None and select.select([holder.stdout], [], [], 30)[0]
+            expect(bool(ready) and holder.stdout.readline() == "held\n", "heavy lock: the holder took it within 30 s")
+            plain = subprocess.run(["nix-instantiate", "--parse", "w.nix"], cwd=repo, capture_output=True, text=True,
+                                   env=held, timeout=60)
+            expect(plain.returncode == 75, f"heavy lock: a plain parse waits on the held lock: {plain.returncode}")
+            r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "glue", "w.nix"], cwd=repo,
+                               capture_output=True, text=True, env=held, timeout=60)
+            expect(r.returncode == 0 and "1 changed file(s) checked" in r.stdout, f"heavy lock: the ratchet's parse runs while another process holds the lock: "
+                   f"{r.returncode} {r.stdout} {r.stderr}")
+        finally:
+            holder.kill()
+            holder.wait()
 
 for line in failures:
     print(f"FAIL {line}", file=sys.stderr)
