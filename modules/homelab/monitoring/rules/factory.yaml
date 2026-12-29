@@ -444,6 +444,21 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
+      - alert: FactorySlotItemMismatch
+        expr: |
+          (increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) > 0)
+            * on (job, instance, host, slot) group_left (launched, closed, start) factory_slot_item_mismatch_info{job="node-exporter"}
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "Slot {{ $labels.slot }} on {{ $labels.host }} closed another item than it launched"
+          description: "In 24 h the cycle of slot {{ $labels.slot }} on {{ $labels.host }} that started at {{ $labels.start }} was launched for {{ $labels.launched }} and closed on {{ $labels.closed }}: the slot worked or reported on an item the picker did not claim for it. Read the slot's claim, Done: and Freed: comments on both issues and its pane, then fix the dispatch or prompt that pointed it at the other item."
+          query: 'increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotitemmismatch"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the slot's claim, Done: and Freed: comments on both issues, then fix the dispatch or prompt that pointed it at the other item."
       - alert: LocalLaneRescueHigh
         expr: served_model:pi_ticket_local_reviewed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
         for: 30m
