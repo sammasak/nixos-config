@@ -954,8 +954,8 @@ def journal(since: float) -> list[str] | None:
 
 
 def transitions(cursor: str, since: float) -> tuple[list[tuple[float, str]], str] | None:
-    """(time, MESSAGE) of each slot transition line factory-pick.service wrote after the journal cursor (since `since`
-    without one) and the cursor of the last entry read, the old one when none; None when journalctl fails or prints
+    """(time, MESSAGE) of each line factory-pick.service wrote after the journal cursor (since `since` without one)
+    and the cursor of the last entry read, the old one when none; None when journalctl fails or prints
     what is not JSON."""
     cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "_SYSTEMD_USER_UNIT=factory-pick.service",
            f"--after-cursor={cursor}" if cursor else f"--since=@{int(since)}"]
@@ -965,7 +965,7 @@ def transitions(cursor: str, since: float) -> tuple[list[tuple[float, str]], str
             raise OSError(f"rc {r.returncode}: {r.stderr.strip()[-300:]}")
         entries = [typed(json.loads(line), dict) for line in r.stdout.splitlines() if line.strip()]
         found = [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries
-                 if isinstance(e.get("MESSAGE"), str) and e["MESSAGE"].startswith("factory-transition machine=slot ")]
+                 if isinstance(e.get("MESSAGE"), str)]
         return found, typed(entries[-1]["__CURSOR"], str) if entries else cursor
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
         print(f"factory-outcomes: picker journal: {e}", file=sys.stderr)

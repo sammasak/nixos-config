@@ -1401,12 +1401,11 @@ def check_clone_paths(fo, tmp, src):
 
 def cycle_problems(fo):
     """fo.cycle over the slot-cycles fixture: acer-swift-dev1's cycle carries one item, msi-ms7758-dev2's launches
-    nixos-config#2287 and closes on nixos-config#2283, an unmatched line, a work-item line and a close with no open
-    cycle count nothing."""
+    nixos-config#2287 and closes on nixos-config#2283, an unmatched line, a work-item line, a picker log line, a close
+    with no open cycle and msi-ms7758-dev1's second launch, which replaces its first, count nothing."""
     state = fo.State({}, set())
     entries = [json.loads(line) for line in (FIXTURES / "slot-cycles.jsonl").read_text().splitlines()]
-    fo.cycle(state, [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries
-                     if e["MESSAGE"].startswith("factory-transition machine=slot ")])
+    fo.cycle(state, [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries])
     got = (state.counters, state.mismatched, state.cycles)
     want = ({"mismatch\tmsi-ms7758-dev2": 1.0}, {"msi-ms7758-dev2": ("nixos-config#2287", "nixos-config#2283", 1797760860.0)},
             {})
@@ -1449,7 +1448,7 @@ def check_slot_cycles(exe, fo, tmp):
     args.unlink(missing_ok=True)
     r, got = once(FIXTURES / "slot-cycles.jsonl")
     calls = args.read_text().splitlines() if args.exists() else []
-    check(r.returncode == 0 and got == want() and any("--after-cursor=c11" in c for c in calls),
+    check(r.returncode == 0 and got == want() and any("--after-cursor=c14" in c for c in calls),
           f"a rerun reads after the stored cursor and counts nothing again ({got}, {calls}, {r.stderr[-300:]})")
     r, got = once("fail")
     check(r.returncode == 0 and got == want(bad=1) and "picker journal" in r.stderr,
@@ -1470,7 +1469,8 @@ def check_slot_cycles(exe, fo, tmp):
     for anchor, mutant in (("if item != launched:", "if True:"),
                            ('if f.get("result") != "transition" or', "if"),
                            ("launched, start = state.cycles.pop(sid)", "launched, start = state.cycles[sid]"),
-                           ('elif f.get("to") == "free" and sid in state.cycles:', 'elif sid in state.cycles:')):
+                           ('elif f.get("to") == "free" and sid in state.cycles:', 'elif sid in state.cycles:'),
+                           ("state.cycles[sid] = (item, at)", "state.cycles.setdefault(sid, (item, at))")):
         mut = cycle_problems(variant(exe, "factory_outcomes.py", anchor, mutant))
         check(mut != [], f"mutant: {anchor} made {mutant} fails cycle_problems ({mut})")
 
