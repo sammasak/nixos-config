@@ -100,6 +100,20 @@ in
             .config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-search-vm: SearXNG does not answer format=json" ];
         };
+        assistant-search-vm-unmanaged-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-search-vm-unmanaged-seed";
+          drv =
+            (test (
+              { pkgs, ... }:
+              {
+                systemd.services.assistant.serviceConfig.Environment =
+                  "OPEN_WEBUI_MANAGED_CONFIG=${pkgs.writeText "open-webui-managed-none.json" "[]"}";
+              }
+            )).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-search-vm: an admin changed a Nix-managed web search setting"
+          ];
+        };
         assistant-search-vm-engines-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-search-vm-engines-seed";
           drv =
