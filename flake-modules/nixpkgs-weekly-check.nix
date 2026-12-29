@@ -15,6 +15,9 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         nixpkgs-weekly =
+          assert expect "a deploy never stops or starts a running weekly build or pull (#2424)" (
+            !msi.systemd.services."nixpkgs-weekly@".restartIfChanged && !pullUnit.restartIfChanged
+          );
           assert expect "acer pulls only while msi's window is open (Requisite nix-builder-window.service)" (
             pullUnit.requisite == [ "nix-builder-window.service" ]
             && lib.hasInfix " pull --from ${acer.sam.fleet.listeners.store-cache-msi-ms7758.url} %i " pullUnit.serviceConfig.ExecStart

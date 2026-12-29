@@ -81,7 +81,7 @@ in
               return subprocess.run(
                   ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                    f"deploy@{sys.argv[1]}", script],
-                  capture_output=True, text=True, timeout=90, check=True,
+                  capture_output=True, text=True, timeout=60, check=True,
               ).stdout
 
 

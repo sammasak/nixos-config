@@ -5,6 +5,9 @@
         "nodes": [
           {
             "number": 7,
+            "author": {
+              "login": "sammasak"
+            },
             "body": "Harness: pi\nModel: homelab/local\n",
             "createdAt": "2026-12-21T06:00:00Z",
             "updatedAt": "2026-12-21T07:00:00Z",
@@ -16,6 +19,9 @@
               "nodes": [
                 {
                   "number": 3,
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "createdAt": "2026-12-20T06:00:00Z"
                 }
               ]
@@ -23,6 +29,9 @@
             "comments": {
               "nodes": [
                 {
+                  "author": {
+                    "login": "sammasak"
+                  },
                   "body": "Grade: 10/10 (head 9999999999999999999999999999999999999999)",
                   "createdAt": "2026-12-21T06:30:00Z"
                 }

@@ -26,6 +26,7 @@
   };
 
   denied.friends = [
+    "@apex"
     "@listeners"
     "artex"
     "grafana"
@@ -47,19 +48,26 @@
   ];
 
   apex = {
-    status = "inactive";
+    status = "active";
     authentication = "authentik-forward-auth";
     anonymous = false;
-    groups = [ ];
+    groups = [
+      "grafana-viewers"
+      "grafana-admins"
+      "artex-operators"
+    ];
     credentials = [ ];
-    networks = [ ];
-    enforcedBy = [ "caddy" ];
+    networks = [ "lan" ];
+    enforcedBy = [
+      "caddy"
+      "authentik"
+    ];
     pending = [ "#2199" ];
     launcher = {
       eligible = false;
       name = "Home";
       icon = "home";
-      description = "The launcher itself, not served yet: until #2199 the exact apex serves edge.nix's operator map behind the domain gate.";
+      description = "The apex page itself, never a card: until #2199 it serves edge.nix's operator map behind the domain gate, which also admits superusers.";
       path = "/";
     };
   };
