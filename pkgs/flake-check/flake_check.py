@@ -201,7 +201,8 @@ def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
     kept: collections.deque[str] = collections.deque(maxlen=KEPT_LINES)
     teed = threading.Thread(target=tee, args=(proc.stderr, kept))
     teed.start()
-    stdout, _ = proc.communicate()
+    stdout = proc.stdout.read() if proc.stdout else ""
+    proc.wait()
     teed.join()
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, "".join(kept)), waited
 
@@ -214,8 +215,7 @@ def tee(stream: IO[str] | None, kept: collections.deque[str]) -> None:
 
 
 def lost_shell(unit: Unit, out: subprocess.CompletedProcess[str]) -> bool:
-    return (unit.step == "nixos-flake-check" and out.returncode not in (0, LOCK_TIMEOUT)
-            and bool(LOST_SHELL.search(out.stderr or "")))
+    return unit.step == "nixos-flake-check" and out.returncode != 0 and bool(LOST_SHELL.search(out.stderr or ""))
 
 
 def names(unit: Unit, user: str, tree: pathlib.Path, lock: Lock | None) -> list[str] | None:
@@ -292,8 +292,7 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
         retried = lost_shell(unit, out)
         if retried:
             say(f"{unit.name}: lost its VM shell, running it once more")
-            out, again_waited = systemd_run(unit, user, tree, True, lock)
-            waited += again_waited
+            out, _ = systemd_run(unit, user, tree, True, lock)
         print(out.stdout, end="", flush=True)
         ok = out.returncode == 0
         later = out.returncode == DEFERRED and unit.step == "flake-check-host"

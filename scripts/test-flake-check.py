@@ -131,6 +131,7 @@ if name == "nix":
               file=sys.stderr)
     elif args[0] == "build" and target.endswith(".toplevel"):
         if target.split("#nixosConfigurations.")[1].split(".")[0] in os.environ.get("FAKE_TOPLEVEL_FAIL", "").split():
+            print(os.environ.get("FAKE_LOST_LINE", "error: build failed"), file=sys.stderr)
             sys.exit(1)
         print("/nix/store/" + target.split("#nixosConfigurations.")[1].split(".")[0] + "-toplevel")
     sys.exit(0)
