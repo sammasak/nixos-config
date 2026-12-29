@@ -461,7 +461,9 @@ check(exporter_problems(T, X, X_SRC + '\nITEM_STATES = ("ready", "running")\n') 
 check(exporter_problems(T, X, X_SRC.replace('"parked"', '"parkd"')) != [], "mutant: no parked string in the exporter fails")
 
 check(job_problems(P_SRC, T) == [], f"every picker job literal is an event of the table {job_problems(P_SRC, T)}")
-check(job_problems(mutant(P_SRC, 'return "review"', 'return "frobnicate"'), T) != [], "mutant: return frobnicate fails")
+anchor = 'if not on_head:\n            return "review"'
+check(job_problems(mutant(P_SRC, anchor, anchor.replace("review", "frobnicate")), T) != [],
+      "mutant: return frobnicate fails")
 check(job_problems(mutant(P_SRC, '"job": "prove"', '"job": name()'), T) != [], "mutant: a job from a call fails")
 
 check(constant_problems(T, P) == [], f"TIMEOUT, ROUNDS and BOUND are the table's loop bounds {constant_problems(T, P)}")
