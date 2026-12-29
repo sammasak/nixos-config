@@ -2455,21 +2455,22 @@ def check_transitions(tmp):
           and moves(r)[0]["item"] == "o/r#31" and "slot" not in moves(r)[0]
           and counted(path).get(series("work-item", "unlinked", "unlinked", "unlinked")) == 1,
           f"an Unlinked: comment prints unlinked to unlinked once, with no slot ({moves(r)}, {r.err[-300:]})")
-    herman = json.loads(json.dumps(ready()).replace("nixos-config", "herman"))
+    herman = {**json.loads(json.dumps(ready()).replace("nixos-config", "herman")),
+              "records": json.loads(json.dumps(RECORDED).replace("nixos-config", "herman"))}
     for what, world, repo, merged in [
             ("a deploy-repo PR", ready(), MERGE_REPO, [("work-item", "mergeable", "merged_not_live", "merge"),
                                                        ("delivery", "[*]", "merged", "merge")]),
             ("a herman PR", herman, "sammasak/herman", [("work-item", "mergeable", "completed", "merge")])]:
         path.unlink(missing_ok=True)
         merge = ("--repo", repo, "--prove", "acer-swift", "--merge", "--apply", "--transitions", str(path))
-        r = run(tmp, world, slots=[], args=merge)
+        r = run(tmp, world, slots=[REVIEWER], args=merge)
         seen.extend(moves(r))
         n = counted(path)
         check(r.rc == 0 and len(r.merges()) == 1 and edges(r) == merged and moves(r)[0]["item"] == f"{repo}#21"
               and all(n.get(series(*m[:2], "merge", m[2])) == 1 for m in merged)
               and sum(v for k, v in n.items() if 'event="merge"' in k) == len(merged),
               f"an applied picker merge of {what} prints {merged} and counts it once ({edges(r)}, {n}, {r.err[-300:]})")
-        r = run(tmp, world, slots=[], args=merge[:5])
+        r = run(tmp, world, slots=[REVIEWER], args=merge[:5])
         check(r.rc == 0 and not moves(r) and [p.get("edge") for p in r.plan] == [
                   ["work-item", "mergeable", "merge", *(["deploy_repo"] if repo == MERGE_REPO else [])], None]
               and [p.get("also") for p in r.plan] == [[["delivery", "[*]", "merge"]] if repo == MERGE_REPO else None, None],
@@ -2479,10 +2480,10 @@ def check_transitions(tmp):
     for what, world in [("GitHub refuses the merge", {**ready(), "fail": {"gh": ["pr merge"]}}),
                         ("the PR moved since the read",
                          ready(moved={f"repos/{MERGE_REPO}/pulls/21": [2, {"head": {"ref": "x", "sha": OLD_HEAD}}]}))]:
-        r = run(tmp, world, slots=[], args=merge)
+        r = run(tmp, world, slots=[REVIEWER], args=merge)
         check(r.rc == 1 and not r.merges()[1:] and not moves(r) and not path.exists(),
               f"{what}: no line and no count ({edges(r)}, {r.err[-300:]})")
-    r = run(tmp, {**ready(), "fail": {"gh": ["body=Picker merge"]}}, slots=[], args=merge)
+    r = run(tmp, {**ready(), "fail": {"gh": ["body=Picker merge"]}}, slots=[REVIEWER], args=merge)
     check(r.rc == 1 and len(r.merges()) == 1 and edges(r) == [("work-item", "mergeable", "merged_not_live", "merge"),
                                                               ("delivery", "[*]", "merged", "merge")],
           f"a merge whose comment fails still prints its merge ({edges(r)}, {r.err[-300:]})")
