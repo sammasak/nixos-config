@@ -50,6 +50,7 @@ let
     "ARTEX_PG_DSN"
     "ARTEX_METRICS_ADDR"
     "ARTEX_JWT_KEY_DIR"
+    "ARTEX_SKILL_DIR"
     "ARTEX_TASK_BUDGET_TOKENS"
     "ARTEX_TASK_BUDGET_TURNS"
     "ARTEX_INTENT_BUDGET_TOKENS"
@@ -153,6 +154,7 @@ let
         ARTEX_PG_DSN = "postgres:///artex?host=/run/postgresql&user=artex";
         ARTEX_METRICS_ADDR = "${guest}:${toString metrics}";
         ARTEX_JWT_KEY_DIR = "/var/lib/artex/keys";
+        ARTEX_SKILL_DIR = "${pkgs.emptyDirectory}";
         ARTEX_TASK_BUDGET_TOKENS = "400000";
         ARTEX_TASK_BUDGET_TURNS = "80";
         ARTEX_INTENT_BUDGET_TOKENS = "120000";
