@@ -365,6 +365,50 @@ acerPkgs.testers.runNixOSTest {
             f"assistant-vm: the refused save changed the retrieval configuration: {status} {text[:300]}")
 
 
+    def toggles_save(owner):
+        env = machine.succeed("systemctl show -P Environment assistant.service").split()
+        path = [e.split("=", 1)[1] for e in env if e.startswith("OPEN_WEBUI_MANAGED_CONFIG=")]
+        managed = json.loads(machine.succeed(f"cat {path[-1]}")) if path else []
+        print(f"assistant-vm: managed keys {managed}")
+        assert {"memories.enable", "audio.stt.whisper_model"} <= set(managed), f"assistant-vm: the feature toggles are not Nix-managed: {managed}"
+        refused = []
+        for get, post, wrap in (("/api/v1/auths/admin/config", "/api/v1/auths/admin/config", None),
+                                ("/api/v1/configs/banners", "/api/v1/configs/banners", "banners"),
+                                ("/api/v1/configs/models", "/api/v1/configs/models", None),
+                                ("/api/v1/configs/code_execution", "/api/v1/configs/code_execution", None),
+                                ("/api/v1/configs/subagents", "/api/v1/configs/subagents", None),
+                                ("/api/v1/system_model/config", "/api/v1/system_model/config/update", None),
+                                ("/api/v1/images/config", "/api/v1/images/config/update", None),
+                                ("/api/v1/videos/config", "/api/v1/videos/config/update", None),
+                                ("/api/v1/chats/config", "/api/v1/chats/config", None),
+                                ("/openai/config", "/openai/config/update", None),
+                                ("/ollama/config", "/ollama/config/update", None),
+                                ("/api/v1/audio/config", "/api/v1/audio/config/update", None)):
+            status, text = api("GET", get, owner)
+            assert status == 200, f"assistant-vm: the owner cannot read {get}: {status}"
+            body = json.loads(text)
+            status, text = api("POST", post, owner, {wrap: body} if wrap else body)
+            print(f"assistant-vm: unchanged admin save of {post}: {status}")
+            if status != 200:
+                refused.append((post, status, text[:300]))
+        assert not refused, f"assistant-vm: an unchanged admin save is refused: {refused}"
+        for get, post, field, value, key in (("/api/v1/auths/admin/config", "/api/v1/auths/admin/config", None, "ENABLE_MEMORIES", "memories.enable"),
+                                             ("/api/v1/audio/config", "/api/v1/audio/config/update", "stt", "WHISPER_MODEL", "audio.stt.whisper_model")):
+            status, text = api("GET", get, owner)
+            saved = json.loads(text)
+            changed = json.loads(text)
+            if field:
+                changed[field][value] = "tiny"
+            else:
+                changed[value] = not changed[value]
+            status, text = api("POST", post, owner, changed)
+            print(f"assistant-vm: admin save changing {value} at {post}: {status} {text[:300]}")
+            assert status == 403 and key in text, f"assistant-vm: an admin changed a Nix-managed feature setting: {post} {status} {text[:300]}"
+            status, text = api("GET", get, owner)
+            assert status == 200 and json.loads(text) == saved, (
+                f"assistant-vm: the refused save changed {get}: {status} {text[:300]}")
+
+
     def cgroup(path, name):
         return dict(line.split(" ", 1) for line in machine.succeed(f"cat /sys/fs/cgroup/{path}/{name}").splitlines())
 
@@ -432,17 +476,18 @@ acerPkgs.testers.runNixOSTest {
         status, text = api("GET", "/api/v1/configs/subagents", owner)
         form = json.loads(text)
         assert status == 200 and form["ENABLE_SUBAGENTS"] is False, (status, text)
-        status, text = api("POST", "/api/v1/configs/subagents", owner, {**form, "ENABLE_SUBAGENTS": True})
-        assert status == 200 and json.loads(text)["ENABLE_SUBAGENTS"] is True, (status, text)
+        iterations = form["SUBAGENTS_MAX_ITERATIONS"]
+        status, text = api("POST", "/api/v1/configs/subagents", owner, {**form, "SUBAGENTS_MAX_ITERATIONS": (iterations or 10) + 1})
+        assert status == 200 and json.loads(text)["SUBAGENTS_MAX_ITERATIONS"] == (iterations or 10) + 1, (status, text)
         stored = machine.succeed(
-            f"runuser -u assistant -- sqlite3 {DB} \"SELECT count(*) FROM config WHERE key='subagents.enable'\""
+            f"runuser -u assistant -- sqlite3 {DB} \"SELECT count(*) FROM config WHERE key='subagents.max_iterations'\""
         ).strip()
         assert stored == "0", "assistant-vm: an admin write reached the database"
         machine.succeed("systemctl restart assistant.service")
         serving()
         owner = signin("owner")["token"]
         status, text = api("GET", "/api/v1/configs/subagents", owner)
-        assert status == 200 and json.loads(text)["ENABLE_SUBAGENTS"] is False, (
+        assert status == 200 and json.loads(text)["SUBAGENTS_MAX_ITERATIONS"] == iterations, (
             f"assistant-vm: an admin write outlived a restart: {status} {text}")
         declared(owner)
         return owner
@@ -493,6 +538,8 @@ acerPkgs.testers.runNixOSTest {
         declared(owner)
         retrieval_save(owner)
         owner = admin_write(owner)
+        speech_to_text(owner)
+        toggles_save(owner)
         speech_to_text(owner)
         knowledge(owner, stranger, "notes-after-voice")
         memory_reading("knowledge after voice")
