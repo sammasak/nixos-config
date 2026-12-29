@@ -526,7 +526,8 @@ def pulls(owner: str, repo: str, since: float, max_pages: int) -> tuple[list[dic
         page = graphql(QUERY, owner, repo, after)["pullRequests"]
         nodes += mine(page["nodes"], AUTHOR)
         recent = [n for n in nodes if epoch(n["updatedAt"]) >= since]
-        if not page["pageInfo"]["hasNextPage"] or len(recent) < len(nodes) or not page["nodes"]:
+        past = any(epoch(n["updatedAt"]) < since for n in page["nodes"])
+        if not page["pageInfo"]["hasNextPage"] or past or not page["nodes"]:
             return recent, False
         after = page["pageInfo"]["endCursor"]
     return [n for n in nodes if epoch(n["updatedAt"]) >= since], True

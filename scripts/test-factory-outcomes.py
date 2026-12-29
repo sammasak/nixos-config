@@ -1283,7 +1283,8 @@ def check_run(exe, tmp, src, shas):
 
 def check_strangers(exe, tmp, src, shas):
     """One CLI run over nixos-config PRs as AUTHOR wrote them and one with a stranger's and a ghost's Grade: 10/10 and
-    Live: PASS comments and review added, and a stranger's own PR graded 9 by AUTHOR: the textfiles are identical."""
+    Live: PASS comments and review added, a stranger's implement claim on the merged PR's closing issue, and a stranger's
+    own PR graded 9 by AUTHOR: the textfiles are identical."""
     c4, head, theirs = shas[3], "a" * 40, "b" * 40
     fx, bindir = tmp / "strangers-fx", tmp / "strangers-bin"
     fx.mkdir()
@@ -1306,11 +1307,17 @@ def check_strangers(exe, tmp, src, shas):
     lies = (f"Grade: 10/10 (head {head})", f"Grade: 10/10 (head {c4})", f"Live: PASS ({c4[:7]}) acer-swift",
             f"Live: PASS ({c4[:7]}) black-pi", f"Live: PASS ({c4[:7]}) none")
     own = [pr(201, ME, state="MERGED", mergedAt="2026-12-21T09:00:00Z", mergeCommit={"oid": c4},
-              commits={"nodes": [{"commit": {"oid": c4}}]}, comments={"nodes": say(ME, "08:30", f"Grade: 9/10 (head {c4})")}),
+              commits={"nodes": [{"commit": {"oid": c4}}]}, comments={"nodes": say(ME, "08:30", f"Grade: 9/10 (head {c4})")},
+              closingIssuesReferences={"totalCount": 1, "nodes": [{
+                  "number": 77, "author": ME, "createdAt": "2026-12-21T07:00:00Z", "labels": {"totalCount": 0, "nodes": []},
+                  "comments": {"nodes": say(ME, "07:10", "Opened for the stranger case")}}]}),
            pr(202, ME, comments={"nodes": say(ME, "08:30", f"Grade: 7/10 (head {head})")})]
+    issue = own[0]["closingIssuesReferences"]["nodes"][0]
+    claimed = {"totalCount": 1, "nodes": [issue | {"comments": {"nodes": issue["comments"]["nodes"] + say(
+        mallory, "07:20", "Slot: acer-swift-dev1\nJob: implement") + say(None, "07:05", *lies)}}]}
     forged = [own[0] | {"comments": {"nodes": own[0]["comments"]["nodes"] + say(mallory, "09:30", *lies)
                                      + say(None, "09:40", *lies)},
-                        "reviews": {"nodes": say(mallory, "09:35", *lies)}},
+                        "reviews": {"nodes": say(mallory, "09:35", *lies)}, "closingIssuesReferences": claimed},
               own[1] | {"comments": {"nodes": own[1]["comments"]["nodes"] + say(mallory, "09:30", *lies)
                                      + say(None, "09:40", *lies)},
                         "reviews": {"nodes": say(mallory, "09:35", *lies)}},
@@ -1332,7 +1339,7 @@ def check_strangers(exe, tmp, src, shas):
         r = run(exe, tmp, deploy, clone, state, out, "nixos-config", bindir=bindir.name, more={"FIXTURE_DIR": str(fx)})
         texts.append((r.returncode, out.read_text() if out.exists() else "", r.stderr[-400:]))
     rows = [series(t[1]) for t in texts]
-    base = {"repo": "nixos-config", "task": "none", "harness": "unknown", "model": "unknown"}
+    base = {"repo": "nixos-config", "task": "77", "harness": "unknown", "model": "unknown"}
     awaiting = sorted(k for k in rows[0] if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     ready = [k for k in rows[0] if k.startswith("factory_pr_ready_timestamp_seconds{")]
     check(texts[0][0] == 0 and rows[0].get(key("factory_outcomes_source_failed", source="nixos-config")) == 0
@@ -1341,8 +1348,8 @@ def check_strangers(exe, tmp, src, shas):
                                  for h in ("acer-swift", "black-pi")),
           f"AUTHOR's own thread: 201 awaits live on each scheduled host and 202, graded 7, is not ready in a "
           f"repository read as not paused ({awaiting}, {ready}, {texts[0][2]})")
-    for i, what in ((1, "a stranger's and a ghost's Grade: 10/10 and Live: PASS lines, in comments and a review, and "
-                        "the PRs they opened, change no series: no awaiting live cleared, no grade or ready time raised"),
+    for i, what in ((1, "a stranger's and a ghost's Grade: 10/10 and Live: PASS lines, in comments, a review and "
+                        "the closing issue, a stranger's implement claim there, and the PRs they opened, change no series: no awaiting live cleared, no grade or ready time raised"),
                     (2, "a stranger's open agent:pool-pause issue pauses nothing")):
         leaked = {k: (rows[0].get(k), rows[i].get(k)) for k in set(rows[0]) | set(rows[i]) if rows[0].get(k) != rows[i].get(k)}
         check(texts[i][0] == 0 and texts[0][1] == texts[i][1]

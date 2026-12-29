@@ -175,6 +175,11 @@ CASES = [
     ("reader with a filter", "pkgs/factory-x/x.py",
      'from factory_machine import AUTHOR\n\n\ndef read(gh):\n'
      '    return [c for c in gh(f"repos/{r}/issues/{n}/comments") if c["user"]["login"] == AUTHOR]\n', False),
+    ("a reader beside AUTHOR that does not load it", "scripts/b.py",
+     'AUTHOR = "sammasak"\n\n\ndef read(gh):\n    return gh("repos/x/issues/1/comments")\n\n\n'
+     'def mine(c):\n    return c["user"]["login"] == AUTHOR\n', True),
+    ("a filter on an AUTHOR the file neither defines nor imports", "scripts/u.py",
+     'def read(gh):\n    return [c for c in gh("repos/x/issues/1/comments") if c["user"]["login"] == AUTHOR]\n', True),
     ("a POST", "scripts/post.py",
      'def post(run, issue):\n    run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", "body=x"])\n', False),
     ("a module constant used in an unfiltered function", "scripts/q.py",
