@@ -142,12 +142,15 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "batch", bare, [41, 42, 43, 44], [f"echo run >> {runs}", "test ! -e bad"], ("--batch",))
     check("batch: a failing member exits 1", p.returncode, 1)
-    check("batch: a member conflicting with the stack before it is dropped and named",
-          ("conflict: #44" in p.stdout, "dropped: #44, proved without it" in p.stdout), (True, True))
-    check("batch: a failing stack is bisected to the failing member, each other member posted success",
-          posted(), [(heads[41], "success"), (heads[42], "failure"), (heads[43], "success")])
-    check("batch: the stack, then each half, then the failing half's halves each ran once",
-          runs.read_text().count("run") if runs.exists() else None, 5)
+    check("batch: a member conflicting with the stack before it is set aside and named",
+          ("conflict: #44" in p.stdout, "set aside: #44, proved alone after the stack" in p.stdout), (True, True))
+    check("batch: a failing stack is bisected to the failing member, each other member posted success, the set-aside "
+          "member proved alone last", posted(), [(heads[41], "success"), (heads[42], "failure"),
+                                                 (heads[43], "success"), (heads[44], "success")])
+    check("batch: the stack, each half, the failing half's halves and the set-aside member each ran once",
+          runs.read_text().count("run") if runs.exists() else None, 6)
+    check("batch: each status names its part's member count",
+          re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["1", "1", "1", "1"])
     check("batch: nothing pushed, the clone deleted", (refs(bare), list((tmp / "work").iterdir())), (before, []))
     check("batch: the last line names rc", p.stdout.splitlines()[-1].startswith("prove-pr: rc=1 "), True)
 
@@ -160,11 +163,13 @@ with tempfile.TemporaryDirectory() as t:
     check("batch: a passing stack runs its checks once and posts success on every member, one tree",
           (p.returncode, runs.read_text().count("run") if runs.exists() else None, posted(),
            len(descs), len(set(descs))), (0, 1, [(heads[51], "success"), (heads[52], "success")], 2, 1))
+    check("batch: a stack's status ends batch=<members>",
+          re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["2", "2"])
     gh_runs.unlink(missing_ok=True)
     git(bare, "update-ref", "refs/heads/main", heads[54])
     p = prove(tmp, "batchok", bare, [51, 53], ["true"], ("--batch",))
     check("batch: a member conflicting with main is dropped, the rest posted, exit 8",
-          (p.returncode, posted(), "dropped: #53" in p.stdout), (8, [(heads[51], "success")], True))
+          (p.returncode, posted(), "dropped: #53 conflicts with main" in p.stdout), (8, [(heads[51], "success")], True))
     for extra, what in ((("--batch", "--carry", "a" * 12), "with --carry"), (("--batch", "--pin"), "with --pin")):
         p = prove(tmp, "batchok", bare, [51], ["true"], extra)
         check(f"batch: {what} is bad usage", (p.returncode, "--batch takes" in p.stderr), (2, True))

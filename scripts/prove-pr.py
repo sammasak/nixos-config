@@ -43,10 +43,11 @@ file whose own selection (the same rules) meets the PR's, or a .py file under sc
 the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval and the
 glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
-With --batch (#2470) a PR that conflicts with the stack before it is dropped and named, the rest are proved as one
-stack, and a pass posts each member's status as for one PR, its tree the stack's; a stack that fails or is UNKNOWN
-is split in two halves, each proved alone on origin/main, until a part passes or one PR's own verdict is posted. It
-exits 1 when a PR's own proof failed, else 8 when a PR was dropped, else 0.
+With --batch (#2470) a PR that conflicts with the stack before it is set aside and proved alone after the stack, the
+rest are proved as one stack, and a pass posts each member's status as for one PR, its tree the stack's and its
+description ending ` batch=<members>`; a stack that fails or is UNKNOWN is split in two halves, each proved alone on
+origin/main, until a part passes or one PR's own verdict is posted; a PR that conflicts with main alone is dropped and
+named. It exits 1 when a PR's own proof failed, else 8 when a PR was dropped, else 0.
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--proof-lock FILE] [--timeout S]
                    [--pin] [--carry M --head H] [--batch] REPO N...
@@ -56,8 +57,8 @@ the lock file says so and runs unserialised.
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s hosts=<evaluated>/<hosts>` (`hosts=0/0` for a prose-only
 tree, none for herman); an UNKNOWN verdict posts failure, described
-`UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack posts
-none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
+`UNKNOWN main=...`, never success; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack without
+--batch posts none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
 checks set it. After a success posted for one PR whose head is a merge, it posts the rule 2 `Grade survives:
 <first> -> <head>` comment (#2396) when the newest sammasak grade on the first parent is 9 or more, the second parent
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
@@ -140,7 +141,7 @@ def stack(clone: Path, prs: list[int], kept: list[int] | None = None) -> int:
             print(tree.stdout.strip())
             if kept is None:
                 return 8
-            print(f"dropped: #{n}, proved without it")
+            print(f"set aside: #{n}, proved alone after the stack")
             continue
         if kept is not None:
             kept.append(n)
@@ -563,7 +564,7 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
     first, second = parents
     try:
         p = subprocess.run(["gh", "api", "--paginate", f"repos/{slug}/issues/{n}/comments", "--jq",
-                            '.[] | select(.user.login == "sammasak") | .body | @json'], capture_output=True, text=True,
+                            f'.[] | select(.user.login == "{AUTHOR}") | .body | @json'], capture_output=True, text=True,
                            timeout=GH_SEC)
         bodies = None if p.returncode else [str(json.loads(ln)) for ln in p.stdout.splitlines() if ln.strip()]
     except subprocess.TimeoutExpired:
@@ -593,7 +594,8 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
             f"- remerge-diff: `git show --remerge-diff --format= {head}` -> empty\n"
             f"- narrow check: prove/pr-plus-main success on {head[:12]} ({desc})")
     try:
-        post = subprocess.run(["gh", "api", "--silent", f"repos/{slug}/issues/{n}/comments", "-f", f"body={body}"],
+        post = subprocess.run(["gh", "api", "--silent", "-X", "POST", f"repos/{slug}/issues/{n}/comments", "-f",
+                               f"body={body}"],
                               capture_output=True, text=True, timeout=GH_SEC)
     except subprocess.TimeoutExpired:
         print(f"grade survives: post of {first[:12]} -> {head[:12]} ran over {GH_SEC}s, unknown")
@@ -603,7 +605,7 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
 
 
 def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknown: list[str], seconds: int,
-             carried: str = "", hosts: tuple[int, int] | None = None) -> None:
+             carried: str = "", hosts: tuple[int, int] | None = None, members: int = 0) -> None:
     if not shutil.which("gh"):
         print("status: none posted, no gh on this host; rc is the checks' own")
         return
@@ -614,7 +616,8 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
     for n in prs:
         head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
         desc = (f"{'UNKNOWN ' if unknown else ''}main={main} {f'from={carried} ' if carried else ''}"
-                f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}")
+                f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}"
+                f"{f' batch={members}' if members else ''}")
         p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
                             f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
                            capture_output=True, text=True)
@@ -629,8 +632,8 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
     rc = stack(clone, a.prs, kept)
     if rc:
         return rc
-    dropped, failed, parts = len(kept) < len(a.prs), False, [kept] if kept else []
-    first = True
+    dropped, failed, first = False, False, bool(kept)
+    parts = [*([kept] if kept else []), *([n] for n in a.prs if n not in kept)]
     while parts:
         part = parts.pop(0)
         start = time.monotonic()
@@ -644,7 +647,7 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
             if rc == 8:
                 if len(part) == 1:
                     dropped = True
-                    print(f"dropped: #{part[0]} conflicts with main without the batch")
+                    print(f"dropped: #{part[0]} conflicts with main")
                 else:
                     parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
                 continue
@@ -655,7 +658,7 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
             parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
             continue
         failed |= bool(rc)
-        statuses(clone, a, part, rc, unknown, round(time.monotonic() - start), "", hosts)
+        statuses(clone, a, part, rc, unknown, round(time.monotonic() - start), "", hosts, len(part))
     return 1 if failed else 8 if dropped else 0
 
 
