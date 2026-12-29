@@ -1909,13 +1909,66 @@ def check_prove(tmp):
     r = run(tmp, busy, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and proves(r) == [] and "prove pane w4:p1" in r.err,
           f"a busy prove pane starts no second proof and says so ({proves(r)}, {r.err[-300:]})")
-    two = [pull(21, 2, ref="pool/nixos-config-20"), pull(22, 3, ref="pool/nixos-config-20")]
-    w2 = world([], pulls=two)
-    w2["comments"][f"{repo}#22"] = reviewed(comment(5, f"Grade: 9/10 (head {HEAD[:7]})"))
-    r = run(tmp, w2, slots=[slot("dev1")], args=prove)
-    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}"]
-          and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove")],
-          f"one --prove host starts one proof a tick, the oldest PR first ({proves(r)})")
+    def batch(*members, host="acer-swift", repo="nixos-config"):
+        return (f"bash -c 'r=$0 h=$1 m=$2; shift 2; ns=(); for ((i=1; i<$#; i+=2)); do ns+=(\"${{!i}}\"); done; "
+                "d=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+                "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${ns[@]}\"; rc=$?; rm -rf \"$d\"; "
+                "[ $rc != 7 ] || while [ $# -gt 1 ]; do gh api --silent -X POST \"repos/sammasak/$r/issues/$1/comments\" "
+                "-f \"body=$(printf \"Prove-retry: %s (head %s)\\nMain: %s\" \"$h\" \"$2\" \"$m\")\"; shift 2; done; "
+                f"exit $rc' {repo} {host} {MAIN} " + " ".join(f"{n} {sha}" for n, sha in members))
+
+    def steps(r):
+        return [(p["do"], p["item"], p.get("command") or p["body"]) for p in r.plan if p.get("job") == "prove"]
+
+    def two(prior=(), statuses=None):
+        w = world(list(prior), pulls=[pull(21, 2, ref="pool/nixos-config-20"),
+                                      pull(22, 3, ref="pool/nixos-config-20", sha=OLD_HEAD)])
+        w["comments"][f"{repo}#22"] = [*reviewed(comment(5, f"Grade: 9/10 (head {OLD_HEAD[:7]})")),
+                                       *(comment(c["id"] + 100, c["body"].replace(HEAD, OLD_HEAD)) for c in prior)]
+        return {**w, **({"statuses": statuses} if statuses else {})}
+
+    pair = [("launch", f"{repo}#21", batch((21, HEAD), (22, OLD_HEAD))),
+            ("comment", f"{repo}#21", f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}"),
+            ("comment", f"{repo}#22", f"Prove: acer-swift (head {OLD_HEAD})\nMain: {MAIN}")]
+    r = run(tmp, two(), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == pair and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove"),
+                                                            ("acer-swift-prove", f"{repo}#22", "prove")],
+          f"two due PRs of one repo start one --batch proof, the oldest first, and post Prove: on each with its own "
+          f"item ({steps(r)}, {r.claims()}, {r.err[-300:]})")
+    r = run(tmp, two(), slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites()[-1] == ["--machine", "acer-swift", "pane", "run", "w9:p1", pair[0][2]]
+          and r.ghwrites() == [("POST", f"repos/{repo}/issues/{n}/comments",
+                                f"body=Prove: acer-swift (head {sha})\nMain: {MAIN}") for n, sha in ((21, HEAD), (22, OLD_HEAD))],
+          f"--apply runs the batch once and posts Prove: on both PRs ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
+                     {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == pair and "--carry" not in pair[0][2],
+          f"a batch never carries, even when each member passed on an older main ({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
+        "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
+          f"one due PR alone keeps its carry ({steps(r)}, {r.err[-300:]})")
+    herman = "sammasak/herman"
+    mixed = two()
+    mixed["issues"][herman] = [issue(30, 1, "agent:pool-running")]
+    mixed["pulls"][herman] = [pull(31, 2, ref="pool/herman-30", sha=OLD_HEAD)]
+    mixed["pulls"][repo][1]["created_at"] = "2026-12-04T00:00:00Z"
+    mixed["comments"][f"{herman}#31"] = reviewed(comment(7, f"Grade: 9/10 (head {OLD_HEAD[:7]})"))
+    both = (*prove, "--repo", herman)
+    r = run(tmp, mixed, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and steps(r)[:1] == pair[:1] and [x[1] for x in steps(r)] == [f"{repo}#21", f"{repo}#21", f"{repo}#22"],
+          f"a batch takes only the first due item's repo, the other repo's PR waits ({steps(r)}, {r.err[-300:]})")
+    mixed["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, mixed, slots=[slot("dev1")], args=(*both, "--prove", "msi-ms7758"))
+    single = PROVE_CMD.replace("acer-swift", "msi-ms7758").replace("nixos-config 21", "herman 31").replace(HEAD, OLD_HEAD)
+    check(r.rc == 0 and steps(r)[:3] == pair and steps(r)[3:] == [
+              ("launch", f"{herman}#31", single), ("comment", f"{herman}#31", f"Prove: msi-ms7758 (head {OLD_HEAD})\nMain: {MAIN}")],
+          f"items of two repos do not mix: a second --prove host proves the other repo's PR alone ({steps(r)}, "
+          f"{r.err[-300:]})")
+    w2 = two()
+    w2["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w2, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
+    check(r.rc == 0 and steps(r) == pair, f"two --prove hosts still give each head one proof ({steps(r)})")
     for w, args, what in [
             (world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), prove, "a Prove: on this head and main"),
             (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}\nrc pending")]), prove,

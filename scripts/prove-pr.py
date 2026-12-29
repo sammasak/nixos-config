@@ -43,8 +43,13 @@ file whose own selection (the same rules) meets the PR's, or a .py file under sc
 the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval and the
 glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
+With --batch (#2470) a PR that conflicts with the stack before it is dropped and named, the rest are proved as one
+stack, and a pass posts each member's status as for one PR, its tree the stack's; a stack that fails or is UNKNOWN
+is split in two halves, each proved alone on origin/main, until a part passes or one PR's own verdict is posted. It
+exits 1 when a PR's own proof failed, else 8 when a PR was dropped, else 0.
+
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--proof-lock FILE] [--timeout S]
-                   [--pin] [--carry M --head H] REPO N...
+                   [--pin] [--carry M --head H] [--batch] REPO N...
 One proof per host is in flight (#2101): it holds --proof-lock from before its clone to its exit, and a second one
 prints `prove-pr: proof already running on <host>` and exits 7 at once, no clone and no build queued. A host without
 the lock file says so and runs unserialised.
@@ -120,7 +125,7 @@ def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(clone), *IDENT, *args], capture_output=True, text=True)
 
 
-def stack(clone: Path, prs: list[int]) -> int:
+def stack(clone: Path, prs: list[int], kept: list[int] | None = None) -> int:
     fetch = git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in prs))
     if fetch.returncode:
         print(f"fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
@@ -133,7 +138,12 @@ def stack(clone: Path, prs: list[int]) -> int:
         if tree.returncode:
             print(f"conflict: #{n} head={head} does not merge onto the stack before it")
             print(tree.stdout.strip())
-            return 8
+            if kept is None:
+                return 8
+            print(f"dropped: #{n}, proved without it")
+            continue
+        if kept is not None:
+            kept.append(n)
         t = tree.stdout.split()[0]
         running = git(clone, "commit-tree", t, "-p", running, "-p", head, "-m", f"proof #{n}").stdout.strip()
         print(f"#{n} head={head} merge={running} tree={t}")
@@ -592,28 +602,72 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
           + (f"\n{post.stderr.strip()[-300:]}" if post.returncode else ""))
 
 
+def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknown: list[str], seconds: int,
+             carried: str = "", hosts: tuple[int, int] | None = None) -> None:
+    if not shutil.which("gh"):
+        print("status: none posted, no gh on this host; rc is the checks' own")
+        return
+    main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
+    state = "failure" if rc or unknown else "success"
+    top = f"refs/prove/{prs[0]}" if a.pin else "HEAD"
+    tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
+    for n in prs:
+        head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+        desc = (f"{'UNKNOWN ' if unknown else ''}main={main} {f'from={carried} ' if carried else ''}"
+                f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}")
+        p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
+                            f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
+                           capture_output=True, text=True)
+        print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
+              + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
+        if state == "success" and not p.returncode:
+            survives(clone, f"sammasak/{a.repo}", n, head, desc)
+
+
+def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
+    kept: list[int] = []
+    rc = stack(clone, a.prs, kept)
+    if rc:
+        return rc
+    dropped, failed, parts = len(kept) < len(a.prs), False, [kept] if kept else []
+    first = True
+    while parts:
+        part = parts.pop(0)
+        start = time.monotonic()
+        print(f"batch: proving {' '.join(f'#{n}' for n in part)}")
+        if not first:
+            git(clone, "checkout", "-q", "-f", "--detach", "origin/main")
+            git(clone, "clean", "-qfdx")
+            rc = stack(clone, part)
+            if rc == 9:
+                return 9
+            if rc == 8:
+                if len(part) == 1:
+                    dropped = True
+                    print(f"dropped: #{part[0]} conflicts with main without the batch")
+                else:
+                    parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
+                continue
+        first = False
+        rc, unknown, _, hosts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
+        if (rc or unknown) and len(part) > 1:
+            print(f"batch: {' '.join(f'#{n}' for n in part)} not passed, split in two")
+            parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]
+            continue
+        failed |= bool(rc)
+        statuses(clone, a, part, rc, unknown, round(time.monotonic() - start), "", hosts)
+    return 1 if failed else 8 if dropped else 0
+
+
 def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
            hosts: tuple[int, int] | None = None) -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
-    if rc in (0, 1) and len(a.prs) > 1:
+    if rc in (0, 1) and a.batch:
+        print("status: posted per proved part above")
+    elif rc in (0, 1) and len(a.prs) > 1:
         print("status: none posted, a stack's tree is no single PR's")
-    elif rc in (0, 1) and not shutil.which("gh"):
-        print("status: none posted, no gh on this host; rc is the checks' own")
     elif rc in (0, 1):
-        state = "failure" if rc or unknown else "success"
-        top = f"refs/prove/{a.prs[0]}" if a.pin else "HEAD"
-        tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
-        for n in a.prs:
-            head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
-            desc = (f"{'UNKNOWN ' if unknown else ''}main={main} {f'from={carried} ' if carried else ''}"
-                    f"tree={tree} {seconds}s{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}")
-            p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
-                                f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
-                               capture_output=True, text=True)
-            print(f"status prove/pr-plus-main {state} on {head[:12]} rc={p.returncode}"
-                  + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
-            if state == "success" and not p.returncode:
-                survives(clone, f"sammasak/{a.repo}", n, head, desc)
+        statuses(clone, a, a.prs, rc, unknown, seconds, carried, hosts)
     print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
     return rc
 
@@ -633,9 +687,15 @@ def main() -> int:
     ap.add_argument("--carry", default="",
                     help="the main of the head's last passing proof: carry it to origin/main when the path rules allow")
     ap.add_argument("--head", default="", help="with --carry: the head whose proof passed; another fetched head is proved")
+    ap.add_argument("--batch", action="store_true",
+                    help="drop a PR that conflicts, prove the rest as one stack, post each member's status, bisect "
+                         "a stack that does not pass")
     ap.add_argument("repo")
     ap.add_argument("prs", nargs="+", type=int)
     a = ap.parse_args()
+    if a.batch and (a.pin or a.carry or len(set(a.prs)) != len(a.prs)):
+        print("prove-pr: --batch takes distinct PRs, without --pin or --carry", file=sys.stderr)
+        return 2
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", a.repo):
         print(f"prove-pr: {a.repo!r} is not a repository name", file=sys.stderr)
         return 2
@@ -683,6 +743,8 @@ def main() -> int:
             except (RuntimeError, OSError) as e:
                 print(f"prove-pr: {e}", file=sys.stderr)
                 return 9
+        elif a.batch:
+            rc, unknown = batch(clone, a, cmds), list[str]()
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc:
