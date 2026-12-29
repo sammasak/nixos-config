@@ -78,22 +78,24 @@ in
 
 
           def remote(script):
-              return subprocess.run(
+              p = subprocess.run(
                   ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                    f"deploy@{sys.argv[1]}", script],
-                  capture_output=True, text=True, timeout=60, check=True,
-              ).stdout
+                  capture_output=True, text=True, timeout=60,
+              )
+              assert p.returncode == 0, (script[:60], p.returncode, p.stdout, p.stderr[-300:])
+              return p.stdout
 
 
           rows = json.loads(remote(f"systemctl is-active --quiet assistant.service && sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
           assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
           probes = " --next ".join(
-              f"-s -o /dev/null -w '%{{http_code}}\\n' -m 20 -X POST -H 'Content-Type: application/json' "
+              f"-s -o /dev/null -w {shlex.quote(i + ' %{http_code}' + chr(10))} -m 20 -X POST -H 'Content-Type: application/json' "
               f"-d {shlex.quote(json.dumps({'id': i}))} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
               for i in IDS
           )
-          codes = remote(f"sudo curl --parallel {probes}").split()
-          assert codes == ["401"] * len(IDS), (IDS, codes)
+          codes = sorted(line.split() for line in remote(f"sudo curl --parallel {probes}").splitlines())
+          assert codes == [[i, "401"] for i in sorted(IDS)], codes
         '';
       };
       lenovo = {
