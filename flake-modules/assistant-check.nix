@@ -145,7 +145,10 @@ in
         assistant-prompt-assertion-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-prompt-assertion-seed";
           drv = promptCheck "assistant-prompt-assertion-flipped" flippedEnv;
-          expectedBuilderLogEntries = [ "assistant-prompt-assertion: acer's assistant.service does not pin" ];
+          expectedBuilderLogEntries = [
+            "assistant-prompt-assertion: acer's assistant.service does not pin"
+            "wrong: ENABLE_TAGS_GENERATION;"
+          ];
         };
         assistant-vm-password-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-password-seed";
