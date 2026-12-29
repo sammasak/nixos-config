@@ -1079,7 +1079,11 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             raise Failed(f"{step['item']} moved since the tick's read ({seen} against {want}), not merged")
         run(["gh", "pr", "merge", number, "-R", repo, "--squash", "--match-head-commit", step["sha"]], 60)
     elif step["do"] == "unlabel":
-        run(["gh", "api", "-X", "DELETE", f"{issue}/labels/" + urllib.parse.quote(step["label"], safe="")])
+        try:
+            run(["gh", "api", "-X", "DELETE", f"{issue}/labels/" + urllib.parse.quote(step["label"], safe="")])
+        except Failed as e:
+            if "(HTTP 404)" not in str(e):
+                raise
     elif step["do"] == "label":
         run(["gh", "api", "-X", "POST", f"{issue}/labels", "-f", f"labels[]={step['label']}"])
     else:

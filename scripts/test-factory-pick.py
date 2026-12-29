@@ -54,6 +54,9 @@ with open(os.environ["FP_LOG"], "a") as f:
 if any(s in " ".join(args) for s in world.get("fail", {}).get(TOOL, [])):
     print(TOOL + ": stubbed failure", file=sys.stderr)
     sys.exit(1)
+if any(s in " ".join(args) for s in world.get("http404", {}).get(TOOL, [])):
+    print(TOOL + ": Label does not exist (HTTP 404)", file=sys.stderr)
+    sys.exit(1)
 
 def pages(items, query, route=""):
     n, over = world.get("moved", {}).get(route, [0, None])
@@ -420,6 +423,13 @@ def check_claims(tmp):
           and [c[0] for c in r.mutations()] == ["gh", "herdr", "gh", "gh"],
           f"implement: comment, launch with worker-start, then add agent:pool-running before removing agent:pool-ready "
           f"and nothing else ({r.mutations()}, {r.err[-300:]})")
+    for what, stub, rc, writes in [("a 404 on removing a label already gone", {"http404": {"gh": ["labels/agent%3Apool-ready"]}}, 0, 3),
+                                   ("a 404 on adding a label", {"http404": {"gh": ["issues/7/labels -f"]}}, 1, 2),
+                                   ("another failure on removing a label", {"fail": {"gh": ["labels/agent%3Apool-ready"]}}, 1, 3)]:
+        r = run(tmp, {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", "size:s", "risk:low")]}, **stub},
+                slots=[slot("dev1")], args=APPLY)
+        check(r.rc == rc and len(r.ghwrites()) == writes,
+              f"{what} exits {rc} after {writes} writes ({r.rc}, {r.ghwrites()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
              "comments": {"o/r#21": reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})"))}}
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)

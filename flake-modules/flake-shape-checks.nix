@@ -1,4 +1,9 @@
-{ self, lib, ... }:
+{
+  config,
+  self,
+  lib,
+  ...
+}:
 let
   kinds = [
     "checks"
@@ -15,6 +20,7 @@ let
   empty = v: builtins.isAttrs v && (v == { } || lib.all (x: x == { }) (lib.attrValues v));
   outputs = lib.filter (k: !empty self.outputs.${k}) (lib.attrNames self.outputs);
   drvPaths = lib.mapAttrs (_: d: builtins.unsafeDiscardStringContext d.drvPath);
+  bare = live: lib.filter (h: (live.${h} or { }) == { }) (lib.attrNames config.configurations.nixos);
   pkgsDir = system: drvPaths self.legacyPackages.${system}.pkgsDir;
 in
 {
@@ -29,6 +35,16 @@ in
             "flake-shape: an overlay applied to this system's packages is not an attribute set: ${
               toString (lib.attrNames (lib.filterAttrs (_: o: !builtins.isAttrs (o pkgs pkgs)) self.overlays))
             }";
+          assert lib.assertMsg (bare self.liveChecks == [ ])
+            "flake-shape: hosts with no live check in flake-modules/live-checks.nix: ${toString (bare self.liveChecks)}";
+          assert lib.assertMsg
+            (
+              bare (removeAttrs self.liveChecks [ "lenovo" ] // { black-pi = { }; }) == [
+                "black-pi"
+                "lenovo"
+              ]
+            )
+            "flake-shape: a seed with lenovo absent and black-pi empty in liveChecks did not find exactly those two";
           pkgs.writeText "flake-shape" (builtins.toJSON outputs);
         pkgs-dir-x86_64-linux = pkgs.writeText "pkgs-dir-x86_64-linux" (
           builtins.toJSON (pkgsDir "x86_64-linux")
