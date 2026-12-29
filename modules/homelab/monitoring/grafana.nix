@@ -82,6 +82,7 @@ in
           admin_user = file "admin_user";
           admin_password = file "admin_password";
           secret_key = file "secret_key";
+          allow_embedding = true;
         };
         # OIDC only: no login form, no basic auth. No local fallback either: with Authentik down, so is Grafana.
         "plugin.canvas".as_external = false;
