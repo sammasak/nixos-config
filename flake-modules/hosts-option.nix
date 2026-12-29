@@ -42,7 +42,7 @@
                 activationTimeout = lib.mkOption {
                   type = lib.types.ints.positive;
                   default = 180;
-                  description = "deploy-rs's activationTimeout for this host's node, in seconds: a failed activation plus the re-activation of the previous generation must fit it, or a good switch is rolled back. asus sets 600: an arm switch or rollback re-hashes a ~20 GB model in paddock-verify inside its activation (110 s cold).";
+                  description = "deploy-rs's activationTimeout for this host's node, in seconds: a failed activation plus the re-activation of the previous generation must fit it, or a good switch is rolled back. asus sets 600: an arm switch or rollback re-hashes a ~20 GB model in paddock-verify inside its activation (110 s cold). acer sets 1200: assistant.service runs Open WebUI's migrations in its pre-start step under a 15 min TimeoutStartSec (checks.x86_64-linux.acer-activation-timeout).";
                 };
               };
             };
