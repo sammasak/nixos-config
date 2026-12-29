@@ -49,7 +49,7 @@ function resolves(src, t,    d) {
     # part of a longer word or path (history.jsonl, $HOME/x, ~/x, .../x, a URL, a store path), a vault pointer, a hidden
     # directory (runtime state), or a quoted Nix attribute name (environment.etc."x/y", xdg.configFile's keys): not a
     # pointer into the repo
-    if (before ~ /[A-Za-z0-9_.\/~$@:-]/ || after ~ /[A-Za-z0-9_]/) continue
+    if (before ~ /[A-Za-z0-9_.\/~$@:%-]/ || after ~ /[A-Za-z0-9_]/) continue
     if (pre ~ /[Vv]ault:?[[:space:]]*`?$/) continue
     if (tok ~ /(^|\/)\.[A-Za-z]/) continue
     if (file ~ /\.nix$/ && before == "\"" && text ~ /^"[[:space:]]*(=|\.)/) continue
