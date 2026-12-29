@@ -6,60 +6,97 @@
 }:
 let
   inherit (config.flake.nixosConfigurations.acer-swift.pkgs) openWebui;
-  inherit (config.flake.nixosConfigurations.acer-swift.config.homelab.assistant) speech;
+  acer = config.flake.nixosConfigurations.acer-swift;
+  inherit (acer.config.homelab.assistant) speech port models;
+  database = "${acer.config.systemd.services.assistant.environment.DATA_DIR}/webui.db";
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
 in
 {
   flake.liveChecks = withSystem "x86_64-linux" (
     { pkgs, ... }:
     {
-      acer-swift.open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
-        import subprocess
-        import sys
+      acer-swift = {
+        open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
+          import subprocess
+          import sys
 
-        script = (
-            "systemctl is-active --quiet assistant.service && "
-            "tr \\\\0 \\  < /proc/$(systemctl show -P MainPID assistant.service)/cmdline"
-        )
-        out = subprocess.run(
-            ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-             f"deploy@{sys.argv[1]}", script],
-            capture_output=True, text=True, timeout=60, check=True,
-        ).stdout
-        assert "${openWebui}/" in out, out
-      '';
-      acer-swift.assistant-speech =
-        pkgs.writers.writePython3Bin "assistant-speech" { flakeIgnore = [ "E501" ]; }
-          ''
-            import json
-            import shlex
-            import subprocess
-            import sys
-
-
-            def remote(script):
-                return subprocess.run(
-                    ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                     f"deploy@{sys.argv[1]}", script],
-                    capture_output=True, text=True, timeout=120, check=True,
-                ).stdout
+          script = (
+              "systemctl is-active --quiet assistant.service && "
+              "tr \\\\0 \\  < /proc/$(systemctl show -P MainPID assistant.service)/cmdline"
+          )
+          out = subprocess.run(
+              ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+               f"deploy@{sys.argv[1]}", script],
+              capture_output=True, text=True, timeout=60, check=True,
+          ).stdout
+          assert "${openWebui}/" in out, out
+        '';
+        assistant-speech = pkgs.writers.writePython3Bin "assistant-speech" { flakeIgnore = [ "E501" ]; } ''
+          import json
+          import shlex
+          import subprocess
+          import sys
 
 
-            for voice, text in {
-                "en_US-ljspeech-medium": "This is the assistant speaking.",
-                "sv_SE-nst-medium": "Det här är assistenten som talar.",
-            }.items():
-                body = json.dumps({"input": text, "voice": voice})
-                out = remote(
-                    f"sudo curl -fsS -m 60 -H 'Content-Type: application/json' -d {shlex.quote(body)} "
-                    "http://127.0.0.1:${toString speech.port}/v1/audio/speech | { head -c 4; wc -c; }"
-                )
-                assert out.startswith("RIFF") and int(out[4:]) > 20000, (voice, out[:40])
-            peak, cap = remote(
-                "systemctl show -P MemoryPeak assistant-speech.slice; systemctl show -P MemoryMax assistant-speech.slice"
-            ).split()
-            assert int(peak) < int(cap) * 9 // 10, (peak, cap)
-          '';
+          def remote(script):
+              return subprocess.run(
+                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                   f"deploy@{sys.argv[1]}", script],
+                  capture_output=True, text=True, timeout=120, check=True,
+              ).stdout
+
+
+          for voice, text in {
+              "en_US-ljspeech-medium": "This is the assistant speaking.",
+              "sv_SE-nst-medium": "Det här är assistenten som talar.",
+          }.items():
+              body = json.dumps({"input": text, "voice": voice})
+              out = remote(
+                  f"sudo curl -fsS -m 60 -H 'Content-Type: application/json' -d {shlex.quote(body)} "
+                  "http://127.0.0.1:${toString speech.port}/v1/audio/speech | { head -c 4; wc -c; }"
+              )
+              assert out.startswith("RIFF") and int(out[4:]) > 20000, (voice, out[:40])
+          peak, cap = remote(
+              "systemctl show -P MemoryPeak assistant-speech.slice; systemctl show -P MemoryMax assistant-speech.slice"
+          ).split()
+          assert int(peak) < int(cap) * 9 // 10, (peak, cap)
+        '';
+        assistant-models = pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
+          import json
+          import shlex
+          import subprocess
+          import sys
+
+          IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
+          QUERY = (
+              "import json, sqlite3, sys; "
+              "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
+              "ids = json.loads(sys.argv[1]); "
+              "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
+              "print(json.dumps(rows))"
+          )
+
+
+          def remote(script):
+              return subprocess.run(
+                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                   f"deploy@{sys.argv[1]}", script],
+                  capture_output=True, text=True, timeout=90, check=True,
+              ).stdout
+
+
+          remote("systemctl is-active --quiet assistant.service")
+          rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
+          assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
+          for i in IDS:
+              body = shlex.quote(json.dumps({"id": i}))
+              code = remote(
+                  f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m 20 -X POST -H 'Content-Type: application/json' "
+                  f"-d {body} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
+              )
+              assert code == "401", (i, code)
+        '';
+      };
       lenovo = {
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
