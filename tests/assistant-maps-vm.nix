@@ -71,7 +71,6 @@ acerPkgs.testers.runNixOSTest {
       EXEC = ${builtins.toJSON unit.ExecStart}
       OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
       LOG = "/run/assistant-maps-vm-provider/requests.jsonl"
-      SLICE = "/sys/fs/cgroup/assistant-maps.slice"
 
 
       def rpc(method, params, timeout=60):
@@ -117,6 +116,7 @@ acerPkgs.testers.runNixOSTest {
       machine.wait_for_unit("assistant-maps-vm-provider.service")
       machine.wait_for_open_port(PORT)
       machine.wait_for_open_port(9000)
+      SLICE = "/sys/fs/cgroup" + machine.succeed("systemctl show -P ControlGroup assistant-maps.slice").strip()
 
       with subtest("the unit runs under its hardening, in its slice, egress denied"):
           out = machine.succeed("systemctl show assistant-maps.service -p DynamicUser -p IPAddressDeny -p IPAddressAllow -p Slice -p OOMScoreAdjust -p MemoryDenyWriteExecute -p ActiveState")
