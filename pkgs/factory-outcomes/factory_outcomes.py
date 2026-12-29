@@ -229,6 +229,8 @@ METRICS = {
     "factory_pool_branches_without_pr": "Branches under refs/heads/pool/ with commits the default branch lacks and "
     "no pull request (any state) at their tip commit.",
     "factory_pool_branch_without_pr_oldest_seconds": "Age of the oldest such branch's head commit, 0 when none.",
+    "factory_pool_recent_branch_without_pr_oldest_seconds": "Age of the oldest such branch whose head commit is "
+    "younger than 14 days, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
     "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
     "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
@@ -1247,9 +1249,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=f"{repo}-branches")
         out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-branches")
-        out.add("factory_pool_branches_without_pr", len(heads), repo=repo)
-        out.add("factory_pool_branch_without_pr_oldest_seconds", now.timestamp() - min(heads, default=now.timestamp()),
-                repo=repo)
+        for name, value in (("factory_pool_branches_without_pr", len(heads)),
+                            ("factory_pool_branch_without_pr_oldest_seconds",
+                             now.timestamp() - min(heads, default=now.timestamp())),
+                            ("factory_pool_recent_branch_without_pr_oldest_seconds", now.timestamp() - min(
+                                (h for h in heads if now.timestamp() - h < 14 * 24 * 3600), default=now.timestamp()))):
+            out.add(name, value, repo=repo)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
