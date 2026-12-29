@@ -55,14 +55,18 @@ let
       "assistant-prompt-assertion: two features pin ${toString (lib.attrNames (builtins.intersectAttrs acc set))}";
     acc // set
   ) { } (lib.attrValues config.assistantPins);
-  pinnedNames = lib.concatMap (
-    m:
+  namesAfter =
+    marker: chars: m:
     let
-      parts = lib.splitString "overrides a pinned Open WebUI setting: " m;
+      parts = lib.splitString marker m;
     in
     lib.optionals (lib.length parts > 1) (
-      lib.splitString " " (lib.head (builtins.match "([A-Za-z0-9_ ]*).*" (lib.last parts)))
-    )
+      lib.splitString " " (lib.head (builtins.match "([${chars} ]*).*" (lib.last parts)))
+    );
+  pinnedNames = lib.concatMap (
+    m:
+    namesAfter "overrides a pinned Open WebUI setting: " "A-Za-z0-9_" m
+    ++ namesAfter "whose environment variable " "A-Z0-9_" m
   ) (failed (lib.mapAttrs (_: _: "seed") wanted));
   promptFacts =
     env:
@@ -106,7 +110,8 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | length > 0 and all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting of ${toString (lib.attrNames config.assistantPins)} (each set is beside its feature's check): $facts"
+              wrong=$(jq -rn --argjson f "$facts" --argjson w "$want" '[$f | to_entries[] | select((.value.pinned and .value.value == $w[.key]) | not) | .key] | join(" ")')
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting of ${toString (lib.attrNames config.assistantPins)} (each set is beside its feature's check); wrong: $wrong; $facts"
               exit 1
             fi
             touch $out
@@ -140,7 +145,10 @@ in
         assistant-prompt-assertion-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-prompt-assertion-seed";
           drv = promptCheck "assistant-prompt-assertion-flipped" flippedEnv;
-          expectedBuilderLogEntries = [ "assistant-prompt-assertion: acer's assistant.service does not pin" ];
+          expectedBuilderLogEntries = [
+            "assistant-prompt-assertion: acer's assistant.service does not pin"
+            "wrong: ENABLE_TAGS_GENERATION;"
+          ];
         };
         assistant-vm-password-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-password-seed";

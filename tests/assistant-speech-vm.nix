@@ -48,6 +48,7 @@ acerPkgs.testers.runNixOSTest (
         ../modules/core/memory-budget.nix
         ../modules/homelab/assistant.nix
         ../modules/homelab/assistant-speech.nix
+        ../modules/homelab/assistant-settings.nix
         seed
       ];
       virtualisation = {
@@ -192,6 +193,25 @@ acerPkgs.testers.runNixOSTest (
           )
           status, text = api("POST", "/api/v1/audio/speech", stranger, {"input": "Hello, member."})
           assert status == 403, f"assistant-speech-vm: a user-role account is served speech: {status} {text}"
+
+      with subtest("an admin save that changes a Nix-managed speech setting is refused and changes nothing"):
+          managed = json.loads(machine.succeed("cat ${nodes.machine.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG}"))
+          print(f"assistant-speech-vm: managed keys {managed}")
+          assert managed == ["audio.tts.engine", "audio.tts.model", "audio.tts.openai.api_base_url", "audio.tts.split_on", "audio.tts.voice"], (
+              f"assistant-speech-vm: the managed list is not the five speech keys: {managed}")
+          status, text = api("GET", "/api/v1/audio/config", owner)
+          assert status == 200, f"assistant-speech-vm: the owner cannot read the audio configuration: {status}"
+          before = json.loads(text)
+          form = {"tts": dict(before["tts"], VOICE=VOICES[1]), "stt": before["stt"]}
+          status, text = api("POST", "/api/v1/audio/config/update", owner, form)
+          print(f"assistant-speech-vm: admin save of tts.VOICE={VOICES[1]}: {status} {text[:300]}")
+          assert status == 403 and "audio.tts.voice" in text, f"assistant-speech-vm: an admin changed a Nix-managed speech setting: {status} {text[:300]}"
+          status, text = api("GET", "/api/v1/audio/config", owner)
+          after = json.loads(text)
+          assert status == 200 and after == before and after["tts"]["VOICE"] == VOICES[0], (
+              f"assistant-speech-vm: the refused save changed the effective voice: {status} {after['tts'].get('VOICE')}")
+          again = speak(owner, {"input": "Hello again, after a refused save."}, "/tmp/again.mp3")
+          assert plausible(again), f"assistant-speech-vm: speech failed after a refused save: {again}"
 
       with subtest("the speech unit refuses a body without a length or over its limit"):
           speech = f"http://127.0.0.1:{SPEECH}/v1/audio/speech"

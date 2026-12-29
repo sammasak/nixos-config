@@ -304,15 +304,15 @@ def main():
 
         sf.unlink(missing_ok=True)
         holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time\nf = open(sys.argv[1])\n"
-                                   "fcntl.flock(f, fcntl.LOCK_EX)\nprint(flush=True)\ntime.sleep(2)\n", str(lock)],
+                                   "fcntl.flock(f, fcntl.LOCK_EX)\nprint(flush=True)\ntime.sleep(3)\n", str(lock)],
                                   stdout=subprocess.PIPE)
         holder.stdout.readline()
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock), FAKE_LOCK=str(lock))
         holder.wait()
         steps = records(log, "gate-step")
         waits = [int(s["wait_seconds"]) for s in steps if "wait_seconds" in s]
-        check(rc == 0 and len(waits) >= 4 and waits[0] >= 1 and not any(waits[1:]),
-              f"--lock: a run that queued 2 s behind a holder records the wait on its first step alone, one "
+        check(rc == 0 and len(waits) >= 4 and waits[0] >= 2 and not any(waits[1:]),
+              f"--lock: a run that queued 3 s behind a holder records a wait of 2 s or more on its first step alone, one "
               f"acquisition ({waits})")
 
         sf.unlink(missing_ok=True)
