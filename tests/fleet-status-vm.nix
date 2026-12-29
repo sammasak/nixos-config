@@ -113,7 +113,7 @@ acerPkgs.testers.runNixOSTest {
 
       lenovo.succeed(
           "mkdir -p /var/lib/factory-outcomes /var/lib/herdr-metrics",
-          "printf 'factory_slots{host=\"acer-swift\",state=\"free\"} 2\\nfactory_other 1\\n' > /var/lib/factory-outcomes/factory.prom",
+          "printf 'factory_slots{host=\"acer-swift\",state=\"free\"} 2\\nfactory_state_items{state=\"review\"} 4\\nfactory_other 1\\n' > /var/lib/factory-outcomes/factory.prom",
           "printf 'factory_pick_tick_duration_seconds 3\\n' > /var/lib/herdr-metrics/factory-pick.prom",
           "chmod 0644 /var/lib/factory-outcomes/factory.prom /var/lib/herdr-metrics/factory-pick.prom",
       )
@@ -167,7 +167,7 @@ acerPkgs.testers.runNixOSTest {
           status, out = tool("acer-swift-uptime")
           assert status == 0 and "load average" in out, f"fleet-status-vm: acer's own uptime: {out!r}"
           status, out = tool("lenovo-21CB001PMX-factory")
-          assert status == 0 and 'factory_slots{host="acer-swift",state="free"} 2' in out and "factory_pick_tick_duration_seconds 3" in out and "factory_other" not in out, f"fleet-status-vm: the factory check: {out!r}"
+          assert status == 0 and 'factory_slots{host="acer-swift",state="free"} 2' in out and 'factory_state_items{state="review"} 4' in out and "factory_pick_tick_duration_seconds 3" in out and "factory_other" not in out, f"fleet-status-vm: the factory check: {out!r}"
           status, out = tool("acer-swift-factory")
           assert status == 0 and "factory_" not in out and "No such file" not in out, f"fleet-status-vm: acer without factory metrics: {out!r}"
           status, out = tool("lenovo-21CB001PMX-uptime?cmd=%24%28id%29")
