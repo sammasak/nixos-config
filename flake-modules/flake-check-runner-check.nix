@@ -21,6 +21,8 @@ in
           assert lib.assertMsg
             (acer.systemd.timers.flake-check.timerConfig.OnCalendar == "*-*-* 05,13,21:20:00")
             "flake-check-runner: acer's scheduled gate fires every 8 h, so a red main is seen within 8 h plus the run (#1928), and at 05:20 and 13:20 so a result lands before the morning deploys and the last weekday ones";
+          assert lib.assertMsg (!acer.systemd.services.flake-check.restartIfChanged)
+            "flake-check-runner: an acer deploy must never stop or start a running gate; the next timer run picks the new unit up (#2424)";
           pkgs.runCommand "flake-check-runner" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-flake-check.py} ${

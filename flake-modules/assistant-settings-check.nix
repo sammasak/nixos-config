@@ -1,0 +1,103 @@
+{ config, lib, ... }:
+let
+  acer = config.flake.nixosConfigurations.acer-swift;
+  extend =
+    module:
+    (acer.extendModules {
+      modules = [ module ];
+    }).config;
+  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  rendered =
+    c:
+    acer.pkgs.openWebuiSettings.render {
+      inherit (c.homelab.assistant) settings;
+      secretFiles = { };
+    };
+  facts =
+    c:
+    let
+      env = c.systemd.services.assistant.environment;
+      out = rendered c;
+    in
+    {
+      inherit (out) managed environment;
+      failed = failed c;
+      added = lib.subtractLists (lib.attrNames acer.config.systemd.services.assistant.environment) (
+        lib.attrNames env
+      );
+      values = lib.mapAttrs (n: _: env.${n} or null) out.environment;
+      file = env.OPEN_WEBUI_MANAGED_CONFIG or "";
+    };
+  rating = extend { homelab.assistant.settings.ui.enable_message_rating = true; };
+  twice = extend { homelab.assistant.settings.ui.enable_community_sharing = false; };
+  twiceMessage = lib.any (
+    m:
+    lib.hasInfix "declares ui.enable_community_sharing, whose environment variable ENABLE_COMMUNITY_SHARING" m
+  ) (failed twice);
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    let
+      neutralCheck =
+        name: c:
+        pkgs.runCommand name
+          {
+            nativeBuildInputs = [ pkgs.jq ];
+            facts = builtins.toJSON (facts c);
+          }
+          ''
+            if ! jq -en --argjson f "$facts" '$f.managed == [] and $f.environment == {} and $f.file == ""'; then
+              echo "assistant-settings-neutral: acer's assistant.service carries Nix-managed Open WebUI settings: $facts"
+              exit 1
+            fi
+            touch $out
+          '';
+      renderCheck =
+        name: c:
+        pkgs.runCommand name
+          {
+            nativeBuildInputs = [ pkgs.jq ];
+            facts = builtins.toJSON (facts c);
+          }
+          ''
+            fail() {
+              echo "assistant-settings-render: declaring ui.enable_message_rating does not add exactly ENABLE_MESSAGE_RATING=True and a managed list of that key: $1 $facts"
+              exit 1
+            }
+            jq -en --argjson f "$facts" '$f.failed == []' || fail "assertions"
+            jq -en --argjson f "$facts" '$f.environment == {ENABLE_MESSAGE_RATING: "True"}' || fail "renderer"
+            jq -en --argjson f "$facts" '$f.values == $f.environment' || fail "unit environment"
+            jq -en --argjson f "$facts" '($f.added | sort) == ["ENABLE_MESSAGE_RATING", "OPEN_WEBUI_MANAGED_CONFIG"]' || fail "added variables"
+            jq -en --argjson f "$facts" '$f.file | startswith("/nix/store/")' || fail "no OPEN_WEBUI_MANAGED_CONFIG"
+            file=$(jq -rn --argjson f "$facts" '$f.file')
+            jq -e '. == ["ui.enable_message_rating"]' "$file" || fail "managed list"
+            touch $out
+          '';
+    in
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        assistant-settings-neutral = neutralCheck "assistant-settings-neutral" acer.config;
+        assistant-settings-neutral-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-settings-neutral-seed";
+          drv = neutralCheck "assistant-settings-neutral-declared" rating;
+          expectedBuilderLogEntries = [ "assistant-settings-neutral: acer's assistant.service carries" ];
+        };
+        assistant-settings-render = renderCheck "assistant-settings-render" rating;
+        assistant-settings-render-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-settings-render-seed";
+          drv = renderCheck "assistant-settings-render-unset" acer.config;
+          expectedBuilderLogEntries = [ "assistant-settings-render: declaring ui.enable_message_rating" ];
+        };
+        assistant-settings-twice-seed =
+          assert lib.assertMsg
+            (
+              twiceMessage
+              && !(builtins.tryEval twice.system.build.toplevel.drvPath).success
+              && !lib.any (lib.hasInfix "whose environment variable") (failed acer.config)
+            )
+            "assistant-settings-twice-seed: declaring ui.enable_community_sharing, which assistant.service pins raw as ENABLE_COMMUNITY_SHARING, does not fail the twice-declared assertion naming it";
+          pkgs.writeText "assistant-settings-twice-seed" "ok";
+      };
+    };
+}

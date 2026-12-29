@@ -13,6 +13,7 @@ let
   power = config.sam.fleet.hosts.${host}.power or null;
   unit = description: limits: argv: {
     inherit description;
+    restartIfChanged = false;
     path = [
       config.nix.package
       config.systemd.package
