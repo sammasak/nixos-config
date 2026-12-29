@@ -427,6 +427,27 @@ acerPkgs.testers.runNixOSTest {
         return owner
 
 
+    def managed_saves(owner):
+        status, text = api("GET", "/api/v1/auths/admin/config", owner)
+        form = json.loads(text)
+        assert status == 200 and form["ENABLE_TOOL_SANDBOX"] is True and form["TOOL_SANDBOX_ENGINE"] == "monty", (status, text)
+        status, text = api("POST", "/api/v1/auths/admin/config", owner, {**form, "ENABLE_TOOL_SANDBOX": False})
+        now = json.loads(api("GET", "/api/v1/auths/admin/config", owner)[1])["ENABLE_TOOL_SANDBOX"]
+        assert status == 403 and "tools.sandbox.enable" in text and "Nothing was changed" in text and now is True, (
+            f"assistant-vm: an admin save switched the tool sandbox off: {status} {text}, now {now}")
+        status, text = api("GET", "/api/v1/configs/code_execution", owner)
+        form = json.loads(text)
+        assert status == 200 and form["CODE_EXECUTION_ENGINE"] == "pyodide", (status, text)
+        status, text = api("POST", "/api/v1/configs/code_execution", owner, {**form, "CODE_EXECUTION_ENGINE": "jupyter"})
+        now = json.loads(api("GET", "/api/v1/configs/code_execution", owner)[1])["CODE_EXECUTION_ENGINE"]
+        assert status == 403 and "code_execution.engine" in text and now == "pyodide", (
+            f"assistant-vm: an admin save changed the code execution engine: {status} {text}, now {now}")
+        status, text = api("POST", "/api/v1/configs/code_execution", owner, form)
+        assert status == 200 and json.loads(text)["CODE_EXECUTION_ENGINE"] == "pyodide", (
+            f"assistant-vm: an admin save that keeps the declared values was refused: {status} {text}")
+        declared(owner)
+
+
     def speech_to_text(owner):
         got = {}
         texts: dict[str, str] = {}
@@ -471,6 +492,7 @@ acerPkgs.testers.runNixOSTest {
         prompt_cut(owner)
         declared(owner)
         owner = admin_write(owner)
+        managed_saves(owner)
         speech_to_text(owner)
         knowledge(owner, stranger, "notes-after-voice")
         memory_reading("knowledge after voice")

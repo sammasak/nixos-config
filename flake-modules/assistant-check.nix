@@ -164,6 +164,15 @@ in
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-vm: an admin write reached the database" ];
         };
+        assistant-vm-managed-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-vm-managed-seed";
+          drv =
+            (test {
+              assertions = lib.mkForce [ ];
+              systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG = lib.mkForce "";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [ "assistant-vm: an admin save switched the tool sandbox off" ];
+        };
         assistant-vm-knowledge-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-vm-knowledge-seed";
           drv =

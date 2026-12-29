@@ -99,6 +99,13 @@ let
     ENABLE_CODE_INTERPRETER = "False";
     ENABLE_CODE_EXECUTION = "True";
     CODE_EXECUTION_ENGINE = "pyodide";
+    OPEN_WEBUI_MANAGED_CONFIG = "${pkgs.writeText "assistant-managed-config.json" (
+      builtins.toJSON [
+        "code_execution.engine"
+        "tools.sandbox.enable"
+        "tools.sandbox.engine"
+      ]
+    )}";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
