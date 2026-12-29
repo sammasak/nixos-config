@@ -215,7 +215,7 @@ pkgs.testers.runNixOSTest {
         "ARTEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TURNS",
         "ARTEX_JWT_KEY_DIR", "ARTEX_LLM_BASE_URL", "ARTEX_LLM_MODEL",
         "ARTEX_LLM_PROVIDER", "ARTEX_METRICS_ADDR", "ARTEX_PG_DSN",
-        "ARTEX_TASK_BUDGET_TOKENS",
+        "ARTEX_SKILL_DIR", "ARTEX_TASK_BUDGET_TOKENS",
         "ARTEX_TASK_BUDGET_TURNS", "LOCALE_ARCHIVE", "NORMA_DISABLE_RIPGREP",
         "PATH", "TZDIR",
     }
@@ -366,6 +366,10 @@ pkgs.testers.runNixOSTest {
             f"curl --fail --silent --max-time 10 --interface {EDGE} "
             f"-H 'Authorization: Bearer {jwt}' http://{ASUS}:11541/api/tasks", timeout=T)
         assert tasks.lstrip().startswith(("[", "{")), tasks
+        skills = edge.succeed(
+            f"curl --fail --silent --max-time 10 --interface {EDGE} "
+            f"-H 'Authorization: Bearer {jwt}' http://{ASUS}:11541/api/skills", timeout=T)
+        assert json.loads(skills) == {"skills": []}, skills
         for forged in ("", f"-H 'X-Forwarded-For: {HOST_END}' -H 'Forwarded: for={HOST_END}' "):
             status, out = inside(
                 f"{CURL} --fail --silent --max-time 10 "
