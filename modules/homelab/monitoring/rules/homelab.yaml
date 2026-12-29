@@ -106,6 +106,18 @@ groups:
           query: 'increase(node_vmstat_oom_kill{job="node-exporter",node="{{ $labels.node }}"}[1h])'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodeoomkill"
 
+      - alert: NodeMemoryStalled
+        expr: node:pressure_memory_full:ratio5m > 0.5
+        for: 15m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "{{ $labels.node }} has stalled on memory for 15 minutes"
+          description: "Every task on {{ $labels.node }} was stalled on memory {{ $value | humanizePercentage }} of the last 5 minutes, over 50% for 15 minutes: the host is thrashing short of an OOM kill. Run systemd-cgtop -m -n 1 and cat /proc/pressure/memory there for the cgroup holding it."
+          query: 'node:pressure_memory_full:ratio5m{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememorystalled"
+
       # The systemd collector reports services, sockets, timers, targets and paths; mounts and devices it leaves out.
       - alert: NodeSystemdUnitFailed
         expr: node_systemd_unit_state{job="node-exporter",state="failed",name!~"check-.+[.]service|cluster-watchdog[.]service"} == 1
