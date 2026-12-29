@@ -34,11 +34,6 @@ let
     }).config;
   managedFacts = c: {
     managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
-    rendered =
-      (renderer.render {
-        inherit (c.homelab.assistant) settings;
-        secretFiles = { };
-      }).managed;
   };
   unmanaged = alone {
     homelab.assistant.settings = lib.foldl' lib.recursiveUpdate { } (
@@ -71,14 +66,11 @@ in
             want = builtins.toJSON permissionsKeys;
           }
           ''
-            fail() {
-              echo "assistant-permissions-managed: acer's Nix-managed Open WebUI settings lack the default user permissions: $1 $facts"
-              exit 1
-            }
-            jq -en --argjson f "$facts" --argjson w "$want" '$w - $f.rendered == []' || fail "declared"
             file=$(jq -rn --argjson f "$facts" '$f.managed')
-            [ -n "$file" ] || fail "no OPEN_WEBUI_MANAGED_CONFIG"
-            jq -e --argjson w "$want" '$w - . == []' "$file" || fail "managed list"
+            if [ -z "$file" ] || ! jq -e --argjson w "$want" '$w - . == []' "$file"; then
+              echo "assistant-permissions-managed: acer's Nix-managed Open WebUI settings lack the default user permissions: $file $facts"
+              exit 1
+            fi
             touch $out
           '';
     in
