@@ -161,6 +161,7 @@ let
       host = listeners.grafana.host;
       caddy = ''
         route {
+          header >Content-Security-Policy "frame-ancestors 'self' https://${domain}"
           import authentik
           reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
         }
