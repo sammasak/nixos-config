@@ -48,6 +48,25 @@ tests:
       - eval_time: 35m
         alertname: NodeMemoryStalled
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{job="node-exporter",node="msi-ms7758"}'
+        values: '10.5e9 12.8e9 9.3e9 9.9e9 11.9e9 5.0e9 4.7e9 2.4e9 4.4e9 0.8e9'
+      - series: 'node_memory_MemAvailable_bytes{job="node-exporter",node="acer-swift"}'
+        values: '2e9x9'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NodeMemoryAvailableLow
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: NodeMemoryAvailableLow
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: msi-ms7758}
+            exp_annotations:
+              summary: "msi-ms7758 has under 1.5 GB of memory available"
+              description: "msi-ms7758's MemAvailable reads 762.9MiB, under 1.5 GB: msi read 0.8 GB a minute before its unclean restart of 29 Dec (#2469). Run systemd-cgtop -m -n 1 there for the cgroup holding it and pause its work before the host resets."
+              query: 'node_memory_MemAvailable_bytes{job="node-exporter",node="msi-ms7758"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememoryavailablelow"
   # one OOM kill at 11m: pending for 2 minutes, so UnitOOMKilled's journal line can inhibit it
   - interval: 1m
     input_series:

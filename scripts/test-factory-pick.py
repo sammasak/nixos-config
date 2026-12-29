@@ -1475,6 +1475,23 @@ def check_free(tmp):
     check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on()] and not r.claims(),
           f"a leftover work dir whose slot's last claim is on a closed issue: the full chain for its task r-20, then "
           f"Freed: (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    lost = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
+            "comments": {"o/r#21": [claim(5, "dev1", "review"), claim(6, "dev2", "review")]},
+            "work": {"acer-swift/dev1": 1, "acer-swift/dev2": 1}, "herdr": {"acer-swift": herdr(dev2="w3:p1")}}
+    r = run(tmp, lost, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+    check(r.rc == 0 and r.units() == FREE and r.ghwrites() == [freed_on(21)] and not r.claims(),
+          f"a work dir, no pane, the slot's open review claim superseded by another slot's claim on the same PR (msi "
+          f"dev1 after its restart, #2469): snapshot of task r-20, reset, keep, idle-restart, then Freed: on the PR "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    for what, override in [("a pane running", {"herdr": {"acer-swift": {**herdr(dev2="w3:p1"), "procs": {
+            **herdr(dev2="w3:p1")["procs"], "w1:p1": proc("dev1", tail=("o/r", "20"))}}}}),
+                           ("the heavy-work lock open", {"locked": {"acer-swift/dev1": 1}}),
+                           ("no later claim on the PR", {"comments": {"o/r#21": [claim(5, "dev1", "review")]}})]:
+        r = run(tmp, {**lost, **override}, slots=[slot("dev1"), slot("dev2")], args=APPLY)
+        check(r.rc == 0 and not [u for u in r.units() if "worker-snapshot-" in u[-1] or "worker-reset" in u[-1]]
+              and "Freed" not in str(r.ghwrites()),
+              f"an open review claim with a work dir and {what}: no snapshot, reset or Freed: (#2469) ({r.rc}, "
+              f"{r.mutations()}, {r.err[-300:]})")
     r = run(tmp, closed, slots=[slot("dev1")])
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
           and not r.mutations(), f"the dry run of a leftover work dir prints the chain and starts nothing ({r.plan}, "

@@ -483,6 +483,8 @@ in
               route null alertname=HostExpectedOff severity=none team=homelab node=msi-ms7758
               route null alertname=SeedAlert notify=none severity=warning team=homelab node=msi-ms7758
               route ntfy alertname=NodeTemperatureHigh severity=warning team=homelab node=black-pi
+              route ntfy alertname=NodeCoreTemperatureNearTrip severity=warning team=homelab node=msi-ms7758
+              route ntfy alertname=NodeMemoryAvailableLow severity=warning team=homelab job=node-exporter node=msi-ms7758
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns

@@ -538,7 +538,21 @@ in
           pkgs.writeText "build-bounds-acer-swift" "";
 
         build-bounds-msi-ms7758 =
-          assert daemonBound "msi-ms7758" "11G";
+          let
+            c = hosts.msi-ms7758.config;
+            d = c.systemd.services.nix-daemon.serviceConfig;
+            pool = c.systemd.slices.environments.sliceConfig;
+            x = expect "build-bounds-msi-ms7758";
+            quota = q: lib.toInt (lib.removeSuffix "%" q);
+            held = bytes d.MemoryMax + bytes pool.MemoryMax + bytes pool.MemorySwapMax;
+          in
+          assert daemonBound "msi-ms7758" "5G";
+          assert x
+            "msi-ms7758's daemon cap, pool and pool swap (${toString held} bytes) with the host's own 2.8G leave 1.5G of its 16G RAM, the floor MemAvailable fell through before the reset of 29 Dec (#2469)"
+            (held * 10 + 28 * GiB <= 145 * GiB);
+          assert x
+            "msi-ms7758's daemon and pool CPU quotas (${d.CPUQuota}, ${pool.CPUQuota or "none"}) leave two of its 8 threads, so the load at 99 °C before the reset of 29 Dec cannot recur (#2469)"
+            (quota d.CPUQuota + quota (pool.CPUQuota or "800%") <= 600);
           pkgs.writeText "build-bounds-msi-ms7758" "";
 
         login-shell =

@@ -25,18 +25,19 @@
 
   nix.settings = {
     max-jobs = 2;
-    cores = 4;
+    cores = 2;
   };
   systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "9G";
-    MemoryMax = "11G";
+    MemoryHigh = "4G";
+    MemoryMax = "5G";
   };
+  systemd.slices.environments.sliceConfig.CPUQuota = "200%";
 
-  # ~2.8G of the RAM is the host's own: a 6G pool reserves 2G each for at most 3, 2 recommended
+  # ~2.8G of the RAM is the host's own: a 5G pool reserves 2G each for at most 2
   # (docs/nspawn-workers.md, Sizing).
   services.devEnvironments = {
     prefix = "msi";
-    pool.memory = "6G";
+    pool.memory = "5G";
     hostEgress = [ "anthropic" ];
   };
 

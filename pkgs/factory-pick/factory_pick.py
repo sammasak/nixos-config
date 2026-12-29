@@ -887,7 +887,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         freed_at = max((i for i, b in prior.item.comments if i > prior.id and b.split("\n", 1)[0] == f"Freed: {sid}"),
                        default=0)
-        if prior is held and not freed_at:
+        if prior is held and not freed_at and (on or latest(prior.item) is prior):
             continue
         if on and prior is held:
             log(f"{sid}: {entries:g} entries in its work dir, {len(on)} panes in its session after its freed claim on "
