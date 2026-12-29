@@ -755,7 +755,7 @@ def main() -> int:
                     help="held for the whole run without waiting; a second proof on this host exits 7")
     ap.add_argument("--timeout", type=int, default=1500, help="seconds for each test check once it holds the lock")
     ap.add_argument("--total", type=int, default=3600,
-                    help="seconds for the whole proof; past it no check starts and each status posted is a failure")
+                    help="seconds for the whole proof, default %(default)s; past it no check starts and each status posted is a failure")
     ap.add_argument("--keep-going", action="store_true", help="run every check after a failure, not stop at the first")
     ap.add_argument("--pin", action="store_true", help="nixos-config, one PR: print the pin-bump merge comment")
     ap.add_argument("--carry", default="",

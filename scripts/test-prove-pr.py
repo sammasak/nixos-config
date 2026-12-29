@@ -209,6 +209,9 @@ with tempfile.TemporaryDirectory() as t:
     check("a deadline passed after every check passed still posts failure naming the timeout (#2501)",
           re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(TIMEOUT total=2s) ",
                      gh_runs.read_text()) if gh_runs.exists() else None, [("failure", "TIMEOUT total=2s")])
+    usage = subprocess.run([sys.executable, "-I", str(SCRIPT), "--help"], capture_output=True, text=True).stdout
+    check("a proof run without --total, as the picker runs it, is bounded at 3600 s (#2501)",
+          "seconds for the whole proof, default 3600;" in " ".join(usage.split()), True)
     main_fail = tmp / "host-main-fail"
     (tmp / "bin" / "nix").write_text(
         "#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\", \"b\"]';;\n"
