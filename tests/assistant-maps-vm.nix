@@ -175,14 +175,17 @@ acerPkgs.testers.runNixOSTest {
           assert agents == {"open-webui-maps/0.1 (+https://github.com/sammasak/open-webui)"}, agents
 
       with subtest("clients that give up while waiting on the 1 s spacing do not wedge later calls"):
+          searched = len([r for r in requests() if r["path"] == "/search"])
           for i in range(4):
               body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_places", "arguments": {"query": f"Synthetic Waiter {i}"}}}
               machine.execute(f"curl -s -m 1.2 -o /dev/null -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d {shlex.quote(json.dumps(body))} {MCP} &")
           machine.sleep(6)
+          waited = len([r for r in requests() if r["path"] == "/search"])
           start = time.monotonic()
-          later = call("search_places", {"query": "Synthetic Harbour"}, timeout=20)
-          print(f"assistant-maps-vm: a call after 4 abandoned waiters answered in {time.monotonic() - start:.1f} s")
+          later = call("search_places", {"query": "Synthetic Harbour", "limit": 3}, timeout=20)
+          print(f"assistant-maps-vm: {waited - searched} of 4 abandoned waiters reached the provider; a later uncached call answered in {time.monotonic() - start:.1f} s")
           assert text(later).startswith("1. Synthetic Harbour"), f"assistant-maps-vm: later call: {later}"
+          assert len([r for r in requests() if r["path"] == "/search"]) == waited + 1, "assistant-maps-vm: the later call did not reach the provider"
 
       with subtest("memory"):
           service = peak(SLICE + "/assistant-maps.service")

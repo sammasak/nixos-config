@@ -14,22 +14,19 @@ Inline HTML from an OpenAPI tool is the other route. It needs a content type tha
 
 ## Decision
 
-- `sammasak/open-webui`: `main` only fast-forwards from upstream. `homelab` starts at the release tag we run and carries our commits. `PATCHES.md` on `homelab` lists every commit that touches an upstream file. `pkgs/open-webui` fetches one pinned `homelab` rev. Nothing private goes into the fork.
-- The plugin system is `extensions/` on `homelab`. Each extension is a standalone package, built here from the same rev, run as its own unit and registered through `homelab.assistant.toolServers`. It imports nothing from `open_webui`, so maps adds **zero** lines to upstream files.
+- `sammasak/open-webui`: `main` only fast-forwards from upstream. `homelab` starts at the release tag we run and carries our commits. `PATCHES.md` on `homelab` lists every commit that touches an upstream file. The flake input `open-webui` pins one `homelab` rev, and its overlay gives both `open-webui` and `open-webui-maps` (`flake-modules/overlays.nix`). Nothing private goes into the fork.
+- The plugin system is `extensions/` on `homelab`. Each extension is a standalone package, built by the fork's flake from the same rev, run as its own unit and registered through `homelab.assistant.toolServers`. It imports nothing from `open_webui`, so maps adds **zero** lines to upstream files.
 - A loader for backend routers and frontend panels waits until an extension needs something MCP Apps cannot do. The hooks are known: about 2 lines after the last `include_router` in `open_webui/main.py`, and about 3 in a layout using `import.meta.glob`.
 - Maps v1 (`extensions/maps`) is an MCP server on loopback port 8099 with three tools:
   - `plan_trip(trip, stops, mode)` geocodes, routes, saves and shows the trip in one call.
   - `search_places(query, near)` shows search results as pins.
   - `get_itinerary(trip)` shows a saved trip.
 - Each tool returns a short text for the model. The pins and the simplified route polyline go in `_meta.map` for the iframe only, so one map answer costs one tool call and few tokens.
-- Geocoding uses Nominatim and routing uses FOSSGIS OSRM (`routing.openstreetmap.de`, car, bike or foot), as the operators' usage policies allow:
-  - each host gets at most one request per second, serialised in-process;
-  - every answer is cached in SQLite;
-  - the User-Agent is `open-webui-maps/0.1 (+https://github.com/sammasak/open-webui)`, with no person's name or email.
-- The browser loads tiles from `tile.openstreetmap.org`, the only resource domain in the app's CSP, and the map shows the attribution. A browser request with no Referer, which is what the opaque-origin iframe sends, got 200 on 28 December. Leaflet 1.9.4 is pinned by hash and inlined into the app, so no CDN is involved.
-- Trips are saved by name in `/var/lib/assistant-maps/maps.db`. The only user of the tool is the admin, the owner.
-- Egress allowlist: `nominatim.openstreetmap.org:443` and `routing.openstreetmap.de:443`. It lives in the code (`open_webui_maps.osm.EGRESS`), and every request is checked against it, with a test. The unit cannot filter by name: acer's resolver is a LAN address, so an IP deny list would cut DNS.
-- The unit runs as a DynamicUser in `assistant-maps.slice` (160M, OOMScoreAdjust 500, expendable). Only root and the assistant user open its port (`modules/homelab/assistant-port.nix`). It has no access grants, so only an admin gets its tools.
+- Every public map provider is off. The coordinator ruled on 29 December 2026: "No user location or query leaves the LAN to a public provider until sammasak/open-webui#16 is closed." The server takes `--geocoder`, `--router` and `--tiles`, each unset by default, and acer sets none. So `plan_trip` and `search_places` answer that maps is not configured and send no request, `get_itinerary` reads the local store, and the app draws no tile layer and its CSP lists no domain, so the browser fetches no tile.
+- When a provider is set later, the server keeps the operators' usage rules (Nominatim, FOSSGIS OSRM, the OSM tile policy): each host gets at most one request per second, serialised in-process; every answer is cached in SQLite; the User-Agent is `open-webui-maps/0.1 (+https://github.com/sammasak/open-webui)`, with no person's name or email. The opaque-origin iframe sends no Referer, which the tile rules must be checked against (#16). Leaflet 1.9.4 is pinned by hash and inlined into the app, so no CDN is involved.
+- Trips are saved by name in `/var/lib/assistant-maps/maps.db`. Only admins use the tool: the owner and the operator account.
+- Egress: the unit sets `IPAddressDeny=any` and `IPAddressAllow=localhost`, so the kernel refuses every destination but loopback; the code's allowlist is the set of configured provider hosts, empty on acer. A provider on another host needs both a flag and a wider `IPAddressAllow`.
+- The unit runs as a DynamicUser with `MemoryDenyWriteExecute` in `assistant-maps.slice` (144M: the VM's measured peak of 92 MiB, page cache included, times 1.5; OOMScoreAdjust 500, expendable). Only root and the assistant user open its port (`modules/homelab/assistant-port.nix`). It has no access grants, so only an admin gets its tools.
 - Keyless. If the public services' limits bite, the keyed alternative is an OpenRouteService API key for routing and geocoding. That is the owner's credential, for the one credentials list.
 
 ## Consequences

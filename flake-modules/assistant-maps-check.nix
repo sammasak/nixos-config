@@ -60,7 +60,7 @@ let
     && f.unit.IPAddressAllow == "localhost"
     && f.unit.MemoryDenyWriteExecute
     && !f.unit ? MemoryMax
-    && f.cap == "112M"
+    && f.cap == "144M"
     && f.expendable
     && f.assistantCap == "1920M";
   unitWith = attrs: facts // { unit = facts.unit // attrs; };
@@ -89,7 +89,7 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         assistant-maps =
           assert lib.assertMsg (ok facts)
-            "assistant-maps: acer's maps server is not the admin-only MCP connection on loopback 8099 with its three tools, every public provider off (no provider flag, and the pinned fork's server has --geocoder, --router and --tiles), egress denied to all but localhost, a DynamicUser in its own 112M expendable slice beside the assistant's 1920M";
+            "assistant-maps: acer's maps server is not the admin-only MCP connection on loopback 8099 with its three tools, every public provider off (no provider flag, and the pinned fork's server has --geocoder, --router and --tiles), egress denied to all but localhost, a DynamicUser in its own 144M expendable slice beside the assistant's 1920M";
           pkgs.runCommand "assistant-maps" { } ''
             test -s ${pkg}/share/leaflet/leaflet.js
             test -s ${pkg}/share/leaflet/leaflet.css

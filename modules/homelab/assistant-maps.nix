@@ -26,7 +26,7 @@ in
     sam.memory.expendable."assistant-maps.slice" =
       "the assistant's maps tool: a kill fails one map answer and the unit restarts; trips are on disk";
 
-    systemd.slices.assistant-maps.sliceConfig.MemoryMax = "160M";
+    systemd.slices.assistant-maps.sliceConfig.MemoryMax = "144M";
 
     systemd.services.assistant-maps = {
       description = "Maps MCP server for the assistant on loopback, every public map provider off and egress denied";
