@@ -583,7 +583,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         return [g for c in claims if c.item is pr and c.id < before for g in graded(c)]
 
     def credited(it: Item) -> str:
-        if not it.base or any(it.sha.startswith(g[1]) for g in grades(it)) or survivor(it.comments, it.sha)[0] != it.base:
+        if not it.base or any(it.sha.startswith(g[1]) for g in grades(it)) \
+                or survivor(it.comments, it.sha)[0] != it.base:
             return it.sha
         return it.base
 
@@ -1046,7 +1047,8 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
                     sorted(lb["name"] for lb in pr["labels"]), linked["state"],
                     sorted(lb["name"] for lb in linked["labels"]), main_sha(repo)[0], proofs[:1],
                     failing(said, step["sha"], step["graded"]), failing(rv, step["sha"], 0), reviewing(said),
-                    *([survivor(said, step["sha"])[0] == base, failing(said, base, step["graded"]), failing(rv, base, 0)]
+                    *([survivor(said, step["sha"])[0] == base, failing(said, base, step["graded"]),
+                       failing(rv, base, 0)]
                       if base else [])]
             paused = [r["number"] for r in gh_list(f"repos/{repo}/issues?state=open&labels={PAUSE}&per_page=100")
                       if "pull_request" not in r and PAUSE in {str(lb["name"]) for lb in r["labels"]}]
