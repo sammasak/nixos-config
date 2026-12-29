@@ -4,8 +4,8 @@ more on one line, the same shell commands joined, a renamed file that grows, one
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
 Nix writer, an extendModules call (new, in a string, held to its base, a row) and an inline-shell Exec with flags,
-exceptions (at and over the ceiling, malformed, citing an ADR, staged or not, a line main dropped coming back, increment rows), a syntax error, a union merge of two PRs' monitoring.md
-bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
+exceptions (at and over the ceiling, malformed, citing an ADR, staged or not, a line main dropped coming back,
+increment rows), a syntax error, a union merge of two PRs' monitoring.md bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
 
 import importlib.util
 import os

@@ -2,7 +2,7 @@
 """The glue ratchet on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main),
 held to its own text there (the blob of the same path, or of the path it was renamed from).
 
-  lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers, extendModules calls and
+  lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers, extendModules names and
                                     inline-shell Exec* values
 
 The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
