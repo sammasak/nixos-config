@@ -104,8 +104,9 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
-    whose body is unread, whose NAME is not there or whose line starting Live-check: is not that form is unknown,
-    and so is every one while STATE/HOST.boot exists (the rev runs only after a reboot). Each PR of the range with no
+    whose body is unread, whose NAME is declared on no host or whose line starting Live-check: is not that form is
+    unknown, and so is every one while STATE/HOST.boot exists (the rev runs only after a reboot); one whose NAME
+    only another host's liveChecks declares is read by this host's batch. Each PR of the range with no
     line starting Live-check: gets one batch entry, check "batch": every
     liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
     whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
@@ -611,15 +612,17 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         say(f"could not list the PRs from {old[:12]} to {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
     flake = f"{a.flake}?rev={new}"
-    bare = [pr for pr, name in checks.items() if name == ""]
-    checks = {pr: name for pr, name in checks.items() if name != ""}
     try:
-        programs = json.loads(nix(prefix, "eval", "--json", f"{flake}#liveChecks", "--apply",
-                                  f"l: builtins.mapAttrs (_: d: d.meta.mainProgram or null) "
-                                  f"(l.{json.dumps(host)} or {{ }})")) if checks or bare else {}
-    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        programs, anywhere = json.loads(nix(
+            prefix, "eval", "--json", f"{flake}#liveChecks", "--apply",
+            f"l: [ (builtins.mapAttrs (_: d: d.meta.mainProgram or null) (l.{json.dumps(host)} or {{ }})) "
+            f"(builtins.concatMap builtins.attrNames (builtins.attrValues l)) ]")) if checks else ({}, [])
+    except (subprocess.CalledProcessError, OSError, ValueError, TypeError) as e:
         say(f"could not evaluate liveChecks.{host} at {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
+    bare, other = ([pr for pr, name in checks.items() if name == ""],
+                   [pr for pr, name in checks.items() if name in anywhere and name not in programs])
+    checks = {pr: name for pr, name in checks.items() if name != "" and pr not in other}
     results: dict[str, object] = {}
     for pr, name in checks.items():
         known = name is not None and LIVE_NAME.fullmatch(name) and isinstance(programs, dict) and name in programs
@@ -630,7 +633,7 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),
                        "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
                        if known and not staged else "unknown"}
-    if bare and isinstance(programs, dict) and programs:
+    if (bare := bare + other) and isinstance(programs, dict) and programs:
         ran = {"unknown"} if staged else {verdict(prefix, f"{flake}#liveChecks.{host}.{name}", program, a.target)
                                           if LIVE_NAME.fullmatch(name) else "unknown"
                                           for name, program in sorted(programs.items())}
@@ -638,7 +641,7 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         say(f"the batch's {len(programs)} checks of liveChecks.{host} at {new[:12]}: {batch} for #{', #'.join(bare)}")
         results |= {pr: {"sha": new, "check": "batch", "at": int(time.time()), "result": batch} for pr in bare}
     say(f"{len(results)} live entries for {host} at {new[:12]}: {len(checks)} PRs naming a check, {len(bare)} "
-        f"read by the batch")
+        f"read by the batch, {len(other)} of them naming a check another host declares, not liveChecks.{host}")
     got = {**entries(a.state, host), **results}
     got.pop("run", None)
     write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))

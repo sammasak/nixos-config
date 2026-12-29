@@ -14,4 +14,5 @@ python	+12	#2324	the power window of a slot host read from its slot entry, so a 
 python	+28	#2324	the reap and free of a slot whose newest claim, read from open and closed items, closed while its pane stayed in the session of the task its one work entry names (acer dev2, #2313, 28 Dec), and one line for each slot with work left that the tick does not free (#2324)
 python	+4	#2320	the sub-9 grade in a PR review or review comment refused in the tick and the merge re-read (rule 2, #2320 gap 3)
 python	+1	#2320	the hotfix label first in the job order (#2320 slice 3)
+python	+55	#2402	the merge only inside a review claim the picker recorded in --reviews with its comment id, slot and head, the slot one of --slots and the head the PR's, and the more-than-one-Grade: refusal inside that claim (#2402 merged with no row, 29 Dec)
 python	+12	#2397	an open review claim (a review Slot: claim with no later Done: (any slot's, as closing reads it) and no Timeout: of its slot after it) refused in the tick and the merge re-read (#2381 merged under one, 28 Dec)
