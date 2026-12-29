@@ -164,9 +164,14 @@ in
           w = edge p.wake;
           o = edge p.off;
         in
-        w != null && o != null && lib.head w == lib.head o && lib.last w < lib.last o && valid (lib.head w)
+        w != null
+        && o != null
+        && valid (lib.head w)
+        && valid (lib.head o)
+        && lib.all (d: lib.elem d (days (lib.head o))) (days (lib.head w))
+        && lib.last w < lib.last o
       ) windowed;
-      message = "modules/homelab/factory-pick.nix reads each windowed slot host's power window as `<days> HH:MM` with the same days at wake and off and wake before off (${
+      message = "modules/homelab/factory-pick.nix reads each windowed slot host's power window as `<days> HH:MM` off on every day it wakes and wake before off (${
         toString (map (m: m.label) windowed)
       }), so the picker can tell by clock, before any ssh or Herdr call, that the host is up (rule 5).";
     }
