@@ -110,7 +110,8 @@ in
           }
           ''
             if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | length > 0 and all(.value.pinned and .value.value == $w[.key])'; then
-              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting of ${toString (lib.attrNames config.assistantPins)} (each set is beside its feature's check): $facts"
+              wrong=$(jq -rn --argjson f "$facts" --argjson w "$want" '[$f | to_entries[] | select((.value.pinned and .value.value == $w[.key]) | not) | .key] | join(" ")')
+              echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting of ${toString (lib.attrNames config.assistantPins)} (each set is beside its feature's check); wrong: $wrong; $facts"
               exit 1
             fi
             touch $out

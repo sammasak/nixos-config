@@ -27,26 +27,39 @@ let
       }
     }
   '';
+  settings = {
+    web.search = {
+      enable = true;
+      engine = "searxng";
+      searxng_query_url = "http://127.0.0.1:${toString port}/search";
+      result_count = 3;
+      bypass_web_loader = true;
+      bypass_embedding_and_retrieval = true;
+    };
+    models.default_params.function_calling = "native";
+  };
   pinned = {
-    ENABLE_WEB_SEARCH = "True";
-    WEB_SEARCH_ENGINE = "searxng";
-    SEARXNG_QUERY_URL = "http://127.0.0.1:${toString port}/search";
-    WEB_SEARCH_RESULT_COUNT = "3";
-    BYPASS_WEB_SEARCH_WEB_LOADER = "True";
-    BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL = "True";
     USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
-    DEFAULT_MODEL_PARAMS = builtins.toJSON { function_calling = "native"; };
     CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
   };
+  expected =
+    pinned
+    // (pkgs.openWebuiSettings.render {
+      inherit settings;
+      secretFiles = { };
+    }).environment;
   env = config.systemd.services.assistant.environment;
-  overridden = lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned);
+  overridden = lib.filter (n: env.${n} or null != expected.${n}) (lib.attrNames expected);
   after = {
     requires = [ "assistant-search-secret.service" ];
     after = [ "assistant-search-secret.service" ];
   };
 in
 {
-  imports = [ ./assistant.nix ];
+  imports = [
+    ./assistant.nix
+    ./assistant-settings.nix
+  ];
 
   options.homelab.assistant.search.braveKeyFile = mkOption {
     type = types.nullOr (types.strMatching "/.+");
@@ -55,6 +68,8 @@ in
   };
 
   config = lib.mkIf config.homelab.assistant.enable {
+    homelab.assistant = { inherit settings; };
+
     sam.memory.expendable."assistant-search.slice" =
       "the assistant's web search: stateless, so a kill fails one search and the unit restarts; the assistant keeps answering";
 
