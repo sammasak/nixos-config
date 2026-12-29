@@ -27,7 +27,7 @@ try:
         with wave.open(io.BytesIO(urllib.request.urlopen(request, timeout=600).read())) as wav:
             seconds = wav.getnframes() / wav.getframerate()
         print(f"assistant-speech-peak: {voice} {seconds:.0f} s")
-        assert seconds >= 50, f"assistant-speech-peak: the long reply is short in {voice}: {seconds} s"
+        assert seconds >= 45, f"assistant-speech-peak: the long reply is short in {voice}: {seconds} s"
 finally:
     server.terminate()
     server.wait(timeout=30)

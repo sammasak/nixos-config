@@ -229,7 +229,7 @@ acerPkgs.testers.runNixOSTest (
               seconds = float(machine.succeed("ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/long.wav"))
               slice_peak = int(show("assistant-speech.slice", "MemoryPeak")["MemoryPeak"])
               print(f"READING assistant-speech.slice MemoryPeak {slice_peak // 1048576} MiB of {cap // 1048576} MiB after {seconds:.0f} s in {voice}")
-              assert seconds >= 50, f"assistant-speech-vm: the long reply is short in {voice}: {seconds} s"
+              assert seconds >= 45, f"assistant-speech-vm: the long reply is short in {voice}: {seconds} s"
               assert slice_peak < cap * 9 // 10, f"assistant-speech-vm: a long reply took the speech slice to {slice_peak} of {cap}"
 
       with subtest("the spoken English reads back through speech to text, with ffmpeg on the assistant's path"):

@@ -14,7 +14,7 @@ import onnxruntime  # type: ignore[import-untyped]
 from piper import PiperConfig, PiperVoice
 
 LIMIT = 65536
-RUN = 100
+RUN = 60
 
 
 def runs(phonemes: list[str]) -> Iterator[list[str]]:
