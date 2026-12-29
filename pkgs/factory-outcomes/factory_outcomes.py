@@ -45,10 +45,12 @@ that fix), and a merged PR awaiting live is merged_not_live since its merge. LIM
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
 and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
-to the merge are only Slot:, Job:, Grade:, Stage: and Evidence: lines or a merge comment (unattended); a malformed
-state file is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus)
-that the picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty,
-busy while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
+to the merge are only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage:
+lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, and, for a PR holding a Picker merge
+(#2101) comment, so are its own comments and reviews to the merge (unattended); a malformed state file is read as
+empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the picker's --slots
+list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy while the guest's CPU
+over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
 heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
 nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
@@ -183,7 +185,8 @@ METRICS = {
     "factory_pr_stage": "The PR's review stage: its one stage:N label with one closing issue whose label is not "
     "higher, else 4; a grade counts as a verdict only at a Stage: N at or above it.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
-    "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
+    "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more "
+    "and no review claim on the PR is open.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --await-since and "
     "not yet live on a scheduled host its files reach, or on any host whose newest live reading is a fail.",
     "factory_wip_batches": "Unread deploy batches owed on the host: each deployed prev..sha range holding a merge that "
@@ -227,8 +230,10 @@ METRICS = {
     "no pull request (any state) at their tip commit.",
     "factory_pool_branch_without_pr_oldest_seconds": "Age of the oldest such branch's head commit, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
-    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Stage: and "
-    "Evidence: lines or merge comments from its implement claim to the merge.",
+    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
+    "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
+    "from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own comments "
+    "and reviews to the merge are such comments too.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -257,8 +262,13 @@ OBSERVED = {(r.state, r.next): r for r in ROWS if r.owner not in FOREIGN
 SILENT = set(PAIRS) - {(r.state, r.next) for r in ROWS if r.owner not in FOREIGN}
 SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in OBSERVED.values() else r for r in TABLE.rows))
 FLAT = 0.05
-MACHINE = re.compile(rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence):.*|Stage: (?:{'|'.join(STAGES)}))")
+MACHINE = re.compile(
+    rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence|Done|Freed|Timeout|Prove|Prove-retry|Main):.*|Stage: (?:{'|'.join(STAGES)}))"
+)
+PICKED = "Picker merge (#2101)"
+SIGNED = re.compile(r"-- [a-z0-9]+(?:-[a-z0-9]+)*-(?:dev|pi)[0-9]+[ \t]*")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
+REVIEWING = re.compile(r"Slot: (\S+)\nJob: review\s*")
 
 
 @dataclass(frozen=True)
@@ -773,12 +783,20 @@ def unattended(pr: dict[str, Any]) -> bool:
     if not pr.get("mergedAt") or not refs:
         return False
     merged = epoch(pr["mergedAt"])
-    said = sorted((c for c in (refs[0].get("comments") or {}).get("nodes") or []
-                   if (c.get("body") or "").strip() and c.get("createdAt") and epoch(c["createdAt"]) <= merged),
-                  key=lambda c: c["createdAt"])
-    claim = next((i for i, c in enumerate(said) if CLAIMED.search(c["body"])), None)
-    return claim is not None and all(c["body"].startswith("Coordinator merge") or all(
-        MACHINE.fullmatch(line) for line in c["body"].splitlines() if line.strip()) for c in said[claim:])
+
+    def said(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sorted((c for c in nodes if (c.get("body") or "").strip() and c.get("createdAt")
+                       and epoch(c["createdAt"]) <= merged), key=lambda c: c["createdAt"])
+
+    def quiet(cs: list[dict[str, Any]]) -> bool:
+        return all(c["body"].startswith("Coordinator merge") or SIGNED.fullmatch(c["body"].rstrip().split("\n")[-1])
+                   or all(MACHINE.fullmatch(line) for line in c["body"].splitlines() if line.strip()) for c in cs)
+
+    issue = said((refs[0].get("comments") or {}).get("nodes") or [])
+    own = thread(pr)
+    claim = next((i for i, c in enumerate(issue) if CLAIMED.search(c["body"])), None)
+    return claim is not None and quiet(issue[claim:]) and (
+        not any((c.get("body") or "").startswith(PICKED) for c in own) or quiet(said(own)))
 
 
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
@@ -1010,13 +1028,30 @@ def wraps(pr: dict[str, Any]) -> bool:
         or any(WRAPPER.fullmatch(n.get("path") or "") for n in files.get("nodes") or [])
 
 
+def reviewing(comments: list[dict[str, Any]]) -> bool:
+    """Whether a review claim (Slot: <slot> / Job: review) has no later Done: (any slot's) nor Timeout: <slot>
+    (#2397)."""
+    claimed: set[str] = set()
+    for c in comments:
+        body = c.get("body") or ""
+        first = body.split("\n", 1)[0].rstrip()
+        if m := REVIEWING.fullmatch(body):
+            claimed.add(m.group(1))
+        elif first.startswith("Done:"):
+            claimed.clear()
+        elif first.startswith("Timeout: "):
+            claimed.discard(first.removeprefix("Timeout: "))
+    return bool(claimed)
+
+
 def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float | None:
     """The time of the newest verdict on an open, non-draft PR's head (a short sha matches), when it is 9 or more,
-    GitHub calls the PR MERGEABLE (not CONFLICTING or UNKNOWN) and its repository is read as not paused."""
+    GitHub calls the PR MERGEABLE (not CONFLICTING or UNKNOWN), its repository is read as not paused and no review
+    claim on it is open (reviewing)."""
     head = (pr.get("headRefOid") or "").lower()
     on_head = [g for g in verdicts if head and head.startswith(g.head)]
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft") or not on_head or on_head[-1].grade < 9 \
-            or pr.get("mergeable") != "MERGEABLE" or held is not False:
+            or pr.get("mergeable") != "MERGEABLE" or held is not False or reviewing(thread(pr)):
         return None
     return epoch(on_head[-1].at)
 

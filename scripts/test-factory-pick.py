@@ -2008,6 +2008,15 @@ def check_merge(tmp):
           f"a linked PR graded 9/10 with Evidence: on its exact head by an independent review, proved on the current main "
           f"and mergeable is merged with --match-head-commit after the PR, its issue and main are read again, then the "
           f"merge comment names the grade, the proof and main ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
+    opened = [*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review")]
+    r = go(ready(comments=[*opened[:-1], claim(95, "dev2", "fix")]))
+    check(r.rc == 0 and r.merges() == [merge] and "an open review claim" not in r.err,
+          f"a 9/10 PR with an open fix claim and no review claim is merged ({r.rc}, {r.merges()}, {r.err[-300:]})")
+    for what, end in [("its Done:", "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1"),
+                      ("the picker's Timeout:", "Timeout: acer-swift-pi1")]:
+        r = go(ready(comments=[*opened, comment(96, end)]))
+        check(r.rc == 0 and r.merges() == [merge] and "an open review claim" not in r.err,
+              f"a 9/10 PR whose later review claim was closed by {what} is merged ({r.rc}, {r.merges()}, {r.err[-300:]})")
     r = go(ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 0\n')
     check(r.rc == 0 and r.merges() == [merge], f"a WIP file whose sources all read merges ({r.merges()}, {r.err[-300:]})")
     w = ready()
@@ -2096,6 +2105,16 @@ def check_merge(tmp):
             ("a stranger's proof", ready(statuses=[status(user="stranger")]), None, "no success proof"),
             ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None,
              "no success proof"),
+            ("a 9/10 with another slot's review claim open on its head",
+             ready(comments=[*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review")]), None,
+             "an open review claim"),
+            ("a 9/10 whose own review slot has posted no Done: yet",
+             ready(comments=[*reviewed(comment(1, EVIDENCED))[:2], comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+             None, "an open review claim"),
+            ("a 9/10 with a review claim open after another slot's Timeout:",
+             ready(comments=[*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review"),
+                             claim(96, "dev2", "review"), comment(97, "Timeout: acer-swift-dev2")]), None,
+             "an open review claim"),
             ("a repo with an open issue labelled agent:pool-pause", {**ready(), "issues": {MERGE_REPO: [
                 issue(20, 1), issue(30, 3, "agent:pool-pause")]}}, None, "its repo paused by agent:pool-pause"),
             *[(f"a review claim {what}", {**ready(comments=[*reviewed(comment(1, EVIDENCED), sid), comment(
@@ -2246,6 +2265,9 @@ def check_merge(tmp):
             ("GitHub no longer calls it mergeable", {f"repos/{MERGE_REPO}/pulls/21": [2, {"mergeable": False}]}),
             ("a newer failed proof was posted on the head",
              {f"repos/{MERGE_REPO}/commits/{HEAD}/statuses": [2, [status("failure"), status()]]}),
+            ("a review claim was posted",
+             {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
+                                                             claim(95, "pi1", "review")]]}),
             ("a 4/10 on the head was posted",
              {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
                                                              comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]})]:
@@ -2316,7 +2338,7 @@ def series(m, s, e, n):
 
 def check_transitions(tmp):
     rows = json.loads(TABLE.read_text())["rows"]
-    picker = {tuple(r[:3]) for r in rows if r[5] == "picker"}
+    picker = {(r[0], r[1], r[2], r[4]) for r in rows if r[5] == "picker"}
     path = tmp / "factory-transitions.prom"
     path.unlink(missing_ok=True)
     seen = []
@@ -2433,7 +2455,57 @@ def check_transitions(tmp):
           and moves(r)[0]["item"] == "o/r#31" and "slot" not in moves(r)[0]
           and counted(path).get(series("work-item", "unlinked", "unlinked", "unlinked")) == 1,
           f"an Unlinked: comment prints unlinked to unlinked once, with no slot ({moves(r)}, {r.err[-300:]})")
-    fired = {(m["machine"], m["from"], m["event"]) for m in seen}
+    herman = {**json.loads(json.dumps(ready()).replace("nixos-config", "herman")),
+              "records": json.loads(json.dumps(RECORDED).replace("nixos-config", "herman"))}
+    for what, world, repo, merged in [
+            ("a deploy-repo PR", ready(), MERGE_REPO, [("work-item", "mergeable", "merged_not_live", "merge"),
+                                                       ("delivery", "[*]", "merged", "merge")]),
+            ("a herman PR", herman, "sammasak/herman", [("work-item", "mergeable", "completed", "merge")])]:
+        path.unlink(missing_ok=True)
+        merge = ("--repo", repo, "--prove", "acer-swift", "--merge", "--apply", "--transitions", str(path))
+        r = run(tmp, world, slots=[REVIEWER], args=merge)
+        seen.extend(moves(r))
+        n = counted(path)
+        check(r.rc == 0 and len(r.merges()) == 1 and edges(r) == merged and moves(r)[0]["item"] == f"{repo}#21"
+              and all(n.get(series(*m[:2], "merge", m[2])) == 1 for m in merged)
+              and sum(v for k, v in n.items() if 'event="merge"' in k) == len(merged),
+              f"an applied picker merge of {what} prints {merged} and counts it once ({edges(r)}, {n}, {r.err[-300:]})")
+        r = run(tmp, world, slots=[REVIEWER], args=merge[:5])
+        check(r.rc == 0 and not moves(r) and [p.get("edge") for p in r.plan] == [
+                  ["work-item", "mergeable", "merge", *(["deploy_repo"] if repo == MERGE_REPO else [])], None]
+              and [p.get("also") for p in r.plan] == [[["delivery", "[*]", "merge"]] if repo == MERGE_REPO else None, None],
+              f"a dry run merge of {what} prints no line and only its merge step carries the edge ({r.plan}, {r.err[-300:]})")
+    path.unlink(missing_ok=True)
+    merge = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--transitions", str(path))
+    for what, world in [("GitHub refuses the merge", {**ready(), "fail": {"gh": ["pr merge"]}}),
+                        ("the PR moved since the read",
+                         ready(moved={f"repos/{MERGE_REPO}/pulls/21": [2, {"head": {"ref": "x", "sha": OLD_HEAD}}]}))]:
+        r = run(tmp, world, slots=[REVIEWER], args=merge)
+        check(r.rc == 1 and not r.merges()[1:] and not moves(r) and not path.exists(),
+              f"{what}: no line and no count ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, {**ready(), "fail": {"gh": ["body=Picker merge"]}}, slots=[REVIEWER], args=merge)
+    check(r.rc == 1 and len(r.merges()) == 1 and edges(r) == [("work-item", "mergeable", "merged_not_live", "merge"),
+                                                              ("delivery", "[*]", "merged", "merge")],
+          f"a merge whose comment fails still prints its merge ({edges(r)}, {r.err[-300:]})")
+    prove = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--apply", "--transitions", str(path))
+    unproved = ready(comments=reviewed(comment(1, EVIDENCED)))
+    path.unlink(missing_ok=True)
+    r = run(tmp, unproved, slots=[], args=prove)
+    seen.extend(moves(r))
+    check(r.rc == 0 and edges(r) == [("work-item", "mergeable", "mergeable", "prove")]
+          and moves(r)[0]["slot"] == "acer-swift-prove"
+          and counted(path).get(series("work-item", "mergeable", "prove", "mergeable")) == 1,
+          f"an applied Prove: prints mergeable to mergeable on prove once ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, ready(), slots=[], args=prove)
+    check(r.rc == 0 and not moves(r) and counted(path).get(series("work-item", "mergeable", "prove", "mergeable")) == 1,
+          f"a head with its Prove: starts no proof and prints no second line ({edges(r)}, {r.err[-300:]})")
+    for what, fail in [("a failed launch", {"herdr": ["pane run"]}), ("a failed Prove: comment", {"gh": ["body=Prove:"]})]:
+        r = run(tmp, {**unproved, "fail": fail}, slots=[], args=prove)
+        check(r.rc == 1 and not moves(r), f"{what} prints no prove line ({edges(r)}, {r.err[-300:]})")
+    r = run(tmp, unproved, slots=[], args=prove[:4])
+    check([p.get("edge") for p in r.plan] == [None, ["work-item", "mergeable", "prove"]] and not moves(r),
+          f"a dry run proof prints no line and the Prove: step carries the edge ({r.plan}, {r.err[-300:]})")
+    fired = {(m["machine"], m["from"], m["event"], m["to"]) for m in seen}
     check(seen and not [m for m in seen if m["result"] != "transition"] and fired <= picker,
           f"no run printed result=unmatched, and every fired machine, state and event is a picker row of the table "
           f"({sorted(fired - picker)}, {[m for m in seen if m['result'] != 'transition']})")

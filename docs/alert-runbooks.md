@@ -161,8 +161,9 @@ gets a ticket naming the patch it hit.
 Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
 newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, GitHub calls it `MERGEABLE` (not
 `CONFLICTING` or `UNKNOWN`), its repository is read as not paused (no open issue labelled `agent:pool-pause`, the
-whole issue list read: `factory_repo_paused` 0), and that verdict is over 15 min old. A push, a lower verdict on the
-head, a conflict or a pause clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+whole issue list read: `factory_repo_paused` 0), no review claim on it is open (a `Slot:`/`Job: review` comment with
+no `Done:` or `Timeout: <slot>` after it, #2397), and that verdict is over 15 min old. A push, a lower verdict on the
+head, a conflict, a pause or a new review claim clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
 drops the series, so the alert resolves rather than stays. Each PR is its own Alertmanager group (repo, pr), so its
 page goes out 30 s (group_wait) after it fires, about 16 min after the verdict by day, whatever else is paging; the
 shipping night mute (19:00 to 07:30 UTC) holds it until morning. A merge clears it within one exporter run, one
@@ -319,6 +320,165 @@ none) has not risen. A delivery ageing out of the window lowers the count and do
 The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
+
+## FactoryFixRoundsOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item fix head_pushed row than 3 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 fix rounds,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and factory-outcomes observes this row, so it is counted today. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="fix",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the item with the most fix rounds (the most Grade: comments on its PR), then park it or hold it with a
+comment naming why it loops.
+
+## FactoryMergeableReviewOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item mergeable head_pushed row than 3 times the
+items dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 pushes after a
+passing grade, `pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The
+counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and factory-outcomes observes this row, so it is counted today. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="mergeable",event="head_pushed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the PR whose head moved most after a 9/10 grade, then merge it on its graded head or hold it.
+
+## FactoryProofOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item mergeable prove row than 3 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 proofs,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the picker owns this row but fires no edge for prove, so it has no series
+today and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="mergeable",event="prove"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the PR proved most often and read why its proof did not lead to a merge, then merge it or hold it.
+
+## FactoryImplementOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item ready implement row than 3 times the items
+triaged to ready (work-item untriaged close to ready), floored at 1: at least one went past the row's bound (3
+implement dispatches, `pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under
+it. The counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile; the picker fires this row and the triage row, so both are counted today. An
+item labelled ready by hand skips triage and is not in the denominator, so many of those can fire it early. It goes
+to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="untriaged",event="close",to="ready"}[7d])) or vector(0), 1)`,
+then find the item dispatched most often (the most claims on its issue), then hold it with a comment naming why its
+runs do not finish.
+
+## FactoryReviewClosedOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item review closed row than 2 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (2 closed PRs,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the coordinator owns this row and fires no edge, so it has no series today
+and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="closed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the issue with the most closed PRs, then rewrite its scope or hold it.
+
+## FactoryHoldReleasedOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the work-item hold released row than 3 times the items
+dispatched (work-item ready implement), floored at 1: at least one went past the row's bound (3 releases,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and factory-outcomes observes this row, so it is counted today. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="hold",event="released"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="ready",event="implement"}[7d])) or vector(0), 1)`,
+then find the item released from hold most often, then leave it on hold until the owner decides it.
+
+## FactorySlotOffOverBound
+
+Fires: in a day `factory_transition_total` rose more on the slot free host_off row than 1 times the slots
+(factory_slots), floored at 1: at least one went past the row's bound (1 host_off per slot per day,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the coordinator owns this row and fires no edge, so it has no series today
+and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="slot",from="free",event="host_off"}[1d])) / clamp_min(sum(factory_slots{job="node-exporter"}) or vector(0), 1)`,
+then read the slot hosts' power windows and deploy journals for the host that goes off by day, then fix its window or
+its power.
+
+## FactoryLiveUnknownOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the delivery deployed live_unknown row than 3 times the
+deliveries merged (delivery [*] merge), floored at 1: at least one went past the row's bound (3 unknown live readings,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, so this row is not counted and
+this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="deployed",event="live_unknown"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)`,
+then find the delivery whose live reading stays unknown, then fix its probe or read it live by hand.
+
+## FactoryCanaryHeldOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the delivery merged canary_held row than 3 times the
+deliveries merged (delivery [*] merge), floored at 1: at least one went past the row's bound (3 canary holds,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, so this row is not counted and
+this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="merged",event="canary_held"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)`,
+then find the delivery the canary holds most often, then read the canary host's deploy journal and revert or fix it.
+
+## FactoryDeployRetryOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the delivery deploy_failed deployed (to staged and to
+deployed) row than 2 times the deliveries merged (delivery [*] merge), floored at 1: at least one went past the row's
+bound (2 deploy retries, `pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under
+it. The counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, so these rows are not counted and
+this alert stays silent until it does. deploy-due fires a retry from `merged` (`pkgs/deploy-due/deploy_due.py`), never from `deploy_failed`, so this row
+waits on that too. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="deploy_failed",event="deployed"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="delivery",from="[*]",event="merge"}[7d])) or vector(0), 1)`,
+then find the host whose deploy fails most often in its deploy unit's journal on lenovo, then fix the failure or
+revert the delivery.
+
+## FactoryImprovementHeldOverBound
+
+Fires: in 7 days `factory_transition_total` rose more on the improvement held released row than 3 times the
+improvements filed (improvement [*] filed), floored at 1: at least one went past the row's bound (3 releases,
+`pkgs/factory-machine/table.json`). The sum can miss one looping among many that stayed under it. The counter has a
+series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile, and the coordinator owns this row and fires no edge, so it has no series today
+and this alert stays silent until it does. It goes to homelab-improvements.
+First: `sum(increase(factory_transition_total{job="node-exporter",machine="improvement",from="held",event="released"}[7d])) / clamp_min(sum(increase(factory_transition_total{job="node-exporter",machine="improvement",from="[*]",event="filed"}[7d])) or vector(0), 1)`,
+then find the improvement released from held most often, then drop it or leave it held until the owner decides it.
+
+## FactoryUnlinkedPr
+
+Fires: `factory_transition_total` rose on the work-item unlinked unlinked row in the last hour. The row's bound is 1x:
+the picker fires it once per PR, when it posts `Unlinked:` on a PR that names no issue, so any rise is the bound. The
+counter has a series only for the rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item
+rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due
+fires the delivery rows to its journal only, with no textfile; the picker fires this row (`pkgs/factory-pick/factory_pick.py`, the `Unlinked:`
+comment), so it is counted today. It resolves an hour after the last rise. It goes to homelab-improvements.
+First: the PRs with an `Unlinked:` comment from the picker; add `Refs #N` (or `Closes #N`) of their issue to each
+body, or close it.
+
+## FactoryLoopAtBound
+
+Fires: in the last hour `factory_transition_total` rose on a row that is a loop's exit at its bound
+(`pkgs/factory-machine/table.json`): work-item running timeout and fix timeout (90 min), slot working timeout and dead
+timeout (90 min), work-item fix park (3x), work-item review grade to hold (rounds_spent, 3x), the six work-item `hold`
+rows (3x) and slot closing stuck (2x). One alert per machine, from and event. The counter has a series only for the
+rows the picker fires (`by="picker"`, `pkgs/factory-pick/factory_pick.py`) and the work-item rows factory-outcomes observes (`by="exporter"`, its `OBSERVED` in `pkgs/factory-outcomes/factory_outcomes.py`); deploy-due fires the delivery rows to its journal only, with no textfile: today that is
+work-item running timeout, work-item fix park, slot working timeout and slot closing stuck; the other rows have no
+series, and their part of this alert stays silent until they do. It resolves an hour after the last rise. It goes to
+homelab-improvements.
+First: `sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))`,
+then the item's issue and PR or the slot's `worker_work_entries`, and why its loop did not finish.
 
 ## FactoryCanScaleUp
 
