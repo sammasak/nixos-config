@@ -54,8 +54,8 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, field
 from collections.abc import Collection, Iterator
+from dataclasses import asdict, dataclass, field
 from typing import IO
 
 UNIT_PROPERTIES = (
