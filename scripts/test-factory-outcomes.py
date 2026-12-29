@@ -875,11 +875,26 @@ def check_assignment(fo):
               {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"]}]
     states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
               ("asus-b460m", "dev1"): "free"}
-    got = fo.free_by_kind(states, picked)
+    noon = datetime(2026, 12, 21, 12, 0).astimezone()
+    got = fo.free_by_kind(states, picked, noon)
     check(got == {"implement": 1, "review": 1, "fix": 0}, f"free slots by the kinds they take: a busy, stuck or "
           f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
-    check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
-          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+    check(fo.free_by_kind({}, picked, noon) == {"implement": 0, "review": 0, "fix": 0},
+          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked, noon)})")
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    picked = [{"host": "acer-swift", "slot": "dev1", "kinds": ["implement", "review"]},
+              {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"], "window": win}]
+    states = {("acer-swift", "dev1"): "free", ("msi-ms7758", "dev1"): "free"}
+    for what, at, implement, fix in [("inside its window", (21, 12, 0), 2, 1),
+                                     ("91 min before its off", (21, 19, 29), 2, 1),
+                                     ("60 min before its off, read but given no new job", (21, 20, 0), 1, 0),
+                                     ("after its off", (21, 22, 0), 1, 0),
+                                     ("10 min after its wake", (21, 8, 40), 1, 0),
+                                     ("on a Saturday", (26, 12, 0), 1, 0)]:
+        got = fo.free_by_kind(states, picked, datetime(2026, 12, at[0], at[1], at[2]).astimezone())
+        check(got == {"implement": implement, "review": implement, "fix": fix},
+              f"#2389: a free windowed msi slot {what} counts for the kinds the picker would give it, a kind only it "
+              f"takes stays 0, not absent ({got})")
 
 
 def check_branches(exe, tmp):
