@@ -450,6 +450,9 @@ in
           in
           assert daemonBound "acer-swift" "6G";
           assert x
+            "acer-swift's daemon high mark sits above the 4G default that stalled builds (${toString c.systemd.services.nix-daemon.serviceConfig.MemoryHigh})"
+            (bytes c.systemd.services.nix-daemon.serviceConfig.MemoryHigh > 4 * GiB);
+          assert x
             "every slot directly in environments.slice (${toString (lib.attrNames slots)}) is killed at its own MemoryMax, which with every other instance's reserve fits in the pool, so one slot's evaluation cannot bring the slice to its ceiling while its neighbours hold their reserves"
             (
               slots ? dev1

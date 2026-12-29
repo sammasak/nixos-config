@@ -200,6 +200,8 @@ def main():
               f"every unit is --wait --collect --pipe -q in heavy.slice, MemorySwapMax=0, as the owner ({[e for e in runs if not all(s in e for s in shape)][:1]})")
         caps = {u: [a for a in e if a.startswith("MemoryMax=")] for u, e in zip(units(log), runs)}
         check(caps and all(c == ["MemoryMax=7G"] for c in caps.values()), f"every unit runs under MemoryMax=7G ({caps})")
+        limits = {u: [a for a in e if a.startswith("RuntimeMaxSec=")] for u, e in zip(units(log), runs)}
+        check(limits and all(c == ["RuntimeMaxSec=1h"] for c in limits.values()), f"every unit is stopped after RuntimeMaxSec=1h ({limits})")
         removes = [e for e in log if e[:3] == ["git", "worktree", "remove"]]
         check(not removes and ["git", "worktree", "prune"] in log,
               f"no worktree yet: prepare prunes and removes nothing, so git prints no fatal line ({removes})")
