@@ -86,6 +86,7 @@ in
                 map (c: c.info.id) (connections both) == [
                   "fleet"
                   "github"
+                  "maps"
                   "notes"
                 ]
               && both.systemd.services.assistant.serviceConfig.MemoryMax == "1920M"
