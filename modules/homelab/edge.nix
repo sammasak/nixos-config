@@ -173,7 +173,7 @@ let
         route {
           header >Content-Security-Policy "frame-ancestors 'self' https://${domain}"
           import authentik
-          handle /signed-in.svg {
+          route /signed-in.svg {
             forward_auth ${dial backends.${backend}} {
               uri /api/user
             }
