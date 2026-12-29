@@ -75,7 +75,7 @@ let
         git ls-files -z '*.nix' | xargs -0 deadnix --fail
       '';
   glueRatchet = gate "nixos-lint-glue-ratchet" ratchetInputs ''
-    python3 scripts/lint_ratchet.py glue "$@"
+    python3 scripts/lint_ratchet.py glue -- "$@"
   '';
   heavyLockWrappers = pkgs.symlinkJoin {
     name = "heavy-lock-wrappers";
