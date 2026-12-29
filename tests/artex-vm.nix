@@ -367,9 +367,10 @@ pkgs.testers.runNixOSTest {
             f"-H 'Authorization: Bearer {jwt}' http://{ASUS}:11541/api/tasks", timeout=T)
         assert tasks.lstrip().startswith(("[", "{")), tasks
         skills = edge.succeed(
-            f"curl --fail --silent --max-time 10 --interface {EDGE} "
+            f"curl --silent --write-out '\\n%{{http_code}}' --max-time 10 --interface {EDGE} "
             f"-H 'Authorization: Bearer {jwt}' http://{ASUS}:11541/api/skills", timeout=T)
-        assert json.loads(skills) == {"skills": []}, skills
+        body, _, code = skills.rpartition("\n")
+        assert code == "200" and json.loads(body) == {"skills": []}, skills
         for forged in ("", f"-H 'X-Forwarded-For: {HOST_END}' -H 'Forwarded: for={HOST_END}' "):
             status, out = inside(
                 f"{CURL} --fail --silent --max-time 10 "
