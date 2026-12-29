@@ -596,7 +596,8 @@ First: the Hosts dashboard's heat row, temperature; `machinectl list` on the hos
 ## NodeCoreTemperatureNearTrip
 
 Fires: a host's hottest `platform_coretemp` sensor above 95 °C for 3 minutes, among the sensors
-NodeHwmonTemperatureHigh leaves out (critical mark 105 °C or more, or none: msi's and asus's). msi reset uncleanly at
+NodeHwmonTemperatureHigh leaves out (critical mark 105 °C or more: msi's), plus any with no critical mark, which
+then fires both. msi reset uncleanly at
 99 °C on 29 Dec (#2469).
 First: `systemd-cgtop -n 1` and `machinectl list` on the host; pause the build or slot driving it.
 Do not: kill a slot's work to clear it; pause it.

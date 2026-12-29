@@ -28,8 +28,9 @@
     cores = 2;
   };
   systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "4G";
+    MemoryHigh = "4608M";
     MemoryMax = "5G";
+    MemorySwapMax = "256M";
   };
   systemd.slices.environments.sliceConfig.CPUQuota = "200%";
 
