@@ -101,6 +101,7 @@ in
   config.systemd.user = {
     services.factory-pick = {
       description = "One pass of the label-driven picker over the worker slots";
+      restartIfChanged = false;
       unitConfig.ConditionUser = user;
       path = [
         pkgs.gh
