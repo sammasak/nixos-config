@@ -36,58 +36,90 @@ let
   signin = acerPkgs.writers.writePython3Bin "assistant-vm-signin" {
     flakeIgnore = [ "E501" ];
   } (builtins.readFile ./assistant-vm-signin.py);
+  gateway =
+    acerPkgs.writers.writePython3 "assistant-models-vm-gateway" { flakeIgnore = [ "E501" ]; }
+      ''
+        import http.server
+        import json
+        import sys
+
+
+        class Models(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                data = json.dumps({"object": "list", "data": [{"id": "local", "object": "model", "owned_by": "stub"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+
+        http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Models).serve_forever()
+      '';
 in
 acerPkgs.testers.runNixOSTest {
   name = "assistant-models-vm";
   globalTimeout = 1200;
 
-  nodes.machine = {
-    imports = [
-      ../modules/core/fleet.nix
-      ../modules/core/memory-budget.nix
-      ../modules/homelab/assistant.nix
-      ../modules/homelab/assistant-models.nix
-      seed
-    ];
-    virtualisation = {
-      memorySize = 3072;
-      cores = 2;
-      diskSize = 4096;
-    };
-    services.prometheus.exporters.node = {
-      enable = true;
-      extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
-    };
-    systemd = {
-      tmpfiles.rules = [
-        "d /run/node-exporter-textfile 0755 root root -"
-        "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+  nodes.machine =
+    { config, ... }:
+    {
+      imports = [
+        ../modules/core/fleet.nix
+        ../modules/core/memory-budget.nix
+        ../modules/homelab/assistant.nix
+        ../modules/homelab/assistant-models.nix
+        seed
       ];
-      services = {
-        assistant = {
-          after = [ "assistant-vm-idp.service" ];
-          requires = [ "assistant-vm-idp.service" ];
-          environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
-        };
-        assistant-vm-idp = {
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${acerPkgs.writeText "people.json" (builtins.toJSON people)}";
+      virtualisation = {
+        memorySize = 3072;
+        cores = 2;
+        diskSize = 4096;
+      };
+      services.prometheus.exporters.node = {
+        enable = true;
+        extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+      };
+      systemd = {
+        tmpfiles.rules = [
+          "d /run/node-exporter-textfile 0755 root root -"
+          "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-vm-session-key\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+        ];
+        services = {
+          assistant-models-vm-gateway = {
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              ExecStart = "${gateway} ${toString config.sam.fleet.listeners.gateway-api.port}";
+              DynamicUser = true;
+            };
+          };
+          assistant = {
+            after = [
+              "assistant-vm-idp.service"
+              "assistant-models-vm-gateway.service"
+            ];
+            requires = [ "assistant-vm-idp.service" ];
+            environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+          };
+          assistant-vm-idp = {
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${acerPkgs.writeText "people.json" (builtins.toJSON people)}";
+          };
         };
       };
+      homelab.assistant = {
+        enable = true;
+        inherit port models;
+        secretsFile = "/run/assistant-vm.env";
+      };
+      environment.systemPackages = [
+        acerPkgs.sqlite
+        acerPkgs.curl
+        signin
+      ];
+      networking.hosts."127.0.0.1" = [ idp ];
+      security.pki.certificateFiles = [ "${tls}/cert.pem" ];
     };
-    homelab.assistant = {
-      enable = true;
-      inherit port models;
-      secretsFile = "/run/assistant-vm.env";
-    };
-    environment.systemPackages = [
-      acerPkgs.sqlite
-      acerPkgs.curl
-      signin
-    ];
-    networking.hosts."127.0.0.1" = [ idp ];
-    security.pki.certificateFiles = [ "${tls}/cert.pem" ];
-  };
 
   testScript = ''
     import json
