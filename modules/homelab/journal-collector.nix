@@ -32,10 +32,12 @@ let
   ) config.homelab.clusterWatchdog.topic;
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
   improvementsTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.improvementsUrl;
+  coordinatorTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.coordinatorUrl;
   alertTopics = lib.unique (
     [
       pageTopic
       improvementsTopic
+      coordinatorTopic
     ]
     ++ watchdogTopics
   );

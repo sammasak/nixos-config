@@ -6,6 +6,7 @@ let
   fleetTopics = import ../modules/homelab/ntfy-topics.nix;
   anonymousReads = [
     "homelab-alerts"
+    "homelab-coordinator"
     "homelab-improvements"
     "homelab-owner"
     "homelab-urgent"
@@ -66,9 +67,10 @@ let
       (lib.findFirst (r: r.name == "ntfy") null am.configuration.receivers).webhook_configs;
   amCredential = "ntfy-token:${black-pi.sops.secrets."ntfy/publish_token".path}";
   sendsToken = {
-    "the fleet topics are the five" =
+    "the fleet topics are the six" =
       lib.sort lib.lessThan fleetTopics == [
         "homelab-alerts"
+        "homelab-coordinator"
         "homelab-improvements"
         "homelab-owner"
         "homelab-urgent"
@@ -81,7 +83,7 @@ let
     "a topic no grant names is denied to everyone" = settings.auth-default-access == "deny-all";
     "the fleet publisher only writes, and only the fleet topics" =
       grantsOf "fleet-publisher" == map (t: "fleet-publisher:${t}:write-only") fleetTopics;
-    "anonymous clients only read, and only the four topics the phone and alert-finding subscribe to" =
+    "anonymous clients only read, and only the five topics the phone, alert-finding and the coordinator subscribe to" =
       grantsOf "everyone" == map (t: "everyone:${t}:read-only") anonymousReads;
     "only the owner's grant is a wildcard" =
       lib.filter (e: lib.hasInfix "*" e) settings.auth-access == [ "${owner}:*:read-write" ];
@@ -127,6 +129,10 @@ let
     "a new ntfy.env restarts ntfy-sh" =
       lib.elem "ntfy-sh.service"
         lenovo.sops.templates."ntfy.env".restartUnits;
+    "sam.fleet.coordinatorUrl's topic is a fleet topic" =
+      lib.elem (topicOf lenovo.sam.fleet.coordinatorUrl) fleetTopics;
+    "no egress publishes to homelab-coordinator" =
+      lib.filterAttrs (_: c: lib.hasInfix "homelab-coordinator" (egressSite c)) ntfyEgress == { };
     "only lenovo's egress publishes to homelab-owner" =
       lib.attrNames (lib.filterAttrs (_: c: lib.hasInfix "homelab-owner" (egressSite c)) ntfyEgress)
       == [ "lenovo" ];

@@ -231,6 +231,19 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read the slot's worker_work_entries, then run worker-reset on that slot."
+      - alert: FactoryDeployBatchFailed
+        expr: node_sha:deploy_failed:count30m > 0
+        labels:
+          severity: warning
+          team: shipping
+          notify: coordinator
+        annotations:
+          summary: "The deploy of batch {{ $labels.sha }} to {{ $labels.node }} failed"
+          description: "In the last 30 min deploy-{{ $labels.node }}.service on lenovo recorded result=fail ({{ $labels.reason }}) for batch {{ $labels.sha }}: {{ $labels.node }} does not run it. Run journalctl -u deploy-{{ $labels.node }}.service -n 80 on lenovo for the failed step, fix it on main, then just deploy {{ $labels.node }}."
+          query: 'node_sha:deploy_failed:count30m{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorydeploybatchfailed"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the failed deploy unit's journal on lenovo, fix the cause on main, then run just deploy for that host."
       - alert: FactoryNoDelivery
         expr: |
           sum(factory_slots{job="node-exporter",state="busy"}) > 0

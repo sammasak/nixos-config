@@ -490,6 +490,17 @@ in
               route ntfy-improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
               pickStale=$(yq -r '.groups[].rules[] | select(.alert == "FactoryPickStale") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
               route ntfy-improvements alertname=FactoryPickStale $pickStale
+              batchFailed=$(yq -r '.groups[].rules[] | select(.alert == "FactoryDeployBatchFailed") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
+              route ntfy-coordinator alertname=FactoryDeployBatchFailed $batchFailed node=black-pi sha=abc1234 reason=exit-code
+              route ntfy alertname=FactoryDeployBatchFailed severity=warning team=shipping node=black-pi || {
+                echo "monitoring-alert-routes: the seed without notify=coordinator did not reach the owner page" >&2
+                exit 1
+              }
+              jq -e '[.route.routes[] | select(.matchers == ["notify = \"coordinator\""])]
+                | length == 1 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the coordinator route is muted at night" >&2
+                exit 1
+              }
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"improvements\""])]
                 | length == 1 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
                 echo "monitoring-alert-routes: the improvements route is muted at night" >&2

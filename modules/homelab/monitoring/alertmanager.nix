@@ -5,6 +5,7 @@ let
     ntfy
     pageUrl
     improvementsUrl
+    coordinatorUrl
     ;
   hostOff = [ "alertname = HostExpectedOff" ];
   bySeverity =
@@ -126,6 +127,15 @@ in
               matchers = [ ''severity = "info"'' ];
             }
             {
+              receiver = "ntfy-coordinator";
+              matchers = [ ''notify = "coordinator"'' ];
+              group_by = [
+                "alertname"
+                "node"
+                "host"
+              ];
+            }
+            {
               receiver = "ntfy-improvements";
               matchers = [ ''notify = "improvements"'' ];
             }
@@ -165,6 +175,7 @@ in
           { name = "null"; }
           (ntfyReceiver "ntfy" pageUrl)
           (ntfyReceiver "ntfy-improvements" improvementsUrl)
+          (ntfyReceiver "ntfy-coordinator" coordinatorUrl)
         ];
         inhibit_rules = [
           {
