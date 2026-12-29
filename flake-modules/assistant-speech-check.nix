@@ -46,7 +46,7 @@ let
   managedFacts = c: {
     managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
     rendered =
-      (c.pkgs.openWebuiSettings.render {
+      (acer.pkgs.openWebuiSettings.render {
         inherit (c.homelab.assistant) settings;
         secretFiles = { };
       }).managed;
