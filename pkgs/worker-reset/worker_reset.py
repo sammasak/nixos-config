@@ -126,31 +126,32 @@ def git_dir(path: str) -> bool:
 
 
 def lost(d: Path, missing: list[str]) -> str | None:
-    if not missing:
-        return None
-    repo, gone = str(d / "repo"), set(missing)
+    gone, tops = set(missing), dict[str, list[str]]()
     for p in missing:
-        parts = PurePath(os.path.relpath(p, repo)).parts
-        chain = [os.path.join(repo, *parts[:i]) for i in range(1, len(parts) + 1)]
-        if parts[:1] == ("..",) or not any(os.path.basename(c) in BUILD_DIRS and stat.S_ISDIR(os.lstat(c).st_mode)
-                                           for c in chain):
+        root = (str(top) if (top := d.joinpath(*PurePath(os.path.relpath(p, d)).parts[:1])) not in (d, Path(p))
+                and (top.name == "repo" or stat.S_ISDIR(os.lstat(top).st_mode) and os.path.lexists(top / ".git"))
+                else "")
+        chain = [str(c) for c in (PurePath(p), *PurePath(p).parents) if root and c.is_relative_to(root) and c != top]
+        if not any(os.path.basename(c) in BUILD_DIRS and stat.S_ISDIR(os.lstat(c).st_mode) for c in chain):
             return f"{os.path.relpath(p, d)} is not in the snapshot"
         if any(git_dir(c) for c in chain):
             return f"{os.path.relpath(p, d)} is not in the snapshot and lies in a git dir"
         if stored(p):
             return f"{os.path.relpath(p, d)} is not in the snapshot and holds git objects"
-    tops = [os.path.relpath(p, repo) for p in missing if os.path.dirname(p) not in gone]
-    try:
-        git = subprocess.run(["git", "--literal-pathspecs", f"--git-dir={repo}/.git", f"--work-tree={repo}", "-C",
-                              repo, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others",
-                              "--exclude-standard", "--", *tops], capture_output=True)
-    except OSError as e:
-        return f"git ls-files could not run ({e.strerror})"
-    if git.returncode:
-        err = os.fsdecode(git.stderr).strip().splitlines() or [f"exit {git.returncode}"]
-        return f"no readable git repo (git ls-files: {err[0]})"
-    listed = os.fsdecode(git.stdout).split("\0")[0]
-    return f"repo/{listed} is tracked or not ignored, and not in the snapshot" if listed else None
+        tops.setdefault(root, []).extend([os.path.relpath(p, root)] * (os.path.dirname(p) not in gone))
+    for root, paths in sorted(tops.items()):
+        try:
+            git = subprocess.run(["git", "--literal-pathspecs", f"--git-dir={root}/.git", f"--work-tree={root}", "-C",
+                                  root, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others",
+                                  "--exclude-standard", "--", *paths], capture_output=True)
+        except OSError as e:
+            return f"git ls-files could not run ({e.strerror})"
+        if git.returncode:
+            err = os.fsdecode(git.stderr).strip().splitlines() or [f"exit {git.returncode}"]
+            return f"no readable git repo in {os.path.relpath(root, d)} (git ls-files: {err[0]})"
+        if listed := os.fsdecode(git.stdout).split("\0")[0]:
+            return f"{os.path.relpath(root, d)}/{listed} is tracked or not ignored, and not in the snapshot"
+    return None
 
 
 def gap(d: Path, held: dict[str, Entry]) -> str | None:
