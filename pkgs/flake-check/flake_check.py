@@ -27,13 +27,16 @@ flake-check present --attr ATTR
     when a dry run would build and fetch nothing (`nix build --dry-run --json`) and every output is in the store; the
     runner then lets the lock go if held, takes that as the check's pass, recorded lock=skipped, and runs no
     check-<name> (nixos-config#2267: a cache hit waits behind no build); exit 4 otherwise, a failed evaluation
-    included, and check-<name> runs under the lock as before.
+    included, and check-<name> runs under the lock as before. A check-<name> that fails with "Shell did not start in
+    time" or "Broken pipe" in the last lines of its stderr (the test driver lost its VM shell, nixos-config#2383) runs
+    once more in the same lock hold; its gate-step record carries retried=1 and the second run's result.
 flake-check host --tree DIR --host NAME --system S [--builders FILE]
     one host, inside its unit; with --builders, deferred (exit 3) when FILE is absent and its toplevel would build."""
 
 from __future__ import annotations
 
 import argparse
+import collections
 import fcntl
 import json
 import os
@@ -43,8 +46,10 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass, field
+from typing import IO
 
 UNIT_PROPERTIES = (
     "--slice=heavy.slice",
@@ -58,6 +63,8 @@ UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
 BUILDS = re.compile(r"derivations? will be built")
 WORK = re.compile(r"will be (built|fetched)")
+LOST_SHELL = re.compile(r"Shell did not start in time|Broken pipe")
+KEPT_LINES = 400
 DEFERRED = 3
 NEEDS_LOCK = 4
 LOCK_WAIT = 21600
@@ -188,7 +195,27 @@ def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool,
         assert lock
         say(f"{unit.name}: gave up after {lock[1]} s waiting for the lock {lock[0]}")
         return subprocess.CompletedProcess(argv, LOCK_TIMEOUT), float(lock[1])
-    return subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE if capture else None), waited
+    if not capture:
+        return subprocess.run(argv, check=False, text=True), waited
+    proc = subprocess.Popen(argv, text=True, errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    kept: collections.deque[str] = collections.deque(maxlen=KEPT_LINES)
+    teed = threading.Thread(target=tee, args=(proc.stderr, kept))
+    teed.start()
+    stdout = proc.stdout.read() if proc.stdout else ""
+    proc.wait()
+    teed.join()
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, "".join(kept)), waited
+
+
+def tee(stream: IO[str] | None, kept: collections.deque[str]) -> None:
+    for line in stream or ():
+        sys.stderr.write(line)
+        sys.stderr.flush()
+        kept.append(line)
+
+
+def lost_shell(unit: Unit, out: subprocess.CompletedProcess[str]) -> bool:
+    return unit.step == "nixos-flake-check" and out.returncode != 0 and bool(LOST_SHELL.search(out.stderr or ""))
 
 
 def names(unit: Unit, user: str, tree: pathlib.Path, lock: Lock | None) -> list[str] | None:
@@ -262,6 +289,10 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
             out, waited = got, 0.0
         else:
             out, waited = systemd_run(unit, user, tree, True, lock)
+        retried = lost_shell(unit, out)
+        if retried:
+            say(f"{unit.name}: lost its VM shell, running it once more")
+            out, _ = systemd_run(unit, user, tree, True, lock)
         print(out.stdout, end="", flush=True)
         ok = out.returncode == 0
         later = out.returncode == DEFERRED and unit.step == "flake-check-host"
@@ -270,7 +301,7 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                seconds=str(round(time.monotonic() - t - waited)),
                result="pass" if ok else "deferred" if later else "lock-timeout" if out.returncode == LOCK_TIMEOUT
                else "fail", head=head, wait_seconds=str(round(waited + (queued.pop() if queued else 0))),
-               **({"lock": "skipped"} if skipped else {}))
+               **({"lock": "skipped"} if skipped else {}), **({"retried": "1"} if retried else {}))
         if later:
             deferred.append(unit.check)
         elif not ok:
