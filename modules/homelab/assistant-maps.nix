@@ -13,7 +13,7 @@ in
   config = lib.mkIf cfg.enable {
     homelab.assistant.toolServers.maps = {
       name = "Maps";
-      description = "Travel planning on OpenStreetMap: find places, route between stops, show pins and the route on a map in the chat, keep a named itinerary";
+      description = "Travel planning on a map in the chat: find places, route between stops, keep a named itinerary. No map provider is configured yet, so search and routes answer that they are not configured";
       type = "mcp";
       url = "http://127.0.0.1:${toString port}/mcp";
       functions = [
@@ -24,18 +24,14 @@ in
     };
 
     sam.memory.expendable."assistant-maps.slice" =
-      "the assistant's maps tool: a kill fails one map answer and the unit restarts; trips and the geocode cache are on disk";
+      "the assistant's maps tool: a kill fails one map answer and the unit restarts; trips are on disk";
 
     systemd.slices.assistant-maps.sliceConfig.MemoryMax = "160M";
 
     systemd.services.assistant-maps = {
-      description = "Maps MCP server for the assistant on loopback; its code calls only nominatim.openstreetmap.org and routing.openstreetmap.de";
+      description = "Maps MCP server for the assistant on loopback, every public map provider off and egress denied";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [
-        "network-online.target"
-        "assistant-port-firewall.service"
-      ];
+      after = [ "assistant-port-firewall.service" ];
       before = [ "assistant.service" ];
       serviceConfig = {
         ExecStart = lib.escapeShellArgs [
@@ -54,6 +50,9 @@ in
         RestartSec = 5;
         Slice = "assistant-maps.slice";
         OOMScoreAdjust = 500;
+        IPAddressDeny = "any";
+        IPAddressAllow = "localhost";
+        MemoryDenyWriteExecute = true;
         UMask = "0077";
         ProtectSystem = "strict";
         ProtectHome = true;
