@@ -137,7 +137,7 @@ in
               "__name__"
               "state"
             ];
-            regex = "node_systemd_unit_state;(active|activating|deactivating|inactive)";
+            regex = "node_systemd_unit_state;(active|deactivating|inactive)";
             action = "drop";
           }
         ];

@@ -71,6 +71,14 @@ for the same host, which names the unit; so it pages alone only for a kill whose
 First: on the host, `journalctl -k --since -1h | grep -i 'killed process'` names the process and its cgroup.
 Do not: raise a `MemoryMax` before the journal shows which unit hit it.
 
+## NodeMemoryStalled
+
+Fires: `node:pressure_memory_full:ratio5m` (PSI memory full, every task stalled) over 0.5 for 15 minutes. A host
+thrashing on reclaim answers its scrape and kills nothing, so NodeOOMKill stays silent.
+First: on the host, `systemd-cgtop -m -n 1` and `cat /proc/pressure/memory`; the cgroup at its `MemoryHigh` or the
+host short of memory is the one to pause.
+Do not: kill a slot's work to clear it; pause it.
+
 ## UnitOOMKilled
 
 Fires: systemd logged "A process of this unit has been killed by the OOM killer" for a system unit in the last 15
@@ -119,12 +127,19 @@ Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
 
 ## FlakeCheckStuck
 
-Fires: `flake-check.service` has been activating for 6 hours. It runs its check units one at a time, each holding
+Fires: `flake-check.service` has been activating for 4 hours. It runs its check units one at a time, each holding
 the heavy-work lock only while it runs (up to 6 hours' wait per unit, each wait in its gate-step record's
 `wait_seconds`), so reviews interleave and stretch the run; `TimeoutStartSec` kills it at 12 hours, and its
 `ExecStopPost` stops the check units with it.
 First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
 and `journalctl -u flake-check -n 50`.
+
+## DeployUnitStuck
+
+Fires: a `deploy-<host>` oneshot on the deployer has been activating for 30 minutes: waiting on
+`/run/deploy/lane.lock`, a build, the target's `is-system-running --wait` or its live check (`TimeoutStartSec` kills
+it later). Its `-failed`, `-reboot` and `-reboot-pending` units are left out.
+First: on the deployer, `journalctl -u deploy-<host> -n 50` and `systemctl list-units 'deploy-*'`.
 
 ## FlakeCheckTimerSilent
 
