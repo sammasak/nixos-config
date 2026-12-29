@@ -6,6 +6,11 @@
 }:
 let
   budget = 7287;
+  slotHosts = [
+    "msi-ms7758"
+    "acer-swift"
+    "asus-b460m"
+  ];
   guestPlugins = [ "rust-analyzer-lsp@claude-plugins-official" ];
   skills = lib.attrNames (
     lib.filterAttrs (_: type: type == "directory") (builtins.readDir "${inputs.skills}/skills")
@@ -18,21 +23,19 @@ let
       front = if lib.head lines == "---" && end != null then lib.take end (lib.tail lines) else [ ];
       found = lib.filter (lib.hasPrefix "description:") front;
       raw = lib.trim (lib.removePrefix "description:" (lib.head found));
-      unquoted =
-        if lib.stringLength raw >= 2 && lib.hasPrefix "\"" raw && lib.hasSuffix "\"" raw then
-          lib.substring 1 (lib.stringLength raw - 2) raw
-        else
-          raw;
+      quote = lib.findFirst (q: lib.hasPrefix q raw) null [
+        "\""
+        "'"
+      ];
+      closed = lib.stringLength raw >= 2 && lib.hasSuffix quote raw;
+      unquoted = if quote == null then raw else lib.substring 1 (lib.stringLength raw - 2) raw;
     in
     if
       lib.length found == 1
-      && unquoted != ""
-      && !lib.elem unquoted [
-        ">"
-        "|"
-        ">-"
-        "|-"
-      ]
+      && raw != ""
+      && !lib.hasPrefix ">" raw
+      && !lib.hasPrefix "|" raw
+      && (quote == null || closed)
     then
       unquoted
     else
@@ -58,8 +61,8 @@ let
           _: on: on
         ) c.containers.${n}.config.home-manager.users.lukas.programs.claude-code.settings.enabledPlugins
       );
-    }) (lib.attrNames c.containers)
-  ) [ "msi-ms7758" ];
+    }) (lib.attrNames (lib.filterAttrs (_: g: g.config ? home-manager) c.containers))
+  ) slotHosts;
   wrongSlots = lib.filter (s: s.plugins != guestPlugins) slots;
   failures =
     lib.optional (unread != [ ])
@@ -67,7 +70,9 @@ let
     ++
       lib.optional (total > budget)
         "the skills input's descriptions sum to ${toString total} characters, above the budget of ${toString budget}: ${builtins.toJSON lengths}"
-    ++ lib.optional (slots == [ ]) "no slot guest on msi-ms7758 to read the enabled plugins of"
+    ++ lib.optional (
+      slots == [ ]
+    ) "no slot guest on ${toString slotHosts} to read the enabled plugins of"
     ++ map (
       s: "slot ${s.name} enables ${builtins.toJSON s.plugins}, want ${builtins.toJSON guestPlugins}"
     ) wrongSlots;
