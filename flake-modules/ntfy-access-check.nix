@@ -255,9 +255,17 @@ in
               ${lib.concatImapStrings (i: h: ''
                 e=http://127.0.0.1:${toString (egressPort + i)}
                 for _ in $(seq 50); do [ "$(code -X POST $e/)" = 403 ] && break; sleep 0.2; done
-                for t in ${lib.escapeShellArgs (lib.remove "homelab-owner" fleetTopics)}; do
+                for t in ${
+                  lib.escapeShellArgs (
+                    lib.subtractLists [
+                      "homelab-owner"
+                      "homelab-coordinator"
+                    ] fleetTopics
+                  )
+                }; do
                   expect "${h}'s egress: $t" 200 -d "via ${h}" $e/$t
                 done
+                expect "${h}'s egress: homelab-coordinator" 403 -d "coordinator via ${h}" $e/homelab-coordinator
                 expect "${h}'s egress: homelab-owner" ${
                   if h == "lenovo" then "200" else "403"
                 } -d "owner via ${h}" $e/homelab-owner
