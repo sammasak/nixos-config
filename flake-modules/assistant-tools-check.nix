@@ -18,7 +18,10 @@ let
       inherit seed;
       acerPkgs = acer.pkgs;
     };
-  toolsKeys = [ "tools.sandbox.enable" ];
+  toolsKeys = [
+    "tools.sandbox.enable"
+    "tools.sandbox.engine"
+  ];
   extend = m: (acer.extendModules { modules = [ m ]; }).config;
   managedFacts = c: {
     managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
@@ -28,13 +31,19 @@ let
         secretFiles = { };
       }).managed;
   };
-  unmanaged = extend {
-    homelab.assistant.settings.tools.sandbox.enable = lib.mkForce null;
-    systemd.services.assistant.environment.ENABLE_TOOL_SANDBOX = "True";
-  };
-  overridden = extend { homelab.assistant.settings.tools.sandbox.enable = lib.mkForce false; };
+  unmanaged =
+    key: name: value:
+    extend {
+      homelab.assistant.settings.tools.sandbox.${key} = lib.mkForce null;
+      systemd.services.assistant.environment.${name} = value;
+    };
+  overridden =
+    key: value: extend { homelab.assistant.settings.tools.sandbox.${key} = lib.mkForce value; };
   assertionsOf = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
-  guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: ENABLE_TOOL_SANDBOX;");
+  guarded =
+    name: c:
+    lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: ${name};") (assertionsOf c)
+    && !(builtins.tryEval c.system.build.toplevel.drvPath).success;
 in
 {
   assistantManaged.tools = toolsKeys;
@@ -72,25 +81,33 @@ in
             jq -e --argjson w "$want" '$w - . == []' "$file" || fail "managed list"
             touch $out
           '';
-    in
-    {
-      checks = lib.optionalAttrs (system == "x86_64-linux") {
-        assistant-tools-managed = managedCheck "assistant-tools-managed" acer.config;
-        assistant-tools-managed-seed = pkgs.testers.testBuildFailure' {
-          name = "assistant-tools-managed-seed";
-          drv = managedCheck "assistant-tools-managed-raw" unmanaged;
+      managedSeed =
+        name: c:
+        pkgs.testers.testBuildFailure' {
+          inherit name;
+          drv = managedCheck "${name}-raw" c;
           expectedBuilderLogEntries = [
             "assistant-tools-managed: acer's Nix-managed Open WebUI settings lack a tool sandbox key"
           ];
         };
+    in
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        assistant-tools-managed = managedCheck "assistant-tools-managed" acer.config;
+        assistant-tools-managed-seed = managedSeed "assistant-tools-managed-seed" (
+          unmanaged "enable" "ENABLE_TOOL_SANDBOX" "True"
+        );
+        assistant-tools-managed-engine-seed = managedSeed "assistant-tools-managed-engine-seed" (
+          unmanaged "engine" "TOOL_SANDBOX_ENGINE" "monty"
+        );
         assistant-tools-settings-guard-seed =
           assert lib.assertMsg
             (
-              guarded (assertionsOf overridden)
-              && !(builtins.tryEval overridden.system.build.toplevel.drvPath).success
+              guarded "ENABLE_TOOL_SANDBOX" (overridden "enable" false)
+              && guarded "TOOL_SANDBOX_ENGINE" (overridden "engine" null)
               && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (assertionsOf acer.config)
             )
-            "assistant-tools-settings-guard-seed: switching tools.sandbox.enable off through homelab.assistant.settings does not fail evaluation naming ENABLE_TOOL_SANDBOX";
+            "assistant-tools-settings-guard-seed: switching tools.sandbox.enable off or tools.sandbox.engine to null through homelab.assistant.settings does not fail evaluation naming ENABLE_TOOL_SANDBOX or TOOL_SANDBOX_ENGINE";
           pkgs.writeText "assistant-tools-settings-guard-seed" "ok";
         assistant-tools-vm = test { };
         assistant-tools-vm-seed = pkgs.testers.testBuildFailure' {
@@ -113,6 +130,17 @@ in
               }
             )).config.rawTestDerivation;
           expectedBuilderLogEntries = [ "assistant-tools-vm: an admin switched the tool sandbox off" ];
+        };
+        assistant-tools-vm-unmanaged-engine-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-tools-vm-unmanaged-engine-seed";
+          drv =
+            (test {
+              homelab.assistant.settings.tools.sandbox.engine = lib.mkForce null;
+              systemd.services.assistant.environment.TOOL_SANDBOX_ENGINE = "monty";
+            }).config.rawTestDerivation;
+          expectedBuilderLogEntries = [
+            "assistant-tools-vm: an admin import set tools.sandbox.engine to null"
+          ];
         };
         assistant-tools-assertion =
           assert lib.assertMsg

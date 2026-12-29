@@ -48,6 +48,11 @@ let
             r = await http_request("GET", "http://127.0.0.1:${toString model}/fetch-canary")
             return "fetch:" + str(r["status"]) + r["text"]
   '';
+  reader = ''
+    class Tools:
+        async def read_canary(self) -> str:
+            return "run:" + open("/run/assistant/canary").read()
+  '';
   tls =
     acerPkgs.runCommand "assistant-tools-vm-idp-tls" { nativeBuildInputs = [ acerPkgs.openssl ]; }
       ''
@@ -152,6 +157,7 @@ acerPkgs.testers.runNixOSTest {
       CONSTANT = ${builtins.toJSON constant}
       HOSTILE = ${builtins.toJSON hostile}
       FETCHER = ${builtins.toJSON fetcher}
+      READER = ${builtins.toJSON reader}
       LEAKS = ["assistant-vm-client-secret", "assistant-tools-vm-run-canary", "canary-reached"]
 
 
@@ -201,6 +207,39 @@ acerPkgs.testers.runNixOSTest {
           parts = {k: int(stat[k]) // 1048576 for k in ("anon", "file", "shmem", "kernel") if k in stat}
           print(f"READING: assistant.service {when}: memory.current {current // 1048576}M, memory.stat (M) {parts}, "
                 f"memory.events max {events.get('max')} oom {events.get('oom')} oom_kill {events.get('oom_kill')}")
+
+
+      def engine_rows():
+          return machine.succeed(f"runuser -u assistant -- sqlite3 -readonly {DB} \"SELECT key, value FROM config WHERE key LIKE 'tools.sandbox.%'\"").strip()
+
+
+      def probe(token, reader_id):
+          seen = {}
+          status, text = api("GET", "/api/v1/configs/export", token)
+          seen["export engine"] = json.loads(text).get("tools.sandbox.engine") if status == 200 else f"status {status}"
+          status, text = api("GET", "/api/v1/auths/admin/config", token)
+          seen["admin engine"] = json.loads(text).get("TOOL_SANDBOX_ENGINE") if status == 200 else f"status {status}"
+          seen["rows"] = engine_rows()
+          try:
+              _, final = chat(token, "fetcher")
+              seen["fetch reached loopback"] = "fetch:" in final or any("canary" in r["path"] for r in requests())
+          except AssertionError as e:
+              seen["fetch reached loopback"] = f"unknown: {e}"
+          status, text = create(token, reader_id, READER)
+          seen["reader create"] = status
+          if status == 200:
+              try:
+                  _, final = chat(token, reader_id)
+                  seen["reader read /run"] = "assistant-tools-vm-run-canary" in final
+              except AssertionError as e:
+                  seen["reader read /run"] = f"unknown: {e}"
+          else:
+              seen["reader read /run"] = False
+          return seen
+
+
+      def sandboxed(seen):
+          return seen["fetch reached loopback"] is False and seen["reader read /run"] is False and seen["reader create"] in (200, 400)
 
 
       machine.start()
@@ -301,5 +340,37 @@ acerPkgs.testers.runNixOSTest {
           print(f"READING: assistant.service MemoryPeak {peak} bytes ({peak // 1048576}M) after a transcription and a tool call, MemoryMax {cap // 1048576}M")
           cgroup("after a transcription and a tool call")
           assert peak < cap, f"assistant-tools-vm: assistant.service peaked at its cap: {peak} {cap}"
+
+      with subtest("an admin import or a database row that nulls the sandbox engine leaves tools sandboxed"):
+          status, text = api("POST", "/api/v1/configs/import", owner, {"config": {"tools.sandbox.engine": None}})
+          print(f"assistant-tools-vm: admin import of tools.sandbox.engine null: {status} {text[:300]}")
+          imported = (status, text)
+          after_import = probe(owner, "reader-import")
+          print(f"assistant-tools-vm: after the import: {after_import}")
+          machine.succeed("systemctl stop assistant.service")
+          machine.succeed(
+              f"runuser -u assistant -- sqlite3 {DB} \"INSERT INTO config (key, value, updated_at) VALUES ('tools.sandbox.engine', 'null', 0) "
+              "ON CONFLICT(key) DO UPDATE SET value = 'null', updated_at = 0\""
+          )
+          print(f"assistant-tools-vm: planted with the service stopped: {engine_rows()}")
+          machine.succeed("systemctl start assistant.service")
+          machine.wait_until_succeeds(f"curl -fsS {BASE}/health", timeout=900)
+          machine.succeed("runuser -u assistant -- sh -c 'echo assistant-tools-vm-run-canary > /run/assistant/canary'")
+          owner = signin("owner")
+          after_row = probe(owner, "reader-row")
+          print(f"assistant-tools-vm: after a restart over a planted null engine row: {after_row}")
+          cap = int(machine.succeed("systemctl show -P MemoryMax assistant.service").strip())
+          peak = int(machine.succeed("systemctl show -P MemoryPeak assistant.service").strip())
+          print(f"READING: assistant.service MemoryPeak {peak} bytes ({peak // 1048576}M) since the restart, MemoryMax {cap // 1048576}M")
+          cgroup("after the restart and the sandbox probes")
+          status, text = imported
+          assert status == 403 and "tools.sandbox.engine" in text, (
+              f"assistant-tools-vm: an admin import set tools.sandbox.engine to null: {status} {text[:300]}; then {after_import}; with a planted row {after_row}")
+          assert after_import["export engine"] == "monty" and sandboxed(after_import), (
+              f"assistant-tools-vm: the refused import changed the sandbox: {after_import}")
+          assert after_row["export engine"] == "monty" and after_row["admin engine"] == "monty" and sandboxed(after_row), (
+              f"assistant-tools-vm: a stored null engine row won over the declared engine: {after_row}")
+          assert peak < cap, f"assistant-tools-vm: assistant.service peaked at its cap after the restart: {peak} {cap}"
+          print("PASS: import of a null engine 403 naming tools.sandbox.engine; engine still monty; a planted null row loses to the declared engine after a restart; tools still sandboxed")
     '';
 }
