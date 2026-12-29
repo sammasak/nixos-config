@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lastAt, matches, plannedOn } from "./plan.js";
+import { afterSignIn, lastAt, matches, plannedOn } from "./plan.js";
 
 const weekdays = [1, 2, 3, 4, 5];
 const everyDay = [0, 1, 2, 3, 4, 5, 6];
@@ -29,4 +29,33 @@ test("the filter ignores case and surrounding space", () => {
   assert.equal(matches("  GraF ", "grafana.sammasak.dev Grafana"), true);
   assert.equal(matches("ntfy", "grafana.sammasak.dev"), false);
   assert.equal(matches("", "anything"), true);
+});
+
+const frames = () => {
+  const loads = [];
+  const first = { addEventListener: (event, run) => event === "load" && loads.push(run) };
+  const rest = [{ dataset: { src: "b" } }, { dataset: { src: "c" } }];
+  return { first, rest: [...rest], frames: rest, load: () => Promise.all(loads.map((run) => run())) };
+};
+
+test("the other panels wait until a probe finds the Grafana session, then load once", async () => {
+  const page = frames();
+  const answers = [false, false, true, true];
+  let asked = 0;
+  await afterSignIn(page.first, page.rest, async () => answers[asked++]);
+  assert.deepEqual(page.frames.map((f) => f.src), [undefined, undefined]);
+  await page.load();
+  assert.deepEqual(page.frames.map((f) => f.src), [undefined, undefined]);
+  await page.load();
+  assert.deepEqual(page.frames.map((f) => f.src), ["b", "c"]);
+  page.frames[0].src = "moved";
+  await page.load();
+  assert.equal(page.frames[0].src, "moved");
+  assert.equal(asked, 3);
+});
+
+test("a session already there loads the other panels before the first frame does", async () => {
+  const page = frames();
+  await afterSignIn(page.first, page.rest, async () => true);
+  assert.deepEqual(page.frames.map((f) => f.src), ["b", "c"]);
 });
