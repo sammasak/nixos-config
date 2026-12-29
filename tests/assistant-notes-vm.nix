@@ -323,7 +323,7 @@ acerPkgs.testers.runNixOSTest {
               f"assistant-notes-vm: the owner's per-connection call does not reach the notes server: {status} {text}")
           (status, text), sent = model_requests(lambda: chat(owner))
           assert status == 200 and json.loads(text)["choices"][0]["message"]["content"] == "assistant-github-vm-reply", (status, text)
-          assert len(sent) == 1 and set(FUNCTIONS) <= set(sent[0]["tools"]), (
+          assert len(sent) == 1 and {f"notes_{f}" for f in FUNCTIONS} <= set(sent[0]["tools"]), (
               f"assistant-notes-vm: the owner's chat is not one model request carrying the notes tools: {sent}")
           print(f"OBSERVED: one model request with the tools {sent[0]['tools']}")
           print("MEASURED: assistant-notes-vm memory", show(notes, "assistant-notes.slice", "MemoryMax", "MemoryPeak"), show(assistant, "assistant.service", "MemoryMax", "MemoryPeak"))
