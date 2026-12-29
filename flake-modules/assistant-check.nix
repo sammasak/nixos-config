@@ -55,15 +55,20 @@ let
       "assistant-prompt-assertion: two features pin ${toString (lib.attrNames (builtins.intersectAttrs acc set))}";
     acc // set
   ) { } (lib.attrValues config.assistantPins);
-  pinnedMessage =
-    name: lib.any (m: lib.hasInfix "overrides a pinned Open WebUI setting" m && lib.hasInfix name m);
+  pinnedNames = lib.concatMap (
+    m:
+    let
+      parts = lib.splitString "overrides a pinned Open WebUI setting: " m;
+    in
+    lib.optionals (lib.length parts > 1) (
+      lib.splitString " " (lib.head (builtins.match "([A-Za-z0-9_ ]*).*" (lib.last parts)))
+    )
+  ) (failed (lib.mapAttrs (_: _: "seed") wanted));
   promptFacts =
     env:
     lib.mapAttrs (n: _: {
       value = env.${n} or null;
-      pinned = pinnedMessage n (failed {
-        ${n} = "seed";
-      });
+      pinned = lib.elem n pinnedNames;
     }) wanted;
   acerEnv = acer.config.systemd.services.assistant.environment;
   flippedEnv =
@@ -100,7 +105,7 @@ in
             want = builtins.toJSON wanted;
           }
           ''
-            if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | all(.value.pinned and .value.value == $w[.key])'; then
+            if ! jq -en --argjson f "$facts" --argjson w "$want" '$f | to_entries | length > 0 and all(.value.pinned and .value.value == $w[.key])'; then
               echo "assistant-prompt-assertion: acer's assistant.service does not pin every setting of ${toString (lib.attrNames config.assistantPins)} (each set is beside its feature's check): $facts"
               exit 1
             fi
