@@ -64,6 +64,7 @@ in
       tmpfiles.rules = [ "d ${dir} 0755 ${user} - -" ];
       services.flake-check = {
         description = "The full gate on nixos-config's origin/main, one capped unit per check, host and devenv task";
+        restartIfChanged = false;
         path = [
           config.nix.package
           pkgs.git

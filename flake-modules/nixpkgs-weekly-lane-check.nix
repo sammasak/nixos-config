@@ -16,6 +16,10 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         nixpkgs-weekly-lane =
+          assert expect "a lenovo deploy never stops or starts a running lane (#2424)" (
+            !lenovo.systemd.services.nixpkgs-weekly-lane.restartIfChanged
+            && (inputs == [ ] || !app.restartIfChanged)
+          );
           assert expect "lenovo runs the lane Mon 11:00, no catch-up" (
             timer.OnCalendar == "Mon 11:00" && timer.Persistent == false
           );
