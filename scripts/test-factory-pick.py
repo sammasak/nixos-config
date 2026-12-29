@@ -1597,7 +1597,7 @@ def check_free(tmp):
             "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
     r = run(tmp, refs, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and not r.herdrwrites() and not r.units() and not r.ghwrites()
-          and "acer-swift-dev1: 1 entries in its work dir" in r.err and "not reaped" in r.err,
+          and "acer-swift-dev1: 1 entries in its work dir" in r.err and "on the closed o/r#20, not reaped" in r.err,
           f"a closed issue #20 whose body says Refs #25, its slot's pane on o/r#25 and one entry r-25: a Refs of an issue "
           f"is related work, not its task, so no /exit, unit or comment, and the slot is named (#2387) ({r.rc}, "
           f"{r.mutations()}, {r.err[-300:]})")
