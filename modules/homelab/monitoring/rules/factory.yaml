@@ -93,14 +93,14 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read systemctl status factory-outcomes and prometheus-node-exporter on lenovo, then journalctl -u factory-outcomes for a repository or source it could not read."
       - alert: FactoryPickStale
-        expr: time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"} > 15 * 60
+        expr: time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"} > 10 * 60
         labels:
           severity: warning
           team: shipping
           notify: improvements
         annotations:
           summary: "factory-pick has not succeeded for {{ $value | humanizeDuration }}"
-          description: "The picker on {{ $labels.node }} last finished a tick {{ $value | humanizeDuration }} ago (every 5 min when well), three ticks or more missed: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
+          description: "The picker on {{ $labels.node }} last finished a tick {{ $value | humanizeDuration }} ago (every 5 min when well), at least one tick failed or did not run: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
           query: 'time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
@@ -140,17 +140,15 @@ groups:
           notify: improvements
         annotations:
           summary: "{{ $value }} picker slots are free while an issue is labelled ready"
-          description: "For 15 min a picker slot has been free while an issue in a picker repository (herman, nixos-config, skills) is labelled ready: the label-driven picker factory-pick on lenovo has not claimed it. Read systemctl --user status factory-pick and its journal on lenovo."
+          description: 'For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: {{ with query "count(count by (repo, pr) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"}))" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} merged PR(s) awaiting a live reading{{ range query "count by (host) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"})" | sortByLabel "host" }}, {{ .Labels.host }} {{ .Value }}{{ end }}; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo.'
           query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
-          next_action: "Coordinator: read systemctl --user status factory-pick and its journal on lenovo; the picker should have claimed the ready issue."
+          next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
       - alert: FactoryStateUnassigned
         expr: |
           factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"} > 15 * 60
             and on (job, instance, node) factory_free_slots{job="node-exporter",kind="implement"} > 0
-          or factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 45 * 60
-            and on (job, instance, node) factory_free_slots{job="node-exporter",kind="review"} > 0
           or factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="fix"} > 60 * 60
             and on (job, instance, node) factory_free_slots{job="node-exporter",kind="fix"} > 0
         for: 10m
@@ -160,11 +158,39 @@ groups:
           notify: improvements
         annotations:
           summary: "{{ $labels.repo }} has an unassigned {{ $labels.state }} item for {{ $value | humanizeDuration }}"
-          description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, review 45 min, fix 60 min), while a picker slot that takes its job kind (implement, review, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
-          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|review|fix"} or factory_free_slots{job="node-exporter"}'
+          description: "For 10 min the oldest {{ $labels.repo }} item in {{ $labels.state }} has had no slot working on it for {{ $value | humanizeDuration }}, over the state's limit (ready 15 min, fix 60 min), while a picker slot that takes its job kind (implement, fix) is free: the picker on lenovo gives that step no worker. Read journalctl --user -u factory-pick on lenovo for why it skipped the item."
+          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|fix"} or factory_free_slots{job="node-exporter"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateunassigned"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
+      - alert: FactoryReviewUnclaimed
+        expr: factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 20 * 60
+        for: 5m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "{{ $labels.repo }} has a PR with no reviewer for {{ $value | humanizeDuration }}"
+          description: "For 5 min the oldest open {{ $labels.repo }} PR with no counted grade on its head has had no review claim for {{ $value | humanizeDuration }}, over 20 min, whether or not a review slot is free (#2317 waited 80 min, #2303 60 min). Start a reviewer that did not write the diff on its head."
+          query: 'factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreviewunclaimed"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo={{ $labels.repo }}"
+          next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
+      - alert: FactoryHeavyLockWait
+        expr: max by (job, instance, node) (worker_heavy_lock_wait_seconds{job="node-exporter"}) > 20 * 60
+        for: 5m
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "A heavy-lock waiter on {{ $labels.node }} has waited {{ $value | humanizeDuration }}"
+          description: 'For 5 min a process on {{ $labels.node }} has waited over 20 min for /run/work-locks/heavy-work.lock{{ range printf "worker_heavy_lock_wait_seconds{job=\"node-exporter\",node=%q} > 1200" $labels.node | query | sortByLabel "waiter" }}, {{ .Labels.waiter }} {{ .Value | humanizeDuration }}{{ end }}: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder.'
+          query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="{{ $labels.node }}"} or worker_heavy_lock_held{job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: run lslocks on that host for the holder, then move a waiting review's check to another host or stop a build that can wait."
       - alert: FactoryFleetSkew
         expr: count by (job, instance, node) (count by (job, instance, node, sha) (factory_slot_host_deployed_info{job="node-exporter"})) > 1
         for: 90m
@@ -195,14 +221,14 @@ groups:
           next_action: "Coordinator: open the pull request from the pool branch with gh pr create --head <branch> and Closes #N of the issue the branch names."
       - alert: FactorySlotStuck
         expr: factory_slots{job="node-exporter",state="stuck"} > 0
-        for: 30m
+        for: 15m
         labels:
           severity: warning
           team: shipping
           notify: improvements
         annotations:
           summary: "{{ $value }} slots on {{ $labels.host }} are stuck"
-          description: "For 30 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
+          description: "For 15 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
           query: 'factory_slots{job="node-exporter",state="stuck"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"

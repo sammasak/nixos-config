@@ -41,10 +41,19 @@ let
   };
   assistantSopsFile = ../../secrets/homelab/assistant.yaml;
   assistantReady = builtins.pathExists assistantSopsFile;
+  googleKeys = [
+    "google_oauth_client_id"
+    "google_oauth_client_secret"
+  ];
+  sopsText = builtins.readFile sopsFile;
+  googleReady = lib.all (k: lib.hasInfix "\n    ${k}: ENC[" sopsText) googleKeys;
   ownBlueprints = builtins.path {
     name = "blueprints";
     path = ./authentik/blueprints;
-    filter = path: _: assistantReady || path != toString ./authentik/blueprints/custom/open-webui.yaml;
+    filter =
+      path: _:
+      (assistantReady || path != toString ./authentik/blueprints/custom/open-webui.yaml)
+      && (googleReady || path != toString ./authentik/blueprints/custom/google.yaml);
   };
   settings = {
     postgresql = {
@@ -79,6 +88,10 @@ let
   }
   // lib.optionalAttrs assistantReady {
     OPEN_WEBUI_OAUTH_CLIENT_SECRET = "authentik/open_webui_oidc_client_secret";
+  }
+  // lib.optionalAttrs googleReady {
+    GOOGLE_OAUTH_CLIENT_ID = "authentik/google_oauth_client_id";
+    GOOGLE_OAUTH_CLIENT_SECRET = "authentik/google_oauth_client_secret";
   };
   secretSources = {
     "authentik/open_webui_oidc_client_secret" = {

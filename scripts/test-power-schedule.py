@@ -1,7 +1,8 @@
 """The work-hours power windows (modules/core/power-schedule.nix) as each host renders them: lenovo, the always-on
 waker, sends every host whose fleet entry has a power window its Wake-on-LAN packet at the window's wake, each such host
-powers itself off at its off and arms Wake-on-LAN on its fleet interface, unless its fleet entry sets
-alwaysOnUntilOwnerSays (kept on by the owner: still woken, never powered off), and no other host gets any of these units.
+arms Wake-on-LAN on its fleet interface and powers itself off at its off, unless its fleet entry sets
+alwaysOnUntilOwnerSays (kept on by the owner: still woken and still armed, never powered off, so the first poweroff
+after the owner turns it back off is woken, #2316), and no other host gets any of these units.
 asus alone unbinds its xHCI controller on poweroff, or it boots again.
 Both edges come from the fleet's one night (sam.fleet.night): the windows' off and wake on their days, and the quiet
 hosts' night-quiet units every night (scripts/test-night-quiet.py tests their decision). The assertions refuse a window
@@ -45,7 +46,7 @@ for seed, what in [("acrossMidnight", "a window across midnight"), ("noDays", "a
         check(not S[seed], f"seeded: {what} fails at evaluation")
 for seed, message, what in [("awake", awake, "a power window on a host not marked sleeps"),
                             ("sleepingWaker", sleeper, "the waker on msi, a sleeping host"),
-                            ("noWol", nowol, "asus without eno1's Wake-on-LAN"),
+                            ("noWol", nowol, "asus on duty without eno1's Wake-on-LAN"),
                             ("quietWithWindow", both, "msi both windowed and quiet"),
                             ("quietPi", pi, "a quiet black-pi")]:
     if seed in S:
@@ -145,11 +146,11 @@ for host, us in units.items():
     links = {n: open(path).read() for n, path in P["links"][host].items()}
     armed = sorted(n for n, text in links.items() if "WakeOnLan=" in text)
     check(wol == [], f"{host} has no wol- unit: upstream's .link arms Wake-on-LAN ({wol})")
-    if host in windowed and host not in on_duty:
+    if host in windowed:
         nic = windowed[host]["interface"]
         link = links.get(f"40-{nic}.link", "")
         check(armed == [f"40-{nic}.link"] and f"OriginalName={nic}" in link and "WakeOnLan=magic" in link,
-              f"{host} arms Wake-on-LAN on {nic} in its .link ({armed})")
+              f"{host} arms Wake-on-LAN on {nic} in its .link, on duty too ({armed})")
     else:
         check(armed == [], f"{host} arms no Wake-on-LAN ({armed})")
 
