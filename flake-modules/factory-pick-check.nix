@@ -49,12 +49,19 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         factory-pick =
+          assert lib.assertMsg
+            (lib.all (u: lib.hasInfix "X-RestartIfChanged=false" u.text) [
+              lenovo.systemd.user.units."factory-pick.service"
+              lenovo.systemd.units."factory-outcomes.service"
+            ])
+            "a switch on lenovo restarts factory-pick.service or factory-outcomes.service and waits on a full pass (#2474)";
           pkgs.runCommand "factory-pick"
             {
               nativeBuildInputs = [ pkgs.python3 ];
               passthru.selectedBy = [
                 ../hosts/acer-swift/configuration.nix
                 ../modules/homelab/factory-pick.nix
+                ../modules/homelab/factory-outcomes.nix
               ];
             }
             ''
