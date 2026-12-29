@@ -536,17 +536,45 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
-        values: '5460x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
-        values: '5340x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="review"}'
-        values: '628320x30'
-      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="merged_not_live"}'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="merged_not_live"}'
         values: '10860x30'
       - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="merged_not_live"}'
-        values: '10740x30'
+        values: '10800x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '1209660x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '1209600x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="unlinked"}'
+        values: '1860x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="unlinked"}'
+        values: '1800x30'
       - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '3660x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '3600x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '7260x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '7200x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '5460x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '5400x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '14460x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '14400x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '1860x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '1800x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="untriaged"}'
+        values: '7260x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="untriaged"}'
+        values: '7200x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '9060x30'
+      - series: 'factory_state_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="paddock",state="review"}'
         values: '628320x30'
     alert_rule_test:
       - eval_time: 14m
@@ -555,22 +583,78 @@ tests:
       - eval_time: 16m
         alertname: FactoryStateOverLimit
         exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: review}
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: merged_not_live}
             exp_annotations:
-              summary: "nixos-config has an item in review for 1h 31m 0s"
-              description: "The oldest nixos-config item in review has waited 1h 31m 0s, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
-              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
+              summary: "nixos-config has an item in merged_not_live for 3h 1m 0s"
+              description: "The oldest nixos-config item in merged_not_live has waited 3h 1m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
-              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=nixos-config"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
-          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: merged_not_live}
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=merged_not_live&var-repo=nixos-config"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: hold}
             exp_annotations:
-              summary: "skills has an item in merged_not_live for 3h 1m 0s"
-              description: "The oldest skills item in merged_not_live has waited 3h 1m 0s, over twice the state's limit (review 45 min, merged_not_live 90 min) for 15 min. For review, grade the PR's head (a reviewer subagent on a free slot); for merged_not_live, deploy and read it live on its host."
-              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"review|merged_not_live"} / 60'
+              summary: "herman has an item in hold for 14d 0h 1m 0s"
+              description: "The oldest herman item in hold has waited 14d 0h 1m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
-              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=merged_not_live&var-repo=skills"
-              next_action: "Coordinator: for review, start a reviewer on a free slot to grade the head; for merged_not_live, deploy it and read it live on its host."
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=hold&var-repo=herman"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: unlinked}
+            exp_annotations:
+              summary: "skills has an item in unlinked for 31m 0s"
+              description: "The oldest skills item in unlinked has waited 31m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=unlinked&var-repo=skills"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: mergeable}
+            exp_annotations:
+              summary: "nixos-config has an item in mergeable for 1h 1m 0s"
+              description: "The oldest nixos-config item in mergeable has waited 1h 1m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=mergeable&var-repo=nixos-config"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: fix}
+            exp_annotations:
+              summary: "herman has an item in fix for 2h 1m 0s"
+              description: "The oldest herman item in fix has waited 2h 1m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=fix&var-repo=herman"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: review}
+            exp_annotations:
+              summary: "skills has an item in review for 1h 31m 0s"
+              description: "The oldest skills item in review has waited 1h 31m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo=skills"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config, state: running}
+            exp_annotations:
+              summary: "nixos-config has an item in running for 4h 1m 0s"
+              description: "The oldest nixos-config item in running has waited 4h 1m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=running&var-repo=nixos-config"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: herman, state: ready}
+            exp_annotations:
+              summary: "herman has an item in ready for 31m 0s"
+              description: "The oldest herman item in ready has waited 31m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=ready&var-repo=herman"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
+          - exp_labels: {severity: warning, team: shipping, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: skills, state: untriaged}
+            exp_annotations:
+              summary: "skills has an item in untriaged for 2h 1m 0s"
+              description: "The oldest skills item in untriaged has waited 2h 1m 0s, over twice the state's limit in pkgs/factory-machine/table.json (merged_not_live 90 min, hold 10080 min, unlinked 15 min, mergeable 30 min, fix 60 min, review 45 min, running 120 min, ready 15 min, untriaged 60 min) for 15 min. The runbook names the action for each state."
+              query: 'factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"merged_not_live|hold|unlinked|mergeable|fix|review|running|ready|untriaged"} / 60'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorystateoverlimit"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=untriaged&var-repo=skills"
+              next_action: "Coordinator: take the runbook's step for the alert's state."
 
   - interval: 10m
     input_series:

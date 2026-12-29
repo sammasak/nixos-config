@@ -202,11 +202,21 @@ for the PR; then take the reading and post the `Live:` line.
 ## FactoryStateOverLimit
 
 Fires: for 15 min, `factory_state_oldest_seconds` (pkgs/factory-outcomes on lenovo) says the oldest item of herman,
-nixos-config or skills in `review` is over 90 min (twice its 45 min limit in `LIMITS`) or in `merged_not_live` over
-180 min (twice 90 min). One alert per repo and state, not per item, to homelab-improvements and not to the owner.
-Other repositories are left out: paddock holds a review item days old that would fire for ever.
-First: for review, `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head and a reviewer on a free
-slot; for merged_not_live, the FactoryNotLiveOnHost runbook above.
+nixos-config or skills in a work-item state has waited over twice that state's limit in
+pkgs/factory-machine/table.json (`states`; for running the largest of its `sizes`, 120 min).
+modules/homelab/monitoring/rules/factory.nix renders the rule from the table, so every state with a limit has a term
+and a changed limit moves the threshold. One alert per repo and state, not per item, to homelab-improvements and not
+to the owner. Other repositories are left out: paddock holds a review item days old that would fire for ever. The
+series has no class label, so an `epic` or `tracking` hold older than 14 days fires the hold alert too.
+First, by `state`:
+- review: `gh pr list -R sammasak/<repo>` for the PR with no `Grade:` on its head, and a reviewer on a free slot.
+- merged_not_live: the FactoryNotLiveOnHost runbook above.
+- ready: no slot took it; read FactoryReadyUnclaimed and `factory_slots`.
+- running: the claim is past the picker's `Timeout:`; read the slot and its host's power window.
+- fix: the newest grade on the head is under 9; start a fix job.
+- mergeable: merge it under rule 2 (FactoryPrReadyToMerge), or say on the PR why not.
+- hold: read its reason; clear it and relabel ready, close it with `Drop:`, or record the owner gate.
+- untriaged, unlinked: triage the issue, or link the PR to its issue.
 
 ## FactoryPinBehind
 
