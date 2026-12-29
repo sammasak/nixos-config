@@ -130,7 +130,7 @@ in
       "anthropic"
       "gateway"
     ];
-    pool.memory = "9G";
+    pool.memory = "10G";
     instances =
       lib.genAttrs pis (_: {
         headlessAgents = [ "pi" ];
@@ -140,6 +140,7 @@ in
         shell = true;
       })
       // lib.genAttrs (map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots)) (_: {
+        memory.reserved = "1G";
         memory.max = "6G";
       });
   };
@@ -214,8 +215,8 @@ in
   # inside the 15.6 GiB the kernel reports
   assertions = [
     {
-      assertion = config.services.devEnvironments.pool.memory / 1048576 + 2560 <= 15974;
-      message = "hosts/acer-swift: the workers' pool.memory and 2.5G for the host exceed its 15.6 GiB of RAM.";
+      assertion = config.services.devEnvironments.pool.memory * 5 / 4 / 1048576 + 2560 <= 15974;
+      message = "hosts/acer-swift: the workers' pool.memory, its quarter of zram swap and 2.5G for the host exceed its 15.6 GiB of RAM.";
     }
   ];
 }

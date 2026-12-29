@@ -348,7 +348,7 @@ def oom_kills(slot: str, cgroup: str) -> int | None:
     except OSError as e:
         print(f"worker-metrics: container@{slot} memory.events unreadable ({e.strerror}): no series", file=sys.stderr)
         return None
-    return integer(slot, {"oom_kill": "?", **dict(zip(words[::2], words[1::2]))}, "oom_kill")
+    return integer(slot, {"oom_kill": "?", **dict(zip(words[::2], words[1::2], strict=False))}, "oom_kill")
 
 
 def slot_rows(slot: str, state_dir: pathlib.Path, props: dict[str, str], cgroup_root: str, proc: str) -> list[Row]:

@@ -387,7 +387,7 @@ in
     slots = mkOption {
       type = types.ints.unsigned;
       default = 0;
-      description = "How many interactive claude instances dev1..devN the host declares, each with a 2G reserve, egress.github.repos from sam.workers.repos and a shell for the host user. With any, the host user also gets the proxy's GitHub site on 127.0.0.1 (services.devEnvironments.hostEgress): fetches and REST reads of sam.workers.repos, pushes that create or move only `refs/heads/{pool,fix,feat,dash,docs}/*` branches, pull requests from those and comments, nothing else (docs/nspawn-workers.md).";
+      description = "How many interactive claude instances dev1..devN the host declares, each with the 2G reserve of memory.reserved unless the host sets one, egress.github.repos from sam.workers.repos and a shell for the host user. With any, the host user also gets the proxy's GitHub site on 127.0.0.1 (services.devEnvironments.hostEgress): fetches and REST reads of sam.workers.repos, pushes that create or move only `refs/heads/{pool,fix,feat,dash,docs}/*` branches, pull requests from those and comments, nothing else (docs/nspawn-workers.md).";
     };
     repos = mkOption {
       type = types.listOf types.str;
@@ -438,7 +438,6 @@ in
       instances = lib.genAttrs slotNames (_: {
         headlessAgents = [ "claude" ];
         egress.github = { inherit (cfg) repos; };
-        memory.reserved = "2G";
         shell = true;
       });
       hostEgress = lib.mkMerge [

@@ -295,6 +295,8 @@ with tempfile.TemporaryDirectory() as tmp:
         (cg / f"{slot}.service" / "memory.events").write_text(text)
     (cg / "thaw.service").mkdir(parents=True, exist_ok=True)
     os.mkfifo(cg / "thaw.service" / "memory.events")
+    (cg / "deep.service").mkdir(parents=True, exist_ok=True)
+    (cg / "deep.service" / "memory.events").write_bytes(b"oom_kill 1\xff\n")
     (cg / "nest.service").mkdir(parents=True, exist_ok=True)
     (cg / "nest.service" / "memory.events").symlink_to(cg / "dev1.service" / "memory.events")
     out = root / "worker.prom"
@@ -360,12 +362,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check("worker_oom_kills is the oom_kill of a running slot's memory.events, 0 included (nixos-config#2502)",
           [rows.get(f'worker_oom_kills{{slot="{s}"}}') for s in ("dev1", "dev2")], ["3", "0"])
     check("a stopped or stopping slot, an oom_kill missing or no integer, a memory.events that is absent, a FIFO or a"
-          " symlink give no worker_oom_kills (unknown, never 0), without blocking the run",
+          " symlink, or holds a byte that is no ASCII, give no worker_oom_kills (unknown, never 0), without blocking the run",
           [k for k in rows if k.startswith("worker_oom_kills") and 'slot="dev1"' not in k and 'slot="dev2"' not in k], [])
     check("each running slot whose memory.events gives no oom_kill is one stderr line",
           {s: sum(f"container@{s} " in line and ("memory.events" in line or "oom_kill" in line)
-                  for line in done.stderr.splitlines()) for s in ("dev1", "dev3", "thaw", "nest", "crowd", "pi1", "dev4")},
-          {"dev1": 0, "dev3": 1, "thaw": 1, "nest": 1, "crowd": 1, "pi1": 0, "dev4": 0})
+                  for line in done.stderr.splitlines()) for s in ("dev1", "dev3", "thaw", "nest", "deep", "crowd", "pi1", "dev4")},
+          {"dev1": 0, "dev3": 1, "thaw": 1, "nest": 1, "deep": 1, "crowd": 1, "pi1": 0, "dev4": 0})
     check("a finished task's leftover checkout, a pool branch no process in the slot works in, gives no series",
           [k for k in rows if 'repo="leftover"' in k], [])
     check("a checkout is busy while a process in the slot's cgroup tree has its cwd in it or below it (repo/a/b/c,"

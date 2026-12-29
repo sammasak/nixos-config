@@ -83,9 +83,11 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 An evaluation runs in the guest: on acer one grew to 9 GB, the slice reached its ceiling and the kernel killed small
 processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are capped at 6G and its `pi<n>` at 2560M
-(`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. At 4G
-a slot could not evaluate one host's toplevel beside its session (7 kills of `nix` on 29 Dec, #2502); the heavy-work
-lock lets one evaluation run on the host at a time. msi and asus set none yet. worker-metrics' `worker_oom_kills{slot}`
+(`memory.max`), each `dev<n>` reserving 1G: the pool's 10G less the other instances' 4G of reserves, and a guest's own
+evaluation is killed first.
+At 4G a slot could not evaluate one host's toplevel beside its session (7 kills of `nix` on 29 Dec; on 30 Dec one
+evaluation of acer-swift's toplevel drvPath in dev1 was killed at a 3400M cap with 3.3G peak, #2502); the heavy-work
+lock lets one evaluation run on the host at a time. The pool, its quarter of zram swap and 2.5G for the host stay inside its RAM (asserted). msi and asus set none yet. worker-metrics' `worker_oom_kills{slot}`
 is the `oom_kill` count of a running slot's `memory.events`, since it started.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
@@ -273,7 +275,7 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
-| acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
+| acer-swift | 10G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
 | msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 
