@@ -12,6 +12,7 @@ Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -173,10 +174,13 @@ def reviewed(c, sid="pi2"):
             comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8"):
+LIVE_OK = " live=ok:e3b0c442"
+
+
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8", live=LIVE_OK):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s{hosts}"}
+                           f"tree=0123456789ab 612s{hosts}{live}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -2058,7 +2062,7 @@ def check_merge(tmp):
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
-            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8) made on main {MAIN[:12]}, "
+            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8{LIVE_OK}) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
@@ -2074,7 +2078,7 @@ def check_merge(tmp):
                         f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {HEAD})", user="stranger")]}}),
                     ("an Evidence: line with a command and an arrow result", ready(
                         grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS")),
-                    ("a batch proof's status", ready(statuses=[status(hosts=" hosts=8/8 batch=3")]))]:
+                    ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")]))]:
         r = go(w)
         check(r.rc == 0 and r.merges() == [merge], f"{what}: merged ({r.rc}, {r.merges()}, {r.err[-200:]})")
     r = go(ready())
@@ -2115,6 +2119,24 @@ def check_merge(tmp):
     r = go(ready(files=("docs/x.md", "README.md", "CHANGELOG.md", {"filename": "docs/b.md", "previous_filename": "docs/a.md"})),
            limit)
     check(r.rc == 0 and r.merges() == [merge], f"at the WIP limit a prose-only PR is still merged ({r.merges()}, {r.err[-300:]})")
+    r = go(ready(files=("docs/x.md",), statuses=[status(live="")]))
+    check(r.rc == 0 and r.merges() == [merge], f"a prose-only PR whose proof reads no live check is merged "
+                                               f"({r.merges()}, {r.err[-300:]})")
+    named = "Live-check: open-webui\n"
+    r = go(ready(pr={"body": f"x\n{named}"}, statuses=[status(live=" live=ok:" + hashlib.sha256(
+        b"open-webui").hexdigest()[:8])]))
+    check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
+          f"a host-changing PR graded 9/10 naming a check its proof found declared on each changed host is merged "
+          f"({r.merges()}, {r.err[-300:]})")
+    edited = ready(pr={"body": named})
+    r = go(edited, a=args[:-1])
+    twice = ready(pr={"body": named}, comments=[*edited["comments"][f"{MERGE_REPO}#21"],
+                                                comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")])
+    again = go(twice, a=args[:-1])
+    check([p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"] and not r.merges()
+          and not [p for p in again.plan if p.get("job") == "prove"],
+          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it, "
+          f"not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
     window = ready()
     window["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     window["comments"][f"{MERGE_REPO}#21"] = [claim(10, "pi2", "review"),
@@ -2174,8 +2196,14 @@ def check_merge(tmp):
             ("a proof with a host term not at its end", ready(statuses=[{**status(), "description": status()[
                 "description"] + " x"}]), None, "no success proof"),
             ("no proof", ready(statuses=[]), None, "no success proof"),
-            *[(f"a proof with {what}", ready(statuses=[status(hosts=hosts)]), None, "no success proof")
-              for what, hosts in (("batch=0", " hosts=8/8 batch=0"), ("batch= before hosts=", " batch=3 hosts=8/8"))],
+            *[(f"a proof with {what}", ready(statuses=[status(live=live)]), None, "no success proof")
+              for what, live in (("batch=0", LIVE_OK + " batch=0"), ("batch= before live=", " batch=3" + LIVE_OK))],
+            ("a host-changing PR graded 9/10 whose proof found no declared live check",
+             ready(statuses=[status(live=" live=no:e3b0c442")]), None, "no live check"),
+            ("a host-changing PR graded 9/10 whose proof reads no live check", ready(statuses=[status(live="")]), None,
+             "no live check"),
+            ("a host-changing PR whose body's Live-check lines changed since its proof",
+             ready(pr={"body": "Live-check: open-webui\n"}), None, "no live check"),
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
@@ -2348,7 +2376,9 @@ def check_merge(tmp):
                                                              claim(95, "pi1", "review")]]}),
             ("a 4/10 on the head was posted",
              {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
-                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]})]:
+                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]}),
+            ("a Live-check: line was put in the body",
+             {f"repos/{MERGE_REPO}/pulls/21": [2, {"body": "Live-check: open-webui\n"}]})]:
         r = go(ready(issue_labels=("bug",), moved=moved))
         check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
               and "moved since the tick's read" in r.err,

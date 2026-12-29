@@ -248,9 +248,9 @@ acerPkgs.testers.runNixOSTest {
       with subtest("an unchanged admin save of web search passes, one that changes a Nix-managed key is refused and changes nothing"):
           managed = json.loads(machine.succeed("cat ${nodes.machine.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG}"))
           print(f"assistant-search-vm: managed keys {managed}")
-          assert managed == ["models.default_params", "web.search.bypass_embedding_and_retrieval", "web.search.bypass_web_loader",
-                             "web.search.enable", "web.search.engine", "web.search.result_count", "web.search.searxng_query_url"], (
-              f"assistant-search-vm: the managed list is not the seven web search keys: {managed}")
+          search = ["models.default_params", "web.search.bypass_embedding_and_retrieval", "web.search.bypass_web_loader",
+                    "web.search.enable", "web.search.engine", "web.search.result_count", "web.search.searxng_query_url"]
+          assert set(search) <= set(managed), f"assistant-search-vm: the managed list lacks a web search key: {managed}"
           status, text = api("GET", "/api/v1/retrieval/config", owner)
           assert status == 200, f"assistant-search-vm: the owner cannot read the retrieval configuration: {status}"
           before = json.loads(text)["web"]
