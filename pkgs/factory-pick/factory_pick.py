@@ -15,10 +15,12 @@ whose comment id, slot and PR head the picker recorded in --reviews when it post
 the recorded head the grade's head and the PR's head (a moved head is due a new review), with no second Grade: inside
 that claim (a claim any other writer of the account posts counts for no merge; a missing or unreadable file or a record
 with no head counts none), with no grade
-under 9 on that head in or after its comment or in any of its PR reviews or review comments, with an Evidence: line
-naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in exec-pool-push-filter's
-`-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status on that head is success on
-the current main (a carry included) and names `hosts=n/m` with every host's toplevel drvPath evaluated (#2352), that
+under 9 on that head in or after its comment or in any of its PR reviews or review comments, with no review claim
+without a later Done: (any slot's, as closing reads it) or Timeout: of its slot (read again before the merge, #2397),
+with an Evidence: line naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in
+exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status
+on that head is success on the current main (a carry included) and names `hosts=n/m` with every host's toplevel
+drvPath evaluated (#2352), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
 labelled agent:pool-pause, and, under the WIP limit or
@@ -209,6 +211,20 @@ def reviews(repo: str, number: int) -> list[tuple[int, str]]:
 
 def failing(comments: list[tuple[int, str]], sha: str, after: int) -> bool:
     return any(int(g) < 9 and sha.startswith(h) for i, b in comments if i >= after for g, h in GRADE.findall(b))
+
+
+def reviewing(comments: list[tuple[int, str]]) -> bool:
+    """Whether a review claim has no later Done: (any slot's, as closing reads it) nor Timeout: of its slot (#2397)."""
+    claimed: set[str] = set()
+    for _, body in sorted(comments):
+        first = body.split("\n", 1)[0].rstrip()
+        if (m := CLAIM.fullmatch(body)) and m.group(2) == "review":
+            claimed.add(m.group(1))
+        elif first.startswith("Done:"):
+            claimed.clear()
+        elif first.startswith("Timeout: "):
+            claimed.discard(first.removeprefix("Timeout: "))
+    return bool(claimed)
 
 
 def tries(it: Item, word: str) -> Counter[str]:
@@ -608,7 +624,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             kept = (dispatched or {}).get(it.key, [])
             recorded = by is not None and by.slot in (configured or set()) and [by.id, by.slot] in [r[:2] for r in kept]
             moved = recorded and by is not None and [by.id, by.slot, it.sha] not in kept
-            why = [w for w, bad in [("no Evidence: line", not on_head[-1][1]), ("a short head", not on_head[-1][2]),
+            why = [w for w, bad in [("an open review claim", reviewing(it.comments)),
+                                    ("no Evidence: line", not on_head[-1][1]), ("a short head", not on_head[-1][2]),
                                     ("not signed by its review slot", not on_head[-1][3]),
                                     ("a later or quoted grade under 9 on its head",
                                      failing(it.comments, it.sha, on_head[-1][5])),
@@ -980,13 +997,14 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             seen = [pr["head"]["sha"], pr["state"], pr["mergeable"], pr["draft"],
                     sorted(lb["name"] for lb in pr["labels"]), linked["state"],
                     sorted(lb["name"] for lb in linked["labels"]), main_sha(repo)[0], proofs[:1],
-                    failing(said, step["sha"], step["graded"]), failing(reviews(repo, int(number)), step["sha"], 0)]
+                    failing(said, step["sha"], step["graded"]), failing(reviews(repo, int(number)), step["sha"], 0),
+                    reviewing(said)]
             paused = [r["number"] for r in gh_list(f"repos/{repo}/issues?state=open&labels={PAUSE}&per_page=100")
                       if "pull_request" not in r and PAUSE in {str(lb["name"]) for lb in r["labels"]}]
         except (KeyError, TypeError, ValueError) as e:
             raise Failed(f"{step['item']}: a merge re-read without its fields ({e!r})") from e
         want = [step["sha"], "open", True, False, step["labels"], "open", step["issue_labels"], step["main"],
-                [step["proof"]], False, False]
+                [step["proof"]], False, False, False]
         if paused:
             raise Failed(f"{step['item']}: {repo} paused by {PAUSE} on {paused} since the tick's read, not merged")
         if seen != want:

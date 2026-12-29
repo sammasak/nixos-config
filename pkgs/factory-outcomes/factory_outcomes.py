@@ -183,7 +183,8 @@ METRICS = {
     "factory_pr_stage": "The PR's review stage: its one stage:N label with one closing issue whose label is not "
     "higher, else 4; a grade counts as a verdict only at a Stage: N at or above it.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
-    "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
+    "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more "
+    "and no review claim on the PR is open.",
     "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a deploy-repository PR merged since --await-since and "
     "not yet live on a scheduled host its files reach, or on any host whose newest live reading is a fail.",
     "factory_wip_batches": "Unread deploy batches owed on the host: each deployed prev..sha range holding a merge that "
@@ -259,6 +260,7 @@ SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in OBSERVED.v
 FLAT = 0.05
 MACHINE = re.compile(rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence):.*|Stage: (?:{'|'.join(STAGES)}))")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
+REVIEWING = re.compile(r"Slot: (\S+)\nJob: review\s*")
 
 
 @dataclass(frozen=True)
@@ -1010,13 +1012,30 @@ def wraps(pr: dict[str, Any]) -> bool:
         or any(WRAPPER.fullmatch(n.get("path") or "") for n in files.get("nodes") or [])
 
 
+def reviewing(comments: list[dict[str, Any]]) -> bool:
+    """Whether a review claim (Slot: <slot> / Job: review) has no later Done: (any slot's) nor Timeout: <slot>
+    (#2397)."""
+    claimed: set[str] = set()
+    for c in comments:
+        body = c.get("body") or ""
+        first = body.split("\n", 1)[0].rstrip()
+        if m := REVIEWING.fullmatch(body):
+            claimed.add(m.group(1))
+        elif first.startswith("Done:"):
+            claimed.clear()
+        elif first.startswith("Timeout: "):
+            claimed.discard(first.removeprefix("Timeout: "))
+    return bool(claimed)
+
+
 def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float | None:
     """The time of the newest verdict on an open, non-draft PR's head (a short sha matches), when it is 9 or more,
-    GitHub calls the PR MERGEABLE (not CONFLICTING or UNKNOWN) and its repository is read as not paused."""
+    GitHub calls the PR MERGEABLE (not CONFLICTING or UNKNOWN), its repository is read as not paused and no review
+    claim on it is open (reviewing)."""
     head = (pr.get("headRefOid") or "").lower()
     on_head = [g for g in verdicts if head and head.startswith(g.head)]
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft") or not on_head or on_head[-1].grade < 9 \
-            or pr.get("mergeable") != "MERGEABLE" or held is not False:
+            or pr.get("mergeable") != "MERGEABLE" or held is not False or reviewing(thread(pr)):
         return None
     return epoch(on_head[-1].at)
 

@@ -2008,6 +2008,15 @@ def check_merge(tmp):
           f"a linked PR graded 9/10 with Evidence: on its exact head by an independent review, proved on the current main "
           f"and mergeable is merged with --match-head-commit after the PR, its issue and main are read again, then the "
           f"merge comment names the grade, the proof and main ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
+    opened = [*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review")]
+    r = go(ready(comments=[*opened[:-1], claim(95, "dev2", "fix")]))
+    check(r.rc == 0 and r.merges() == [merge] and "an open review claim" not in r.err,
+          f"a 9/10 PR with an open fix claim and no review claim is merged ({r.rc}, {r.merges()}, {r.err[-300:]})")
+    for what, end in [("its Done:", "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1"),
+                      ("the picker's Timeout:", "Timeout: acer-swift-pi1")]:
+        r = go(ready(comments=[*opened, comment(96, end)]))
+        check(r.rc == 0 and r.merges() == [merge] and "an open review claim" not in r.err,
+              f"a 9/10 PR whose later review claim was closed by {what} is merged ({r.rc}, {r.merges()}, {r.err[-300:]})")
     r = go(ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 0\n')
     check(r.rc == 0 and r.merges() == [merge], f"a WIP file whose sources all read merges ({r.merges()}, {r.err[-300:]})")
     w = ready()
@@ -2096,6 +2105,16 @@ def check_merge(tmp):
             ("a stranger's proof", ready(statuses=[status(user="stranger")]), None, "no success proof"),
             ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None,
              "no success proof"),
+            ("a 9/10 with another slot's review claim open on its head",
+             ready(comments=[*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review")]), None,
+             "an open review claim"),
+            ("a 9/10 whose own review slot has posted no Done: yet",
+             ready(comments=[*reviewed(comment(1, EVIDENCED))[:2], comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+             None, "an open review claim"),
+            ("a 9/10 with a review claim open after another slot's Timeout:",
+             ready(comments=[*ready()["comments"][f"{MERGE_REPO}#21"], claim(95, "pi1", "review"),
+                             claim(96, "dev2", "review"), comment(97, "Timeout: acer-swift-dev2")]), None,
+             "an open review claim"),
             ("a repo with an open issue labelled agent:pool-pause", {**ready(), "issues": {MERGE_REPO: [
                 issue(20, 1), issue(30, 3, "agent:pool-pause")]}}, None, "its repo paused by agent:pool-pause"),
             *[(f"a review claim {what}", {**ready(comments=[*reviewed(comment(1, EVIDENCED), sid), comment(
@@ -2246,6 +2265,9 @@ def check_merge(tmp):
             ("GitHub no longer calls it mergeable", {f"repos/{MERGE_REPO}/pulls/21": [2, {"mergeable": False}]}),
             ("a newer failed proof was posted on the head",
              {f"repos/{MERGE_REPO}/commits/{HEAD}/statuses": [2, [status("failure"), status()]]}),
+            ("a review claim was posted",
+             {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
+                                                             claim(95, "pi1", "review")]]}),
             ("a 4/10 on the head was posted",
              {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
                                                              comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]})]:
