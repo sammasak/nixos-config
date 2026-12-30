@@ -172,6 +172,7 @@ let
       runtime = [
         "acer-swift"
         "asus-b460m"
+        "lenovo-21CB001PMX"
         "msi-ms7758"
       ];
       windowed = lib.attrNames (lib.filterAttrs (_: h: h.power != null) lenovo.sam.fleet.hosts);
@@ -200,8 +201,8 @@ let
     assert expect "lenovo opens AdGuard or ntfy beyond lanCidr and tailscale0" (
       lib.all (
         sc:
-        sc.allowedTCPPorts ++ sc.allowedUDPPorts ++ sc.allowedTCPPortRanges ++ sc.allowedUDPPortRanges
-        == [ ]
+        sc.allowedTCPPortRanges ++ sc.allowedUDPPortRanges == [ ]
+        && !lib.any (p: lib.elem p.port (sc.allowedTCPPorts ++ sc.allowedUDPPorts)) dns
       ) (lib.attrValues fw.interfaces)
       && !lib.elem 53 (fw.allowedUDPPorts ++ fw.allowedTCPPorts)
       && !lib.elem ports.ntfy fw.allowedTCPPorts

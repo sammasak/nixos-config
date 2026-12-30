@@ -129,6 +129,7 @@ in
       "gateway"
     ];
     pool.memory = "6G";
+    nameservers = lib.mkForce [ "1.1.1.1" ];
     instances = lib.genAttrs slots (_: {
       memory.max = "3G";
     });

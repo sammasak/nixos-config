@@ -84,7 +84,8 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 An evaluation runs in the guest: on acer one grew to 9 GB, the slice reached its ceiling and the kernel killed small
 processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are capped at 4G and its `pi<n>` at 2560M
 (`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. lenovo's
-`dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services. msi
+`dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services; its guests resolve through 1.1.1.1, as lenovo's
+firewall admits AdGuard from the LAN and tailscale0 alone. msi
 and asus set none yet.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
