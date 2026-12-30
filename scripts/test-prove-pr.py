@@ -57,7 +57,7 @@ elif mode == "build":
         f.write("".join(m + "\\n" for m in made))
     sys.exit(1 if len(made) < len([a for a in args if a.endswith(".drv^*")]) else 0)
 else:
-    if (t / "store-fail").exists():
+    if (t / ("store-fail-post" if (t / "store-built").exists() else "store-fail-pre")).exists():
         sys.exit(1)
     have = {f"/nix/store/{n}-out" for n in names("store-valid")} | set(names("store-built"))
     print("\\n".join(a for a in args if a.startswith("/nix/store/") and a not in have))
@@ -358,6 +358,12 @@ with tempfile.TemporaryDirectory() as t:
     Path(f"{gh_body}-fail").unlink()
     for f in (gh_body, declared):
         f.unlink(missing_ok=True)
+    (tmp / "bin" / "nix").write_text(
+        "#!/bin/sh\ncase \"$*\" in *git+file*\"toplevel.drvPath; in\"*) echo '{\"a\": \"/nix/store/a.drv\"}';;\n"
+        "*\"toplevel.drvPath; in\"*) echo '{\"a\": \"/nix/store/a.drv\", \"b\": \"/nix/store/b.drv\"}';;\nesac\nexit 0\n")
+    check("a host the tree adds and main lacks is changed",
+          [ln for ln in prove(tmp, "nixos-config", bare, [31], []).stdout.splitlines() if ln.startswith("hosts:")],
+          ["hosts: 2/2 toplevel drvPaths evaluated, changed: b"])
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     prose, _ = remote(tmp, "prose0", {"scripts/lint_ratchet.py": "print('glue')\n"}, {32: {"docs/x.md": "1\n"}})
@@ -861,6 +867,21 @@ with tempfile.TemporaryDirectory() as t:
            re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text()) if gh_runs.exists() else None),
           (0, [["eval", "locked", "--option"], ["store", "free", "--check-validity"]], True, ["verdict: PASS"],
            [("success", "0", "1")]))
+    for what, flag, want in (("a failed validity query before the build builds every check, none reused", "store-fail-pre",
+                              (0, True, ["verdict: PASS"], [("success", "1", "0")])),
+                             ("a failed validity query after a build with rc 0 fails every built check, named failed=foo",
+                              "store-fail-post", (1, True, ["verdict: FAIL"], [("failure", "0", "0")]))):
+        (tmp / "store-valid").write_text("" if want[0] else "foo\n")
+        (tmp / flag).touch()
+        gh_runs.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
+        (tmp / flag).unlink()
+        (tmp / "store-valid").unlink()
+        check(what, (p.returncode, f"{foo}{'FAILED' if want[0] else 'built'}" in p.stdout.splitlines(),
+                     p.stdout.splitlines()[-3:-2], re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text())
+                     if gh_runs.exists() else None), want)
+        if want[0]:
+            check(f"{what}: the status description", re.findall(r" failed=(\S+)", gh_runs.read_text()), ["foo"])
     for what, flag, names in (("a check whose eval throws", "outputs-null", "foo\n"),
                               ("an eval that fails as a whole", "outputs-fail", ""),
                               ("a check whose build fails", "build-broken", "foo\n")):
