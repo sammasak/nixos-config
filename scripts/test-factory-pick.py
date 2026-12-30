@@ -2091,6 +2091,11 @@ def check_prove(tmp):
     r = run(tmp, side, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and [x[1] for x in steps(r)] == [f"{repo}#24", f"{repo}#24"] and "left out" not in r.err,
           f"a carry tick logs no PR as left out ({steps(r)}, {r.err[-300:]})")
+    held = five((1, 2, 3, 4, 5), carry=3)
+    held["files"] = {f"{repo}#24": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, held, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#24: left out" in r.err,
+          f"a carried head the picker may not merge does not go before the mergeable PRs ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
     check(r.rc == 0 and steps(r) == alone(21),
           f"without --merge nothing is carried and the first graded is proved alone ({steps(r)}, {r.err[-300:]})")
@@ -2146,7 +2151,7 @@ def check_prove(tmp):
         if "undispatched" in change:
             w["comments"][f"{repo}#20"] = IMPLEMENTED
         r = run(tmp, w, slots=[slot("dev1")], args=prove)
-        said = f"{repo}#{n}: left out of the --batch proof on acer-swift, the picker may not merge it: {why}"
+        said = f"{repo}#{n}: left out of the proof on acer-swift, the picker may not merge it: {why}"
         check(r.rc == 0 and steps(r) == alone[43 - n] and (why is None or r.err.count(f"{repo}#{n}: left out") == 1 == r.err.count("left out") and said in r.err),
               f"a PR the picker may not merge ({change}) stays out of the batch, the other is proved alone and the "
               f"left-out PR is logged ({steps(r)}, {r.err[-300:]})")
