@@ -98,7 +98,7 @@ let
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
         interface = "enp3s0";
-        wake = "Mon-Fri ${night.end}";
+        wake = "Mon-Fri 11:00";
         off = "Mon-Fri ${night.start}";
       };
     };
@@ -112,7 +112,7 @@ let
       power = {
         mac = "f0:2f:74:32:6b:7f";
         interface = "eno1";
-        wake = "Mon-Fri ${night.end}";
+        wake = "Mon-Fri 11:00";
         off = "*-*-* ${night.start}";
         manualOff = true;
       };
