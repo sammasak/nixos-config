@@ -223,7 +223,8 @@ or `python` shebang, wherever it moves, and in `.nix` files
 (`nix-instantiate --parse`, strings stripped) the `writeShellScript`, `writeShellApplication` and `extendModules` names (a
 seeded negative that re-evaluates a whole host, #2433: evaluate the module alone with `lib.evalModules`) and `Exec*`
 values running `sh -c` or `bash -c`, plus a failed-assertion filter (`!a.assertion`) outside `modules/core/checks.nix`
-(use its `failedAssertions`) and a `hasInfix` name in `flake-modules/` (match facts, not message text; #2435). Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
+(use its `failedAssertions`) and a `hasInfix` name in `flake-modules/` (match facts, not message text; #2435).
+Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
 build tooling, `pkgs/` and `modules/` application code). An exception is a row in the file's own row file,

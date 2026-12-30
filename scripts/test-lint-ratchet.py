@@ -48,7 +48,7 @@ def lint(repo: pathlib.Path, *args: str, staged: bool = False, env: dict[str, st
 WRITER = '{ pkgs, ... }:\n{\n  a = pkgs.writeShellScript "a" "echo writeShellApplication";\n}\n'
 EXTEND = '{ h, ... }:\n{\n  c = (h.extendModules { modules = [ ]; }).config;\n}\n'
 FAILING = ('{ lib, c, ... }:\nrec {\n  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);\n'
-           '  ok = lib.any (lib.hasInfix "x") (failing c) && "lib.hasInfix !a.assertion" != "";\n}\n')
+           '  any = lib.any (x: ! x.assertion) c.assertions;\n  ok = lib.any (lib.hasInfix "x") (failing c) && "lib.hasInfix !a.assertion" != "";\n}\n')
 EXEC = '{ pkgs, ... }:\n{\n  ExecStart = "${pkgs.bash}/bin/bash -c \'true; x\'";\n  ExecStop = "true";\n}\n'
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -267,14 +267,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "flake-modules" / "y-check.nix").write_text(FAILING)
     (repo / "modules" / "core").mkdir(parents=True)
     (repo / "modules" / "core" / "checks.nix").write_text(FAILING)
-    (repo / "y.nix").write_text(FAILING.replace("!a.assertion)", "a.assertion)"))
+    (repo / "y.nix").write_text(FAILING.replace("!a.assertion)", "a.assertion)").replace("! x.", "x."))
     git(repo, "add", ".")
     r = glue()
-    expect(r.returncode == 1 and "flake-modules/y-check.nix: assertion-filter 1, 0 at" in r.stderr
+    expect(r.returncode == 1 and "flake-modules/y-check.nix: assertion-filter 2, 0 at" in r.stderr
            and "flake-modules/y-check.nix: hasInfix 1, 0 at" in r.stderr
            and "checks.nix" not in r.stderr and "y.nix" not in r.stderr,
            f"glue, a check redefining failing, the shared helper, hasInfix outside flake-modules: {r.returncode} {r.stderr}")
-    rows("flake-modules/y-check.nix", "assertion-filter\t1\t#2435\twhen it uses failedAssertions\n"
+    rows("flake-modules/y-check.nix", "assertion-filter\t2\t#2435\twhen it uses failedAssertions\n"
          "hasInfix\t1\t#2435\twhen it reads facts\n")
     git(repo, "add", ".")
     r = glue()

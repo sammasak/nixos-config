@@ -219,8 +219,8 @@ def nix_glue(name: str, text: str) -> Counter:
     found = Counter(m.group(1) for m in NIX_COUNTED.finditer(code))
     for cat, pattern, held in (("assertion-filter", ASSERTION_FILTER, name != CHECKS),
                                ("hasInfix", HAS_INFIX, name.startswith("flake-modules/"))):
-        if held and (n := len(pattern.findall(code))):
-            found[cat] = n
+        if held:
+            found[cat] = len(pattern.findall(code))
     for m in NIX_EXEC.finditer(parsed):
         value, depth, i = [], 0, m.end()
         while i < len(parsed) and not (parsed[i] == ";" and depth == 0):
