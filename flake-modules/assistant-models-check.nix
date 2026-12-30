@@ -31,7 +31,7 @@ let
             "github"
             "notes"
           ]
-        ) (builtins.fromJSON unit.environment.TOOL_SERVER_CONNECTIONS)
+        ) (builtins.fromJSON (unit.environment.TOOL_SERVER_CONNECTIONS or "[]"))
       );
     };
   extend =
@@ -104,6 +104,31 @@ in
           name = "assistant-models-assertion-general-seed";
           drv = modelsCheck "assistant-models-assertion-general" (extend {
             homelab.assistant.models.homelab-general.meta.toolIds = [ "server:fleet" ];
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-fleet-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-fleet-seed";
+          drv = modelsCheck "assistant-models-assertion-fleet" (extend {
+            homelab.assistant.toolServers = lib.mkForce (
+              removeAttrs acer.config.homelab.assistant.toolServers [ "fleet" ]
+            );
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-notes-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-notes-seed";
+          drv = modelsCheck "assistant-models-assertion-notes" (extend {
+            homelab.assistant.toolServers = lib.mkForce (
+              removeAttrs acer.config.homelab.assistant.toolServers [ "notes" ]
+            );
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-legacy-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-legacy-seed";
+          drv = modelsCheck "assistant-models-assertion-legacy" (extend {
+            homelab.assistant.models.homelab-ops.params.function_calling = lib.mkForce "legacy";
           });
           expectedBuilderLogEntries = [ "toolIds" ];
         };

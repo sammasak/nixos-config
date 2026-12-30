@@ -64,7 +64,7 @@ in
             system = "You are the homelab's assistant. Hosts: lenovo (deployer), acer-swift (always on), black-pi (monitoring), msi-ms7758 and asus-b460m (off at night). The factory is the agents that turn GitHub issues into merged PRs. Answer live questions from your tools, never from memory.";
           };
           meta = {
-            description = "The local model with the fleet, notes and GitHub tools.";
+            description = "The local model with the fleet and notes tools, and GitHub when it is declared.";
             toolIds =
               map
                 (
