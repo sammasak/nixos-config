@@ -24,10 +24,11 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         worker-start =
-          assert expect "acer declares the slots dev1, dev2, pi1 and pi2 (${toString slots})" (
+          assert expect "acer declares the slots dev1, dev2, dev3, pi1 and pi2 (${toString slots})" (
             lib.all (s: lib.elem s slots) [
               "dev1"
               "dev2"
+              "dev3"
               "pi1"
               "pi2"
             ]

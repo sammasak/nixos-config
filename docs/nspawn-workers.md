@@ -2,7 +2,7 @@
 
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
 configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
-`agent-run` starts for one headless task, `ticket1`, which `agent-run --local` starts for one local Pi ticket, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
+`agent-run` starts for one headless task, `ticket1`, which `agent-run --local` starts for one local Pi ticket, `dev1`, `dev2` and `dev3`, long-lived ones entered from a Herdr pane (below), and
 `pi1` and `pi2`; on msi-ms7758, asus-b460m and lenovo `dev1` and `dev2`.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
@@ -200,7 +200,7 @@ after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is l
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
-`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of acer, msi and lenovo and on asus's dev1 alone, msi and asus inside their power window and lenovo, the picker's own host, in the fleet's night (21:00 to 08:30) alone, for
+`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on acer's dev1 to dev3, dev1 and dev2 of msi and lenovo and on asus's dev1 alone, msi and asus inside their power window and lenovo, the picker's own host, in the fleet's night (21:00 to 08:30) alone, for
 `implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's dev1 has no GPU device and its 4 GiB `environments.slice`
 kills a job's build that outgrows it before Paddock feels it. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
 repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
