@@ -1,7 +1,7 @@
 """pkgs/flake-check's morning mode (#2514) on fake git and nix: a check whose drvPath has a pass row in passes.tsv is
 reused and not built, a failed row is no pass, a changed drvPath builds again; each build appends its row (drvPath,
 check, result, sha, seconds) with --max-jobs; the one line names built, reused and the result; a failed evaluation is
-result=fail with nothing built; no build takes the heavy lock when everything is reused.
+result=fail with nothing built; a failed ls-remote, clone or fetch is result=unknown and exit 1; no build takes the heavy lock when everything is reused.
 Run: python3 scripts/test-flake-check-morning.py FLAKE_CHECK"""
 
 import importlib.machinery
@@ -16,11 +16,14 @@ import tempfile
 from gate_probe import check, finish
 
 HEAD = "c" * 40
+UNKNOWN = "gate=morning sha=unknown built=0 reused=0 result=unknown"
 FAKE = r'''import json, os, pathlib, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps([name, *args]) + "\n")
 if name == "git":
+    if args[0] == os.environ.get("FAKE_GIT_FAIL"):
+        sys.exit(128)
     if args[0] == "ls-remote":
         print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
     elif args[0] == "clone":
@@ -48,7 +51,7 @@ def load(path):
     return mod
 
 
-def morning(fc, t, drvs, *extra, **env):
+def morning(fc, t, drvs, *extra, state="state", **env):
     bin_ = t / "bin"
     bin_.mkdir(exist_ok=True)
     for n in ("git", "nix"):
@@ -56,7 +59,7 @@ def morning(fc, t, drvs, *extra, **env):
         (bin_ / n).chmod(0o755)
     log = t / "log"
     log.write_text("")
-    p = subprocess.run([sys.executable, fc, "morning", "--repo", "r", "--state", str(t / "state"), *extra],
+    p = subprocess.run([sys.executable, fc, "morning", "--repo", "r", "--state", str(t / state), *extra],
                        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "FAKE_LOG": str(log),
                             "FAKE_HEAD": HEAD, "FAKE_DRVS": json.dumps(drvs), **env},
                        capture_output=True, text=True)
@@ -105,6 +108,11 @@ def main():
         p, builds = morning(fc, t, drvs, FAKE_EVAL_FAIL="1")
         check(p.returncode == 0 and f"gate=morning sha={HEAD} built=0 reused=0 result=fail" in p.stdout
               and not builds, "a failed evaluation is red with nothing built")
+
+        for step, state in (("ls-remote", "state"), ("clone", "fresh"), ("fetch", "state")):
+            p, builds = morning(fc, t, drvs, state=state, FAKE_GIT_FAIL=step)
+            check(p.returncode != 0 and p.stdout.splitlines()[-1:] == [UNKNOWN] and not builds,
+                  f"a failed {step} prints the unknown line and exits non-zero: {p.returncode} {p.stdout!r}")
     finish()
 
 

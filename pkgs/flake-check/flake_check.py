@@ -36,7 +36,8 @@ flake-check morning --repo URL --state DIR [--system S] [--max-jobs N] [--light-
     the changed-only gate on origin/main, in the calling unit: the worktree at main, the checks' drvPaths evaluated
     under the light lock, each check whose drvPath has a pass in STATE/passes.tsv (drvPath, check, result, sha,
     seconds) reused, the rest built one at a time with --max-jobs N under the heavy lock and appended to the table;
-    prints `gate=morning sha=SHA built=N reused=M result=pass|fail` and exits 0 on a red gate too."""
+    prints `gate=morning sha=SHA built=N reused=M result=pass|fail` and exits 0 on a red gate too;
+    a failed ls-remote, clone or fetch prints `gate=morning sha=unknown built=0 reused=0 result=unknown` and exits 1."""
 
 from __future__ import annotations
 
@@ -418,8 +419,12 @@ def flocked(path: str | None) -> Iterator[None]:
 
 def morning(repo: str, state_dir: pathlib.Path, system: str, max_jobs: int, light: str | None,
             heavy: str | None) -> int:
-    head = main_head(repo)
-    prepare(repo, state_dir, head)
+    try:
+        head = main_head(repo)
+        prepare(repo, state_dir, head)
+    except (SystemExit, subprocess.CalledProcessError):
+        print("gate=morning sha=unknown built=0 reused=0 result=unknown", flush=True)
+        raise
     tree, table = state_dir / "tree", state_dir / "passes.tsv"
     with flocked(light):
         out = subprocess.run(["nix", "eval", "--json", f".#checks.{system}", "--apply",

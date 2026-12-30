@@ -2,7 +2,9 @@
 let
   acer = config.flake.nixosConfigurations.acer-swift.config;
   start = acer.systemd.services.flake-check.serviceConfig.ExecStart;
-  msi = config.flake.nixosConfigurations.msi-ms7758.config.systemd;
+  msiConfig = config.flake.nixosConfigurations.msi-ms7758.config;
+  msi = msiConfig.systemd;
+  sw = "/run/current-system/sw";
 in
 {
   perSystem =
@@ -28,6 +30,13 @@ in
               && lib.hasInfix " --max-jobs 2 --light-lock /run/work-locks/light-work.lock --lock /run/work-locks/heavy-work.lock" msi.services.morning-gate.serviceConfig.ExecStart
             )
             "flake-check-runner: msi's morning lane runs at 08:35, five minutes into its power window, under its light and heavy work locks with --max-jobs 2 (#2514)";
+          assert lib.assertMsg
+            (
+              lib.elem sw acer.systemd.services.flake-check.path
+              && lib.elem sw msi.services.morning-gate.path
+              && lib.elem msiConfig.programs.ssh.package msiConfig.environment.systemPackages
+            )
+            "flake-check-runner: msi's morning-gate path carries ${sw}, as acer's flake-check.service does, so git's https-to-ssh rewrite finds ssh (#2538)";
           assert lib.assertMsg (!acer.systemd.services.flake-check.restartIfChanged)
             "flake-check-runner: an acer deploy must never stop or start a running gate; the next timer run picks the new unit up (#2424)";
           pkgs.runCommand "flake-check-runner" { nativeBuildInputs = [ pkgs.python3 ]; } ''

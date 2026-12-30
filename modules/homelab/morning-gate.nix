@@ -24,6 +24,7 @@ in
         path = [
           config.nix.package
           pkgs.git
+          "/run/current-system/sw"
         ];
         serviceConfig = {
           Type = "oneshot";
