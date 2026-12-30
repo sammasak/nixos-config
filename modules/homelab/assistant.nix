@@ -147,6 +147,15 @@ let
       inherit (s) spec;
     };
   env = config.systemd.services.assistant.environment;
+  called = lib.filter (l: lib.elem config.networking.hostName l.from) (
+    lib.attrValues config.sam.fleet.listeners
+  );
+  unlisted = lib.attrNames (
+    lib.filterAttrs (
+      _: s:
+      !lib.hasPrefix "http://127.0.0.1:" s.url && !lib.any (l: lib.hasPrefix "${l.url}/" s.url) called
+    ) cfg.toolServers
+  );
   forbidden =
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
@@ -181,7 +190,7 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected for every chat (no toolIds in DEFAULT_MODEL_METADATA): the admin picks one per chat, or picks a preset whose meta.toolIds attach some (acer's homelab-ops: fleet, notes and GitHub). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected for every chat (no toolIds in DEFAULT_MODEL_METADATA): the admin picks one per chat, or picks a preset whose meta.toolIds attach some (acer's homelab-ops: fleet, notes and GitHub). Each is on loopback or a sam.fleet.listeners entry this host calls, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port, or on this host's output to the listener's address and port; each runs in its own expendable slice, outside assistant.service's cap, on this host or the listener's.";
       type = types.attrsOf (
         types.submodule {
           options = {
@@ -193,8 +202,8 @@ in
               description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
             };
             url = mkOption {
-              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
-              description = "The server's base URL, on loopback.";
+              type = types.strMatching "http://[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+:[0-9]+(/.*)?";
+              description = "The server's base URL: on loopback, or under the url of a sam.fleet.listeners entry whose from names this host (asserted).";
             };
             path = mkOption {
               type = types.str;
@@ -330,6 +339,10 @@ in
       {
         assertion = !lib.any forbidden (lib.attrNames env);
         message = "homelab.assistant: assistant.service's environment sets a trusted header, an Ollama URL or a provider key (${toString (lib.filter forbidden (lib.attrNames env))}); sign-in is Authentik OIDC and the only model backend is the llm-gateway.";
+      }
+      {
+        assertion = unlisted == [ ];
+        message = "homelab.assistant: the tool servers ${toString unlisted} are neither on loopback nor under the url of a sam.fleet.listeners entry whose from names ${config.networking.hostName}, so no firewall rule admits this host and modules/homelab/assistant-port.nix guards no port for them.";
       }
     ];
   };
