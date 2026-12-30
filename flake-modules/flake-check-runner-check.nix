@@ -27,9 +27,26 @@ in
           assert lib.assertMsg
             (
               msi.timers.morning-gate.timerConfig.OnCalendar == "Mon-Fri 11:05:00"
-              && lib.hasInfix " --max-jobs 2 --light-lock /run/work-locks/light-work.lock --lock /run/work-locks/heavy-work.lock" msi.services.morning-gate.serviceConfig.ExecStart
+              && lib.hasInfix " --max-jobs 1 --light-lock /run/work-locks/light-work.lock --lock /run/work-locks/heavy-work.lock" msi.services.morning-gate.serviceConfig.ExecStart
             )
-            "flake-check-runner: msi's morning lane runs at 11:05, five minutes into its power window, under its light and heavy work locks with --max-jobs 2 (#2514)";
+            "flake-check-runner: msi's morning lane runs at 11:05, five minutes into its power window, under its light and heavy work locks with --max-jobs 1 (#2514, #2546)";
+          assert lib.assertMsg
+            (
+              lib.getAttrs [
+                "Slice"
+                "OOMScoreAdjust"
+                "Nice"
+                "MemoryHigh"
+                "MemoryMax"
+              ] msi.services.morning-gate.serviceConfig == {
+                Slice = "heavy.slice";
+                OOMScoreAdjust = 600;
+                Nice = 10;
+                MemoryHigh = "8G";
+                MemoryMax = "9G";
+              }
+            )
+            "flake-check-runner: msi's morning-gate runs in heavy.slice at the gate's OOM score and Nice, capped at 9G of msi's 15.5G so 6G stay for the host and its slots (#2546)";
           assert lib.assertMsg
             (
               lib.elem sw acer.systemd.services.flake-check.path

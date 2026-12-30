@@ -13,7 +13,7 @@ let
   at = lib.head clock * 60 + lib.last clock + 5;
 in
 {
-  options.homelab.morningGate.enable = lib.mkEnableOption "the morning lane (#2514): five minutes after the host's wake on its power-window days, the changed-only gate on nixos-config's origin/main, building only the checks whose drvPath has no recorded pass, under the light and heavy work locks with --max-jobs 2; no deploy reads its verdict yet";
+  options.homelab.morningGate.enable = lib.mkEnableOption "the morning lane (#2514): five minutes after the host's wake on its power-window days, the changed-only gate on nixos-config's origin/main, building only the checks whose drvPath has no recorded pass, under the light and heavy work locks with --max-jobs 1 in heavy.slice, the unit capped at 9G; an empty pass table builds nothing (result=unknown reason=no-baseline, #2546); no deploy reads its verdict yet";
 
   config = lib.mkIf config.homelab.morningGate.enable {
     systemd = {
@@ -29,7 +29,11 @@ in
         serviceConfig = {
           Type = "oneshot";
           User = user;
+          Slice = "heavy.slice";
+          OOMScoreAdjust = 600;
           Nice = 10;
+          MemoryHigh = "8G";
+          MemoryMax = "9G";
           TimeoutStartSec = "3h";
           ExecStart = lib.escapeShellArgs [
             (lib.getExe runner)
@@ -39,7 +43,7 @@ in
             "--state"
             dir
             "--max-jobs"
-            "2"
+            "1"
             "--light-lock"
             "/run/work-locks/light-work.lock"
             "--lock"
