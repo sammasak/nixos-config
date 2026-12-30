@@ -4,7 +4,9 @@ host, reap the slots whose claimed job is finished and free them once their pane
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per free
 slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
 head graded 9 or more and main in each --prove host's idle prove pane (two or more due PRs of one repo as one
-`--batch` proof in pool order), then post Prove: and Main: on each PR; a proof
+`--batch` proof in pool order), each PR read open again just before, then post Prove: and Main: on each PR; a
+proof whose prove-pr.py argv names a PR of a --repo that is no longer among the open items gets ctrl+c in its pane
+when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527); a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
 tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main),
 one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
@@ -70,6 +72,7 @@ LIMITED = {"implement", "fix"}
 DEPLOY = f"{AUTHOR}/nixos-config"
 PROVEN = {f"{AUTHOR}/herman", DEPLOY}
 SHELLS = {"fish", "bash", "zsh", "sh"}
+VALUED = {"--check", "--remote", "--workdir", "--lock", "--proof-lock", "--timeout", "--total", "--carry", "--head"}
 ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
@@ -190,6 +193,7 @@ class Host:
     idle: set[str] = field(default_factory=set)
     roots: dict[str, str] = field(default_factory=dict)
     machines: dict[str, str] = field(default_factory=dict)
+    proving: dict[str, tuple[str, list[int]]] = field(default_factory=dict)
 
 
 def log(msg: str) -> None:
@@ -351,6 +355,22 @@ def read_ended(repo: str, sids: set[str]) -> list[Item]:
     return out
 
 
+def proving(argv: list[str]) -> tuple[str, list[int]] | None:
+    at = next((i for i, a in enumerate(argv) if a.rpartition("/")[2] == "prove-pr.py"), None)
+    if at is None:
+        return None
+    rest, words = argv[at + 1:], list[str]()
+    while rest:
+        a = rest.pop(0)
+        if a in VALUED:
+            rest = rest[1:]
+        elif not a.startswith("--"):
+            words.append(a)
+    if len(words) < 2 or not NAME.fullmatch(words[0]) or not all(ISSUE.fullmatch(w) for w in words[1:]):
+        return None
+    return words[0], [int(w) for w in words[1:]]
+
+
 def read_host(host: str, slots: list[str]) -> Host:
     out = Host()
     try:
@@ -366,6 +386,8 @@ def read_host(host: str, slots: list[str]) -> Host:
                 out.idle.add(pane)
             for proc in procs:
                 argv = [str(a) for a in proc.get("argv") or []]
+                if (got := proving(argv)) is not None:
+                    out.proving[pane] = got
                 if proc["name"] == "machinectl" and "shell" in argv:
                     out.tails[pane] = argv[argv.index("-c") + 2:] if "-c" in argv else []
                     for a in argv:
@@ -982,9 +1004,16 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
                         "edge": ["slot", "free", kind]},
                        *(swapped if kind == "implement" else [])])
+    open_prs = {it.key for it in items if it.pr}
     for host in prove:
         h, due = hosts.get(host), [it for k, it in pool if k == "prove" and it.key not in taken
                                    and it.repo not in merged]
+        inflight = h.proving.get(h.roots.get("prove", "")) if h else None
+        if inflight and f"{AUTHOR}/{inflight[0]}" in repos and (
+                gone := [n for n in inflight[1] if f"{AUTHOR}/{inflight[0]}#{n}" not in open_prs]):
+            groups.append([{"slot": f"{host}-prove", "job": "prove", "item": f"{AUTHOR}/{inflight[0]}#{gone[0]}",
+                            "do": "interrupt", "host": host, "pane": h.roots["prove"], "prs": gone}])
+            continue
         if h is None or not due:
             continue
         batch = [it for it in due if it.repo == due[0].repo]
@@ -1000,10 +1029,18 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                 main=proof.main) if len(batch) == 1 else
                    PROVE_BATCH.format(repo=proof.repo.split("/")[1], host=host, main=proof.main,
                                       members=" ".join(f"{it.number} {it.sha}" for it in batch)))
-        groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command},
+        groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command,
+                        "prs": [it.number for it in batch]},
                        *({**ctx, "item": it.key, "do": "comment", "edge": ["work-item", "mergeable", "prove"],
                           "body": f"Prove: {host} (head {it.sha})\nMain: {it.main}"} for it in batch)])
     return groups
+
+
+def pr_state(repo: str, n: int) -> str:
+    got = parse(["gh", "api", f"repos/{repo}/pulls/{n}"])
+    if not isinstance(got, dict) or not isinstance(got.get("state"), str):
+        raise Failed(f"gh api repos/{repo}/pulls/{n}: no state")
+    return str(got["state"])
 
 
 def session(machine: list[str], pane: str) -> bool:
@@ -1050,7 +1087,15 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
             raise Stuck(str(e)) from e
+    elif step["do"] == "interrupt":
+        if not (shut := [n for n in step["prs"] if pr_state(repo, n) != "open"]):
+            log(f"{step['host']}: the proof in {step['pane']} is of open PRs {step['prs']}, not interrupted")
+            return
+        log(f"{step['host']}: {repo} {shut} not open, ctrl+c to the proof in {step['pane']}")
+        run([*machine, "pane", "send-keys", step["pane"], "ctrl+c"])
     elif step["do"] == "launch":
+        if step.get("job") == "prove" and (shut := [n for n in step["prs"] if pr_state(repo, n) != "open"]):
+            raise Failed(f"{step['item']}: {repo} {shut} not open since the tick's read, no proof started")
         pane = step["pane"]
         if pane is None:
             created = parse([*machine, "workspace", "create", "--label", step["slot"].rpartition("-")[2],
