@@ -576,7 +576,7 @@ with tempfile.TemporaryDirectory() as t:
     for extra, what in (((), "a proof"), (("--batch",), "a --batch proof")):
         check(f"with --eval-lock {what} runs its selection, outputs, toplevels and live evals with --lock free and its "
               "build holding it (#2469)",
-              held_by(lambda: prove(tmp, "nixos-config", bare, [35], [], (*extra, "--eval-lock", str(tmp / "light.lock")))),
+              held_by(lambda extra=extra: prove(tmp, "nixos-config", bare, [35], [], (*extra, "--eval-lock", str(tmp / "light.lock")))),
               (0, [("free", "live"), ("free", "outputs"), ("free", "selection"), ("free", "toplevels"),
                    ("locked", "build")]))
     nix_runs.unlink(missing_ok=True)
