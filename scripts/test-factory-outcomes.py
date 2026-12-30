@@ -2526,6 +2526,9 @@ def check_delivery_positive(fo, src, shas):
                                          "closingIssuesReferences": {"totalCount": 1, "nodes": [{
                                              "number": 59, "comments": {"nodes": base["closingIssuesReferences"][
                                                  "nodes"][0]["comments"]["nodes"] + say(*issue)}}]}}
+    pruned = fo.State({}, set())
+    pruned.sudo_from, pruned.sudo_through = fo_epoch("2026-12-21T07:00:00+00:00"), now - 120
+    fo.prune_sudo(pruned, fo_epoch("2026-12-21T08:30:00+00:00"))
     cases = {
         "missing host": (verdict(checks={"acer-swift": good["acer-swift"]})[0], "unverified"),
         "stale sha without M": (verdict(checks={**good, "black-pi": entry(c1, "10:30")})[0], "unverified"),
@@ -2562,6 +2565,7 @@ def check_delivery_positive(fo, src, shas):
         "deploy journal unread": (verdict(read=False)[0], "unknown"),
         "sudo read starts after the claim": (verdict(span=(fo_epoch("2026-12-21T08:30:00+00:00"), now - 120))[0],
                                              "unknown"),
+        "sudo lines pruned past the claim": (verdict(state=pruned)[0], "unknown"),
         "sudo read stops before the delivery": (verdict(span=(fo_epoch("2026-12-21T07:00:00+00:00"),
                                                               fo_epoch("2026-12-21T10:00:00+00:00")))[0], "unknown"),
         "unsigned machine lines": (verdict(with_c([(f"Grade: 9/10 (head {head})\nEvidence: by hand", "08:50")]))[0],

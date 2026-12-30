@@ -1186,6 +1186,14 @@ def read_sudo(state: State, loki: str | None, now: float) -> bool:
     return True
 
 
+def prune_sudo(state: State, since: float) -> None:
+    """Drop the sudo lines before since and move the covered span's start up to it, so a span start older than the
+    kept lines never reads as covered."""
+    state.sudo = [x for x in state.sudo if x[0] >= since]
+    if state.sudo_from is not None:
+        state.sudo_from = max(state.sudo_from, since)
+
+
 def reading(pr: dict[str, Any], host: str, loop: Loop, clone: pathlib.Path) -> dict[str, Any]:
     """The host's own reading of the merge from its .live entry for the PR: pass only for an entry naming its own
     Live-check (not the batch's), result pass, at or after the merge, on a sha holding the merge, with no live=fail of a
@@ -1496,7 +1504,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.sudo_loki:
         out.add("factory_outcomes_source_failed", 0 if read_sudo(state, a.sudo_loki, now.timestamp()) else 1,
                 source="sudo-journal")
-    state.sudo = [x for x in state.sudo if x[0] >= since]
+    prune_sudo(state, since)
     rows: dict[tuple[str, int, str], dict[str, Any]] = {}
     actors: dict[str, dict[str, int]] = {}
     merged: list[tuple[str, str, float, list[str]]] = []
