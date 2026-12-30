@@ -729,7 +729,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "review"
             relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
                           and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
-            proved = bool(m) and not passed or fresh or it.main in proved_on(it)
+            proved = (bool(m) and not passed and not (desc.startswith("UNKNOWN") and tries(it, "Prove")[it.main] < 2)
+                      or fresh or it.main in proved_on(it))
             return "prove" if relive else None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
