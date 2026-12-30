@@ -116,7 +116,8 @@ in
 
       services.alert-finding = {
         description = "Pi's findings on the queued homelab-alerts pages";
-        startLimitBurst = 40;
+        startLimitIntervalSec = 10;
+        startLimitBurst = 100;
         path = [
           pkgs.pi-coding-agent
           pkgs.curl

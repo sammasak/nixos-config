@@ -6,7 +6,13 @@ let
   unit = lenovo.config.systemd.units."alert-finding.service".text;
   pathUnit = lenovo.config.systemd.units."alert-finding.path".text;
   fromModule = lib.any (d: d.file == module) lenovo.options.systemd.services.definitionsWithLocations;
-  driver = lib.removePrefix "'" (lib.head (lib.splitString " " svc.serviceConfig.ExecStart));
+  driver = lib.head (lib.splitString " " svc.serviceConfig.ExecStart);
+  client = lib.last (
+    lib.init (
+      lib.splitString " " lenovo.config.systemd.services.alert-finding-listen.serviceConfig.ExecStart
+    )
+  );
+  rules = lib.filter (lib.hasInfix " alert-finding alert-finding ") lenovo.config.systemd.tmpfiles.rules;
 in
 {
   perSystem =
@@ -15,12 +21,19 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         alert-finding-start-limit =
           assert lib.assertMsg fromModule "alert-finding.service on lenovo is not defined by ${module}";
-          assert lib.assertMsg (lib.hasInfix "\nStartLimitBurst=40\n" unit)
-            "lenovo's alert-finding.service keeps the default start limit, so a burst of pages fails it";
+          assert lib.assertMsg (
+            lib.hasInfix "\nStartLimitBurst=100\n" unit && lib.hasInfix "\nStartLimitIntervalSec=10\n" unit
+          ) "lenovo's alert-finding.service keeps the default start limit, so a burst of pages fails it";
           assert lib.assertMsg
             (lib.hasInfix "\nPathExistsGlob=/var/lib/alert-finding/inbox/*.json\n" pathUnit)
             "lenovo's alert-finding.path does not fire again on a page left in the inbox after a drain";
-          pkgs.writeText "alert-finding-start-limit" (unit + pathUnit);
+          assert lib.assertMsg
+            (lib.elem "d /var/lib/alert-finding/inbox 0750 alert-finding alert-finding -" rules)
+            "lenovo creates no inbox for alert-finding";
+          pkgs.runCommand "alert-finding-start-limit" { } ''
+            grep -qF 'alert-finding enqueue /var/lib/alert-finding/inbox' ${client}
+            touch $out
+          '';
 
         alert-finding-burst = pkgs.testers.runNixOSTest {
           name = "alert-finding-burst";
@@ -32,12 +45,7 @@ in
             };
             users.groups.alert-finding = { };
             systemd = {
-              tmpfiles.rules = [
-                "d /var/lib/alert-finding 0750 alert-finding alert-finding -"
-                "d /var/lib/alert-finding/queue 0750 alert-finding alert-finding -"
-                "d /var/lib/alert-finding/inbox 0750 alert-finding alert-finding -"
-                "f /run/burst-ntfy-auth 0600 root root - Authorization: Bearer none"
-              ];
+              tmpfiles.rules = rules ++ [ "f /run/burst-ntfy-auth 0600 root root - Authorization: Bearer none" ];
               services.alert-finding = {
                 inherit (svc) description path unitConfig;
                 serviceConfig = svc.serviceConfig // {
@@ -79,7 +87,7 @@ in
                 machine.succeed("install -d -o alert-finding -g alert-finding /var/lib/alert-finding/stage; "
                                 + "; ".join(enqueue(f"a{i}", "/var/lib/alert-finding/stage") for i in range(20)))
                 machine.succeed("cd /var/lib/alert-finding; start=$(date +%s%N); "
-                                + "for f in stage/*.json; do setpriv --reuid=alert-finding --regid=alert-finding --clear-groups mv $f inbox/; sleep 0.03; done; "
+                                + "setpriv --reuid=alert-finding --regid=alert-finding --clear-groups sh -c 'for f in stage/*.json; do mv $f inbox/; done'; "
                                 + "test $(( $(date +%s%N) - start )) -lt 1000000000")
                 settled()
                 assert handled("a") == {f"a{i}" for i in range(20)}, handled("a")

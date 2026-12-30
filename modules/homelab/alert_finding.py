@@ -318,22 +318,29 @@ def deliver(io: Io, state: State, item: Queued, path: Path, now: float) -> None:
     path.unlink(missing_ok=True)
 
 
-def drain(cfg: Config, io: Io, now: float) -> None:
-    queue = cfg.state / "queue"
-    with open(cfg.state / "lock", "w") as lock:
+def intake(state_dir: Path) -> None:
+    queue = state_dir / "queue"
+    with open(state_dir / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = State.load(cfg.state / "state.json")
-        ready: bool | None = None
-        waiting: list[str] = []
-        items: list[tuple[Path, Queued]] = []
         held = len(list(queue.glob("*.json")))
-        for path in sorted((cfg.state / "inbox").glob("*.json"), key=lambda p: p.stat().st_mtime):
+        for path in sorted((state_dir / "inbox").glob("*.json"), key=lambda p: p.stat().st_mtime):
             if held >= QUEUE_CAP:
                 log(f"{path.stem}: the queue holds {QUEUE_CAP} alerts, dropped")
                 path.unlink(missing_ok=True)
                 continue
             path.replace(queue / path.name)
             held += 1
+
+
+def drain(cfg: Config, io: Io, now: float) -> None:
+    queue = cfg.state / "queue"
+    intake(cfg.state)
+    with open(cfg.state / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = State.load(cfg.state / "state.json")
+        ready: bool | None = None
+        waiting: list[str] = []
+        items: list[tuple[Path, Queued]] = []
         for path in sorted(queue.glob("*.json"), key=lambda p: p.stat().st_mtime):
             try:
                 items.append((path, Queued.load(path.read_text())))
@@ -404,6 +411,7 @@ def main() -> int:
         ap.add_argument(f"--{name}", required=True)
     args = ap.parse_args(sys.argv[2:] if sys.argv[1:2] == ["drain"] else sys.argv[1:])
     state = Path(args.state)
+    intake(state)
     creds = os.environ.get("CREDENTIALS_DIRECTORY", "")
     agent = state / "pi"
     agent.mkdir(exist_ok=True)
