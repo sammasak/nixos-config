@@ -2030,6 +2030,27 @@ def check_prove(tmp):
               ("comment", f"{repo}#24", f"Prove: acer-swift (head {heads[3]})\nMain: {MAIN}")],
           f"a head that passed on an older main is carried alone before the batch of the others, which waits "
           f"({steps(r)}, {r.err[-300:]})")
+    hot = five((1, 2, 3, 4, 5), carry=3)
+    hot["pulls"][repo][4]["labels"] = [{"name": "hotfix"}]
+    r = run(tmp, hot, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == [
+              ("launch", f"{repo}#25", PROVE_CMD.replace("nixos-config 21", "nixos-config 25").replace(HEAD, heads[4])),
+              ("comment", f"{repo}#25", f"Prove: acer-swift (head {heads[4]})\nMain: {MAIN}")],
+          f"a hotfix PR is proved before an ordinary head's carry ({steps(r)}, {r.err[-300:]})")
+    hot = five((1, 2, 3, 4, 5))
+    for k in (3, 4):
+        hot["pulls"][repo][k]["labels"] = [{"name": "hotfix"}]
+    r = run(tmp, hot, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r)[:1] == [("launch", f"{repo}#24", batch((24, heads[3]), (25, heads[4])))]
+          and len(steps(r)) == 3, f"the hotfix PRs form their own batch before older graded PRs ({steps(r)}, {r.err[-300:]})")
+    herd = five((1, 2, 3, 4, 5), carry=3)
+    herd["issues"] = {"sammasak/herman": [issue(20, 1, "agent:pool-running")]}
+    herd["pulls"] = {"sammasak/herman": [{**x, "head": {**x["head"], "ref": "pool/herman-20"}} for x in herd["pulls"][repo]]}
+    herd["comments"] = {k.replace(repo, "sammasak/herman"): v for k, v in herd["comments"].items()}
+    r = run(tmp, herd, slots=[slot("dev1")], args=("--repo", "sammasak/herman", *prove[2:]))
+    check(r.rc == 0 and "--carry" not in json.dumps(steps(r)) and [x[1] for x in steps(r)][:1] == ["sammasak/herman#21"]
+          and len(steps(r)) == 5, f"a herman head that passed on an older main is batched, never carried alone "
+                                  f"({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
     check(r.rc == 0 and "--carry" not in json.dumps(steps(r)) and len(steps(r)) == 5,
           f"without --merge nothing is carried and the four oldest graded start one batch ({steps(r)}, {r.err[-300:]})")
@@ -2224,9 +2245,10 @@ def check_merge(tmp):
                                                 comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")])
     again = go(twice, a=args[:-1])
     check([p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"] and not r.merges()
+          and [p["command"] for p in r.plan if p["do"] == "launch"] == [PROVE_CMD]
           and not [p for p in again.plan if p.get("job") == "prove"],
-          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it, "
-          f"not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
+          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it "
+          f"in full, with no carry, not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
     window = ready()
     window["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     window["comments"][f"{MERGE_REPO}#21"] = [claim(10, "pi2", "review"),
@@ -2540,6 +2562,16 @@ def check_merge(tmp):
                              statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
           f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
+    older = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
+    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
+    for what, st, want in [("a passing", status(main=OLD_MAIN), carry),
+                           ("a failed", status("failure", main=OLD_MAIN), PROVE_CMD),
+                           ("an UNKNOWN", status(main=OLD_MAIN, unknown=True), PROVE_CMD)]:
+        r = run(tmp, merged_main([*graded_old, older], statuses=[st]), slots=[REVIEWER, slot("pi1", ["review"])],
+                args=args[:-1])
+        check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [want],
+              f"an ungraded merge head with {what} proof on an older main is proved "
+              f"{'by its carry' if want == carry else 'in full, never carried'} ({r.plan}, {r.err[-300:]})")
     r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
             args=args[:-1])
     check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
