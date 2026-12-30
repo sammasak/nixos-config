@@ -355,7 +355,7 @@ not comparable. The corrected counts are:
     reading. A hostless merge delivers at the merge.
   - `unverified`: none of the above.
 
-The exporter reads the sudo lines 6 h at a time into its state file. A delivery is covered only inside the span read
+The exporter reads the sudo lines from `--sudo-loki`, 6 h at a time, into its state file. A delivery is covered only inside the span read
 so far. The per-sha detail (actor evidence, each host's reading and batch, the state item, the interventions and gaps)
 is in `/var/lib/factory-outcomes/deliveries.json`, not in metric labels. Roll back the exporter alone to drop these
 series, and the legacy ones are unchanged.

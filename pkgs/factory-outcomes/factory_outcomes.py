@@ -1143,7 +1143,7 @@ def sudo_actions(loki: str, start: float, end: float) -> list[tuple[float, str, 
     q = urllib.parse.urlencode({"query": SUDO_QUERY, "start": str(int(start * 1e9)), "end": str(int(end * 1e9)),
                                 "limit": str(SUDO_LIMIT), "direction": "forward"})
     try:
-        with urllib.request.urlopen(f"{loki}/loki/api/v1/query_range?{q}", timeout=budget([loki, q], 20)) as r:
+        with urllib.request.urlopen(f"{loki}/loki/api/v1/query_range?{q}", timeout=budget([loki, q], 10)) as r:
             streams = json.loads(r.read())["data"]["result"]
         rows = [(int(ts) / 1e9, str(s["stream"].get("host", "")), str(line))
                 for s in streams for ts, line in s["values"]]
@@ -1166,7 +1166,7 @@ def sudo_actions(loki: str, start: float, end: float) -> list[tuple[float, str, 
 def read_sudo(state: State, loki: str | None, now: float) -> bool:
     """Read the next SUDO_STEP s of sudo lines after state.sudo_through (the first read starts SUDO_STEP s before now)
     up to SUDO_LAG s before now into state.sudo, the covered span [sudo_from, sudo_through] moved on only by a whole
-    read; actions older than `sudo_from` are dropped. False when Loki is not given or the read failed."""
+    read. False when Loki is not given (--sudo-loki) or the read failed."""
     if not loki:
         return False
     stop = now - SUDO_LAG
@@ -1448,6 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--now")
     p.add_argument("--transitions", type=pathlib.Path)
     p.add_argument("--evidence", type=pathlib.Path)
+    p.add_argument("--sudo-loki")
     p.add_argument("--max-pages", type=int, default=20)
     p.add_argument("--deadline-seconds", type=float, default=220)
     a = p.parse_args(argv)
@@ -1475,8 +1476,8 @@ def main(argv: list[str] | None = None) -> int:
     told = picker_journal(since)
     pk = None if told is None else picker(told)
     out.add("factory_outcomes_source_failed", 0 if pk is not None else 1, source="picker-journal")
-    if a.loki:
-        out.add("factory_outcomes_source_failed", 0 if read_sudo(state, a.loki, now.timestamp()) else 1,
+    if a.sudo_loki:
+        out.add("factory_outcomes_source_failed", 0 if read_sudo(state, a.sudo_loki, now.timestamp()) else 1,
                 source="sudo-journal")
     state.sudo = [x for x in state.sudo if x[0] >= since]
     rows: dict[tuple[str, int, str], dict[str, Any]] = {}

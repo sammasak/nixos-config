@@ -90,6 +90,8 @@ in
         "${dir}/factory-transitions.prom"
         "--evidence"
         "${dir}/deliveries.json"
+        "--sudo-loki"
+        listeners.loki.url
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
