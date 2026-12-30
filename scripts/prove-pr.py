@@ -22,7 +22,10 @@ legacyPackages pkgsDir package whose drvPath is new or differs from main's (#206
 per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529); a host whose eval
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
-ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
+ratchet. For nixos-config it first prints `stage-floor: 4` when a file the tree changes against origin/main
+matches factory_pick's PROTECTED or FLOOR, or it deletes a test or a flake-modules file, or the diff fails, else
+`stage-floor: 1` (ADR 0104, #2293; it binds nothing).
+A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
 docs Markdown but the generated docs/factory-states.md, no rule, skill or agent file) passes at once, no check run
 (#2073). It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
@@ -119,6 +122,7 @@ MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers",
 SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
 PKG_FILE = re.compile(r"flake-modules/pkgs-dir\.nix|pkgs/[^/]+/.+")
 PKGS = "legacyPackages.x86_64-linux.pkgsDir"
+TESTS = re.compile(r"(?:.*/)?(?:tests?/.+|test[-_][^/]+|[^/]+[-_]tests?\.[A-Za-z]+)|flake-modules/[^/]+\.nix")
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
@@ -144,6 +148,11 @@ _spec = importlib.util.spec_from_file_location(
 assert _spec is not None and _spec.loader is not None
 lane = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lane)
+_spec = importlib.util.spec_from_file_location(
+    "factory_pick", Path(__file__).resolve().parent.parent / "pkgs/factory-pick/factory_pick.py")
+assert _spec is not None and _spec.loader is not None
+pick = sys.modules["factory_pick"] = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pick)
 
 
 def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -190,6 +199,13 @@ def bounded(lock: str | None, cmd: str) -> list[str]:
 def defined(text: str, names: list[str]) -> list[tuple[int, str]]:
     return [(i, m.group(1)) for i, ln in enumerate(text.splitlines())
             if (m := re.match(r'\s*"?([A-Za-z0-9_-]+)"?\s*=', ln)) and m.group(1) in names]
+
+
+def stage_floor(clone: Path) -> int:
+    p = git(clone, "diff", "--no-renames", "--name-status", "origin/main", "HEAD")
+    rows = [ln.split("\t") for ln in p.stdout.splitlines()]
+    return 4 if p.returncode or any(pick.PROTECTED.fullmatch(r[-1]) or pick.FLOOR.fullmatch(r[-1])
+                                    or r[0] == "D" and TESTS.fullmatch(r[-1]) for r in rows) else 1
 
 
 def task_of(clone: Path, path: str) -> set[str]:
@@ -472,6 +488,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
     failed, unknown, extra, given = 0, list[str](), list[str](), [f"[{c}]" for c in cmds if c != PUSH_EVAL]
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    if repo == "nixos-config":
+        print(f"stage-floor: {stage_floor(clone)}")
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
         return 0, [], "", (0, 0, []), (0, 0, ())
