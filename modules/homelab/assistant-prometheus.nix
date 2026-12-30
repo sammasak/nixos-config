@@ -27,7 +27,7 @@ let
     name = "query";
     "in" = "query";
     required = true;
-    description = "A PromQL expression; a range selector is at most [1h] (seconds, minutes or 1h), and a subquery or any other bracket, a regex character class included, is refused; offset and @ move the window back. Hosts are the instance label, e.g. 100 * (1 - node_memory_MemAvailable_bytes{instance=\"acer-swift\"} / node_memory_MemTotal_bytes{instance=\"acer-swift\"}) is acer-swift's memory use in percent.";
+    description = "A PromQL expression; a range selector is 1s to 99s, 1m to 59m or 1h, and a subquery or any other bracket, a regex character class included, is refused; offset and @ move the window back. Hosts are the instance label, e.g. 100 * (1 - node_memory_MemAvailable_bytes{instance=\"acer-swift\"} / node_memory_MemTotal_bytes{instance=\"acer-swift\"}) is acer-swift's memory use in percent.";
     schema = {
       type = "string";
       minLength = 1;

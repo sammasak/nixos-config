@@ -118,9 +118,10 @@ acerPkgs.testers.runNixOSTest {
           print(f"PASS: prometheus_query answered {got['data']['result'][0]['metric']['version']}, as Prometheus does")
 
       with subtest("a rate over a range selector up to 1h answers"):
-          code, out = tool("prometheus-query?" + q(query="rate(prometheus_http_requests_total[1h])"))
-          assert code == "200" and json.loads(out)["status"] == "success", f"assistant-prometheus-vm: a 1h rate was refused: {code} {out[:200]}"
-          print("PASS: rate(...[1h]) answers")
+          for selector in ("1h", "30m", "59m", "5m", "90s"):
+              code, out = tool("prometheus-query?" + q(query=f"rate(prometheus_http_requests_total[{selector}])"))
+              assert code == "200" and json.loads(out)["status"] == "success", f"assistant-prometheus-vm: a {selector} rate was refused: {code} {out[:200]}"
+          print("PASS: rate(...) over [1h], [30m], [59m], [5m] and [90s] answers")
 
       with subtest("a range query answers a matrix ending now"):
           code, out = tool("prometheus-range?" + q(query="up", range="15m", step="1m"))
