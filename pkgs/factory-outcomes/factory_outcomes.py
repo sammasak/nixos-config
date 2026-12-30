@@ -267,8 +267,8 @@ ROWS = [r for r in TABLE.rows if r.machine == "work-item" and (r.state, r.event)
 PAIRS = [(r.state, r.next) for r in ROWS]
 OBSERVED = {(r.state, r.next): r for r in ROWS if r.owner not in FOREIGN
             and r.state != r.next and {r.state, r.next} <= set(ITEM_STATES) and PAIRS.count((r.state, r.next)) == 1}
-CAUSED = {(r.state, r.event, r.next): r for r in ROWS if r.owner not in FOREIGN and r.state != r.next
-          and r.next in ("fix", "mergeable") and r.state in ITEM_STATES and PAIRS.count((r.state, r.next)) > 1}
+CAUSED = {(r.state, r.event, r.next): r for r in ROWS
+          if r.state != r.next and r.next in ("fix", "mergeable") and PAIRS.count((r.state, r.next)) > 1}
 SILENT = set(PAIRS) - {(r.state, r.next) for r in ROWS if r.owner not in FOREIGN}
 SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in (*OBSERVED.values(), *CAUSED.values()) else r
                                  for r in TABLE.rows))
