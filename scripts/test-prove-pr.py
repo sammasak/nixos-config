@@ -44,7 +44,7 @@ if mode == "eval":
             print("outboom", file=sys.stderr)
             sys.exit(rc)
     print(json.dumps({n: None if n in names("outputs-null") else {
-        "drvPath": f"/nix/store/{n.replace(':', '-')}.drv", "outPath": f"/nix/store/{n.replace(':', '-')}-out"}
+        "drvPath": f"/nix/store/{n.replace(':', '-')}.drv", "out": f"/nix/store/{n.replace(':', '-')}-out"}
         for n in asked}))
 elif mode == "build":
     if (t / "build-hang").exists():
@@ -575,6 +575,9 @@ with tempfile.TemporaryDirectory() as t:
                              r'"git\+file:///\S+\?rev=[0-9a-f]{40}"; .* in \{ "foo" = t c\."foo"; \}', r)) for r in runs
            if r.startswith("eval")], [True])
     check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-3:-2], ["verdict: PASS"])
+    check("each output's set names no outPath, which nix --json would print as the bare path string (#2532)",
+          [bool(re.search(r"let v = \{ inherit \(x\) drvPath; out = x\.outPath; \};", r)) for r in runs
+           if r.startswith("eval")], [True])
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [36], [])
     check("a PR that edits no test gets no extra check and no eval",

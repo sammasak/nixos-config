@@ -121,7 +121,7 @@ CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
 TOPLEVEL = "nix eval --option builders '' --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
 OUTPUTS = ("let f = builtins.getFlake {ref}; c = f.checks.x86_64-linux; p = f.{pkgs}; t = x: let v = {{ inherit (x) "
-           "drvPath outPath; }}; r = builtins.tryEval (builtins.deepSeq v v); in if r.success then r.value else null; "
+           "drvPath; out = x.outPath; }}; r = builtins.tryEval (builtins.deepSeq v v); in if r.success then r.value else null; "
            "in {{ {body} }}")
 STATUS_MAX = 140
 CHUNK = 6
@@ -292,9 +292,9 @@ def outputs(clone: Path, lock: str, timeout: int, labels: list[str]) -> tuple[li
               + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * (not isinstance(got, dict))))
         if isinstance(got, dict):
             results |= {n: got.get(n) for n in part}
-    paths = {n: v["outPath"] for n, v in results.items() if isinstance(v, dict) and isinstance(v.get("outPath"), str)
+    paths = {n: v["out"] for n, v in results.items() if isinstance(v, dict) and isinstance(v.get("out"), str)
              and isinstance(v.get("drvPath"), str)}
-    drvs = {n: results[n]["drvPath"] for n in paths}
+    drvs = {n: v["drvPath"] for n, v in results.items() if n in paths and isinstance(v, dict)}
     lost = [n for n in labels if n not in results]
     gone = invalid(list(paths.values()))
     todo = [n for n in paths if gone is None or paths[n] in gone]
