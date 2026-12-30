@@ -309,12 +309,14 @@ ACTIONS = (("slot_reset", re.compile(r".*(?:worker-reset|\bsystemctl\b.*\b"
                                    r"|\bsystemctl\b.*\b(?:start|restart)\b.*\bdeploy-).*")),
            ("gate_stop", re.compile(r".*\bsystemctl\b.*\b(?:stop|kill|restart|disable|mask)\b"
                                     r".*(?:flake-check|prove|factory-pick|check-commit|gate).*")))
-KINDS = ("hand_merge", "hand_proof", "hand_reading", "steering", "gate_stop", "slot_reset", "recovery")
-GAPS = ("actor", "picker_journal", "sudo_journal", "deploy_journal", "thread", "claim")
+KINDS = ("hand_merge", "hand_proof", "hand_reading", "hand_commit", "steering", "gate_stop", "slot_reset", "recovery",
+         "privileged")
+GAPS = ("actor", "picker_journal", "sudo_journal", "deploy_journal", "thread", "claim", "targets")
+DONE = re.compile(r"Done: PR #[0-9]+ \(head ([0-9a-f]{40})\)")
 VERDICTS = ("unattended", "assisted", "unverified", "unknown", "excluded")
 ACTORS = ("picker", "coordinator", UNKNOWN)
 MERGE_GAP = 900.0
-SUDO_STEP, SUDO_LAG = 6 * 3600.0, 120.0
+SUDO_STEP, SUDO_LAG = 6 * 3600.0, 900.0
 
 
 @dataclass(frozen=True)
@@ -1104,7 +1106,7 @@ def picker(lines: list[tuple[float, str]]) -> Picker:
             continue
         try:
             s = json.loads(msg)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(s, dict) or not isinstance(s.get("item"), str):
             continue
@@ -1139,15 +1141,17 @@ def merge_actor(pr: dict[str, Any], key: str, pk: Picker | None) -> tuple[str, s
 
 def sudo_actions(loki: str, start: float, end: float) -> list[tuple[float, str, str, str]] | None:
     """(time, host, kind, command) of each sudo COMMAND= line in Loki's host journals from `start` to `end` by a user
-    not in AUTOMATED, of a kind in ACTIONS; None when Loki fails or answers SUDO_LIMIT lines (cut)."""
+    not in AUTOMATED: its kind in ACTIONS, else privileged; None when Loki fails, answers what is not streams or
+    answers SUDO_LIMIT lines (cut)."""
     q = urllib.parse.urlencode({"query": SUDO_QUERY, "start": str(int(start * 1e9)), "end": str(int(end * 1e9)),
                                 "limit": str(SUDO_LIMIT), "direction": "forward"})
     try:
         with urllib.request.urlopen(f"{loki}/loki/api/v1/query_range?{q}", timeout=budget([loki, q], 10)) as r:
             streams = json.loads(r.read())["data"]["result"]
-        rows = [(int(ts) / 1e9, str(s["stream"].get("host", "")), str(line))
-                for s in streams for ts, line in s["values"]]
-    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, subprocess.TimeoutExpired) as e:
+        rows = [(int(ts) / 1e9, str(typed(s["stream"], dict).get("host", "")), str(line))
+                for s in typed(streams, list) for ts, line in s["values"]]
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, http.client.HTTPException,
+            subprocess.TimeoutExpired) as e:
         print(f"factory-outcomes: sudo journal {loki}: {e}", file=sys.stderr)
         return None
     if len(rows) >= SUDO_LIMIT:
@@ -1157,9 +1161,8 @@ def sudo_actions(loki: str, start: float, end: float) -> list[tuple[float, str, 
     for at, host, line in rows:
         m = SUDO.match(line)
         if m and m.group(1) not in AUTOMATED:
-            kind = next((k for k, rx in ACTIONS if rx.fullmatch(m.group(2))), None)
-            if kind:
-                found.append((at, host, kind, m.group(2).strip()))
+            kind = next((k for k, rx in ACTIONS if rx.fullmatch(m.group(2))), "privileged")
+            found.append((at, host, kind, m.group(2).strip()))
     return found
 
 
@@ -1195,7 +1198,8 @@ def reading(pr: dict[str, Any], host: str, loop: Loop, clone: pathlib.Path) -> d
         return row | {"result": "missing"}
     at, sha, check = entry.get("at"), str(entry.get("sha") or "").lower(), entry.get("check")
     row |= {"sha": sha, "check": check, "at": at, "reading": entry.get("result")}
-    if not isinstance(at, NUM) or isinstance(at, bool) or entry.get("result") not in ("pass", "fail", "unknown"):
+    if not isinstance(at, NUM) or isinstance(at, bool) or not -1e12 < at < 1e12 \
+            or entry.get("result") not in ("pass", "fail", "unknown"):
         return row | {"result": "unknown"}
     if entry["result"] != "pass":
         return row | {"result": "fail" if entry["result"] == "fail" else "unverified"}
@@ -1211,32 +1215,34 @@ def reading(pr: dict[str, Any], host: str, loop: Loop, clone: pathlib.Path) -> d
     return row | {"result": "pass"}
 
 
-def interventions(pr: dict[str, Any], issue: list[dict[str, Any]], key: str, pk: Picker | None,
+def interventions(pr: dict[str, Any], issue: list[dict[str, Any]], keys: tuple[str, ...], pk: Picker | None,
                   actions: list[tuple[float, str, str, str]], start: float, end: float) -> dict[str, list[str]]:
     """The interventions of KINDS up to `end`: on the PR and on the closing issue from its claim (`issue`), a Live: line
     is a hand reading, a Prove: line the picker journal reaches and does not hold or a Prove-retry: without one for its
     head a hand proof, a
-    coordinator merge comment a hand merge, and any other comment that is not one the picker posted, a Picker merge
-    receipt (merge_actor reads it), machine lines or slot-signed a steer; a sudo action from `start` its kind."""
+    coordinator merge comment a hand merge, and any other comment that is neither one the picker posted, a Picker merge
+    receipt (merge_actor reads it) nor slot-signed (machine lines alone prove nothing: every comment is the owner's) a
+    steer, the last two only where the picker journal reaches (before it is the picker_journal gap); a sudo action from
+    `start` its kind."""
     found: dict[str, list[str]] = {}
-    sent = set() if pk is None else pk.comments.get(key, set())
+    sent = set() if pk is None else set().union(*(pk.comments.get(k, set()) for k in keys))
     proved: set[str] = set()
     for c in sorted([*thread(pr), *issue], key=lambda c: c.get("createdAt") or ""):
         body, at = (c.get("body") or "").strip(), c.get("createdAt") or ""
         if not body or not at or epoch(at) > end:
             continue
+        told = pk is not None and pk.first is not None and pk.first <= epoch(at)
         kind = None
         if LIVE.search(body):
             kind = "hand_reading"
         elif m := PROVED.match(body):
             if m.group(1) == "Prove" and body in sent or m.group(1) == "Prove-retry" and m.group(2) in proved:
                 proved.add(m.group(2))
-            elif pk is not None and pk.first is not None and pk.first <= epoch(at):
+            elif told:
                 kind = "hand_proof"
         elif HAND_MERGE.match(body):
             kind = "hand_merge"
-        elif not (body in sent or body.startswith(PICKED) or SIGNED.fullmatch(body.split("\n")[-1])
-                  or all(MACHINE.fullmatch(line) for line in body.splitlines() if line.strip())):
+        elif told and not (body in sent or body.startswith(PICKED) or SIGNED.fullmatch(body.split("\n")[-1])):
             kind = "steering"
         if kind:
             found.setdefault(kind, []).append(at)
@@ -1249,7 +1255,8 @@ def interventions(pr: dict[str, Any], issue: list[dict[str, Any]], key: str, pk:
 def delivery(repo: str, owner: str, pr: dict[str, Any], pk: Picker | None, state: State, loop: Loop,
              clone: pathlib.Path, live_since: float, deploy_read: bool, now: float) -> dict[str, Any]:
     """One evidence row of a merged deploy-repository PR and its verdict: excluded when merged before --live-since,
-    assisted on any intervention, unknown when a source of GAPS is missing, unattended when the picker merged it and
+    assisted on any intervention (a merged head no slot-signed Done: names is a hand commit), unknown when a source of
+    GAPS is missing (a file reaching no tracked target is the targets gap), unattended when the picker merged it and
     every target its files reach (but one whose deploy kept the toplevel drvPath) has its own passing reading, else
     unverified."""
     number, merged = str(pr["number"]), epoch(pr["mergedAt"])
@@ -1260,14 +1267,24 @@ def delivery(repo: str, owner: str, pr: dict[str, Any], pk: Picker | None, state
                   key=lambda c: c.get("createdAt") or "")
     claim = next((i for i, c in enumerate(said) if CLAIMED.search(c.get("body") or "") and c.get("createdAt")), None)
     start = epoch(said[claim]["createdAt"]) if claim is not None else epoch(pr["createdAt"])
-    owed = sorted(h for h in reached(pr, loop.targets) if f"{repo}#{number}@{h}" not in state.same)
+    files = pr.get("files") or {}
+    owners = [owns(n.get("path") or "") for n in files.get("nodes") or []]
+    hostless = (files.get("pageInfo") or {}).get("hasNextPage") is False and bool(owners) \
+        and all(o == set() for o in owners)
+    touched = reached(pr, loop.targets)
+    owed = sorted(h for h in touched if f"{repo}#{number}@{h}" not in state.same)
     hosts = {h: reading(pr, h, loop, clone) for h in owed}
     passed = [float(r["at"]) for r in hosts.values() if r["result"] == "pass"]
     done = max(passed, default=merged) if len(passed) == len(hosts) else None
-    kinds = interventions(pr, said[claim:] if claim is not None else [], key, pk, state.sudo, start,
+    keys = (key, *([f"{owner}/{repo}#{refs[0]['number']}"] if refs else []))
+    kinds = interventions(pr, said[claim:] if claim is not None else [], keys, pk, state.sudo, start,
                           now if done is None else done)
     if who == "coordinator":
         kinds.setdefault("hand_merge", []).insert(0, why)
+    head = (pr.get("headRefOid") or "").lower()
+    if not any((m := DONE.match((c.get("body") or "").strip())) and m.group(1) == head
+               and SIGNED.fullmatch((c.get("body") or "").rstrip().split("\n")[-1]) for c in [*thread(pr), *said]):
+        kinds.setdefault("hand_commit", []).append(head)
     gaps = [g for g, missing in (
         ("actor", who == UNKNOWN), ("picker_journal", pk is None or pk.first is None or pk.first > start),
         ("sudo_journal", state.sudo_from is None or state.sudo_through is None or start < state.sudo_from
@@ -1275,7 +1292,7 @@ def delivery(repo: str, owner: str, pr: dict[str, Any], pk: Picker | None, state
         ("deploy_journal", not deploy_read),
         ("thread", any(len(n) >= 100 for n in ((pr.get("comments") or {}).get("nodes") or [],
                                                 (pr.get("reviews") or {}).get("nodes") or [], said))),
-        ("claim", claim is None)) if missing]
+        ("claim", claim is None), ("targets", not hostless and not touched)) if missing]
     verdict = ("excluded" if merged < live_since else "assisted" if kinds else "unknown" if gaps
                else "unattended" if done is not None and who == "picker" else "unverified")
     was = state.items.get(item_key(repo, pr))
@@ -1623,12 +1640,18 @@ def main(argv: list[str] | None = None) -> int:
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, dump(state))
-        if a.evidence and a.deploy_repo in pulled:
-            write_atomic(a.evidence, json.dumps([rows[k] for k in sorted(rows)], indent=1, sort_keys=True) + "\n")
         emit_fired(fired, a.transitions)
         write_atomic(pathlib.Path(a.out), out.text())
     except OSError as e:
         print(f"factory-outcomes: cannot write: {e}", file=sys.stderr)
+        return 1
+    try:
+        if a.evidence and a.deploy_repo in pulled:
+            write_atomic(a.evidence, json.dumps([rows[k] for k in sorted(rows)], indent=1, sort_keys=True) + "\n")
+        elif a.evidence:
+            a.evidence.unlink(missing_ok=True)
+    except OSError as e:
+        print(f"factory-outcomes: evidence {a.evidence}: {e}", file=sys.stderr)
         return 1
     return 0
 

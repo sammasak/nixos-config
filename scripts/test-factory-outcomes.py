@@ -2364,9 +2364,12 @@ def check_delivery_fixture(exe, fo, tmp):
     nodes = json.loads((DELIVERIES / "nixos-config.json").read_text())["data"]["repository"]["pullRequests"]["nodes"]
     by = {n["number"]: n for n in nodes}
     body = lambda n, start: next(c["body"] for c in by[n]["comments"]["nodes"] if c["body"].startswith(start))
-    lines = [told("2026-12-29T08:00:00+00:00", step("comment", 2275, body="Freed: msi-ms7758-dev2")),
-             told("2026-12-29T09:16:53+00:00", step("comment", 2425, body=body(2425, "Prove:"))),
-             told("2026-12-29T09:52:16+00:00", step("comment", 2426, body=body(2426, "Prove:"))),
+    posted = [told(c["createdAt"].replace("Z", "+00:00"), step("comment", num, body=c["body"]))
+              for n in nodes for num, cs in ((n["number"], n["comments"]["nodes"]),
+                                             (n["closingIssuesReferences"]["nodes"][0]["number"],
+                                              n["closingIssuesReferences"]["nodes"][0]["comments"]["nodes"]))
+              for c in cs if c["body"].startswith(("Slot:", "Freed:", "Prove:"))]
+    lines = [told("2026-12-29T08:00:00+00:00", step("comment", 1, body="Freed: msi-ms7758-dev2")), *posted,
              told("2026-12-29T09:46:40+00:00", step("merge", 2425, sha=by[2425]["headRefOid"])),
              told("2026-12-29T09:47:01+00:00", moved_by_picker(2425)),
              told("2026-12-29T09:47:03+00:00", step("comment", 2425, body=body(2425, "Picker merge"))),
@@ -2401,8 +2404,8 @@ def check_delivery_fixture(exe, fo, tmp):
     want |= {key("factory_merges", repo="nixos-config", actor=a): n
              for a, n in (("picker", 1), ("coordinator", 4), ("unknown", 0))}
     want |= {key("factory_delivery_interventions", repo="nixos-config", kind=k): n
-             for k, n in (("hand_merge", 4), ("hand_proof", 0), ("hand_reading", 5), ("steering", 0),
-                          ("gate_stop", 0), ("slot_reset", 0), ("recovery", 0))}
+             for k, n in (("hand_merge", 4), ("hand_proof", 0), ("hand_reading", 5), ("hand_commit", 0),
+                          ("steering", 0), ("gate_stop", 0), ("slot_reset", 0), ("recovery", 0), ("privileged", 0))}
     got = {k: rows.get(k) for k in want}
     actors = {k.split('pr="')[1].split('"')[0]: k.split('actor="')[1].split('"')[0]
               for k in rows if k.startswith("factory_pr_merge_actor{")}
@@ -2432,7 +2435,8 @@ def check_delivery_fixture(exe, fo, tmp):
     actors2 = {k.split('pr="')[1].split('"')[0]: k.split('actor="')[1].split('"')[0]
                for k in rows2 if k.startswith("factory_pr_merge_actor{")}
     _, rows3, ev3 = go("failed", "fail")
-    _, rows4, ev4 = go("late", lines[5:])
+    _, rows4, ev4 = go("late", [x for x in lines if json.loads(x)["__REALTIME_TIMESTAMP"] > str(int(
+        fo_epoch("2026-12-29T09:47:02+00:00") * 1e6))])
     _, rows5, _ = go("nomatch", "nomatch")
     nc = lambda rows, **lab: rows.get(key("factory_merges", repo="nixos-config", **lab))
     got = {"copied": actors2,
@@ -2481,6 +2485,9 @@ def check_delivery_positive(fo, src, shas):
                                        "08:30"), (prove, "08:40"), (receipt, "09:00"))},
             "reviews": {"nodes": []}}
     journal = [(fo_epoch("2026-12-21T07:00:00+00:00"), step("comment", 59, body="Freed: acer-swift-dev2")),
+               (fo_epoch("2026-12-21T08:00:00+00:00"), step("comment", 59, body="Slot: acer-swift-dev1\nJob: implement")),
+               (fo_epoch("2026-12-21T08:11:00+00:00"), step("comment", 59, body="Freed: acer-swift-dev1")),
+               (fo_epoch("2026-12-21T08:20:00+00:00"), step("comment", 60, body="Slot: msi-ms7758-dev1\nJob: review")),
                (fo_epoch("2026-12-21T08:40:00+00:00"), step("comment", 60, body=prove)),
                (fo_epoch("2026-12-21T08:59:40+00:00"), step("merge", 60, sha=head)),
                (fo_epoch("2026-12-21T09:00:01+00:00"), moved_by_picker(60)),
@@ -2490,14 +2497,15 @@ def check_delivery_positive(fo, src, shas):
     good = {"acer-swift": entry(c3, "10:00"), "black-pi": entry(c3, "10:30")}
     now = fo_epoch("2026-12-21T12:00:00+00:00")
 
-    def verdict(pr=None, lines=journal, checks=good, batches=None, sudo=(), covered=True, same=(), state=None):
+    def verdict(pr=None, lines=journal, checks=good, batches=None, sudo=(), covered=True, same=(), state=None,
+                read=True, span=None, tg=targets):
         st = state or fo.State({}, set(), same=set(same))
         if state is None and covered:
-            st.sudo_from, st.sudo_through = fo_epoch("2026-12-21T07:00:00+00:00"), now - 120
+            st.sudo_from, st.sudo_through = span or (fo_epoch("2026-12-21T07:00:00+00:00"), now - 120)
         st.sudo = list(sudo) or st.sudo
         pk = None if lines is None else fo.picker(lines)
-        row = fo.delivery("nixos-config", "sammasak", pr or base, pk, st, fo.Loop(targets, checks, 0.0, batches or {}),
-                          src, 0.0, True, now)
+        row = fo.delivery("nixos-config", "sammasak", pr or base, pk, st, fo.Loop(tg, checks, 0.0, batches or {}),
+                          src, 0.0, read, now)
         return row, st
 
     rows = {}
@@ -2536,22 +2544,54 @@ def check_delivery_positive(fo, src, shas):
         "copied receipt": (verdict(with_c([(receipt + " again", "09:02")]))[0], "unknown"),
         "picker journal unread": (verdict(lines=None)[0], "unknown"),
         "picker journal after the merge": (verdict(lines=journal[2:])[0], "unknown"),
-        "picker journal after the claim": (verdict(lines=journal[1:])[0], "unknown"),
+        "picker journal after the claim": (verdict(lines=journal[2:])[0], "unknown"),
         "sudo journal unread": (verdict(covered=False)[0], "unknown"),
-        "no merge step, a receipt": (verdict(lines=[journal[0], journal[1], journal[4]])[0], "unknown"),
+        "no merge step, a receipt": (verdict(lines=[x for x in journal if '"merge"' not in x[1]])[0], "unknown"),
+        "merge step on another head": (verdict(lines=[(t, m.replace(head, "cd" * 20) if '"merge"' in m else m)
+                                                     for t, m in journal])[0],
+                                       "unknown"),
+        "picker merge far from GitHub's merge": (verdict(lines=[
+            (t - 3600 if '"merge"' in m or "event=merge" in m else t, m) for t, m in journal])[0], "unknown"),
+        "transition long after the step": (verdict(lines=[
+            (t + 1000 if "event=merge" in m else t, m) for t, m in journal])[0], "unknown"),
+        "no implement claim": (verdict({**base, "closingIssuesReferences": {"totalCount": 1, "nodes": [
+            {"number": 59, "comments": {"nodes": base["closingIssuesReferences"]["nodes"][0]["comments"]["nodes"][1:]}}]}})[0],
+            "unknown"),
+        "a thread cut at 100": (verdict(with_c([(f"Note {i}.\n\n-- msi-ms7758-dev1", "08:50") for i in range(97)]))[0],
+                                "unknown"),
+        "deploy journal unread": (verdict(read=False)[0], "unknown"),
+        "sudo read starts after the claim": (verdict(span=(fo_epoch("2026-12-21T08:30:00+00:00"), now - 120))[0],
+                                             "unknown"),
+        "sudo read stops before the delivery": (verdict(span=(fo_epoch("2026-12-21T07:00:00+00:00"),
+                                                              fo_epoch("2026-12-21T10:00:00+00:00")))[0], "unknown"),
+        "unsigned machine lines": (verdict(with_c([(f"Grade: 9/10 (head {head})\nEvidence: by hand", "08:50")]))[0],
+                                   "assisted"),
+        "a head no slot reported": (verdict({**base, "headRefOid": "ef" * 20})[0], "assisted"),
+        "another sudo command": (verdict(sudo=[(fo_epoch("2026-12-21T09:30:00+00:00"), "acer-swift", "privileged",
+                                                "/run/current-system/sw/bin/rm /var/lib/deploy-due/acer-swift.live")])[0],
+                                 "assisted"),
+        "a host the targets lack": (verdict({**base, "files": {"pageInfo": {"hasNextPage": False}, "nodes": [
+            {"path": "hosts/msi-ms7758/configuration.nix"}]}}, checks={})[0], "unknown"),
     }
     bad = {k: (r["verdict"], w, r["gaps"], list(r["interventions"])) for k, (r, w) in cases.items() if r["verdict"] != w}
     check(not bad, f"no missing host, stale or failed reading, intervention or missing source makes an unattended "
                    f"delivery ({bad})")
+    bare = {**base, "comments": {"nodes": base["comments"]["nodes"][:-1]}}
+    actor = [fo.merge_actor(bare, "sammasak/nixos-config#60", fo.picker(j))[0]
+             for j in (journal[:3], [(fo_epoch("2026-12-21T09:10:00+00:00"), step("comment", 1, body="Freed: x"))])]
+    check(actor == ["coordinator", "unknown"], f"no picker merge nor receipt is a coordinator merge only where the "
+          f"picker journal reaches back to the merge ({actor})")
     kept = verdict(checks={"acer-swift": good["acer-swift"]}, same=["nixos-config#60@black-pi"])[0]
     docs = verdict({**base, "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "docs/x.md"}]}},
                    checks={})[0]
     early = verdict(sudo=[(fo_epoch("2026-12-21T07:30:00+00:00"), "lenovo", "recovery", "nixos-rebuild switch")])[0]
     late = verdict(sudo=[(fo_epoch("2026-12-21T11:00:00+00:00"), "lenovo", "recovery", "nixos-rebuild switch")])[0]
-    check(kept["verdict"] == docs["verdict"] == early["verdict"] == late["verdict"] == "unattended"
+    after = verdict(with_c([("a note after the delivery", "11:00")]))[0]
+    check(kept["verdict"] == docs["verdict"] == early["verdict"] == late["verdict"] == after["verdict"] == "unattended"
           and docs["delivered"] == fo_epoch("2026-12-21T09:00:00+00:00"),
           f"a host whose deploy kept the toplevel drvPath owes no reading, a hostless merge delivers at the merge, and "
-          f"a sudo action before the claim or after the last reading is not this delivery's ({kept['verdict']}, "
+          f"a sudo action or comment before the claim or after the last reading is not this delivery's "
+          f"({after['verdict']}, {kept['verdict']}, "
           f"{docs['verdict']}, {early['verdict']}, {late['verdict']})")
 
 
@@ -2588,8 +2628,8 @@ class Loki(BaseHTTPRequestHandler):
 
 def check_sudo(fo):
     """sudo_actions() and read_sudo() on a fake Loki: a person's systemctl stop of a gate, start of a slot's reset and
-    hand deploy are a gate stop, slot reset and recovery, the picker's own (user deploy) and a command of no kind are
-    none; Loki down or answering SUDO_LIMIT lines is no reading and moves no covered span; a read covers SUDO_STEP s at
+    hand deploy are a gate stop, slot reset and recovery, any other command of a person privileged, the picker's own
+    (user deploy) and a line with no COMMAND= none; Loki down or answering SUDO_LIMIT lines is no reading and moves no covered span; a read covers SUDO_STEP s at
     most, up to SUDO_LAG s before now, and the next read starts where it stopped."""
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Loki)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -2619,7 +2659,8 @@ def check_sudo(fo):
     finally:
         srv.shutdown()
     stop = 100000.0 - fo.SUDO_LAG
-    check(kinds == [("acer-swift", "gate_stop"), ("msi-ms7758", "slot_reset"), ("lenovo", "recovery")]
+    check(kinds == [("acer-swift", "gate_stop"), ("msi-ms7758", "slot_reset"), ("lenovo", "recovery"),
+                    ("lenovo", "privileged")]
           and asked.get("query") == [fo.SUDO_QUERY] and asked.get("limit") == [str(fo.SUDO_LIMIT)]
           and cut is None and down is None and failed == (False, None, None)
           and first == (True, stop - fo.SUDO_STEP, stop) and second == (True, stop - fo.SUDO_STEP, stop + fo.SUDO_STEP)

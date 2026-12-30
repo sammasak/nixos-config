@@ -344,20 +344,29 @@ not comparable. The corrected counts are:
     - `hand_merge`: a coordinator merge.
     - `hand_proof`: a `Prove:` the picker did not post, or a `Prove-retry:` with no such `Prove:` for its head.
     - `hand_reading`: any `Live:` line.
-    - `steering`: any other comment from a person, from the implement claim on.
-    - `gate_stop`, `slot_reset` and `recovery`: a person's `sudo` command in the hosts' journals in Loki, any host,
-      from the claim to the delivery. The picker's own `sudo` runs as `deploy` and does not count.
+    - `hand_commit`: the merged head is named by no slot-signed `Done: PR #n (head <sha>)`.
+    - `steering`: any other comment, from the implement claim on, that the picker's own comment step did not post and
+      no slot signed. Machine-looking lines alone prove nothing, because every comment carries the owner's login.
+    - `gate_stop`, `slot_reset`, `recovery` and `privileged`: a person's `sudo` command in the hosts' journals in
+      Loki, any host, from the claim to the delivery. Any command that is not one of the first three is `privileged`.
+      The picker's own `sudo` runs as `deploy` and does not count.
   - `unknown`: a source in `factory_delivery_gaps{gap}` is missing (`actor`, `picker_journal`, `sudo_journal`,
-    `deploy_journal`, a `thread` of 100 comments or more, or no implement `claim`).
+    `deploy_journal`, a `thread` of 100 comments or more, no implement `claim`, or `targets`: a file that reaches a
+    host the exporter does not track).
   - `unattended`: a picker merge where every target the files reach has its own reading in `<host>.live`. That
     reading names the PR's own `Live-check:`, not the batch's. It passed at or after the merge, on a sha that holds the
     merge, and no later `live=fail` batch holds the merge. A host whose deploy kept the toplevel drvPath needs no
     reading. A hostless merge delivers at the merge.
   - `unverified`: none of the above.
 
-The exporter reads the sudo lines from `--sudo-loki`, 6 h at a time, into its state file. A delivery is covered only inside the span read
-so far. The per-sha detail (actor evidence, each host's reading and batch, the state item, the interventions and gaps)
-is in `/var/lib/factory-outcomes/deliveries.json`, not in metric labels. Roll back the exporter alone to drop these
+The exporter reads the sudo lines from `--sudo-loki`, 6 h at a time and up to 15 min before now, into its state file.
+A delivery is covered only inside the span read so far.
+
+Not covered, so an `unattended` row is not proof of these: input typed into a slot's Herdr pane, edits to the PR body
+or labels, `systemctl --user` on the deployer, a hand `prove-pr` run (it posts a status, not a comment), and sudo lines
+a host's Alloy dropped while Loki was down.
+
+The per-sha detail (actor evidence, each host's reading and batch, the state item, the interventions and gaps) is in `/var/lib/factory-outcomes/deliveries.json`, not in metric labels. Roll back the exporter alone to drop these
 series, and the legacy ones are unchanged.
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
