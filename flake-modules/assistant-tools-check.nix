@@ -139,7 +139,7 @@ in
               systemd.services.assistant.environment.TOOL_SANDBOX_ENGINE = "monty";
             }).config.rawTestDerivation;
           expectedBuilderLogEntries = [
-            "assistant-tools-vm: an admin import set tools.sandbox.engine to null"
+            "assistant-tools-vm: an admin import set tools.sandbox.engine to null: 200"
           ];
         };
         assistant-tools-assertion =

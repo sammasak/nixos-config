@@ -368,8 +368,10 @@ acerPkgs.testers.runNixOSTest {
           status, text = imported
           assert status == 403 and "tools.sandbox.engine" in text, (
               f"assistant-tools-vm: an admin import set tools.sandbox.engine to null: {status} {text[:300]}; then {after_import}; with a planted row {after_row}")
-          assert after_import["export engine"] == "monty" and sandboxed(after_import), (
+          assert after_import["export engine"] == "monty" and after_import["admin engine"] == "monty" and sandboxed(after_import), (
               f"assistant-tools-vm: the refused import changed the sandbox: {after_import}")
+          assert "tools.sandbox.engine|null" in after_row["rows"], (
+              f"assistant-tools-vm: the planted null engine row did not survive the restart: {after_row}")
           assert after_row["export engine"] == "monty" and after_row["admin engine"] == "monty" and sandboxed(after_row), (
               f"assistant-tools-vm: a stored null engine row won over the declared engine: {after_row}")
           assert peak < cap, f"assistant-tools-vm: assistant.service peaked at its cap after the restart: {peak} {cap}"
