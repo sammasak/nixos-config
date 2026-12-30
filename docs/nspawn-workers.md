@@ -275,7 +275,7 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
-| acer-swift | 10G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
+| acer-swift | 10G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host and the pool's quarter of swap | 2 (a 6G dev cap with every other reserve fills the pool) | 2 |
 | msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 
