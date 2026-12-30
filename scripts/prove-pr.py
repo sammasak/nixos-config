@@ -304,11 +304,11 @@ def outputs(clone: Path, lock: str, timeout: int, labels: list[str]) -> tuple[li
     gone = invalid(list(paths.values()))
     todo = [n for n in paths if gone is None or paths[n] in gone]
     if todo and not expired():
-        cmd = (f"timeout -k 30 {timeout * len(todo)} nix build --no-link --keep-going "
+        cmd = (f"timeout -k 30 {(limit := timeout * len(todo))} nix build --no-link --keep-going "
                + " ".join(shlex.quote(f"{drvs[n]}^*") for n in todo))
         b = subprocess.run(bounded(lock, cmd), cwd=clone, capture_output=True, text=True)
         print(f"[nix build --no-link --keep-going of {len(todo)} unbuilt] rc={b.returncode}"
-              + (f" (timed out after {timeout * len(todo)} s)" if b.returncode == 124 else "")
+              + (f" (timed out after {limit} s)" if b.returncode == 124 else "")
               + (" (the proof's total time limit)" if expired() else "")
               + "".join(f"\n{ln}" for ln in (b.stdout + b.stderr).splitlines()[-30:] * bool(b.returncode)))
     after = invalid([paths[n] for n in todo]) if todo else set()

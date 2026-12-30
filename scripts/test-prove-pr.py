@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -45,6 +46,7 @@ if mode == "eval":
 elif mode == "build":
     if (t / "build-hang").exists():
         (t / "nix-build-pid").write_text(str(os.getpid()))
+        (t / "nix-build-bound").write_text(Path(f"/proc/{os.getppid()}/cmdline").read_text().split("\\0")[3])
         time.sleep(30)
     if (t / "build-fail").exists():
         print("\\n".join(f"build line {i}" for i in range(1, 41)))
@@ -870,6 +872,16 @@ with tempfile.TemporaryDirectory() as t:
               (p.returncode, f"{foo}FAILED" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
                re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+) failed=(\S+)", gh_runs.read_text())
                if gh_runs.exists() else None), (1, True, ["verdict: FAIL"], [("failure", "0", "0", "foo")]))
+    (tmp / "build-broken").write_text("foo\n")
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--batch",))
+    (tmp / "build-broken").unlink()
+    spec = importlib.util.spec_from_file_location("factory_pick", SCRIPT.parent.parent / "pkgs/factory-pick/factory_pick.py")
+    pick = sys.modules["factory_pick"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pick)
+    desc = gh_runs.read_text().split("description=", 1)[1].rstrip("\n") if gh_runs.exists() else ""
+    check("a batch proof with a failing check names it before batch=, a status the picker's PROOF reads",
+          (p.returncode, desc.endswith(" failed=foo batch=1"), bool(pick.PROOF.fullmatch(desc))), (1, True, True))
     pidfile = tmp / "nix-build-pid"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\nesac\n")
     (tmp / "build-hang").touch()
@@ -892,6 +904,12 @@ with tempfile.TemporaryDirectory() as t:
            p.stdout.splitlines()[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
     check("on timeout the child nix build is terminated and the heavy lock released",
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [39], [], ("--timeout", "2"))
+    bound = tmp / "nix-build-bound"
+    check("two unbuilt checks bound their one build by --timeout per check",
+          (p.returncode, re.search(r"^\[nix build --no-link --keep-going of 2 unbuilt\] rc=124 \(timed out after 4 s\)$",
+                                   p.stdout, re.M) is not None, bound.read_text() if bound.exists() else None),
+          (1, True, "4"))
     for extra in ((), ("--keep-going",)):
         pidfile.unlink(missing_ok=True)
         gh_runs.unlink(missing_ok=True)
