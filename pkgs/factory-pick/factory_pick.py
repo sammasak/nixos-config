@@ -64,6 +64,8 @@ POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 MANUAL = "agent:no-auto-merge"
 PAUSE = "agent:pool-pause"
+POOLS = {READY, RUNNING, PARKED, HOLD, PAUSE}
+DROPS = ("closing_grammar", "unknown_pool_label", "swallowed_failed")
 HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
@@ -540,7 +542,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
-         configured: set[str] | None = None) -> list[list[Step]]:
+         configured: set[str] | None = None, drops: dict[str, dict[str, str]] | None = None) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -559,6 +561,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     busy = {f"{s['host']}-{s['slot']}" for s in slots
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])
             or (locked or {}).get((s["host"], s["slot"]))}
+
+    def drop(kind: str, what: str, text: str) -> None:
+        if drops is not None:
+            drops.setdefault(kind, {}).setdefault(what, text)
 
     def expired(c: Claim) -> bool:
         return (c.job in LIMITED or c.slot not in busy) and c.slot in named and named[c.slot]["host"] in hosts \
@@ -617,7 +623,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             said = closing(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             try:
                 got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
-            except Failed:
+            except Failed as e:
+                drop("swallowed_failed", f"{it.key}@{c.id}", str(e))
                 got = None
             if got is None:
                 if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
@@ -648,6 +655,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
+            if not {lb for lb in it.labels if lb.startswith(POOL)} & POOLS:
+                drop("unknown_pool_label", it.key, " ".join(sorted(it.labels)))
             return "implement" if READY in it.labels else None
         if it.key not in linked:
             return None
@@ -755,6 +764,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             bad.add(it.key)
             if c is None:
                 continue
+            drop("closing_grammar", f"{it.key}@{c.id}", str(e))
             ctx = {"slot": c.slot, "job": "unparsed", "item": it.key}
             unparsed = {**ctx, "do": "comment", "body": f"Unparsed: {c.slot}"}
             steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
@@ -1256,9 +1266,16 @@ def main() -> int:
             except OSError as e:
                 log(f"{a.reviews}: records of closed PRs not pruned ({e!r})")
             dispatched = kept
+    drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured), time.monotonic()
+                            configured, drops), time.monotonic()
+    for kind, seen in drops.items():
+        what, text = next(iter(seen.items()))
+        log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
+    if a.apply and drops:
+        factory_machine.unmatched("work-item", {k: len(drops.get(k, {})) for k in DROPS}, by="picker",
+                                  prom=a.transitions)
     for steps in groups:
         if a.apply and time.monotonic() - applying > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")

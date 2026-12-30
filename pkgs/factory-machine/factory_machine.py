@@ -211,22 +211,33 @@ def fire(machine: str, state: str, event: str, holds: Collection[str] = (), *, i
     at = f" slot={slot}" if slot else ""
     print(f"factory-transition machine={machine} from={state} to={nxt} event={event} item={item}{at} by={by} "
           f"result={effect.kind}", file=sys.stderr)
-    if prom is None:
-        return nxt
+    if prom is not None:
+        key = series("factory_transition_total", {"by": by, "event": event, "from": state, "machine": machine,
+                                                  "to": nxt}) if effect.kind == "transition" else series(
+            "factory_unmatched_total", {"by": by, "kind": event, "machine": machine})
+        count(prom, by, {key: 1}, table)
+    return nxt
+
+
+def unmatched(machine: str, kinds: dict[str, int], *, by: str, prom: Path | None, table: Table = TABLE) -> None:
+    if prom is not None:
+        count(prom, by, {series("factory_unmatched_total", {"by": by, "kind": k, "machine": machine}): n
+                         for k, n in kinds.items()}, table)
+
+
+def count(prom: Path, by: str, add: dict[str, int], table: Table = TABLE) -> None:
     try:
         try:
             old = prom.read_bytes().decode(errors="replace")
         except FileNotFoundError:
             old = ""
         counts = {m.group(1): int(m.group(2)) for line in old.splitlines() if (m := SERIES.fullmatch(line))}
-        moved = {"by": by, "event": event, "from": state, "machine": machine, "to": nxt}
         for r in table.rows:
             if r.owner == by:
                 counts.setdefault(series("factory_transition_total", {
-                    **moved, "event": r.event, "from": r.state, "machine": r.machine, "to": r.next}), 0)
-        key = series("factory_transition_total", moved) if effect.kind == "transition" else series(
-            "factory_unmatched_total", {"by": by, "kind": event, "machine": machine})
-        counts[key] = counts.get(key, 0) + 1
+                    "by": by, "event": r.event, "from": r.state, "machine": r.machine, "to": r.next}), 0)
+        for key, n in add.items():
+            counts[key] = counts.get(key, 0) + n
         out = "".join(f"# HELP {name} {text}\n# TYPE {name} counter\n" + "".join(
             f"{k} {v}\n" for k, v in sorted(counts.items()) if k.startswith(name + "{"))
             for name, text in HEADERS.items())
@@ -235,7 +246,6 @@ def fire(machine: str, state: str, event: str, holds: Collection[str] = (), *, i
         os.replace(tmp, prom)
     except (OSError, ValueError) as e:
         print(f"factory-transition: {prom}: {e}, not counted", file=sys.stderr)
-    return nxt
 
 
 def render(doc: str, table: Table = TABLE) -> str:
