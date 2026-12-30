@@ -19,15 +19,42 @@
           chmod +x $out/bin/$n
         done
       '';
-      bounded = pkgs.symlinkJoin {
-        name = "heavy-lock-wrappers-bounded";
-        paths = import ../modules/workers/heavy-lock-wrappers.nix {
-          inherit (pkgs) writeShellScriptBin;
-          nix = heapNix;
-          flock = "${pkgs.util-linux}/bin/flock";
-          logger = "${fakeNix}/bin/logger";
-          heap = "2147483648";
+      heapWrappers =
+        extra:
+        pkgs.symlinkJoin {
+          name = "heavy-lock-wrappers-heap";
+          paths = import ../modules/workers/heavy-lock-wrappers.nix (
+            {
+              inherit (pkgs) writeShellScriptBin;
+              nix = heapNix;
+              flock = "${pkgs.util-linux}/bin/flock";
+              logger = "${fakeNix}/bin/logger";
+            }
+            // extra
+          );
         };
+      bounded = heapWrappers { heap = "2147483648"; };
+      unbounded = heapWrappers { };
+      guest = lib.evalModules {
+        modules = [
+          ../modules/workers/heavy-lock-nix.nix
+          {
+            options = {
+              environment.systemPackages = lib.mkOption { type = lib.types.listOf lib.types.package; };
+              environment.variables = lib.mkOption { type = lib.types.attrsOf lib.types.str; };
+              nix.package = lib.mkOption { type = lib.types.package; };
+            };
+            config = {
+              _module.args.pkgs = pkgs;
+              environment.variables.GC_MAXIMUM_HEAP_SIZE = "2147483648";
+              nix.package = heapNix;
+            };
+          }
+        ];
+      };
+      guestWrappers = pkgs.symlinkJoin {
+        name = "heavy-lock-wrappers-guest";
+        paths = guest.config.environment.systemPackages;
       };
       wrappers = pkgs.symlinkJoin {
         name = "heavy-lock-wrappers";
@@ -115,7 +142,9 @@
               ok "$(grep -c '^-t heavy-lock waited [1-9][0-9]* s for .*: nix$' "$HEAVY_LOCK.logged")" 1 "a wait is logged once to the journal (logger -t heavy-lock)"
               ok "$(grep -c '^-t heavy-lock gave up after 1 s' "$HEAVY_LOCK.logged")" 3 "each give-up is logged to the journal"
               ok "$(grep -c 'waited 0 s' "$HEAVY_LOCK.logged")" 0 "no wait, no line"
-              ok "$(GC_MAXIMUM_HEAP_SIZE=9G nix --version)" "ran held=unset" "no heap given: the caller's GC_MAXIMUM_HEAP_SIZE passes through untouched"
+              ok "$(GC_MAXIMUM_HEAP_SIZE=9G HEAVY_LOCK=$TMPDIR/absent PATH=${unbounded}/bin:$PATH nix eval --expr 1)" heap=9G "no heap given: the caller's GC_MAXIMUM_HEAP_SIZE passes through untouched"
+              ok "$(env -u GC_MAXIMUM_HEAP_SIZE HEAVY_LOCK=$TMPDIR/absent PATH=${unbounded}/bin:$PATH nix eval --expr 1)" heap=unset "no heap given: none is set"
+              ok "$(env -u GC_MAXIMUM_HEAP_SIZE HEAVY_LOCK=$TMPDIR/absent PATH=${guestWrappers}/bin:$PATH nix eval --expr 1)" heap=2147483648 "heavy-lock-nix.nix: a guest's environment.variables.GC_MAXIMUM_HEAP_SIZE reaches its wrappers"
               for cmd in "nix eval --expr 1" "nix --version" "nix-build x.nix" "nix-instantiate x.nix" "nix-store -q /nix/store/x" "nix-store --realise /nix/store/x"; do
                 ok "$(env -u GC_MAXIMUM_HEAP_SIZE HEAVY_LOCK=$TMPDIR/absent PATH=${bounded}/bin:$PATH $cmd)" heap=2147483648 "a capped guest's $cmd runs under its heap (#2579)"
                 ok "$(GC_MAXIMUM_HEAP_SIZE=5000M HEAVY_LOCK=$TMPDIR/absent PATH=${bounded}/bin:$PATH $cmd)" heap=2147483648 "a capped guest's $cmd: a caller's larger heap is overridden (#2579)"
