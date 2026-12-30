@@ -2022,6 +2022,9 @@ def check_prove(tmp):
              "a Prove: from another host"),
             ({**world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]), "statuses": {HEAD: [
                 status("failure", main=MAIN)]}}, prove, "a verdict on the current main, with no Prove: naming it"),
+            ({**world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]), "statuses": {HEAD: [
+                status("failure", main=MAIN, live=LIVE_OK + " built=1 reused=2 failed=foo,pkg:bar,+1 batch=3")]}}, prove,
+             "a failure naming its failed checks on the current main"),
             (world([]), ("--repo", repo), "no --prove host"),
             (world([], grade=8), prove, "a head graded 8/10"),
             (world([], repo="sammasak/skills"), ("--repo", "sammasak/skills", "--prove", "acer-swift"),
