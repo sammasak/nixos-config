@@ -1211,6 +1211,35 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
               f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
+    world["herdr"]["lenovo-21CB001PMX"] = herdr()
+    slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": night}]
+    for what, now, last, want in [
+            ("after midnight", "2026-12-23T02:00:00+00:00", NOW_TS + 14 * 3600,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("20 min after the night's start", "2026-12-22T21:20:00+00:00", NOW_TS + 9 * 3600 + 20 * 60,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("60 min before the night's end, read but given no new job", "2026-12-23T07:30:00+00:00",
+             NOW_TS + 19 * 3600 + 30 * 60, []),
+            ("by day", NOW, NOW_TS, None),
+            ("10 min after the night's end", "2026-12-23T08:40:00+00:00", NOW_TS + 20 * 3600 + 40 * 60, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "lenovo-21CB001PMX" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": {**night, "days": [1, 2, 3, 4, 5]}}]
+    for what, now, last, want in [
+            ("Saturday 02:00, in Friday's night", "2026-12-26T02:00:00+00:00", NOW_TS + 86 * 3600,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("Monday 02:00, in Sunday's night", "2026-12-28T02:00:00+00:00", NOW_TS + 134 * 3600, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "lenovo-21CB001PMX" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a weekday night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
 
 
 def check_failures(tmp):
@@ -1840,18 +1869,31 @@ def check_fix_done(tmp):
 
 CLOCK = r"""
 import os, runpy, subprocess, sys, time
+read, write = float(sys.argv[1]), float(sys.argv[2])
 def clock():
     with open(os.environ["FP_LOG"]) as f:
-        return 1000.0 * sum('"-X"' in line for line in f)
+        lines = f.readlines()
+    return read * bool(lines) + write * sum('"-X"' in line for line in lines)
 time.monotonic = clock
-sys.argv = sys.argv[1:]
+sys.argv = sys.argv[3:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
 def check_deadline(tmp):
-    argv = [sys.executable, "-c", CLOCK, EXE, "--slots", str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"),
-            "--night", NIGHT, "--now", NOW, "--prometheus", PROM, *APPLY]
+    clocked = lambda read, write: [sys.executable, "-c", CLOCK, str(read), str(write), EXE, "--slots",
+                                   str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"), "--night", NIGHT,
+                                   "--now", NOW, "--prometheus", PROM, *APPLY]
+    argv = clocked(0, 1000)
+    two = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], argv=clocked(200, 0))
+    check(r.rc == 0 and len(r.ghwrites()) == 2 and len(r.herdrwrites()) == 2 and "deadline" not in r.err,
+          f"reads that take past the deadline still leave the whole deadline to apply the groups ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], argv=clocked(200, 1000))
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
+          and len(r.herdrwrites()) == 1 and "deadline" in r.err,
+          f"after slow reads, a group that runs past the deadline still leaves the remaining groups to the next tick "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}, slots=[slot("dev1"), slot("dev2")], argv=argv)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
           and len(r.herdrwrites()) == 1 and "deadline" in r.err,
@@ -1972,6 +2014,10 @@ def check_prove(tmp):
                                       pull(22, 3, ref="pool/nixos-config-20", sha=OLD_HEAD)])
         w["comments"][f"{repo}#22"] = [*reviewed(comment(5, f"Grade: 9/10 (head {OLD_HEAD[:7]})")),
                                        *(comment(c["id"] + 100, c["body"].replace(HEAD, OLD_HEAD)) for c in prior)]
+        w["issues"][repo] = [issue(20, 1)]
+        w["comments"][f"{repo}#20"] = [*IMPLEMENTED, claim(6, "dev1", "implement"),
+                                       comment(7, f"Done: PR #22 (head {OLD_HEAD})\n\n-- acer-swift-dev1"),
+                                       comment(8, "Freed: acer-swift-dev1")]
         return {**w, **({"statuses": statuses} if statuses else {})}
 
     pair = [("launch", f"{repo}#21", batch((21, HEAD), (22, OLD_HEAD))),
@@ -2016,6 +2062,45 @@ def check_prove(tmp):
     w2["herdr"]["msi-ms7758"] = herdr()
     r = run(tmp, w2, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
     check(r.rc == 0 and steps(r) == pair, f"two --prove hosts still give each head one proof ({steps(r)})")
+    alone = {21: [("launch", f"{repo}#21", PROVE_CMD), pair[1]],
+             22: [("launch", f"{repo}#22", PROVE_CMD.replace("nixos-config 21", "nixos-config 22").replace(HEAD, OLD_HEAD)),
+                  pair[2]]}
+    for n, change, why in [(22, {"files": ".sops.yaml"}, "a protected file"), (21, {"files": "flake.lock"}, "a protected file"),
+                           (22, {"label": "agent:no-auto-merge"}, "the agent:no-auto-merge label"),
+                           (22, {"label": "agent:pool-hold"}, None),
+                           (22, {"undispatched": True}, "not dispatched by the picker"),
+                           (22, {"issue": "agent:no-auto-merge"}, "the agent:no-auto-merge label"),
+                           (22, {"unread": True}, "files unread"),
+                           (22, {"both": "secrets/x.yaml"}, "a protected file")]:
+        w = two()
+        if "files" in change:
+            w["files"] = {f"{repo}#{n}": [{"filename": change["files"]}]}
+        if "issue" in change:
+            w["issues"][repo][0]["labels"].append({"name": change["issue"]})
+        if "unread" in change:
+            w["pulls"][repo][n - 21]["changed_files"] = 2
+        if "both" in change:
+            w["files"] = {f"{repo}#{m}": [{"filename": change["both"]}] for m in (21, 22)}
+        if "label" in change:
+            w["pulls"][repo][n - 21]["labels"].append({"name": change["label"]})
+        if "undispatched" in change:
+            w["comments"][f"{repo}#20"] = IMPLEMENTED
+        r = run(tmp, w, slots=[slot("dev1")], args=prove)
+        said = f"{repo}#{n}: left out of the --batch proof on acer-swift, the picker may not merge it: {why}"
+        check(r.rc == 0 and steps(r) == alone[43 - n] and (why is None or r.err.count(f"{repo}#{n}: left out") == 1 == r.err.count("left out") and said in r.err),
+              f"a PR the picker may not merge ({change}) stays out of the batch, the other is proved alone and the "
+              f"left-out PR is logged ({steps(r)}, {r.err[-300:]})")
+    w = two()
+    w["pulls"][repo].append(pull(23, 4, ref="pool/nixos-config-20", sha=HEAD.replace("a", "c")))
+    w["comments"][f"{repo}#23"] = reviewed(comment(9, f"Grade: 9/10 (head {HEAD.replace('a', 'c')[:7]})"))
+    w["comments"][f"{repo}#20"] += [claim(11, "dev1", "implement"),
+                                    comment(12, f"Done: PR #23 (head {HEAD.replace('a', 'c')})\n\n-- acer-swift-dev1"),
+                                    comment(13, "Freed: acer-swift-dev1")]
+    w["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, w, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r)[:1] == [("launch", f"{repo}#21", batch((21, HEAD), (23, HEAD.replace("a", "c"))))]
+          and [x[1] for x in steps(r)[1:]] == [f"{repo}#21", f"{repo}#23"] and f"{repo}#22: left out" in r.err,
+          f"three due PRs with one protected batch the two others ({steps(r)}, {r.err[-300:]})")
     for w, args, what in [
             (world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), prove, "a Prove: on this head and main"),
             (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}\nrc pending")]), prove,
@@ -2789,14 +2874,16 @@ def check_unit(tmp, path, github_hosts):
     check(all(s["host"] in github_hosts for s in slots),
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
-    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    win = {"days": [1, 2, 3, 4, 5], "wake": "11:00", "off": "21:00"}
+    night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
             for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
+                             ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
                              ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer around the clock and on msi inside its power window, asus's dev1 "
-          f"alone inside its, implement, review and fix, no Pi slot ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
+          f"in the fleet's night, asus's dev1 alone inside its window, implement, review and fix, no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")

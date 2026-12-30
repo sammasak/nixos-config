@@ -21,3 +21,4 @@ python	+30	#2396	the unsigned Grade survives: line posted after the head's proof
 python	+5	#2427	the no live check refusal: a host-changing PR merges only on a proof whose live=ok digest is its body's Live-check names, read again before the merge, and one more proof on the same main after the names moved (#2427); retire with the base row
 python	+3	#2474	a 404 on removing a label already gone taken as done, not a failed pass (#2474); retire with the base row
 python	+6	#2523	the one answer to the "Background work is running" dialog after /exit: option 1 with a closing line, option 2 on a timeout, so the slot frees in the same pass (#2523); retire with the base row
+python	+6	#2562	the batch builder leaves out of a --batch proof each PR the picker may not merge (files unread, a protected file, agent:no-auto-merge, no picker implement claim) with one line each, so one held PR does not hold the proof of the others (#2562 item 1); retire with the base row

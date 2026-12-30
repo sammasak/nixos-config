@@ -29,7 +29,7 @@ let
         (secs (sc.TimeoutStopSec or 90))
       ];
   githubHosts = lib.concatStringsSep "," (
-    lib.attrNames (
+    lib.mapAttrsToList (_: c: c.config.networking.hostName) (
       lib.filterAttrs (_: c: c.config.sops.secrets ? github_egress_token) config.flake.nixosConfigurations
     )
   );
