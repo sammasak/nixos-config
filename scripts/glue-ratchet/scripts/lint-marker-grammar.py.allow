@@ -1,0 +1,1 @@
+python	108	#2436	the lint refusing a Grade:, Slot:, Done: or Live: pattern outside factory_machine.py; retire when every consumer imports the grammar from factory_machine.py and the baseline is empty

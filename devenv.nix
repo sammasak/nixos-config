@@ -91,6 +91,9 @@ let
   removedNamesTest = gate "nixos-removed-names-test" ratchetInputs ''
     python3 -I scripts/test-removed-names.py
   '';
+  markerGrammar = gate "nixos-lint-marker-grammar" ratchetInputs ''
+    python3 scripts/lint-marker-grammar.py --base "$(git merge-base HEAD "''${LINT_RATCHET_UPSTREAM:-origin/main}")"
+  '';
   removedNames = gate "nixos-lint-removed-names" ratchetInputs ''
     base=''${LINT_RATCHET_UPSTREAM:-origin/main}
     if git diff --quiet "$base...HEAD" -- '*.md' '*.nix'; then
@@ -448,6 +451,7 @@ let
     lintPointers
     nixLint
     glueRatchet
+    markerGrammar
     removedNames
     lintShell
     deployRsPins
@@ -948,6 +952,8 @@ in
       task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
       task "lint_ratchet.py glue: the glue ratchet in a scratch repo" lintRatchetTest;
+    "nixos:lint-marker-grammar" =
+      task "lint-marker-grammar.py: a Grade:, Slot:, Done: or Live: pattern in a re call outside factory_machine.py, held to scripts/marker-grammar-baseline.json, whose entries only shrink from the merge base with origin/main" markerGrammar;
     "nixos:lint-removed-names" =
       task "removed-names.py: an option or unit name the change removes, left in a tracked .md outside docs/records/, when a .md or .nix file changed since origin/main" removedNames;
     "nixos:removed-names-test" =
