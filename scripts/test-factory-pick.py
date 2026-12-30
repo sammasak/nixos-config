@@ -2469,12 +2469,21 @@ def check_merge(tmp):
             ("a passing proof on the older main", [status(main=OLD_MAIN)],
              [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
-            ("an UNKNOWN proof on the older main", [status("failure", main=OLD_MAIN, unknown=True)], old),
+            ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
+            ("an UNKNOWN proof on the older main after two proofs on the current main", [status(
+                "failure", main=OLD_MAIN, unknown=True)], [*retried, *(comment(93 + i, f"{w}: acer-swift (head {HEAD})"
+                                                                     f"\nMain: {MAIN}") for i, w in enumerate(
+                                                             ("Prove", "Prove-retry")))]),
             ("a success on the current main with no Prove: naming it, refused for its Evidence:", [status()],
              reviewed(comment(1, f"Grade: 9/10 (head {HEAD})")))]:
         r = run(tmp, ready(statuses=statuses, comments=comments), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [], f"{what}: no second prove job on the same main, and no review, fix or proof on a failed "
                             f"one ({r.plan}, {r.err[-200:]})")
+    for what, comments in [("", old), (" once more after its proof found another running", retried)]:
+        r = run(tmp, ready(statuses=[status("failure", main=OLD_MAIN, unknown=True)], comments=comments),
+                slots=[slot("dev1")], args=args[:-1])
+        check(r.rc == 0 and not r.merges() and [p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"],
+              f"an UNKNOWN proof on the older main is proved on the current main{what} ({r.plan}, {r.err[-200:]})")
     r = go(ready(statuses=[status(src=OLD_MAIN)], pr={"mergeable_state": "behind"}))
     check(r.rc == 0 and r.merges() == [merge] and f"main={MAIN[:12]} from={OLD_MAIN[:12]} tree=" in r.ghwrites()[0][2]
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
