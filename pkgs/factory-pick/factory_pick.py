@@ -3,8 +3,8 @@
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per free
 slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
-head graded 9 or more and main in each --prove host's idle prove pane (two or more due PRs of one repo as one
-`--batch` proof in pool order), each PR read open again just before, then post Prove: and Main: on each PR; a
+head graded 9 or more and main in each --prove host's idle prove pane (one PR per pass, in pool order, #2575),
+that PR read open again just before, then post Prove: and Main: on it; a
 proof whose prove-pr.py argv names a PR of a --repo that is no longer among the open items gets ctrl+c in its pane
 when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527), and each open member
 of it whose Prove: on its head still counts gets Prove-retry:, so it is proved again; a proof
