@@ -17,7 +17,8 @@ SCRIPT = Path(__file__).resolve().parent / "prove-pr.py"
 FAILED: list[str] = []
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 FAKE = "exec python3 -I \"$HOME/../nixfake.py\""
-HOSTS_SH = (f"case \"$*\" in *deepSeq*) {FAKE} eval \"$@\";; build*'.drv^*'*) {FAKE} build \"$@\";; "
+HOSTS_SH = (f"case \"$*\" in *builtins.elem*) echo \"$*\" >> \"$HOME/../absent-runs\"; "
+            f"cat \"$HOME/../check-absent\" 2>/dev/null || echo '[]'; exit 0;; *deepSeq*) {FAKE} eval \"$@\";; build*'.drv^*'*) {FAKE} build \"$@\";; "
             "*\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\"]'; exit 0;; "
             "*toplevel.drvPath*) echo /nix/store/a.drv; exit 0;; esac\n")
 NIXFAKE = """import fcntl, json, os, re, sys, time
@@ -553,11 +554,14 @@ with tempfile.TemporaryDirectory() as t:
               "    bar = run \"bar\" ''\n      true\n    '';\n  };\n}\n")
     bare, _ = remote(tmp, "mapped", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
                                            "scripts/test-foo.py": "1\n", "scripts/test-orphan.py": "1\n",
+                                           "flake-modules/orphan.nix": "{\n  x = ../scripts/test-orphan.py;\n}\n",
+                                           "scripts/test-lone.py": "1\n",
                                            "flake-modules/baz-vm-check.nix": "{\n  baz = 1;\n}\n"},
                      {35: {"scripts/test-foo.py": "2\n"}, 36: {"g": "1\n"}, 37: {"scripts/test-orphan.py": "2\n"},
                       38: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"},
                       39: {"flake-modules/x-check.nix": module.replace("true", "false")},
-                      40: {"flake-modules/x-check.nix": module.replace("true", "false"), "scripts/test-foo.py": "3\n"}})
+                      40: {"flake-modules/x-check.nix": module.replace("true", "false"), "scripts/test-foo.py": "3\n"},
+                      41: {"scripts/test-lone.py": "2\n", "docs/lone.md": "x\n"}})
     foo = "checks.x86_64-linux.foo: "
     gh_runs.unlink(missing_ok=True)
     store_runs.unlink(missing_ok=True)
@@ -584,8 +588,9 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "checks.x86_64-linux" in p.stdout, nix_runs.exists()), (0, False, False))
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [37], [])
-    check("an unmapped test file is named, not skipped",
-          (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "checks.x86_64-linux" in p.stdout), (0, True, False))
+    check("a test file named only outside any check is unmapped, not skipped",
+          (p.returncode, "unmapped: scripts/test-orphan.py (maps to 1: flake-modules/orphan.nix:2 (no check))" in p.stdout,
+           "checks.x86_64-linux" in p.stdout), (0, True, False))
     check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: none"])
     check("an UNKNOWN verdict posts failure, described UNKNOWN, never success",
@@ -594,6 +599,13 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [37], ["true", "echo hi"])
     check("an UNKNOWN verdict names the --check commands that ran, not push-eval", p.stdout.splitlines()[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: [true] [echo hi]"])
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [41], [])
+    check("a docs-plus-unreferenced-test PR passes with a printed note and posts success (#2562)",
+          (p.returncode, "unreferenced: scripts/test-lone.py, nothing selects it: pass" in p.stdout,
+           "unmapped" in p.stdout, p.stdout.splitlines()[-3:-2],
+           re.findall(r"state=(\w+) -f context", gh_runs.read_text()) if gh_runs.exists() else None),
+          (0, True, False, ["verdict: PASS"], ["success"]))
     p = prove(tmp, "nixos-config", bare, [38], [])
     check("an edited VM check module appends the check it defines",
           ("test flake-modules/baz-vm-check.nix -> checks.x86_64-linux.baz" in p.stdout,
@@ -606,6 +618,21 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [40], [])
     check("a check two changed files map to is rebuilt once",
           (p.returncode, p.stdout.count(foo), p.stdout.count('"foo" = t c."foo";')), (0, 1, 0))
+    (tmp / "check-absent").write_text('["foo", "zed"]\n')
+    (tmp / "outputs-fail").write_text("foo\n")
+    (tmp / "absent-runs").unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [39], [])
+    (tmp / "check-absent").unlink()
+    (tmp / "outputs-fail").unlink()
+    asked = (tmp / "absent-runs").read_text() if (tmp / "absent-runs").exists() else ""
+    check("a selected check the tree lacks is printed absent and dropped, never failing a chunk or the verdict (#2562)",
+          (p.returncode, "absent: foo" in p.stdout.splitlines(), "absent: zed" in p.stdout, foo in p.stdout,
+           "checks.x86_64-linux.bar: built" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+           asked.count("\n"), '[ "bar" "foo" ]' in asked, "--option builders  --json --expr" in asked,
+           re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(UNKNOWN )?", gh_runs.read_text())
+           if gh_runs.exists() else None),
+          (0, True, False, False, True, ["verdict: PASS"], 1, True, True, [("success", "")]))
 
     def carried(name: str, pr: dict[str, str | None], main: dict[str, str | None], old: str = "",
                 before: dict[str, str | None] | None = None,
@@ -939,7 +966,11 @@ with tempfile.TemporaryDirectory() as t:
     bare, heads = remote(tmp, "pe", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
                                      "scripts/test-foo.py": "1\n", "flake-modules/baz-vm-check.nix": "{\n  baz = 1;\n}\n"},
                          {91: {"scripts/test-foo.py": "2\n"}, 92: {"g": "1\n"}, 93: {"h": "1\n"},
-                          94: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"}})
+                          94: {"flake.lock": "{}\n"}, 95: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"},
+                          96: {"flake.lock": "[]\n"}})
+    nix_sh = (tmp / "bin" / "nix").read_text()
+    (tmp / "bin" / "nix").write_text("#!/bin/sh\ncase \"$*\" in *\"c: c.drvPath\"*) echo '{}'; exit 0;; esac\n"
+                                     + nix_sh.removeprefix("#!/bin/sh\n"))
 
     def pe_posted() -> list[tuple[str, str, str, str]]:
         return re.findall(r"statuses/([0-9a-f]{40}) -f state=(\w+) -f context=prove/pr-plus-main -f "
@@ -950,17 +981,24 @@ with tempfile.TemporaryDirectory() as t:
     pe_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch",))
     out = p.stdout
-    check("batch: a 4-PR part with one flake-modules/ PR runs push-eval once, before the part and outside its time "
+    check("batch: a 4-PR part with one flake.lock PR runs push-eval once, before the part and outside its time "
           "(#2552)",
           (p.returncode, pe_runs.read_text().count("pe") if pe_runs.exists() else None,
            "batch: [devenv tasks run nixos:push-eval] on main and #94 rc=0" in out,
            out.find("push-eval] on main") < out.find("batch: proving #91 #92 #93 #94"),
            [(h, st, u, int(sec) < 3) for h, st, u, sec in pe_posted()]),
           (0, 1, True, True, [(heads[n], "success", "", True) for n in (91, 92, 93, 94)]))
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [94, 96], [], ("--batch",))
+    check("batch: a flake.lock PR set aside by a conflict while push-eval passes is UNKNOWN for that reason only (#2562)",
+          (p.returncode, re.findall(r"statuses/([0-9a-f]{40}) .* push-eval=(.*)$", gh_runs.read_text(), re.M)
+           if gh_runs.exists() else None),
+          (0, [(heads[96], "a conflict, set aside")]))
     pe_runs.unlink(missing_ok=True)
-    p = prove(tmp, "nixos-config", bare, [91, 92], [], ("--batch",))
-    check("batch: a batch with no flake, flake-modules, lib or pkgs PR runs no push-eval (#2552)",
-          (p.returncode, pe_runs.exists(), "push-eval skipped" in p.stdout), (0, False, True))
+    p = prove(tmp, "nixos-config", bare, [91, 92, 95], [], ("--batch",))
+    check("batch: a batch whose only flake-modules PR changes no flake.nix or flake.lock runs no push-eval (#2562)",
+          (p.returncode, pe_runs.exists(), "push-eval skipped, no PR changes flake.nix or flake.lock" in p.stdout),
+          (0, False, True))
     pe_hang.touch()
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch", "--total", "2"))
@@ -972,6 +1010,20 @@ with tempfile.TemporaryDirectory() as t:
            "failed=" in (gh_runs.read_text() if gh_runs.exists() else "")),
           (0, True, True, [*((heads[n], "success", "") for n in (91, 92, 93)), (heads[94], "failure", "UNKNOWN ")],
            False))
+    check("batch: a push-eval timeout names its reason at the end of the UNKNOWN status (#2562)",
+          re.findall(r"description=UNKNOWN .* batch=4 push-eval=(.*)$", gh_runs.read_text(), re.M)
+          if gh_runs.exists() else None, ["timeout"])
+    (tmp / "bin" / "devenv").write_text("#!/bin/sh\ncase \"$*\" in *push-eval*) for i in $(seq 1 40); do "
+                                        "echo \"pe line $i\"; done; exit 1;; esac\n")
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [91, 94], [], ("--batch",))
+    check("batch: a failed push-eval prints its last 30 lines and posts UNKNOWN with a short reason on its PR only (#2562)",
+          (p.returncode, "pe line 11" in p.stdout.splitlines(), "pe line 10" in p.stdout.splitlines(),
+           "pe line 40" in p.stdout.splitlines(), [(h, st, u) for h, st, u, _ in pe_posted()],
+           re.findall(r"description=UNKNOWN .* batch=2 push-eval=(.*)$", gh_runs.read_text(), re.M)
+           if gh_runs.exists() else None),
+          (0, True, False, True, [(heads[91], "success", ""), (heads[94], "failure", "UNKNOWN ")], ["rc=1 pe line 40"]))
+    (tmp / "bin" / "nix").write_text(nix_sh)
     (tmp / "bin" / "devenv").write_text(devenv_sh)
     for what, flag, names in (("a check whose eval throws", "outputs-null", "foo\n"),
                               ("a check whose build fails", "build-broken", "foo\n")):
