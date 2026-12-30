@@ -208,12 +208,28 @@ acerPkgs.testers.runNixOSTest {
               assert extra == [], f"fleet-status-vm: {user} can write where nobody cannot: {extra}"
           print("PASS: no sudo, no extra group, and no writable path beyond what nobody can write")
 
-      with subtest("a sleeping host is not wired and never contacted"):
-          code = acer.succeed(f"runuser -u assistant -- curl -s -o /dev/null -w '%{{http_code}}' {URL}/msi-ms7758-uptime")
-          assert code == "404", f"fleet-status-vm: msi answered: {code}"
-          counter = acer.succeed("nft list chain inet probe out")
-          assert "packets 0 " in counter, f"fleet-status-vm: a packet went to msi: {counter}"
-          print("PASS: msi-ms7758 has no check and no packet went to its address")
+      with subtest("a power-window host answers off outside its window and is contacted only inside it"):
+          def packets():
+              found = re.search(r"packets ([0-9]+) ", acer.succeed("nft list chain inet probe out"))
+              assert found is not None, "fleet-status-vm: the probe counter is missing"
+              return int(found.group(1))
+          acer.wait_for_unit("fleet-status-msi-ms7758-off.target")
+          for check in CHECKS:
+              status, out = tool(f"msi-ms7758-{check}")
+              assert status == 0 and out == "off\n", f"fleet-status-vm: msi outside its window: {check} {out!r}"
+          acer.succeed("systemctl start sockets.target multi-user.target timers.target")
+          status, out = tool("msi-ms7758-uptime")
+          assert status == 0 and out == "off\n", f"fleet-status-vm: restarting the active targets read msi: {out!r}"
+          assert packets() == 0, "fleet-status-vm: a packet went to msi outside its window"
+          acer.succeed("systemctl start fleet-status-msi-ms7758-on.target")
+          acer.succeed("systemctl start sockets.target multi-user.target timers.target")
+          status, out = tool("msi-ms7758-uptime")
+          assert status == 0 and out != "off\n" and packets() > 0, f"fleet-status-vm: msi inside its window was not read: {out!r}"
+          acer.succeed("systemctl start fleet-status-msi-ms7758-off.target")
+          before = packets()
+          status, out = tool("msi-ms7758-uptime")
+          assert status == 0 and out == "off\n" and packets() == before, f"fleet-status-vm: msi after its power-off time: {out!r}"
+          print(f"PASS: msi answers off from boot, through a restart of the active targets, and after its off target; inside its window the read reached its address ({before} packets)")
 
       with subtest("the tool server's memory"):
           peak = acer.succeed("systemctl show -P MemoryPeak assistant-fleet.slice").strip()
