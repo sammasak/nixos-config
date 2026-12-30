@@ -1350,8 +1350,8 @@ def check_host_guard():
     out = run_eval(HOST_GUARD % {"root": json.dumps(ROOT)})
     hosts = json.loads(out.stdout) if out.returncode == 0 else {}
     check(set(hosts) == {"lenovo", "acer-swift"}, f"lenovo's and acer's host guards evaluate ({out.stderr.strip()[-300:]})")
-    check(4102 in hosts.get("acer-swift", {}).get("ports", []) and 4102 not in hosts.get("lenovo", {}).get("ports", [4102]),
-          f"acer, a slot host, serves its user the GitHub site on 127.0.0.1:4102; lenovo, which has no slots, does not ({ {n: h.get('ports') for n, h in hosts.items()} })")
+    check(all(4102 in hosts.get(n, {}).get("ports", []) for n in ("acer-swift", "lenovo")),
+          f"acer and lenovo, both slot hosts, serve their users the GitHub site on 127.0.0.1:4102 ({ {n: h.get('ports') for n, h in hosts.items()} })")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     for name, h in sorted(hosts.items()):
         ruleset = (h.get("guard") or "").partition("<<'EOF'\n")[2].partition("\nEOF")[0]
