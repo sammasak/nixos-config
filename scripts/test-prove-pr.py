@@ -1006,7 +1006,7 @@ with tempfile.TemporaryDirectory() as t:
     check("batch: a push-eval timeout names its reason at the end of the UNKNOWN status (#2562)",
           re.findall(r"description=UNKNOWN .* batch=4 push-eval=(.*)$", gh_runs.read_text(), re.M)
           if gh_runs.exists() else None, ["timeout"])
-    (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\ncase \"$*\" in *push-eval*) for i in $(seq 1 40); do "
+    (tmp / "bin" / "devenv").write_text("#!/bin/sh\ncase \"$*\" in *push-eval*) for i in $(seq 1 40); do "
                                         "echo \"pe line $i\"; done; exit 1;; esac\n")
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [91, 94], [], ("--batch",))
