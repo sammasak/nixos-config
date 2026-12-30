@@ -118,6 +118,18 @@ groups:
           query: 'node:pressure_memory_full:ratio5m{node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememorystalled"
 
+      - alert: NodeMemoryThrottled
+        expr: node:pressure_memory_some:ratio5m > 0.8
+        for: 15m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "A cgroup on {{ $labels.node }} has waited on memory for 15 minutes"
+          description: "Some task on {{ $labels.node }} was stalled on memory {{ $value | humanizePercentage }} of the last 5 minutes, over 80% for 15 minutes: a cgroup is throttled at its MemoryHigh while the rest of the host idles, so builds inside it stand still without an OOM kill. Run systemd-cgtop -m -n 1 there and cat memory.pressure and memory.events of the cgroup at its MemoryHigh."
+          query: 'node:pressure_memory_some:ratio5m{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememorythrottled"
+
       # The systemd collector reports services, sockets, timers, targets and paths; mounts and devices it leaves out.
       - alert: NodeSystemdUnitFailed
         expr: node_systemd_unit_state{job="node-exporter",state="failed",name!~"check-.+[.]service|cluster-watchdog[.]service"} == 1

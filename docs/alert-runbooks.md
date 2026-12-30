@@ -79,6 +79,19 @@ First: on the host, `systemd-cgtop -m -n 1` and `cat /proc/pressure/memory`; the
 host short of memory is the one to pause.
 Do not: kill a slot's work to clear it; pause it.
 
+## NodeMemoryThrottled
+
+Fires: `node:pressure_memory_some:ratio5m` (PSI memory some, at least one task stalled) over 0.8 for 15 minutes. A
+cgroup held at its `MemoryHigh` reclaims itself to a crawl while the host idles: its tasks sit in state D, PSI full
+stays low because other tasks run, and nothing is killed, so neither NodeMemoryStalled nor NodeOOMKill fires. The
+host's PSI some is at least that of any cgroup under it. Seen on acer (#2415): a frontend build in `nix-daemon.service`
+at its 4 GiB `MemoryHigh` held the gate and the deploy for an hour.
+First: on the host, `systemd-cgtop -m -n 1`, then `memory.pressure` and `memory.events` (`high` counting) of the
+cgroup under `/sys/fs/cgroup` at its `MemoryHigh`.
+Do not: kill the build to clear it; pause it, or raise the limit at runtime with
+`systemctl set-property --runtime <unit> MemoryHigh=<size>` (a deploy restarting the unit drops it) and fix the
+declared value.
+
 ## UnitOOMKilled
 
 Fires: systemd logged "A process of this unit has been killed by the OOM killer" for a system unit in the last 15
