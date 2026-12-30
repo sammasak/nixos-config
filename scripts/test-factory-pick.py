@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,7 @@ PI = ["triage", "review"]
 HEAD = "abcdef0123456789abcdef0123456789abcdef01"
 OLD_HEAD = "1234567890abcdef1234567890abcdef12345678"
 MAIN = "0123456789abcdef0123456789abcdef01234567"
+LOCAL = "lenovo-21CB001PMX"
 OLD_MAIN = "fedcba9876543210fedcba9876543210fedcba98"
 FAKE = r'''
 import json, os, sys
@@ -123,8 +125,11 @@ elif TOOL == "ssh":
         sys.exit(1)
     print(state)
 else:
-    host = args[args.index("--machine") + 1]
-    rest = args[args.index("--machine") + 2:]
+    rest = args[2:] if args[:1] == ["--machine"] else args
+    host = args[1] if rest is not args else LOCAL
+    if rest is not args and host == LOCAL:
+        print(f"error: unknown machine '{host}'; use `herdr machine list`", file=sys.stderr)
+        sys.exit(2)
     h = world["herdr"][host]
     if isinstance(h, str):
         print(h)
@@ -137,7 +142,7 @@ else:
     elif rest[:2] == ["pane", "process-info"]:
         pane = rest[rest.index("--pane") + 1]
         said = open(os.environ["FP_LOG"]).read()
-        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in said and (
+        exited = json.dumps(["herdr", *args[:len(args) - len(rest)], "pane", "run", pane, "/exit"]) in said and (
             pane not in world.get("dialog", []) or f'"send-keys", "{pane}"' in said)
         procs = [{"argv": ["fish"], "name": "fish", "pid": 2}] if exited and not world.get("stays") else h["procs"][pane]
         print(json.dumps({"id": "cli:pane:process_info", "result": {"type": "pane_process_info", "process_info": {
@@ -322,7 +327,7 @@ def fake_run(argv, capture_output=True, text=True, timeout=None, check=False):
     sys.argv = list(argv)
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            exec(FAKE_CODE, {"TOOL": argv[0], "__name__": "fake"})
+            exec(FAKE_CODE, {"TOOL": argv[0], "LOCAL": LOCAL, "__name__": "fake"})
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
     finally:
@@ -338,6 +343,7 @@ def in_process(argv, env):
         sys.modules[spec.name] = PICK
         spec.loader.exec_module(PICK)
         PICK.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
+        PICK.socket = types.SimpleNamespace(gethostname=lambda: LOCAL)
     out, err, saved, path, rc = io.StringIO(), io.StringIO(), (sys.argv, dict(os.environ)), list(sys.path), 0
     sys.argv = argv[1:]
     os.environ.update(env)
@@ -1240,6 +1246,19 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a weekday night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
               f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+
+
+def check_local_herdr(tmp):
+    world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}, "herdr": {"acer-swift": herdr(), LOCAL: herdr()}}
+    r = run(tmp, world, slots=[slot("dev1", host=LOCAL), slot("dev1")], args=APPLY)
+    herdrs = [c[1:] for c in r.calls if c[0] == "herdr"]
+    check(r.rc == 0 and sorted(r.claims()) == [("acer-swift-dev1", "o/r#8", "triage"), (f"{LOCAL}-dev1", "o/r#7", "triage")]
+          and sorted(r.herdrwrites()) == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 8, 8, start=False)],
+                                          ["pane", "run", "w1:p1", launch("dev1", "o/r", 7, 7, start=False)]]
+          and all(c[:2] == ["--machine", "acer-swift"] or "--machine" not in c for c in herdrs)
+          and any(c[:2] == ["pane", "list"] for c in herdrs) and any(c[:2] == ["workspace", "list"] for c in herdrs),
+          f"the picker's own host is read and launched on by plain herdr, a remote one with --machine "
+          f"({r.rc}, {r.claims()}, {r.herdrwrites()}, {r.err[-300:]})")
 
 
 def check_failures(tmp):
@@ -3011,10 +3030,10 @@ def main():
         PROM = f"http://127.0.0.1:{server.server_port}"
         for tool in ("gh", "herdr", "ssh"):
             f = tmp / "bin" / tool
-            f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
+            f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
                      check_transitions, check_records):
             test(tmp)
