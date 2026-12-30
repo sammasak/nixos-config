@@ -180,7 +180,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `Freed:` takes the chain too when an `Unmatched:` after that `Freed:` names the pane's item, for that item's task
   (a session started after the free and reaped, acer dev1, 27 Dec), or with no such `Unmatched:`, when `~/work` holds one
 entry and worker-metrics' `worker_work_entry_info` names it `<name>-<N>`, for that task (a session started by hand
-after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A reap whose pane still runs its session 30 s
+after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A pane that shows Claude Code's
+  "Background work is running" dialog after `/exit` gets one answer: option 1 (exit and stop tasks) when the claim
+  has its closing line, option 2 (move to background and exit) on a timeout (#2523). A reap whose pane still runs its session 30 s
   after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
