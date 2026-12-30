@@ -3,7 +3,7 @@
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
 configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
 `agent-run` starts for one headless task, `ticket1`, which `agent-run --local` starts for one local Pi ticket, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
-`pi1` and `pi2`; on msi-ms7758 and asus-b460m `dev1` and `dev2`; lenovo declares no instance.
+`pi1` and `pi2`; on msi-ms7758, asus-b460m and lenovo `dev1` and `dev2`.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules and egress), and `modules/workers/agents.nix`
@@ -29,7 +29,7 @@ the host (`just deploy acer-swift`).
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
-`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2): the same
+`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2, lenovo 2): the same
 `headlessAgents` as `agent1`, `egress.github.repos` from the fleet list `sam.workers.repos`, a 2G reserve, `shell = true`
 and no `agent` unit. Every slot host signs its own GitHub calls with the sops secrets of `sam.workers.ghTokenFile`
 (below) and sends pushes, pull requests and issue writes through its own push filter, each slot's site to the
@@ -87,7 +87,9 @@ processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are ca
 evaluation is killed first.
 At 4G a slot could not evaluate one host's toplevel beside its session (7 kills of `nix` on 29 Dec; on 30 Dec one
 evaluation of acer-swift's toplevel drvPath in dev1 was killed at a 3400M cap with 3.3G peak, #2502); the heavy-work
-lock lets one evaluation run on the host at a time. The pool, its quarter of zram swap and 2.5G for the host stay inside its RAM (asserted). msi and asus set none yet. worker-metrics' `worker_oom_kills{slot}`
+lock lets one evaluation run on the host at a time. The pool, its quarter of zram swap and 2.5G for the host stay inside its RAM (asserted). lenovo's
+`dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services; its guests resolve through 1.1.1.1, as lenovo's
+firewall admits AdGuard from the LAN and tailscale0 alone. msi and asus set none yet. worker-metrics' `worker_oom_kills{slot}`
 is the `oom_kill` count of a running slot's `memory.events`, since it started.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
@@ -184,7 +186,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `Freed:` takes the chain too when an `Unmatched:` after that `Freed:` names the pane's item, for that item's task
   (a session started after the free and reaped, acer dev1, 27 Dec), or with no such `Unmatched:`, when `~/work` holds one
 entry and worker-metrics' `worker_work_entry_info` names it `<name>-<N>`, for that task (a session started by hand
-after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A reap whose pane still runs its session 30 s
+after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A pane that shows Claude Code's
+  "Background work is running" dialog after `/exit` gets one answer: option 1 (exit and stop tasks) when the claim
+  has its closing line, option 2 (move to background and exit) on a timeout (#2523). A reap whose pane still runs its session 30 s
   after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
@@ -200,7 +204,7 @@ after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is l
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
-`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of acer and msi and on asus's dev1 alone, msi and asus inside their power window, for
+`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of acer, msi and lenovo and on asus's dev1 alone, msi and asus inside their power window and lenovo, the picker's own host, in the fleet's night (21:00 to 08:30) alone, for
 `implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's dev1 has no GPU device and its 4 GiB `environments.slice`
 kills a job's build that outgrows it before Paddock feels it. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
 repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
@@ -278,6 +282,7 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 | acer-swift | 10G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host and the pool's quarter of swap | 2 (a 6G dev cap with every other reserve fills the pool) | 2 |
 | msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
+| lenovo-21CB001PMX | 6G, each slot 3G and 400% CPU, at night only | `lenovo` | DNS, ntfy, the picker and the deploys; about 9.4G available at night (29 Dec) | 3 | 2 |
 
 The reserve sum is what eval enforces; the recommendation is lower because a
 build in an environment spikes to 4 to 5G.
