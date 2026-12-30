@@ -60,8 +60,15 @@ let
         }
       ];
     }).config;
+  overridden =
+    (acer.extendModules {
+      modules = [ { homelab.assistant.settings.audio.tts.voice = lib.mkForce "sv_SE-nst-medium"; } ];
+    }).config;
+  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: AUDIO_TTS_VOICE;");
 in
 {
+  assistantManaged.speech = speechKeys;
   assistantPins.speech = {
     AUDIO_TTS_ENGINE = "openai";
     AUDIO_TTS_OPENAI_API_BASE_URL = "http://127.0.0.1:8114/v1";
@@ -99,13 +106,13 @@ in
           }
           ''
             fail() {
-              echo "assistant-speech-managed: acer's Nix-managed Open WebUI settings are not exactly the five speech keys: $1 $facts"
+              echo "assistant-speech-managed: acer's Nix-managed Open WebUI settings lack a speech key: $1 $facts"
               exit 1
             }
-            jq -en --argjson f "$facts" --argjson w "$want" '$f.rendered == $w' || fail "declared"
+            jq -en --argjson f "$facts" --argjson w "$want" '$w - $f.rendered == []' || fail "declared"
             file=$(jq -rn --argjson f "$facts" '$f.managed')
             [ -n "$file" ] || fail "no OPEN_WEBUI_MANAGED_CONFIG"
-            jq -e --argjson w "$want" '. == $w' "$file" || fail "managed list"
+            jq -e --argjson w "$want" '$w - . == []' "$file" || fail "managed list"
             touch $out
           '';
     in
@@ -116,9 +123,18 @@ in
           name = "assistant-speech-managed-seed";
           drv = managedCheck "assistant-speech-managed-raw" unmanaged;
           expectedBuilderLogEntries = [
-            "assistant-speech-managed: acer's Nix-managed Open WebUI settings are not"
+            "assistant-speech-managed: acer's Nix-managed Open WebUI settings lack a speech key"
           ];
         };
+        assistant-speech-settings-guard-seed =
+          assert lib.assertMsg
+            (
+              guarded (failed overridden)
+              && !(builtins.tryEval overridden.system.build.toplevel.drvPath).success
+              && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (failed acer.config)
+            )
+            "assistant-speech-settings-guard-seed: overriding audio.tts.voice through homelab.assistant.settings does not fail evaluation naming AUDIO_TTS_VOICE";
+          pkgs.writeText "assistant-speech-settings-guard-seed" "ok";
         assistant-speech-assertion = speechCheck "assistant-speech-assertion" acer.config;
         assistant-speech-assertion-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-speech-assertion-seed";

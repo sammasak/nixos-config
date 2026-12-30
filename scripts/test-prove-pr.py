@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -15,8 +16,55 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent / "prove-pr.py"
 FAILED: list[str] = []
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
-HOSTS_SH = ("case \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\"]'; exit 0;; "
+FAKE = "exec python3 -I \"$HOME/../nixfake.py\""
+HOSTS_SH = (f"case \"$*\" in *deepSeq*) {FAKE} eval \"$@\";; build*'.drv^*'*) {FAKE} build \"$@\";; "
+            "*\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\"]'; exit 0;; "
             "*toplevel.drvPath*) echo /nix/store/a.drv; exit 0;; esac\n")
+NIXFAKE = """import fcntl, json, os, re, sys, time
+from pathlib import Path
+t, mode = Path(os.environ["HOME"]).parent, sys.argv[1]
+args = sys.argv[2:] if mode == "store" else sys.argv[3:]
+def names(f):
+    return (t / f).read_text().split() if (t / f).exists() else []
+fd = os.open(t / "heavy.lock", os.O_RDONLY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    held = "free"
+except BlockingIOError:
+    held = "locked"
+os.close(fd)
+with open(t / "store-runs", "a") as f:
+    f.write(" ".join([mode, held, *args]) + "\\n")
+if mode == "eval":
+    asked = re.findall(r'"([^"]+)" = t [cp]\\.', args[-1])
+    with open(t / "eval-bounds", "a") as f:
+        f.write(Path(f"/proc/{os.getppid()}/cmdline").read_text().split("\\0")[3] + "\\n")
+    for knob, rc in (("outputs-fail", 6), ("outputs-timeout", 124)):
+        if (t / knob).exists() and (not names(knob) or set(names(knob)) & set(asked)):
+            print("outboom", file=sys.stderr)
+            sys.exit(rc)
+    print(json.dumps({n: None if n in names("outputs-null") else {
+        "drvPath": f"/nix/store/{n.replace(':', '-')}.drv", "out": f"/nix/store/{n.replace(':', '-')}-out"}
+        for n in asked}))
+elif mode == "build":
+    if (t / "build-hang").exists():
+        (t / "nix-build-pid").write_text(str(os.getpid()))
+        (t / "nix-build-bound").write_text(Path(f"/proc/{os.getppid()}/cmdline").read_text().split("\\0")[3])
+        time.sleep(30)
+    if (t / "build-fail").exists():
+        print("\\n".join(f"build line {i}" for i in range(1, 41)))
+        sys.exit(7)
+    made = [a[:-len(".drv^*")] + "-out" for a in args if a.endswith(".drv^*")
+            and a[len("/nix/store/"):-len(".drv^*")] not in names("build-broken")]
+    with open(t / "store-built", "a") as f:
+        f.write("".join(m + "\\n" for m in made))
+    sys.exit(1 if len(made) < len([a for a in args if a.endswith(".drv^*")]) else 0)
+else:
+    if (t / ("store-fail-post" if (t / "store-built").exists() else "store-fail-pre")).exists():
+        sys.exit(1)
+    have = {f"/nix/store/{n}-out" for n in names("store-valid")} | set(names("store-built"))
+    print("\\n".join(a for a in args if a.startswith("/nix/store/") and a not in have))
+"""
 
 
 def check(name: str, got: object, want: object) -> None:
@@ -70,6 +118,7 @@ def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str],
           extra: tuple[str, ...] = (), path: str = "") -> subprocess.CompletedProcess[str]:
     argv, env = argv_env(tmp, repo, bare, prs, checks)
     argv[3:3] = extra
+    (tmp / "store-built").unlink(missing_ok=True)
     env["PATH"] = path or env["PATH"]
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
                          start_new_session=True)
@@ -101,8 +150,15 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "devenv").chmod(0o755)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").chmod(0o755)
+    (tmp / "home").mkdir()
+    (tmp / "nixfake.py").write_text(NIXFAKE)
+    (tmp / "bin" / "nix-store").write_text(f"#!/bin/sh\n{FAKE} store \"$@\"\n")
+    (tmp / "bin" / "nix-store").chmod(0o755)
+    store_runs = tmp / "store-runs"
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
+    gh_body = tmp / "gh-body"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+                                    f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
     before = refs(bare)
@@ -131,6 +187,81 @@ with tempfile.TemporaryDirectory() as t:
     check("no check runs after a conflict", (tmp / "ran").exists(), False)
     check("the clone is deleted after a conflict", list((tmp / "work").iterdir()), [])
 
+    def posted() -> list[tuple[str, str]]:
+        lines = gh_runs.read_text().splitlines() if gh_runs.exists() else []
+        return [(m.group(1), m.group(2)) for ln in lines
+                if (m := re.search(r"statuses/([0-9a-f]{40}) -f state=(\w+) -f context=prove/pr-plus-main", ln))]
+
+    bare, heads = remote(tmp, "batch", {"f": "x\n"}, {41: {"a": "1\n"}, 42: {"bad": "1\n"}, 43: {"c": "1\n"},
+                                                   44: {"a": "2\n"}})
+    before, runs = refs(bare), tmp / "batch-runs"
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "batch", bare, [41, 42, 43, 44], [f"echo run >> {runs}", "test ! -e bad"], ("--batch",))
+    check("batch: a failing member exits 1", p.returncode, 1)
+    check("batch: a member conflicting with the stack before it is set aside and named",
+          ("conflict: #44" in p.stdout, "set aside: #44, proved alone after the stack" in p.stdout), (True, True))
+    check("batch: a failing stack is bisected to the failing member, each other member posted success, the set-aside "
+          "member proved alone last", posted(), [(heads[41], "success"), (heads[42], "failure"),
+                                                 (heads[43], "success"), (heads[44], "success")])
+    check("batch: the stack, each half, the failing half's halves and the set-aside member each ran once",
+          runs.read_text().count("run") if runs.exists() else None, 6)
+    check("batch: each status names its part's member count",
+          re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["1", "1", "1", "1"])
+    check("batch: nothing pushed, the clone deleted", (refs(bare), list((tmp / "work").iterdir())), (before, []))
+    check("batch: the last line names rc", p.stdout.splitlines()[-1].startswith("prove-pr: rc=1 "), True)
+
+    bare, heads = remote(tmp, "batchok", {"f": "x\n"}, {51: {"a": "1\n"}, 52: {"b": "1\n"}, 53: {"f": "y\n"},
+                                                       54: {"f": "z\n"}})
+    runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "batchok", bare, [51, 52], [f"echo run >> {runs}"], ("--batch",))
+    descs = re.findall(r"description=(\S+ \S+)", gh_runs.read_text()) if gh_runs.exists() else []
+    check("batch: a passing stack runs its checks once and posts success on every member, one tree",
+          (p.returncode, runs.read_text().count("run") if runs.exists() else None, posted(),
+           len(descs), len(set(descs))), (0, 1, [(heads[51], "success"), (heads[52], "success")], 2, 1))
+    check("batch: a stack's status ends batch=<members>",
+          re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["2", "2"])
+    gh_runs.unlink(missing_ok=True)
+    git(bare, "update-ref", "refs/heads/main", heads[54])
+    p = prove(tmp, "batchok", bare, [51, 53], ["true"], ("--batch",))
+    check("batch: a member conflicting with main is dropped, the rest posted, exit 8",
+          (p.returncode, posted(), "dropped: #53 conflicts with main" in p.stdout), (8, [(heads[51], "success")], True))
+    for extra, what in ((("--batch", "--carry", "a" * 12), "with --carry"), (("--batch", "--pin"), "with --pin")):
+        p = prove(tmp, "batchok", bare, [51], ["true"], extra)
+        check(f"batch: {what} is bad usage", (p.returncode, "--batch takes" in p.stderr), (2, True))
+    p = prove(tmp, "batchok", bare, [51, 51], ["true"], ("--batch",))
+    check("batch: a repeated PR is bad usage", p.returncode, 2)
+    runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "batchok", bare, [51, 52], [f"echo run >> {runs}; sleep 20"], ("--batch", "--total", "2"))
+    check("batch: a stack past --total is not split, each member posted failure naming the timeout, exit 1 (#2501)",
+          (p.returncode, runs.read_text().count("run") if runs.exists() else None, posted(),
+           re.findall(r"description=(TIMEOUT total=2s) main=", gh_runs.read_text()) if gh_runs.exists() else None),
+          (1, 1, [(heads[51], "failure"), (heads[52], "failure")], ["TIMEOUT total=2s"] * 2))
+
+    bare, heads = remote(tmp, "parts", {"f": "x\n"}, {n: {f"p{n}": "1\n", **({"slow": "1\n"} if n == 61 else {})}
+                                                    for n in range(61, 67)})
+    runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "parts", bare, list(range(61, 67)),
+              [f"echo run >> {runs}; if [ -e slow ]; then sleep 20; fi"], ("--batch", "--total", "2"))
+    check("batch: parts of at most 4, each with its own deadline: a part past it is posted TIMEOUT, never split, and the "
+          "next part still proves and passes (#2532)",
+          (p.returncode, "split in two" in p.stdout, re.findall(r"^batch: proving (.+)$", p.stdout, re.M),
+           runs.read_text().count("run") if runs.exists() else None, posted(),
+           re.findall(r"description=(TIMEOUT total=2s )?main=.* batch=(\d+)$", gh_runs.read_text(), re.M)
+           if gh_runs.exists() else None),
+          (1, False, ["#61 #62 #63 #64", "#65 #66"], 2,
+           [(heads[n], "failure" if n < 65 else "success") for n in range(61, 67)],
+           [("TIMEOUT total=2s ", "4")] * 4 + [("", "2")] * 2))
+    bound = tmp / "part-bound"
+    p = prove(tmp, "parts", bare, [62, 63], [f"tr '\\0' ' ' < /proc/$PPID/cmdline >> {bound}"],
+              ("--batch", "--total", "7200"))
+    left = bound.read_text().split() if bound.exists() else []
+    check("batch: a part's deadline is capped at 1800 s, below a larger --total (#2532)",
+          (p.returncode, left[:3], 1700 < int(left[3]) <= 1800 if len(left) > 3 and left[3].isdigit() else left),
+          (0, ["timeout", "-k", "30"], True))
+
     bare, _ = remote(tmp, "nixos-config", {"scripts/lint_ratchet.py": "import sys\nprint('glue', sys.argv[1:])\n"},
                      {31: {"g": "1\n"}})
     p = prove(tmp, "nixos-config", bare, [31], ["true"])
@@ -146,8 +277,18 @@ with tempfile.TemporaryDirectory() as t:
     check("one PR's status names main, its tree, seconds and the hosts evaluated", [re.sub(r" \d+s ", " Ns ", r) for r in
           gh_runs.read_text().splitlines()], [f"api --silent repos/sammasak/nixos-config/statuses/"
           f"{git(bare, 'rev-parse', 'refs/pull/31/head')} -f state=success -f context=prove/pr-plus-main -f description="
-          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1"])
+          f"main={git(bare, 'rev-parse', 'main')[:12]} tree={tree12[-1] if tree12 else None} Ns hosts=1/1 live=ok:e3b0c442"])
     check("nixos-config needs no --check: push-eval is its default", p.returncode, 0)
+    slow, _ = remote(tmp, "slow-ratchet", {"scripts/lint_ratchet.py": "import time\ntime.sleep(3)\nprint('glue')\n"},
+                     {31: {"g": "1\n"}})
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", slow, [31], [], ("--total", "2"))
+    check("a deadline passed after every check passed still posts failure naming the timeout (#2501)",
+          re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(TIMEOUT total=2s) ",
+                     gh_runs.read_text()) if gh_runs.exists() else None, [("failure", "TIMEOUT total=2s")])
+    usage = subprocess.run([sys.executable, "-I", str(SCRIPT), "--help"], capture_output=True, text=True).stdout
+    check("a proof run without --total, as the picker runs it, is bounded at 3600 s (#2501)",
+          "seconds for the whole proof, default 3600;" in " ".join(usage.split()), True)
     main_fail = tmp / "host-main-fail"
     (tmp / "bin" / "nix").write_text(
         "#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\", \"b\"]';;\n"
@@ -159,7 +300,7 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "hosts: 1/2 toplevel drvPaths evaluated" in p.stdout, "evalboom" in p.stdout,
            p.stdout.splitlines()[-3:-2], [re.sub(r" \d+s ", " Ns ", r).split("description=")[1].split(" ", 2)[2]
                                           for r in gh_runs.read_text().splitlines()] if gh_runs.exists() else None),
-          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2"]))
+          (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2 live=ok:e3b0c442"]))
     main_fail.touch()
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
@@ -173,11 +314,81 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, p.stdout.splitlines()[-3:-2]),
           (0, ["verdict: UNKNOWN, not run: the host list; --check ran: none"]))
     nix_runs0 = tmp / "nix-runs0"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\n{HOSTS_SH}exit 0\n")
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$(flock -n {tmp / 'heavy.lock'} true && echo free || echo locked) "
+                                     f"$*\" >> {nix_runs0}\n{HOSTS_SH}exit 0\n")
     p = prove(tmp, "nixos-config", bare, [31], [])
-    check("each host eval runs with no remote builder, so it never reaches a windowed host (rule 5)",
-          (p.returncode, [ln.startswith("eval --option builders  ") for ln in nix_runs0.read_text().splitlines()
-                          if "nixosConfigurations" in ln] if nix_runs0.exists() else None), (0, [True, True]))
+    check("each host eval runs with no remote builder and without the heavy lock (rule 5, #2532)",
+          (p.returncode, [ln.startswith("free eval --option builders  ") for ln in nix_runs0.read_text().splitlines()
+                          if "nixosConfigurations" in ln or "liveChecks" in ln] if nix_runs0.exists() else None),
+          (0, [True, True, True]))
+    nix_runs0.unlink(missing_ok=True)
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"a\", \"b\"]';;\n*nixosConfigurations.b.*) echo /nix/store/b.drv;;\n*toplevel.drvPath*) "
+        "echo /nix/store/a.drv;;\nesac\nexit 0\n")
+    p = prove(tmp, "nixos-config", bare, [31], [])
+    runs = [ln for ln in nix_runs0.read_text().splitlines() if "nixosConfigurations" in ln]
+    check("one eval per host and side, the host list once, main's side the plain attribute with no --apply (#2529)",
+          (p.returncode, "hosts: 2/2 toplevel drvPaths evaluated, changed: none" in p.stdout,
+           [("git+file" in r, re.search(r"nixosConfigurations\.(\w+)\.config\.system\.build\.toplevel\.drvPath$", r) and
+             re.search(r"nixosConfigurations\.(\w+)\.", r).group(1), "--apply" in r) for r in runs]),
+          (0, True, [(False, None, True), (False, "a", False), (False, "b", False), (True, "a", False),
+                     (True, "b", False)]))
+    declared = tmp / "declared"
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"a\", \"b\"]';;\n*git+file*nixosConfigurations.a.*) echo /nix/store/old.drv;;\n"
+        f"*git+file*nixosConfigurations.b.*) [ -e {tmp / 'main-b-fails'} ] && exit 3; echo /nix/store/a.drv;;\n"
+        "*toplevel.drvPath*) "
+        f"echo /nix/store/a.drv;;\n*liveChecks*) cat {declared};;\nesac\nexit 0\n")
+
+    def described(body: str | None, checks: str | None) -> tuple[int, list[str], list[str]]:
+        for f, text in ((gh_body, body), (declared, checks)):
+            f.unlink(missing_ok=True)
+            if text is not None:
+                f.write_text(text)
+        gh_runs.unlink(missing_ok=True)
+        q = prove(tmp, "nixos-config", bare, [31], [])
+        return (q.returncode, [r.rsplit(" ", 1)[1] for r in gh_runs.read_text().splitlines()] if gh_runs.exists()
+                else [], [ln for ln in q.stdout.splitlines() if ln.startswith(("live:", "hosts:"))])
+
+    svc = "live=ok:" + __import__("hashlib").sha256(b"svc").hexdigest()[:8]
+    for what, body, checks, want in [
+            ("a changed host whose liveChecks declares the PR's Live-check is live=ok", "x\nLive-check: svc\n",
+             '{"a": ["svc"], "b": []}', (0, [svc], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a", "live: a: svc"])),
+            ("a changed host with no Live-check line is live=no", "x\n", '{"a": ["svc"]}',
+             (0, ["live=no:e3b0c442"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                         "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("a Live-check only another host declares is live=no", "Live-check: svc\n", '{"b": ["svc"]}',
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                             "live: a: no Live-check: line names a check liveChecks.a declares"])),
+            ("a host whose toplevel evaluates on the tree and fails on main is changed", "x\n", '{"a": ["svc"]}',
+             None),
+            ("an unreadable liveChecks is live=no", "Live-check: svc\n", None,
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                             "live: [nix eval --option builders '' --json .#liveChecks --apply "
+                                             "'builtins.mapAttrs (_: builtins.attrNames)'] rc=0 read no liveChecks: "
+                                             "live=no"]))]:
+        if want is None:
+            (tmp / "main-b-fails").touch()
+            got = described(body, checks)
+            (tmp / "main-b-fails").unlink()
+            check(what, got[2][0], "hosts: 2/2 toplevel drvPaths evaluated, changed: a b")
+            continue
+        check(what, described(body, checks), want)
+    Path(f"{gh_body}-fail").touch()
+    check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
+          ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])
+    Path(f"{gh_body}-fail").unlink()
+    for f in (gh_body, declared):
+        f.unlink(missing_ok=True)
+    (tmp / "bin" / "nix").write_text(
+        "#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) echo '[\"a\", \"b\"]';;\n"
+        "*git+file*nixosConfigurations.b.*) echo nob >&2; exit 3;;\n*nixosConfigurations.b.*) echo /nix/store/b.drv;;\n"
+        "*toplevel.drvPath*) echo /nix/store/a.drv;;\nesac\nexit 0\n")
+    check("a host the tree adds and main lacks is changed",
+          [ln for ln in prove(tmp, "nixos-config", bare, [31], []).stdout.splitlines() if ln.startswith("hosts:")],
+          ["hosts: 2/2 toplevel drvPaths evaluated, changed: b"])
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     prose, _ = remote(tmp, "prose0", {"scripts/lint_ratchet.py": "print('glue')\n"}, {32: {"docs/x.md": "1\n"}})
@@ -235,6 +446,89 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
 
+    gh_stub = (tmp / "bin" / "gh").read_text()
+    comments, posted, gh_cfail = tmp / "comments", tmp / "posted", tmp / "gh-cfail"
+    (tmp / "bin" / "gh").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {gh_runs}\ncase \"$*\" in\n*--paginate*) [ -e {gh_cfail} ] && echo nope >&2 && exit 1; "
+        f"cat {comments};;\n*\"/comments -f body=\"*) for x; do last=$x; done; printf '%s\\n=====\\n' \"${{last#body=}}\" >> {posted};;\n"
+        "esac\nexit 0\n")
+    src, gbare = tmp / "graded-src", tmp / "graded.git"
+    git(tmp, "init", "-q", "-b", "main", str(src))
+    m1 = commit(src, {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"}, "main")
+    git(src, "checkout", "-q", "--detach", m1)
+    side = commit(src, {"s": "side\n"}, "side")
+    git(src, "checkout", "-q", "main")
+    m2 = commit(src, {"m": "2\n", "f": "main\n"}, "main 2")
+    git(tmp, "init", "-q", "--bare", "-b", "main", str(gbare))
+    git(src, "push", "-q", str(gbare), "main")
+    firsts, merges = {}, {}
+    for n, files, other in ((101, {"g": "1\n"}, m2), (102, {"f": "pr\n"}, m2), (103, {"g": "3\n"}, side),
+                            (104, {"g": "4\n"}, m2)):
+        git(src, "checkout", "-q", "--detach", m1)
+        firsts[n] = commit(src, files, f"pr {n}")
+        if n == 102:
+            subprocess.run(["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q",
+                            "--no-ff", "--no-edit", other], env=GIT_ENV, capture_output=True)
+            merges[n] = commit(src, {"f": "both\n"}, "resolved")
+        else:
+            git(src, "merge", "-q", "--no-ff", "--no-edit", other)
+            merges[n] = git(src, "rev-parse", "HEAD")
+        git(src, "push", "-q", str(gbare), f"HEAD:refs/pull/{n}/head")
+    git(src, "checkout", "-q", "--detach", m2)
+    single = commit(src, {"g": "7\n"}, "pr 107")
+    git(src, "push", "-q", str(gbare), "HEAD:refs/pull/107/head")
+
+    def survival(n: int, bodies: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
+        comments.write_text("".join(json.dumps(b) + "\n" for b in bodies))
+        gh_runs.unlink(missing_ok=True)
+        posted.unlink(missing_ok=True)
+        return prove(tmp, "nixos-config", gbare, [n], []), posted.read_text() if posted.exists() else ""
+
+    p, body = survival(101, ["looks fine", f"Grade: 9/10 (head {firsts[101][:12]})\nEvidence: ran it"])
+    desc = re.search(r"description=(.*)$", gh_runs.read_text(), re.M)
+    check("a clean main merge into a head graded 9 posts the survival proof (rule 2, #2396)",
+          (p.returncode, body, f"grade survives: posted {firsts[101][:12]} -> {merges[101][:12]} rc=0" in p.stdout),
+          (0, f"Grade survives: {firsts[101]} -> {merges[101]}\n"
+              f"- first parent: `git rev-parse {merges[101]}^1` -> {firsts[101]}, graded Grade: 9/10 (head "
+              f"{firsts[101][:12]})\n- second parent: `git merge-base --is-ancestor {m2} origin/main` -> rc=0\n"
+              f"- remerge-diff: `git show --remerge-diff --format= {merges[101]}` -> empty\n"
+              f"- narrow check: prove/pr-plus-main success on {merges[101][:12]} ({desc and desc.group(1)})\n=====\n",
+              True))
+    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]})", f"Grade survives: {firsts[101]} -> {merges[101]}\n- x"])
+    check("an already posted survival line is not posted again",
+          (p.returncode, body, "grade survives: already posted" in p.stdout), (0, "", True))
+    p, body = survival(102, [f"Grade: 10/10 (head {firsts[102][:12]})"])
+    check("a hand-resolved merge is refused: its remerge-diff is not empty",
+          (p.returncode, body, "grade survives: refused, remerge-diff not empty" in p.stdout), (0, "", True))
+    p, body = survival(103, [f"Grade: 9/10 (head {firsts[103][:12]})"])
+    check("a merge whose second parent is not on origin/main is refused",
+          (p.returncode, body, f"grade survives: refused, second parent {side[:12]} is not on origin/main" in p.stdout),
+          (0, "", True))
+    for bodies, what in (([f"Grade: 9/10 (head {firsts[104][:12]})", f"Grade: 8/10 (head {firsts[104][:12]})"],
+                          "a newest grade of 8"), ([f"Grade: 9/10 (head {merges[104][:12]})"], "no grade")):
+        p, body = survival(104, bodies)
+        check(f"a first parent with {what} on it posts nothing",
+              (p.returncode, body, f"grade survives: none, no grade of 9 or more on first parent {firsts[104][:12]}"
+               in p.stdout), (0, "", True))
+    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]})") + "\n")
+    posted.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", gbare, [101], ["exit 3"])
+    check("a failed proof of a clean merge posts no survival line",
+          (p.returncode, posted.exists(), "grade survives" in p.stdout), (1, False, False))
+    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]})", f"> Grade: 10/10 (head {firsts[101]})"])
+    check("a grade quoted mid-line or in a quote block is no grade",
+          (p.returncode, body, "grade survives: none" in p.stdout), (0, "", True))
+    gh_cfail.touch()
+    p, body = survival(101, [])
+    gh_cfail.unlink()
+    check("a failed comment read is unknown and keeps rc",
+          (p.returncode, body, "grade survives: unknown, the comment read exited 1: nope" in p.stdout), (0, "", True))
+    p, body = survival(107, [f"Grade: 9/10 (head {single[:12]})"])
+    check("a single-parent head reads no comment and posts none",
+          (p.returncode, body, "issues/" in gh_runs.read_text(), "grade survives" in p.stdout), (0, "", False, False))
+    (tmp / "bin" / "gh").write_text(gh_stub)
+    gh_runs.unlink(missing_ok=True)
+
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
               "tool-check": ["tool", "kit"], "fx-check": ["fx", "fy"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],
@@ -264,14 +558,26 @@ with tempfile.TemporaryDirectory() as t:
                       38: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"},
                       39: {"flake-modules/x-check.nix": module.replace("true", "false")},
                       40: {"flake-modules/x-check.nix": module.replace("true", "false"), "scripts/test-foo.py": "3\n"}})
-    foo = "timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo"
+    foo = "checks.x86_64-linux.foo: "
+    gh_runs.unlink(missing_ok=True)
+    store_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [35], [])
-    check("an edited test file appends its one check, built with --rebuild once valid",
-          (p.returncode, "test scripts/test-foo.py -> checks.x86_64-linux.foo" in p.stdout,
-           re.search(rf"^\[{re.escape(foo)}[^\n]*--rebuild[^\n]*\] rc=0$", p.stdout, re.M) is not None,
-           nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
-          (0, True, True, "build --no-link .#checks.x86_64-linux.foo"))
+    runs = store_runs.read_text().splitlines() if store_runs.exists() else []
+    check("an edited test file appends its one check, evaluated without the heavy lock, built under it when not in the "
+          "store, the status saying built=1 (#2532)",
+          (p.returncode, "test scripts/test-foo.py -> checks.x86_64-linux.foo" in p.stdout, f"{foo}built" in p.stdout.splitlines(),
+           [r.split()[:2] for r in runs], runs[2:3], "path-info" in nix_runs.read_text() if nix_runs.exists() else None,
+           re.findall(r" built=\d+ reused=\d+", gh_runs.read_text()) if gh_runs.exists() else None),
+          (0, True, True, [["eval", "free"], ["store", "free"], ["build", "locked"], ["store", "free"]],
+           ["build locked --no-link --keep-going /nix/store/foo.drv^*"], False, [" built=1 reused=0"]))
+    check("the selected checks evaluate once, on the proof's tree, with no remote builder (rule 5)",
+          [bool(re.fullmatch(r"eval free --option builders  --json --expr let f = builtins\.getFlake "
+                             r'"git\+file:///\S+\?rev=[0-9a-f]{40}"; .* in \{ "foo" = t c\."foo"; \}', r)) for r in runs
+           if r.startswith("eval")], [True])
     check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-3:-2], ["verdict: PASS"])
+    check("each output's set names no outPath, which nix --json would print as the bare path string (#2532)",
+          [bool(re.search(r"let v = \{ inherit \(x\) drvPath; out = x\.outPath; \};", r)) for r in runs
+           if r.startswith("eval")], [True])
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [36], [])
     check("a PR that edits no test gets no extra check and no eval",
@@ -279,7 +585,7 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [37], [])
     check("an unmapped test file is named, not skipped",
-          (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
+          (p.returncode, "unmapped: scripts/test-orphan.py" in p.stdout, "checks.x86_64-linux" in p.stdout), (0, True, False))
     check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: none"])
     check("an UNKNOWN verdict posts failure, described UNKNOWN, never success",
@@ -291,15 +597,15 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [38], [])
     check("an edited VM check module appends the check it defines",
           ("test flake-modules/baz-vm-check.nix -> checks.x86_64-linux.baz" in p.stdout,
-           "nix path-info .#checks.x86_64-linux.baz" in p.stdout), (True, True))
+           "checks.x86_64-linux.baz: built" in p.stdout), (True, True))
     p = prove(tmp, "nixos-config", bare, [39], [])
     check("a check module that defines several checks rebuilds every one and passes",
           (p.returncode, "test flake-modules/x-check.nix -> checks.x86_64-linux.bar, checks.x86_64-linux.foo"
-           in p.stdout, [c for c in ("bar", "foo") if f"nix path-info .#checks.x86_64-linux.{c} " in p.stdout],
+           in p.stdout, [c for c in ("bar", "foo") if f"checks.x86_64-linux.{c}: built" in p.stdout],
            p.stdout.splitlines()[-3:-2]), (0, True, ["bar", "foo"], ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [40], [])
     check("a check two changed files map to is rebuilt once",
-          (p.returncode, p.stdout.count("nix path-info .#checks.x86_64-linux.foo ")), (0, 1))
+          (p.returncode, p.stdout.count(foo), p.stdout.count('"foo" = t c."foo";')), (0, 1, 0))
 
     def carried(name: str, pr: dict[str, str | None], main: dict[str, str | None], old: str = "",
                 before: dict[str, str | None] | None = None,
@@ -322,7 +628,7 @@ with tempfile.TemporaryDirectory() as t:
     check("main moved on files apart from the PR's and its checks' inputs: the proof carries, no selected check "
           "runs, push-eval and the ratchet do, success names the new main and the old",
           (p.returncode, f"carried from main {m1[:12]}" in p.stdout, "needs proof on new main" in p.stdout,
-           "nix path-info .#checks.x86_64-linux.foo" in p.stdout, "[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
+           foo in p.stdout, "[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
            "ratchet rc=0" in p.stdout, re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(main=\w+ "
                                                   r"from=\w+) ", gh_runs.read_text() if gh_runs.exists() else "")),
           (0, True, False, False, True, True, [("success", f"main={m2[:12]} from={m1[:12]}")]))
@@ -345,7 +651,7 @@ with tempfile.TemporaryDirectory() as t:
         p, m1, m2 = carried(name, pr, main, before=before)
         check(f"main moved on {what}: needs proof on new main and the full proof runs on the new main",
               (p.returncode, "needs proof on new main: " in p.stdout, "carried from" in p.stdout,
-               "nix path-info .#checks.x86_64-linux.foo" in p.stdout,
+               foo in p.stdout,
                f"description=main={m2[:12]} tree=" in (gh_runs.read_text() if gh_runs.exists() else "")),
               (0, True, False, True, True))
     p, m1, m2 = carried("carry-plain", {"u": "2\na\nb\nc\nd\n"}, {"u": "1\na\nb\nc\ne\n"})
@@ -369,13 +675,13 @@ with tempfile.TemporaryDirectory() as t:
                 tmp / f"{name}.git", "rev-parse", "refs/pull/101/head")))
         check(f"{what} is unknown: needs proof on new main, the full proof runs",
               (p.returncode, "needs proof on new main: main " in p.stdout, "carried from" in p.stdout,
-               "nix path-info .#checks.x86_64-linux.foo" in p.stdout), (0, True, False, True))
+               foo in p.stdout), (0, True, False, True))
     for name, head, what in (("carry-moved", "b" * 40, "another head than the proved one"),
                              ("carry-headless", "none", "no proved head")):
         p, m1, m2 = carried(name, {"scripts/test-foo.py": "2\n"}, {"u": "2\n"}, head=head)
         check(f"a carry naming {what} is not carried: needs proof on new main, the full proof runs on the fetched head",
               (p.returncode, "needs proof on new main: the fetched head" in p.stdout, "carried from" in p.stdout,
-               "nix path-info .#checks.x86_64-linux.foo" in p.stdout,
+               foo in p.stdout,
                f"description=main={m2[:12]} tree=" in (gh_runs.read_text() if gh_runs.exists() else "")),
               (0, True, False, True, True))
     for extra, what in ((("--carry", "xyz"), "a --carry that is no sha"), (("--carry", "a" * 12, "--pin"), "--carry with --pin"),
@@ -395,7 +701,7 @@ with tempfile.TemporaryDirectory() as t:
            "checks.x86_64-linux.gen-b" in p.stdout, p.stdout.splitlines()[-3:-2]), (0, True, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [52], [])
     check("a test referenced outside any named check is unmapped",
-          (p.returncode, "unmapped: scripts/test-gen.py" in p.stdout, "nix path-info" in p.stdout), (0, True, False))
+          (p.returncode, "unmapped: scripts/test-gen.py" in p.stdout, ": built\n" in p.stdout), (0, True, False))
     devenv = ("{\n  qaTest =\n    gate \"qa-test\" [ ] ''\n      python scripts/test-qa.py\n    '';\n"
               "  otherTest =\n    gate \"other-test\" [ ] ''\n      # scripts/test-qa.py\n      python pkgs/lone/main.py\n"
               "    '';\n  tasks = {\n    \"nixos:other-test\" =\n      task \"the other test\" otherTest;\n"
@@ -424,11 +730,10 @@ with tempfile.TemporaryDirectory() as t:
          88: {"scripts/test-fx.py": "2\n"}, 89: {"scripts/test-mix.py": "2\n"}})
 
     def batched(out: str) -> list[str]:
-        return sorted({n for b in re.findall(r"nix build --no-link --keep-going ([^\]]+)\]", out)
-                       for n in re.findall(r"\.#checks\.x86_64-linux\.([a-z-]+)", b)})
+        return sorted(re.findall(r"^checks\.x86_64-linux\.([a-z-]+): built$", out, re.M))
 
     def built(out: str) -> list[str]:
-        return sorted(set(re.findall(r"nix path-info \.#checks\.x86_64-linux\.([a-z-]+) ", out)) | set(batched(out)))
+        return sorted(re.findall(r"^checks\.x86_64-linux\.([a-z-]+): \w+$", out, re.M))
 
     p = prove(tmp, "nixos-config", bare, [81], [])
     check("a pkgs/<name>/ source rebuilds every check whose module names the directory, all of a module's when "
@@ -504,7 +809,7 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "grafana-workers (no check)" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith(
               "verdict: UNKNOWN")), (0, True, True))
     def packages(out: str) -> list[str]:
-        return sorted(set(re.findall(r"nix path-info \.#legacyPackages\.x86_64-linux\.pkgsDir\.([a-z-]+) ", out)))
+        return sorted(re.findall(r"^legacyPackages\.x86_64-linux\.pkgsDir\.([a-z-]+): \w+$", out, re.M))
 
     pkgs_dir = "{\n  perSystem = { ... }: {\n    # checks.x86_64-linux.pkgs-dir-x86_64-linux reads it\n    x = 1;\n  };\n}\n"
     flake = ('{\n  inputs = {\n    nixpkgs.url = "github:a/b";\n\n    nur = {\n      url = "github:c/d";\n    };\n  };\n\n'
@@ -580,13 +885,76 @@ with tempfile.TemporaryDirectory() as t:
     nix_runs.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}echo \"$*\" >> {nix_runs}\n"
                                      f"[ \"$1\" = eval ] && cat {defs}\nexit 0\n")
+    gh_runs.unlink(missing_ok=True)
+    store_runs.unlink(missing_ok=True)
+    (tmp / "store-valid").write_text("foo\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
-    check("a check already in the store is rebuilt, never a cache hit",
-          (p.returncode, nix_runs.read_text().splitlines()[-1] if nix_runs.exists() else None),
-          (0, "build --no-link --rebuild .#checks.x86_64-linux.foo"))
+    (tmp / "store-valid").unlink()
+    check("a check already in the store counts as run, never rebuilt, the status saying reused=1 (#2501)",
+          (p.returncode, [r.split()[:3] for r in store_runs.read_text().splitlines()] if store_runs.exists() else None,
+           f"{foo}reused" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+           re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text()) if gh_runs.exists() else None),
+          (0, [["eval", "free", "--option"], ["store", "free", "--check-validity"]], True, ["verdict: PASS"],
+           [("success", "0", "1")]))
+    for what, flag, want in (("a failed validity query before the build builds every check, none reused", "store-fail-pre",
+                              (0, True, ["verdict: PASS"], [("success", "1", "0")])),
+                             ("a failed validity query after a build with rc 0 fails every built check, named failed=foo",
+                              "store-fail-post", (1, True, ["verdict: FAIL"], [("failure", "0", "0")]))):
+        (tmp / "store-valid").write_text("" if want[0] else "foo\n")
+        (tmp / flag).touch()
+        gh_runs.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
+        (tmp / flag).unlink()
+        (tmp / "store-valid").unlink()
+        check(what, (p.returncode, f"{foo}{'FAILED' if want[0] else 'built'}" in p.stdout.splitlines(),
+                     p.stdout.splitlines()[-3:-2], re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text())
+                     if gh_runs.exists() else None), want)
+        if want[0]:
+            check(f"{what}: the status description", re.findall(r" failed=(\S+)", gh_runs.read_text()), ["foo"])
+    for flag in ("outputs-fail", "outputs-timeout"):
+        (tmp / flag).write_text("")
+        gh_runs.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
+        (tmp / flag).unlink()
+        check(f"an eval chunk that {'fails' if flag == 'outputs-fail' else 'times out'} leaves its checks UNKNOWN, "
+              "never failed=, the status UNKNOWN (#2532)",
+              (p.returncode, f"{foo}UNKNOWN" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+               re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(UNKNOWN) ", gh_runs.read_text())
+               if gh_runs.exists() else None, "failed=" in (gh_runs.read_text() if gh_runs.exists() else "")),
+              (0, True, ["verdict: UNKNOWN, not run: checks.x86_64-linux.foo, whose eval failed or timed out; --check ran: "
+                         "none"], [("failure", "UNKNOWN")], False))
+    (tmp / "outputs-fail").touch()
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35, 36], [], ("--batch",))
+    (tmp / "outputs-fail").unlink()
+    check("a batch part whose eval is UNKNOWN is posted UNKNOWN on each member, never split (#2532)",
+          (p.returncode, "split in two" in p.stdout, p.stdout.count("batch: proving"),
+           re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(UNKNOWN) .* batch=(\d+)$",
+                      gh_runs.read_text(), re.M) if gh_runs.exists() else None),
+          (0, False, 1, [("failure", "UNKNOWN", "2")] * 2))
+    for what, flag, names in (("a check whose eval throws", "outputs-null", "foo\n"),
+                              ("a check whose build fails", "build-broken", "foo\n")):
+        (tmp / flag).write_text(names)
+        gh_runs.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
+        (tmp / flag).unlink()
+        check(f"{what} fails the proof, the status naming it failed=foo",
+              (p.returncode, f"{foo}FAILED" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+               re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+) failed=(\S+)", gh_runs.read_text())
+               if gh_runs.exists() else None), (1, True, ["verdict: FAIL"], [("failure", "0", "0", "foo")]))
+    (tmp / "build-broken").write_text("foo\n")
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--batch",))
+    (tmp / "build-broken").unlink()
+    spec = importlib.util.spec_from_file_location("factory_pick", SCRIPT.parent.parent / "pkgs/factory-pick/factory_pick.py")
+    pick = sys.modules["factory_pick"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pick)
+    desc = gh_runs.read_text().split("description=", 1)[1].rstrip("\n") if gh_runs.exists() else ""
+    check("a batch proof with a failing check names it before batch=, a status the picker's PROOF reads",
+          (p.returncode, desc.endswith(" failed=foo batch=1"), bool(pick.PROOF.fullmatch(desc))), (1, True, True))
     pidfile = tmp / "nix-build-pid"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
-                                     f"build) echo $$ > {pidfile}; exec sleep 30;;\nesac\n")
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\nesac\n")
+    (tmp / "build-hang").touch()
     start = time.monotonic()
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [], ("--timeout", "2"))
     took = time.monotonic() - start
@@ -601,10 +969,39 @@ with tempfile.TemporaryDirectory() as t:
         except BlockingIOError:
             free = False
     check("a hung test check is bounded: rc 124 printed as a timeout, the proof fails",
-          (p.returncode, re.search(r"--rebuild[^\n]*\] rc=124 \(timed out after 2 s\)$", p.stdout, re.M) is not None,
+          (p.returncode, re.search(r"^\[nix build --no-link --keep-going of 1 unbuilt\] rc=124 \(timed out after 2 s\)$",
+                                   p.stdout, re.M) is not None,
            p.stdout.splitlines()[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
     check("on timeout the child nix build is terminated and the heavy lock released",
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [39], [], ("--timeout", "2"))
+    bound = tmp / "nix-build-bound"
+    check("two unbuilt checks bound their one build by --timeout per check",
+          (p.returncode, re.search(r"^\[nix build --no-link --keep-going of 2 unbuilt\] rc=124 \(timed out after 4 s\)$",
+                                   p.stdout, re.M) is not None, bound.read_text() if bound.exists() else None),
+          (1, True, "4"))
+    for extra in ((), ("--keep-going",)):
+        pidfile.unlink(missing_ok=True)
+        gh_runs.unlink(missing_ok=True)
+        marker = tmp / "after-total"
+        marker.unlink(missing_ok=True)
+        start = time.monotonic()
+        p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [f"touch {marker}"], ("--total", "2", *extra))
+        took = time.monotonic() - start
+        pid = int(pidfile.read_text()) if pidfile.exists() else 0
+        deadline = time.monotonic() + 5
+        while pid and Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        check(f"a proof past --total{' with --keep-going' if extra else ''} stops, kills its build, skips push-eval and "
+              "the --check and posts failure naming the timeout (#2501)",
+              (p.returncode, "stopped: the proof's total time limit was hit" in p.stdout,
+               "[devenv tasks run nixos:push-eval]" in p.stdout, marker.exists(),
+               pid > 0 and Path(f"/proc/{pid}").exists(), took < 25,
+               [bool(re.fullmatch(r"state=failure -f context=prove/pr-plus-main -f description=TIMEOUT total=2s main="
+                                   rf"{git(tmp / 'mapped.git', 'rev-parse', 'main')[:12]} tree=[0-9a-f]{{12}} \d+s built=0 reused=0 failed=foo",
+                                   r.split(" -f ", 1)[1])) for r in gh_runs.read_text().splitlines()]
+               if gh_runs.exists() else None), (1, True, False, False, False, True, [True]))
+    (tmp / "build-hang").unlink()
     (tmp / "bin" / "nix").write_text("#!/bin/sh\necho boom >&2\nexit 5\n")
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
     check("a failed check-definition eval fails the proof and names push-eval as not run",
@@ -616,8 +1013,8 @@ with tempfile.TemporaryDirectory() as t:
                                                           "timed out" in p.stdout), (1, True, False))
 
     marker, flaky = tmp / "after-failure", tmp / "flaky-build"
-    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\npath-info) exit 1;;\n"
-                                     f"build) seq 1 40 | sed 's/^/build line /'; exit 7;;\nesac\n")
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\nesac\n")
+    (tmp / "build-fail").touch()
     stops = []
     for extra in ((), ("--keep-going",)):
         marker.unlink(missing_ok=True)
@@ -630,10 +1027,8 @@ with tempfile.TemporaryDirectory() as t:
               (1, bool(extra), bool(extra), ["verdict: FAIL"], 0 if extra else 1))
         check(f"a failed check prints its last 30 lines{' (--keep-going)' if extra else ''}",
               ("build line 11" in out, "build line 40" in out, "build line 10" in out), (True, True, False))
-    check("the stop names the check that failed and its rc",
-          stops, [f"stopped at the first failure, [{foo} >/dev/null 2>&1; then nix build --no-link --rebuild "
-                  ".#checks.x86_64-linux.foo; else nix build --no-link .#checks.x86_64-linux.foo; fi'] rc=7; "
-                  "--keep-going runs the rest"])
+    (tmp / "build-fail").unlink()
+    check("the stop names the check that failed", stops, ["stopped at the first failure, foo; --keep-going runs the rest"])
     nix_runs.unlink(missing_ok=True)
     every = sorted({n for v in owners.values() for n in v})
     drv_main, drv_head, fail_main, fail_head, hang = (tmp / k for k in ("drv-main", "drv-head", "fail-main", "fail-head",
@@ -653,29 +1048,65 @@ with tempfile.TemporaryDirectory() as t:
                        {101: {"flake.nix": "{ x = 1; }\n", "scripts/test-foo.py": "2\n"},
                         102: {"flake.lock": "{ }\n"}, 103: {"pkgs/tool/main.py": "2\n"}})
     moved = sorted([n for n in every if n not in ("kit", "other")] + ["fresh"])
+    store_runs.unlink(missing_ok=True)
+    (tmp / "store-valid").write_text("foo\n")
     p = prove(tmp, "nixos-config", flakes, [101], [])
+    (tmp / "store-valid").unlink()
     out = p.stdout.splitlines()
     at = [next((i for i, ln in enumerate(out) if ln.startswith(k)), -1) for k in
-          ("[timeout -k 30 1500 bash -c 'if nix path-info .#checks.x86_64-linux.foo ", "[devenv tasks run nixos:push-eval]",
-           "[timeout -k 30 1500 nix build --no-link --keep-going ")]
-    builds = [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
-    check("flake.nix with a test file: the test's check rebuilt first, then push-eval, then the other checks whose "
-          "drvPath moved, in two builds with no --rebuild",
-          (p.returncode, built(p.stdout), batched(p.stdout), -1 not in at and at == sorted(at), builds[:1],
-           [b for b in builds[1:] if "--rebuild" in b], len(builds), out[-3:-2]),
-          (0, moved, [n for n in moved if n != "foo"], True, ["build --no-link --rebuild .#checks.x86_64-linux.foo"],
-           [], 3, ["verdict: PASS"]))
+          ("[nix eval of 6 of 14 selected outputs] rc=0", "[nix build --no-link --keep-going of 13 unbuilt] rc=0",
+           "checks.x86_64-linux.foo: reused", "[devenv tasks run nixos:push-eval]")]
+    builds = [ln for ln in store_runs.read_text().splitlines() if ln.startswith("build")]
+    check("flake.nix with a test file: every selected check in one eval, the one in the store reused, the others "
+          "whose drvPath moved in one build with no --rebuild, then push-eval",
+          (p.returncode, built(p.stdout), batched(p.stdout), -1 not in at and at == sorted(at),
+           [b for b in builds if "--rebuild" in b or "/foo.drv" in b], [len(b.split()) - 4 for b in builds], out[-3:-2]),
+          (0, moved, [n for n in moved if n != "foo"], True, [], [len(moved) - 1], ["verdict: PASS"]))
+    evals = [ln for ln in store_runs.read_text().splitlines() if ln.startswith("eval")]
+    check("14 selected outputs evaluate in chunks of 6, each eval bounded at 600 s and run without the heavy lock (#2532)",
+          ([len(re.findall(r'" = t [cp]\.', ln)) for ln in evals], [ln.split()[1] for ln in evals],
+           (tmp / "eval-bounds").read_text().split()[-3:], sorted(ln.split()[0] for ln in out if " selected outputs] rc=" in ln)),
+          ([6, 6, 2], ["free"] * 3, ["600"] * 3, ["[nix"] * 3))
     check("the drvPath diff evaluates main's rev and the tree, and names its count",
           ([ln.split("#")[0].rsplit("?rev=", 1)[-1] for ln in nix_runs.read_text().splitlines() if "drvPath" in ln],
            "flake: 14 of 16 checks' drvPath differ from main's" in out),
           ([git(flakes, "rev-parse", "main"), "eval --json ."], True))
+    (tmp / "outputs-timeout").write_text("tool\n")
+    gh_runs.unlink(missing_ok=True)
+    store_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", flakes, [101], [])
+    (tmp / "outputs-timeout").unlink()
+    lost = sorted(re.findall(r"^checks\.x86_64-linux\.([a-z-]+): UNKNOWN$", p.stdout, re.M))
+    chunk = next((re.findall(r'"([^"]+)" = t [cp]\.', ln) for ln in store_runs.read_text().splitlines()
+                  if ln.startswith("eval") and '"tool" = t' in ln), [])
+    check("a chunk that times out leaves only its own checks UNKNOWN, the other chunks built, no failed= (#2532)",
+          (p.returncode, lost == sorted(chunk) and "tool" in lost, len(batched(p.stdout)) + len(lost), "FAILED" in p.stdout,
+           p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN"),
+           "failed=" in (gh_runs.read_text() if gh_runs.exists() else "failed="),
+           bool(re.search(r"state=failure -f context=prove/pr-plus-main -f description=UNKNOWN ",
+                          gh_runs.read_text() if gh_runs.exists() else ""))),
+          (0, True, len(moved), False, True, False, True))
     nix_runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    store_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [102], [])
-    out, builds = p.stdout.splitlines(), [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]
-    check("flake.lock selects the checks whose drvPath moved or is new, in calls of at most 8 with no --rebuild",
-          (p.returncode, batched(p.stdout), [len(b.split()) - 3 for b in builds], any("--rebuild" in b for b in builds),
-           "path-info" in nix_runs.read_text(), out[-3:-2]),
-          (0, moved, [8, len(moved) - 8], False, False, ["verdict: PASS"]))
+    out, builds = p.stdout.splitlines(), [ln for ln in store_runs.read_text().splitlines() if ln.startswith("build")]
+    check("flake.lock selects the checks whose drvPath moved or is new, in one build with no --rebuild",
+          (p.returncode, batched(p.stdout), [len(b.split()) - 4 for b in builds], any("--rebuild" in b for b in builds),
+           out[-3:-2]), (0, moved, [len(moved)], False, ["verdict: PASS"]))
+    check("each check the build made counts as built (#2501)",
+          re.findall(r" built=(\d+) reused=(\d+)", gh_runs.read_text()) if gh_runs.exists() else None,
+          [(str(len(moved)), "0")])
+    (tmp / "build-broken").write_text("\n".join(moved))
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", flakes, [102], [])
+    (tmp / "build-broken").unlink()
+    desc = gh_runs.read_text().split("description=", 1)[1].rstrip("\n") if gh_runs.exists() else ""
+    named = re.search(r" failed=(\S+)$", desc)
+    check("a status naming more failed checks than 140 characters hold names the first and counts the rest",
+          (p.returncode, len(desc) <= 140, named and named.group(1).split(",")[:-1] == moved[:len(named.group(1).split(",")) - 1],
+           named and named.group(1).rsplit(",", 1)[-1] == f"+{len(moved) - len(named.group(1).split(',')) + 1}",
+           "built=0 reused=0 failed=" in desc), (1, True, True, True, True))
     drv_head.write_text(drv_main.read_text())
     p = prove(tmp, "nixos-config", flakes, [102], [])
     check("flake.lock that moves no check's drvPath runs push-eval and builds nothing",
@@ -697,12 +1128,12 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, batched(p.stdout), unmapped in p.stdout, "evalboom" in p.stdout,
            "stopped at the first failure" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")),
           (0, [], True, True, False, True))
-    nix_runs.unlink(missing_ok=True)
+    store_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [101], [])
-    check("a failed eval leaves flake.nix unmapped and still rebuilds the check a changed test file selects",
+    check("a failed eval leaves flake.nix unmapped and still runs the check a changed test file selects",
           ("unmapped: flake.nix (the checks' drvPaths did not evaluate)" in p.stdout, "unmapped: scripts/test-foo.py"
-           in p.stdout, [ln for ln in nix_runs.read_text().splitlines() if ln.startswith("build")]),
-          (True, False, ["build --no-link --rebuild .#checks.x86_64-linux.foo"]))
+           in p.stdout, [ln.split()[-1] for ln in store_runs.read_text().splitlines() if ln.startswith("build")]),
+          (True, False, ["/nix/store/foo.drv^*"]))
     fail_head.unlink()
     hang.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
@@ -754,6 +1185,25 @@ with tempfile.TemporaryDirectory() as t:
     wait_group(holder, 10)
     wait_group(waiting, 60)
     check("the run proceeds once the unrelated holder releases", (waiting.returncode, ran.exists()), (0, True))
+
+    held, release, ran = tmp / "held-total", tmp / "release-total", tmp / "ran-past-total"
+    holder = subprocess.Popen(["flock", str(lock), "sh", "-c",
+                               f"touch {held}; while [ ! -e {release} ]; do sleep 0.1; done"], text=True,
+                              start_new_session=True)
+    deadline = time.monotonic() + 10
+    while not held.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    gh_runs.unlink(missing_ok=True)
+    start = time.monotonic()
+    p = prove(tmp, "herman", bare, [41], [f"touch {ran}"], ("--total", "2"))
+    took = time.monotonic() - start
+    release.touch()
+    wait_group(holder, 10)
+    check("the wait for a held heavy lock counts toward --total: the proof fails within seconds, posting TIMEOUT (#2501)",
+          (p.returncode, took < 10, ran.exists(),
+           re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(TIMEOUT total=2s) ",
+                      gh_runs.read_text()) if gh_runs.exists() else None),
+          (1, True, False, [("failure", "TIMEOUT total=2s")]))
 
     held, release, ran = tmp / "proof-held", tmp / "proof-release", tmp / "ran-second-proof"
     argv, env = argv_env(tmp, "herman", bare, [41], [f"touch {held}; while [ ! -e {release} ]; do sleep 0.1; done"])

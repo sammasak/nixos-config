@@ -125,6 +125,7 @@ let
       runtime = lib.elem host [
         "acer-swift"
         "asus-b460m"
+        "lenovo"
         "msi-ms7758"
       ];
       piTicketHost = lib.elem host [
@@ -487,6 +488,27 @@ in
             (
               bytes c.systemd.slices.system.sliceConfig.MemoryMin
               == lib.foldl' (s: v: s + bytes v) 0 (lib.attrValues mem.floors)
+            );
+          assert x
+            "lenovo's dev1 and dev2 run at MemoryMax 3G and CPUQuota 400% with no swap, in a slice at CPU and IO weight 20, resolving through 1.1.1.1"
+            (
+              lib.all
+                (
+                  n:
+                  let
+                    sc = c.systemd.services."container@${n}".serviceConfig;
+                  in
+                  bytes sc.MemoryMax == 3221225472
+                  && sc.CPUQuota == "400%"
+                  && sc.MemorySwapMax == 0
+                  && c.containers.${n}.config.networking.nameservers == [ "1.1.1.1" ]
+                )
+                [
+                  "dev1"
+                  "dev2"
+                ]
+              && c.systemd.slices.environments.sliceConfig.CPUWeight == 20
+              && c.systemd.slices.environments.sliceConfig.IOWeight == 20
             );
           assert x "lenovo fails no assertion (${toString (failing c)})" (failing c == [ ]);
           assert x "seeded: a floor raised past what the caps leave of the RAM fails evaluation" (

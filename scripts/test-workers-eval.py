@@ -1003,7 +1003,7 @@ let
       gh-climb = "/run/secrets/../../home/lukas/.config/gh/hosts.yml";
     };
   } ]; };
-  slotHosts = [ "acer-swift" "asus-b460m" "msi-ms7758" ];
+  slotHosts = [ "acer-swift" "asus-b460m" "lenovo" "msi-ms7758" ];
   absent = lib.filter (h: flake.nixosConfigurations.${h}.config.sam.workers.ghTokenFile == null) slotHosts;
 in if absent != [ ] then { inherit absent; } else {
   hosts = lib.genAttrs slotHosts (h: wiring flake.nixosConfigurations.${h}.config);

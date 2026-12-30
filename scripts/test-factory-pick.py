@@ -12,6 +12,7 @@ Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -53,6 +54,9 @@ with open(os.environ["FP_LOG"], "a") as f:
 if any(s in " ".join(args) for s in world.get("fail", {}).get(TOOL, [])):
     print(TOOL + ": stubbed failure", file=sys.stderr)
     sys.exit(1)
+if any(s in " ".join(args) for s in world.get("http404", {}).get(TOOL, [])):
+    print(TOOL + ": Label does not exist (HTTP 404)", file=sys.stderr)
+    sys.exit(1)
 
 def pages(items, query, route=""):
     n, over = world.get("moved", {}).get(route, [0, None])
@@ -89,13 +93,18 @@ elif TOOL == "gh":
         pages(world.get("comments", {}).get(f"{repo}#{parts[4]}", []), query, route)
     elif parts[3:] == ["commits", "main"]:
         served(route, {"sha": world["main"], "commit": {"committer": {"date": world.get("main_date", "2026-12-22T11:00:00Z")}}})
+    elif parts[3] == "commits" and len(parts) == 5:
+        print(json.dumps({"sha": parts[4], "parents": [{"sha": p} for p in world.get("parents", {}).get(
+            parts[4], ["fedcba9876543210fedcba9876543210fedcba98"])]}))
+    elif parts[3] == "compare" and len(parts) == 5:
+        print(json.dumps({"status": world.get("compare", {}).get(parts[4].partition("...")[0], "diverged")}))
     elif parts[3] == "pulls" and len(parts) == 5:
         pr = next(p for p in world.get("pulls", {}).get(repo, []) if str(p["number"]) == parts[4])
         served(route, {"mergeable": True, "draft": False, "changed_files": len(world.get("files", {}).get(key, [])), **pr})
     elif parts[3] == "pulls" and parts[5:] == ["files"]:
         pages(world.get("files", {}).get(key, []), query)
     elif parts[3] == "pulls" and parts[5:] in (["reviews"], ["comments"]):
-        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query)
+        pages(world.get({"reviews": "reviews", "comments": "review_comments"}[parts[5]], {}).get(key, []), query, route)
     elif parts[3] == "issues" and len(parts) == 5:
         served(route, next(i for i in world.get("issues", {}).get(repo, []) if str(i["number"]) == parts[4]))
     elif parts[3] == "commits" and parts[5:] == ["statuses"]:
@@ -127,13 +136,20 @@ else:
             {"workspace_id": w, "label": label} for w, label in h["spaces"].items()]}}))
     elif rest[:2] == ["pane", "process-info"]:
         pane = rest[rest.index("--pane") + 1]
-        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in open(os.environ["FP_LOG"]).read()
+        said = open(os.environ["FP_LOG"]).read()
+        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in said and (
+            pane not in world.get("dialog", []) or f'"send-keys", "{pane}"' in said)
         procs = [{"argv": ["fish"], "name": "fish", "pid": 2}] if exited and not world.get("stays") else h["procs"][pane]
         print(json.dumps({"id": "cli:pane:process_info", "result": {"type": "pane_process_info", "process_info": {
             "pane_id": pane, "foreground_processes": procs}}}))
     elif rest[:2] == ["workspace", "create"]:
         print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "tab": {"tab_id": "w9:t1"},
                                      "root_pane": {"pane_id": "w9:p1"}}}))
+    elif rest[:2] == ["pane", "read"]:
+        print("Background work is running\n1. Exit and stop tasks\n2. Move to background and exit\n3. Stay"
+              if rest[2] in world.get("dialog", []) else "> ")
+    elif rest[:2] == ["pane", "send-keys"]:
+        print(json.dumps({"result": {"type": "ok"}}))
     elif rest[:2] == ["pane", "run"] and rest[2] in world.get("gone", []):
         print(json.dumps({"error": {"code": "pane_not_found", "message": f"pane {rest[2]} not found"}}, separators=(",", ":")), file=sys.stderr)
         sys.exit(1)
@@ -168,10 +184,13 @@ def reviewed(c, sid="pi2"):
             comment(i + 2, f"Done: acer-swift-{sid}\nNext: review")]
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8"):
+LIVE_OK = " live=ok:e3b0c442"
+
+
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8", live=LIVE_OK):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s{hosts}"}
+                           f"tree=0123456789ab 612s{hosts}{live}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -266,7 +285,7 @@ class Run:
 
     def mutations(self):
         return [c for c in self.calls if (c[0] == "gh" and "-X" in c)
-                or (c[0] == "herdr" and ("run" in c or "create" in c)) or (c[0] == "ssh" and c[1].startswith("deploy@"))]
+                or (c[0] == "herdr" and ("run" in c or "create" in c or "send-keys" in c)) or (c[0] == "ssh" and c[1].startswith("deploy@"))]
 
     def units(self):
         return [c[1:] for c in self.mutations() if c[0] == "ssh"]
@@ -411,6 +430,13 @@ def check_claims(tmp):
           and [c[0] for c in r.mutations()] == ["gh", "herdr", "gh", "gh"],
           f"implement: comment, launch with worker-start, then add agent:pool-running before removing agent:pool-ready "
           f"and nothing else ({r.mutations()}, {r.err[-300:]})")
+    for what, stub, rc, writes in [("a 404 on removing a label already gone", {"http404": {"gh": ["labels/agent%3Apool-ready"]}}, 0, 3),
+                                   ("a 404 on adding a label", {"http404": {"gh": ["issues/7/labels -f"]}}, 1, 2),
+                                   ("another failure on removing a label", {"fail": {"gh": ["labels/agent%3Apool-ready"]}}, 1, 3)]:
+        r = run(tmp, {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", "size:s", "risk:low")]}, **stub},
+                slots=[slot("dev1")], args=APPLY)
+        check(r.rc == rc and len(r.ghwrites()) == writes,
+              f"{what} exits {rc} after {writes} writes ({r.rc}, {r.ghwrites()}, {r.err[-300:]})")
     world = {"issues": {"o/r": [issue(20, 1)]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
              "comments": {"o/r#21": reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})"))}}
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
@@ -1185,6 +1211,35 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
               f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
+    world["herdr"]["lenovo-21CB001PMX"] = herdr()
+    slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": night}]
+    for what, now, last, want in [
+            ("after midnight", "2026-12-23T02:00:00+00:00", NOW_TS + 14 * 3600,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("20 min after the night's start", "2026-12-22T21:20:00+00:00", NOW_TS + 9 * 3600 + 20 * 60,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("60 min before the night's end, read but given no new job", "2026-12-23T07:30:00+00:00",
+             NOW_TS + 19 * 3600 + 30 * 60, []),
+            ("by day", NOW, NOW_TS, None),
+            ("10 min after the night's end", "2026-12-23T08:40:00+00:00", NOW_TS + 20 * 3600 + 40 * 60, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "lenovo-21CB001PMX" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": {**night, "days": [1, 2, 3, 4, 5]}}]
+    for what, now, last, want in [
+            ("Saturday 02:00, in Friday's night", "2026-12-26T02:00:00+00:00", NOW_TS + 86 * 3600,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("Monday 02:00, in Sunday's night", "2026-12-28T02:00:00+00:00", NOW_TS + 134 * 3600, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "lenovo-21CB001PMX" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a weekday night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
 
 
 def check_failures(tmp):
@@ -1445,6 +1500,17 @@ def check_free(tmp):
           f"a closed claim is reaped and, once its pane has exited, freed in the same tick, so its issue closing by the "
           f"PR's merge before the next tick orphans no slot (#1890) ({[(r.rc, r.mutations()) for r in ticks]}, "
           f"{ticks[0].err[-300:]})")
+    keys = ["--machine", "acer-swift", "pane", "send-keys", "w1:p1"]
+    r = run(tmp, {**busy, "dialog": ["w1:p1"]}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, [*keys, "enter"]] and r.units() == FREE
+          and r.ghwrites()[-1:] == [("POST", "repos/o/r/issues/20/comments", "body=Freed: acer-swift-dev1")]
+          and "answered 1" in r.err,
+          f"a closed claim whose pane shows the 'Background work is running' dialog after /exit gets option 1 (enter) "
+          f"once, then the free chain and Freed: in the same tick (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**busy, "dialog": ["w1:p1"], "stays": True}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, [*keys, "enter"]] and not r.units() and "after /exit" in r.err,
+          f"a dialog pane that still runs its session after the answer is answered once, not every second, starts no "
+          f"unit and is freed later (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {**busy, "stays": True}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.herdrwrites() == [EXIT] and not r.units() and "after /exit" in r.err,
           f"a pane still in its session after /exit starts no unit, is logged and freed on a later pass, and the tick "
@@ -1558,6 +1624,16 @@ def check_free(tmp):
           f"a review claim whose PR merged before its Done:, its pane still in the session of o/r#20 and one work "
           f"entry r-20 (acer dev2, #2313, 28 Dec): /exit, then snapshot, reset, keep, idle-restart and Freed: on the "
           f"PR ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "dialog": ["w1:p1"]}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "enter"]]
+          and r.units() == FREE and r.ghwrites() == [freed_on(21)],
+          f"the same with the 'Background work is running' dialog: its Done: none closes the claim, so option 1, then "
+          f"the free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "dialog": ["w1:p1"], "comments": {"o/r#21": review[:1]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites()[:2] == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "down",
+                                                       "enter"]] and r.units() == FREE,
+          f"the same with no closing line on the merged PR's claim: option 2 (move to background and exit), then the "
+          f"free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running")]},
              "comments": {"o/r#21": review, "o/r#7": [claim(2, "dev1", "implement"),
                                                       comment(3, "Timeout: acer-swift-dev1"),
@@ -1591,6 +1667,23 @@ def check_free(tmp):
               and "acer-swift-dev1: 1 entries in its work dir" in r.err,
               f"a closed claim's pane still in its session with {what}: no /exit, unit or comment, and one line names "
               f"the slot ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    on25 = {"acer-swift": {**herdr(), "procs": {**herdr()["procs"], "w1:p1": proc("dev1", tail=("o/r", "25"))}}}
+    refs = {"issues": {"o/r": [issue(20, 1, state="closed", body="Refs #25"), issue(30, 2, "agent:pool-ready")]},
+            "comments": {"o/r#20": [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: none")]},
+            "work": {"acer-swift/dev1": 1}, "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
+    r = run(tmp, refs, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and not r.herdrwrites() and not r.units() and not r.ghwrites()
+          and "acer-swift-dev1: 1 entries in its work dir" in r.err and "on the closed o/r#20, not reaped" in r.err,
+          f"a closed issue #20 whose body says Refs #25, its slot's pane on o/r#25 and one entry r-25: a Refs of an issue "
+          f"is related work, not its task, so no /exit, unit or comment, and the slot is named (#2387) ({r.rc}, "
+          f"{r.mutations()}, {r.err[-300:]})")
+    closes = {**live, "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Closes #25"), "state": "closed"}]},
+              "named": {"acer-swift/dev1": ["r-25"]}, "herdr": on25}
+    r = run(tmp, closes, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units()[:1] == [start("worker-snapshot-dev1@r-25.service")]
+          and r.units()[1:] == FREE[1:] and r.ghwrites() == [freed_on(21)] and "reaped, task r-25 freed" in r.err,
+          f"the same as a closed PR whose body says Closes #25: reaped and r-25 freed (#2387) ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
     r = run(tmp, {**live, "comments": {}}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and not r.mutations() and "acer-swift-dev1: 1 entries in its work dir, 1 panes in its session, "
                                                "no open claim" in r.err,
@@ -1615,6 +1708,11 @@ def check_timeout(tmp):
           and order == ["gh", "herdr", *["ssh"] * 5, "gh", "gh", "gh"] and not r.claims(),
           f"an implement claim 91 min old with a live pane and no Done: Timeout:, reap, snapshot first, free, then "
           f"running back to ready, and no new claim this tick ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "dialog": ["w1:p1"]}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "down",
+                                                   "enter"]] and r.units() == FREE and freed in r.ghwrites(),
+          f"the same claim with the 'Background work is running' dialog after /exit and no Done: gets option 2 (move to "
+          f"background and exit), then the free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {**world, "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(89))]}}, slots=[slot("dev1")],
             args=APPLY)
     check(r.rc == 0 and r.plan == [] and not r.mutations(), f"the same claim at 89 min plans nothing ({r.plan}, {r.err[-200:]})")
@@ -1771,18 +1869,31 @@ def check_fix_done(tmp):
 
 CLOCK = r"""
 import os, runpy, subprocess, sys, time
+read, write = float(sys.argv[1]), float(sys.argv[2])
 def clock():
     with open(os.environ["FP_LOG"]) as f:
-        return 1000.0 * sum('"-X"' in line for line in f)
+        lines = f.readlines()
+    return read * bool(lines) + write * sum('"-X"' in line for line in lines)
 time.monotonic = clock
-sys.argv = sys.argv[1:]
+sys.argv = sys.argv[3:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
 def check_deadline(tmp):
-    argv = [sys.executable, "-c", CLOCK, EXE, "--slots", str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"),
-            "--night", NIGHT, "--now", NOW, "--prometheus", PROM, *APPLY]
+    clocked = lambda read, write: [sys.executable, "-c", CLOCK, str(read), str(write), EXE, "--slots",
+                                   str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"), "--night", NIGHT,
+                                   "--now", NOW, "--prometheus", PROM, *APPLY]
+    argv = clocked(0, 1000)
+    two = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], argv=clocked(200, 0))
+    check(r.rc == 0 and len(r.ghwrites()) == 2 and len(r.herdrwrites()) == 2 and "deadline" not in r.err,
+          f"reads that take past the deadline still leave the whole deadline to apply the groups ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], argv=clocked(200, 1000))
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
+          and len(r.herdrwrites()) == 1 and "deadline" in r.err,
+          f"after slow reads, a group that runs past the deadline still leaves the remaining groups to the next tick "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}, slots=[slot("dev1"), slot("dev2")], argv=argv)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
           and len(r.herdrwrites()) == 1 and "deadline" in r.err,
@@ -1887,19 +1998,75 @@ def check_prove(tmp):
     r = run(tmp, busy, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and proves(r) == [] and "prove pane w4:p1" in r.err,
           f"a busy prove pane starts no second proof and says so ({proves(r)}, {r.err[-300:]})")
-    two = [pull(21, 2, ref="pool/nixos-config-20"), pull(22, 3, ref="pool/nixos-config-20")]
-    w2 = world([], pulls=two)
-    w2["comments"][f"{repo}#22"] = reviewed(comment(5, f"Grade: 9/10 (head {HEAD[:7]})"))
-    r = run(tmp, w2, slots=[slot("dev1")], args=prove)
-    check([x[1] for x in proves(r)] == ["acer-swift", f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}"]
-          and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove")],
-          f"one --prove host starts one proof a tick, the oldest PR first ({proves(r)})")
+    def batch(*members, host="acer-swift", repo="nixos-config"):
+        return (f"bash -c 'r=$0 h=$1 m=$2; shift 2; ns=(); for ((i=1; i<$#; i+=2)); do ns+=(\"${{!i}}\"); done; "
+                "d=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+                "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${ns[@]}\"; rc=$?; rm -rf \"$d\"; "
+                "[ $rc != 7 ] || while [ $# -gt 1 ]; do gh api --silent -X POST \"repos/sammasak/$r/issues/$1/comments\" "
+                "-f \"body=$(printf \"Prove-retry: %s (head %s)\\nMain: %s\" \"$h\" \"$2\" \"$m\")\"; shift 2; done; "
+                f"exit $rc' {repo} {host} {MAIN} " + " ".join(f"{n} {sha}" for n, sha in members))
+
+    def steps(r):
+        return [(p["do"], p["item"], p.get("command") or p["body"]) for p in r.plan if p.get("job") == "prove"]
+
+    def two(prior=(), statuses=None):
+        w = world(list(prior), pulls=[pull(21, 2, ref="pool/nixos-config-20"),
+                                      pull(22, 3, ref="pool/nixos-config-20", sha=OLD_HEAD)])
+        w["comments"][f"{repo}#22"] = [*reviewed(comment(5, f"Grade: 9/10 (head {OLD_HEAD[:7]})")),
+                                       *(comment(c["id"] + 100, c["body"].replace(HEAD, OLD_HEAD)) for c in prior)]
+        return {**w, **({"statuses": statuses} if statuses else {})}
+
+    pair = [("launch", f"{repo}#21", batch((21, HEAD), (22, OLD_HEAD))),
+            ("comment", f"{repo}#21", f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}"),
+            ("comment", f"{repo}#22", f"Prove: acer-swift (head {OLD_HEAD})\nMain: {MAIN}")]
+    r = run(tmp, two(), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == pair and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove"),
+                                                            ("acer-swift-prove", f"{repo}#22", "prove")],
+          f"two due PRs of one repo start one --batch proof, the oldest first, and post Prove: on each with its own "
+          f"item ({steps(r)}, {r.claims()}, {r.err[-300:]})")
+    r = run(tmp, two(), slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites()[-1] == ["--machine", "acer-swift", "pane", "run", "w9:p1", pair[0][2]]
+          and r.ghwrites() == [("POST", f"repos/{repo}/issues/{n}/comments",
+                                f"body=Prove: acer-swift (head {sha})\nMain: {MAIN}") for n, sha in ((21, HEAD), (22, OLD_HEAD))],
+          f"--apply runs the batch once and posts Prove: on both PRs ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
+                     {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == pair and "--carry" not in pair[0][2],
+          f"a batch never carries, even when each member passed on an older main ({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
+        "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
+          f"one due PR alone keeps its carry ({steps(r)}, {r.err[-300:]})")
+    herman = "sammasak/herman"
+    mixed = two()
+    mixed["issues"][herman] = [issue(30, 1, "agent:pool-running")]
+    mixed["pulls"][herman] = [pull(31, 2, ref="pool/herman-30", sha=OLD_HEAD)]
+    mixed["pulls"][repo][1]["created_at"] = "2026-12-04T00:00:00Z"
+    mixed["comments"][f"{herman}#31"] = reviewed(comment(7, f"Grade: 9/10 (head {OLD_HEAD[:7]})"))
+    both = (*prove, "--repo", herman)
+    r = run(tmp, mixed, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and steps(r)[:1] == pair[:1] and [x[1] for x in steps(r)] == [f"{repo}#21", f"{repo}#21", f"{repo}#22"],
+          f"a batch takes only the first due item's repo, the other repo's PR waits ({steps(r)}, {r.err[-300:]})")
+    mixed["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, mixed, slots=[slot("dev1")], args=(*both, "--prove", "msi-ms7758"))
+    single = PROVE_CMD.replace("acer-swift", "msi-ms7758").replace("nixos-config 21", "herman 31").replace(HEAD, OLD_HEAD)
+    check(r.rc == 0 and steps(r)[:3] == pair and steps(r)[3:] == [
+              ("launch", f"{herman}#31", single), ("comment", f"{herman}#31", f"Prove: msi-ms7758 (head {OLD_HEAD})\nMain: {MAIN}")],
+          f"items of two repos do not mix: a second --prove host proves the other repo's PR alone ({steps(r)}, "
+          f"{r.err[-300:]})")
+    w2 = two()
+    w2["herdr"]["msi-ms7758"] = herdr()
+    r = run(tmp, w2, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
+    check(r.rc == 0 and steps(r) == pair, f"two --prove hosts still give each head one proof ({steps(r)})")
     for w, args, what in [
             (world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), prove, "a Prove: on this head and main"),
             (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}\nrc pending")]), prove,
              "a Prove: from another host"),
             ({**world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]), "statuses": {HEAD: [
                 status("failure", main=MAIN)]}}, prove, "a verdict on the current main, with no Prove: naming it"),
+            ({**world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]), "statuses": {HEAD: [
+                status("failure", main=MAIN, live=LIVE_OK + " built=1 reused=2 failed=foo,pkg:bar,+1 batch=3")]}}, prove,
+             "a failure naming its failed checks on the current main"),
             (world([]), ("--repo", repo), "no --prove host"),
             (world([], grade=8), prove, "a head graded 8/10"),
             (world([], repo="sammasak/skills"), ("--repo", "sammasak/skills", "--prove", "acer-swift"),
@@ -1983,7 +2150,7 @@ def check_merge(tmp):
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
     limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
-            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8) made on main {MAIN[:12]}, "
+            f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8{LIVE_OK}) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
     def go(world, wip=None, a=args):
@@ -1998,7 +2165,10 @@ def check_merge(tmp):
                     ("a stranger's 4/10 on its head in a PR review comment", {**ready(), "review_comments": {
                         f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {HEAD})", user="stranger")]}}),
                     ("an Evidence: line with a command and an arrow result", ready(
-                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS"))]:
+                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS")),
+                    ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")])),
+                    ("a proof naming built and reused checks", ready(
+                        statuses=[status(live=LIVE_OK + " built=2 reused=5 batch=3")]))]:
         r = go(w)
         check(r.rc == 0 and r.merges() == [merge], f"{what}: merged ({r.rc}, {r.merges()}, {r.err[-200:]})")
     r = go(ready())
@@ -2039,6 +2209,24 @@ def check_merge(tmp):
     r = go(ready(files=("docs/x.md", "README.md", "CHANGELOG.md", {"filename": "docs/b.md", "previous_filename": "docs/a.md"})),
            limit)
     check(r.rc == 0 and r.merges() == [merge], f"at the WIP limit a prose-only PR is still merged ({r.merges()}, {r.err[-300:]})")
+    r = go(ready(files=("docs/x.md",), statuses=[status(live="")]))
+    check(r.rc == 0 and r.merges() == [merge], f"a prose-only PR whose proof reads no live check is merged "
+                                               f"({r.merges()}, {r.err[-300:]})")
+    named = "Live-check: open-webui\n"
+    r = go(ready(pr={"body": f"x\n{named}"}, statuses=[status(live=" live=ok:" + hashlib.sha256(
+        b"open-webui").hexdigest()[:8])]))
+    check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
+          f"a host-changing PR graded 9/10 naming a check its proof found declared on each changed host is merged "
+          f"({r.merges()}, {r.err[-300:]})")
+    edited = ready(pr={"body": named})
+    r = go(edited, a=args[:-1])
+    twice = ready(pr={"body": named}, comments=[*edited["comments"][f"{MERGE_REPO}#21"],
+                                                comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")])
+    again = go(twice, a=args[:-1])
+    check([p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"] and not r.merges()
+          and not [p for p in again.plan if p.get("job") == "prove"],
+          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it, "
+          f"not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
     window = ready()
     window["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     window["comments"][f"{MERGE_REPO}#21"] = [claim(10, "pi2", "review"),
@@ -2098,6 +2286,14 @@ def check_merge(tmp):
             ("a proof with a host term not at its end", ready(statuses=[{**status(), "description": status()[
                 "description"] + " x"}]), None, "no success proof"),
             ("no proof", ready(statuses=[]), None, "no success proof"),
+            *[(f"a proof with {what}", ready(statuses=[status(live=live)]), None, "no success proof")
+              for what, live in (("batch=0", LIVE_OK + " batch=0"), ("batch= before live=", " batch=3" + LIVE_OK))],
+            ("a host-changing PR graded 9/10 whose proof found no declared live check",
+             ready(statuses=[status(live=" live=no:e3b0c442")]), None, "no live check"),
+            ("a host-changing PR graded 9/10 whose proof reads no live check", ready(statuses=[status(live="")]), None,
+             "no live check"),
+            ("a host-changing PR whose body's Live-check lines changed since its proof",
+             ready(pr={"body": "Live-check: open-webui\n"}), None, "no live check"),
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
@@ -2270,7 +2466,9 @@ def check_merge(tmp):
                                                              claim(95, "pi1", "review")]]}),
             ("a 4/10 on the head was posted",
              {f"repos/{MERGE_REPO}/issues/21/comments": [2, [*ready()["comments"][f"{MERGE_REPO}#21"],
-                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]})]:
+                                                             comment(95, f"Grade: 4/10 (head {HEAD[:7]})")]]}),
+            ("a Live-check: line was put in the body",
+             {f"repos/{MERGE_REPO}/pulls/21": [2, {"body": "Live-check: open-webui\n"}]})]:
         r = go(ready(issue_labels=("bug",), moved=moved))
         check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
               and "moved since the tick's read" in r.err,
@@ -2281,6 +2479,83 @@ def check_merge(tmp):
           and "a new review is due" in r.err,
           f"a head pushed after its review claim is due a new review, not a proof or a merge ({r.rc}, {r.plan}, "
           f"{r.err[-300:]})")
+    graded_old = reviewed(comment(1, EVIDENCED.replace(HEAD, OLD_HEAD)))
+    proved = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")
+    survives = comment(91, f"Grade survives: {OLD_HEAD} -> {HEAD}\nfirst parent: ok\nsecond parent: ok\n"
+                           f"remerge-diff: empty\nnarrow check: ok")
+    review_claim = [("acer-swift-pi1", f"{MERGE_REPO}#21", "review")]
+
+    def merged_main(comments, compare="ahead", statuses=None, **kw):
+        return {**ready(comments=comments, statuses=statuses, **kw),
+                "records": {f"{MERGE_REPO}#21": [[10, "acer-swift-pi2", OLD_HEAD]]},
+                "parents": {HEAD: [OLD_HEAD, OLD_MAIN]}, "compare": {OLD_MAIN: compare}}
+
+    r = go(merged_main([*graded_old, proved, survives]))
+    check(r.rc == 0 and r.merges() == [merge] and len(r.ghwrites()) == 1
+          and r.ghwrites()[0][2].endswith(f"; evidence nix build .#checks.x86_64-linux.x: ok, grade survives from {OLD_HEAD} "
+                                          "(unsigned Grade survives: after its proof): first parent: ok / second parent: "
+                                          "ok / remerge-diff: empty / narrow check: ok"),
+          f"a clean merge of main into a head graded 9/10, its second parent on main, proved and named by a Grade "
+          f"survives: line, merges on the old grade and says so ({r.rc}, {r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
+    for what, w in [
+            ("no Grade survives: line after its proof (a hand-resolved merge)", merged_main([*graded_old, proved])),
+            ("a second parent not on main", merged_main([*graded_old, proved, survives], compare="diverged")),
+            ("a Grade survives: line naming another graded head",
+             merged_main([*graded_old, proved, comment(91, f"Grade survives: {MAIN} -> {HEAD}")])),
+            ("a first parent that is not the graded head",
+             {**merged_main([*graded_old, proved, survives]), "parents": {HEAD: [MAIN, OLD_MAIN]}}),
+            ("a Grade survives: line signed by a slot",
+             merged_main([*graded_old, proved, {**survives, "body": survives["body"] + "\n\n-- acer-swift-dev2"}])),
+            ("a Grade survives: line posted before its proof", merged_main([*graded_old, {**survives, "id": 89}, proved])),
+            ("a Grade survives: line naming another head",
+             merged_main([*graded_old, proved, {**survives, "body": survives["body"].replace(f"-> {HEAD}", f"-> {MAIN}")}])),
+            ("a newer Grade survives: line naming another graded head",
+             merged_main([*graded_old, proved, survives, comment(92, f"Grade survives: {MAIN} -> {HEAD}")]))]:
+        r = run(tmp, w, slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+        check(r.rc == 0 and r.merges() == [] and r.claims() == review_claim,
+              f"{what}: not merged, a review is due ({r.rc}, {r.plan}, {r.err[-300:]})")
+    for what, w, why in [
+            ("a later grade under 9 on the merge head", merged_main([*graded_old, proved, survives,
+                                                                     comment(95, f"Grade: 4/10 (head {HEAD})")]),
+             "a later or quoted grade under 9 on its head"),
+            ("a later grade under 9 on the graded head", merged_main([*graded_old, proved, survives,
+                                                                      comment(95, f"Grade: 4/10 (head {OLD_HEAD})")]),
+             "a later or quoted grade under 9 on its head"),
+            ("a grade under 9 on the graded head in a PR review",
+             {**merged_main([*graded_old, proved, survives]),
+              "reviews": {f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {OLD_HEAD})")]}},
+             "a grade under 9 on its head in a PR review")]:
+        r = go(w)
+        check(r.rc == 0 and r.merges() == [] and why in r.err, f"{what}: not merged ({r.rc}, {r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main(graded_old, statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"] and r.plan[0]["command"] == PROVE_CMD
+          and r.plan[1]["body"] == f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}",
+          f"an ungraded clean merge of main into a graded head is proved before any review ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main(reviewed(comment(1, EVIDENCED.replace(HEAD, OLD_HEAD).replace("9/10", "8/10"))),
+                             statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and r.claims() == review_claim and not any(p["do"] == "launch" and p.get("command") == PROVE_CMD
+                                                               for p in r.plan),
+          f"a merge of main into a head graded 8/10 is reviewed, not proved ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main([*graded_old, comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
+                             statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
+          f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
+    r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
+            args=args[:-1])
+    check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
+    r = go(merged_main([*graded_old, proved, survives], moved={
+        f"repos/{MERGE_REPO}/issues/21/comments": [2, [*graded_old, proved]]}))
+    check(r.rc == 1 and r.merges() == [] and not r.ghwrites() and "moved since the tick's read" in r.err,
+          f"a Grade survives: line gone between the tick's read and the merge: refused ({r.rc}, {r.merges()}, "
+          f"{r.err[-300:]})")
+    for what, extra in [("in a comment", {"moved": {f"repos/{MERGE_REPO}/issues/21/comments": [
+            2, [*graded_old, proved, survives, comment(95, f"Grade: 4/10 (head {OLD_HEAD})")]]}}),
+                        ("in a PR review", {"moved": {f"repos/{MERGE_REPO}/pulls/21/reviews": [
+                            2, [comment(5, f"Grade: 4/10 (head {OLD_HEAD})")]]}})]:
+        r = go({**merged_main([*graded_old, proved, survives]), **extra})
+        check(r.rc == 1 and r.merges() == [] and "moved since the tick's read" in r.err,
+              f"a grade under 9 on the graded head {what} after the tick's read: refused ({r.rc}, {r.merges()}, "
+              f"{r.err[-300:]})")
     r = go(ready(moved={f"repos/{MERGE_REPO}/issues": [2, [issue(20, 1), issue(30, 3, "agent:pool-pause")]]}))
     check(r.rc == 1 and r.merges() == [] and [p["do"] for p in r.plan] == ["merge"] and not r.ghwrites()
           and "paused by agent:pool-pause on [30] since the tick's read" in r.err,
@@ -2557,13 +2832,15 @@ def check_unit(tmp, path, github_hosts):
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
     win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
             for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
+                             ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
                              ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer around the clock and on msi inside its power window, asus's dev1 "
-          f"alone inside its, implement, review and fix, no Pi slot ({slots})")
+          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
+          f"in the fleet's night, asus's dev1 alone inside its window, implement, review and fix, no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")

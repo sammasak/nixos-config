@@ -34,7 +34,7 @@ let
     in
     {
       inherit (out) managed environment;
-      failed = failed c;
+      failed = lib.subtractLists (failed blank) (failed c);
       added = lib.subtractLists (lib.attrNames blank.systemd.services.assistant.environment) (
         lib.attrNames env
       );
@@ -46,15 +46,42 @@ let
     (acer.extendModules {
       modules = [ { homelab.assistant.settings.ui.enable_community_sharing = false; } ];
     }).config;
+  managedUnion = lib.foldl' (
+    acc: keys:
+    assert lib.assertMsg (
+      lib.intersectLists acc keys == [ ]
+    ) "assistant-settings-managed: two features manage ${toString (lib.intersectLists acc keys)}";
+    acc ++ keys
+  ) [ ] (lib.attrValues config.assistantManaged);
   twiceMessage = lib.any (
     m:
     lib.hasInfix "declares ui.enable_community_sharing, whose environment variable ENABLE_COMMUNITY_SHARING" m
   ) (failed twice);
 in
 {
-  perSystem =
+  options.assistantManaged = lib.mkOption {
+    type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+    default = { };
+    description = "Open WebUI settings keys acer's assistant.service manages through homelab.assistant.settings, by feature: each feature's check file adds its own list and asserts its keys are managed; assistant-settings-managed requires acer's managed list to be exactly their union, and a key in two lists fails evaluation.";
+  };
+  config.perSystem =
     { pkgs, system, ... }:
     let
+      managedCheck =
+        name: c:
+        pkgs.runCommand name
+          {
+            nativeBuildInputs = [ pkgs.jq ];
+            file = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
+            want = builtins.toJSON (lib.sort lib.lessThan managedUnion);
+          }
+          ''
+            if [ -z "$file" ] || ! jq -e --argjson w "$want" 'sort == $w' "$file"; then
+              echo "assistant-settings-managed: acer's managed Open WebUI settings are not exactly the union of ${toString (lib.attrNames config.assistantManaged)} (each list is beside its feature's check): $file $want"
+              exit 1
+            fi
+            touch $out
+          '';
       neutralCheck =
         name: c:
         pkgs.runCommand name
@@ -93,6 +120,14 @@ in
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
+        assistant-settings-managed = managedCheck "assistant-settings-managed" acer.config;
+        assistant-settings-managed-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-settings-managed-seed";
+          drv = managedCheck "assistant-settings-managed-extra" twice;
+          expectedBuilderLogEntries = [
+            "assistant-settings-managed: acer's managed Open WebUI settings are not"
+          ];
+        };
         assistant-settings-neutral = neutralCheck "assistant-settings-neutral" blank;
         assistant-settings-neutral-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-settings-neutral-seed";

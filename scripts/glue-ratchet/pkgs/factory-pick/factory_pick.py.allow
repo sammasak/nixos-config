@@ -17,3 +17,7 @@ python	+4	#2320	the sub-9 grade in a PR review or review comment refused in the 
 python	+1	#2320	the hotfix label first in the job order (#2320 slice 3)
 python	+55	#2402	the merge only inside a review claim the picker recorded in --reviews with its comment id, slot and head, the slot one of --slots and the head the PR's, and the more-than-one-Grade: refusal inside that claim (#2402 merged with no row, 29 Dec)
 python	+12	#2397	an open review claim (a review Slot: claim with no later Done: (any slot's, as closing reads it) and no Timeout: of its slot after it) refused in the tick and the merge re-read (#2381 merged under one, 28 Dec)
+python	+30	#2396	the unsigned Grade survives: line posted after the head's proof accepted in place of a new grade when the head's parents, read by API, are the graded sha and a commit on main, and an ungraded clean-merge head proved before a review (rule 2, #2396)
+python	+5	#2427	the no live check refusal: a host-changing PR merges only on a proof whose live=ok digest is its body's Live-check names, read again before the merge, and one more proof on the same main after the names moved (#2427); retire with the base row
+python	+3	#2474	a 404 on removing a label already gone taken as done, not a failed pass (#2474); retire with the base row
+python	+6	#2523	the one answer to the "Background work is running" dialog after /exit: option 1 with a closing line, option 2 on a timeout, so the slot frees in the same pass (#2523); retire with the base row

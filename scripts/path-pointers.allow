@@ -16,6 +16,8 @@ modules/workers/agents.nix evals/tests/test_nix_audit_regressions.py
 scripts/test-alloy-otlp-sanitizer.sh scripts/test-native-otlp-sanitizer.sh
 # sammasak/paddock, the asus/ssd-expert-backing branch
 modules/homelab/paddock.nix docs/ssd-expert-backing-progress.md
+# the sammasak/open-webui fork's backend
+docs/adr/0109-open-webui-fork-and-maps.md open_webui/main.py
 # upstream sources (authentik, nixpkgs)
 modules/homelab/authentik.nix ./authentik/lib/default.yml
 modules/homelab/authentik.nix ./lifecycle/gunicorn.conf.py

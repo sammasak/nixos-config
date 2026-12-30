@@ -15,6 +15,7 @@ stdenvNoCC.mkDerivation {
       ./pr_tokens.py
       ../factory-machine/factory_machine.py
       ../factory-machine/table.json
+      ../factory-pick/factory_pick.py
     ];
   };
   nativeBuildInputs = [
@@ -29,7 +30,7 @@ stdenvNoCC.mkDerivation {
     runHook preCheck
     ruff check --no-cache --line-length 120 factory-outcomes/factory_outcomes.py factory-outcomes/pr_tokens.py
     ruff check --no-cache --line-length 120 --select E,F,W,I,UP,B factory-outcomes/factory_outcomes.py factory-outcomes/pr_tokens.py
-    MYPYPATH=factory-machine MYPY_CACHE_DIR=$TMPDIR/mypy mypy --strict --python-executable ${lib.getExe python3} factory-outcomes/factory_outcomes.py factory-outcomes/pr_tokens.py
+    MYPYPATH=factory-machine:factory-pick MYPY_CACHE_DIR=$TMPDIR/mypy mypy --strict --python-executable ${lib.getExe python3} factory-outcomes/factory_outcomes.py factory-outcomes/pr_tokens.py
     runHook postCheck
   '';
   installPhase = ''
@@ -38,6 +39,7 @@ stdenvNoCC.mkDerivation {
     install -Dm644 factory-outcomes/pr_tokens.py $out/libexec/factory-outcomes/pr_tokens.py
     install -Dm644 factory-machine/factory_machine.py $out/libexec/factory-outcomes/factory_machine.py
     install -Dm644 factory-machine/table.json $out/libexec/factory-outcomes/table.json
+    install -Dm644 factory-pick/factory_pick.py $out/libexec/factory-outcomes/factory_pick.py
     mkdir -p $out/bin
     ln -s $out/libexec/factory-outcomes/factory_outcomes.py $out/bin/factory-outcomes
     runHook postInstall

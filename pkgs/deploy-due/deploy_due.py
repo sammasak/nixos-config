@@ -86,8 +86,9 @@ deploy-due --repo URL --record HOST
     without one. Before the sha, STATE/HOST.top gets "REV DRV PREV PREVDRV": DRV from STATE/HOST.drv when that names
     this rev and a store .drv, else unknown, and PREV, PREVDRV the sha STATE/HOST.sha held (kept as it is when that
     was this rev already) and the drvPath the old STATE/HOST.top gave that sha, unknown when it gave none;
-    STATE/HOST.drv goes with STATE/HOST.heavy. Only a live switch whose live is pass also writes the rev to
-    STATE/HOST.verified, the start of the next --live range.
+    STATE/HOST.drv goes with STATE/HOST.heavy. A live switch whose entries for the rev are each pass or unknown from
+    the PR's own Live-check line (cause "line", which reading it again gives again), at least one entry, also writes
+    the rev to STATE/HOST.verified, the start of the next --live range.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
@@ -110,15 +111,17 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
     whose body is unread, whose NAME is declared on no host or whose line starting Live-check: is not that form is
-    unknown, and so is every one while STATE/HOST.boot exists (the rev runs only after a reboot); one whose NAME
+    unknown, the last two with cause "line", and so is every one while STATE/HOST.boot exists (the rev runs only
+    after a reboot); one whose NAME
     only another host's liveChecks declares is read by this host's batch. Each PR of the range with no
     line starting Live-check: gets one batch entry, check "batch": every
     liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
     whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
     with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
     and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown. The
-    range starts at STATE/HOST.verified, the last rev --record saw pass, else at STATE/HOST.booted's pre-boot sha,
-    else at STATE/HOST.sha: a batch that read fail, unknown or none, or ran staged, is read again with the next one,
+    range starts at STATE/HOST.verified, the last rev --record saw settled, else at STATE/HOST.booted's pre-boot sha,
+    else at STATE/HOST.sha: a batch that read fail, unknown but from a PR's line, or none, or ran staged, is read
+    again with the next one,
     never cleared by moving past it. With no STATE/HOST.boot, --live removes STATE/HOST.booted once it has written
     its entries or found no range, so the PRs of a staged boot get their checks once after it; a failed gh or
     evaluation keeps it, and the next run is due again.
@@ -157,7 +160,7 @@ STORE = "/nix/store/"
 MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-LIVE_ANY = re.compile(r"^Live-check:.*$", re.MULTILINE)
+LIVE_ANY = re.compile(r"^[ \t]*[*_]*[ \t]*live-check[*_ \t]*:.*$", re.MULTILINE | re.IGNORECASE)
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
 CGROUP = pathlib.Path(os.environ.get("DEPLOY_DUE_CGROUP", "/proc/self/cgroup"))
 
@@ -582,7 +585,7 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
             checks[pr] = None
             continue
         line, bad = LIVE_LINE.search(body), LIVE_ANY.search(body)
-        checks[pr] = line[1] if line else bad[0].strip() if bad else ""
+        checks[pr] = line[1] if line else bad[0] if bad else ""
     return checks
 
 
@@ -652,12 +655,13 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     for pr, name in checks.items():
         known = name is not None and LIVE_NAME.fullmatch(name) and isinstance(programs, dict) and name in programs
         if name is not None and not known:
-            say(f"#{pr} names Live-check {name}, not in liveChecks.{host} at {new[:12]}: unknown")
+            say(f"#{pr} names Live-check {name[:80]!r}, not in liveChecks.{host} at {new[:12]}: unknown")
         if known and staged:
             say(f"{host} runs {new[:12]} only after its next boot: #{pr} unknown")
         results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),
                        "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
-                       if known and not staged else "unknown"}
+                       if known and not staged else "unknown", **({"cause": "line"} if name is not None and not known
+                                                                  else {})}
     if (bare := bare + other) and isinstance(programs, dict) and programs:
         ran = {"unknown"} if staged else {verdict(prefix, f"{flake}#liveChecks.{host}.{name}", program, a.target)
                                           if LIVE_NAME.fullmatch(name) else "unknown"
@@ -666,7 +670,9 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         say(f"the batch's {len(programs)} checks of liveChecks.{host} at {new[:12]}: {batch} for #{', #'.join(bare)}")
         results |= {pr: {"sha": new, "check": "batch", "at": int(time.time()), "result": batch} for pr in bare}
     say(f"{len(results)} live entries for {host} at {new[:12]}: {len(checks)} PRs naming a check, {len(bare)} "
-        f"read by the batch, {len(other)} of them naming a check another host declares, not liveChecks.{host}")
+        f"read by the batch, {len(other)} of them naming a check another host declares, not liveChecks.{host}, "
+        f"{sum(e.get('cause') == 'line' for e in results.values() if isinstance(e, dict))} unknown from their "
+        f"Live-check line, which does not hold the next range")
     got = {**entries(a.state, host), **results}
     got.pop("run", None)
     write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))
@@ -675,9 +681,11 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     return 0
 
 
-def worst(state: pathlib.Path, host: str, head: str) -> str:
-    got = {e.get("result") for e in entries(state, host).values() if isinstance(e, dict) and e.get("sha") == head}
-    return next((r for r in ("fail", "unknown", "pass") if r in got), "none")
+def worst(state: pathlib.Path, host: str, head: str) -> tuple[str, bool]:
+    got = [e for e in entries(state, host).values() if isinstance(e, dict) and e.get("sha") == head]
+    return (next((r for r in ("fail", "unknown", "pass") if r in {e.get("result") for e in got}), "none"),
+            bool(got) and all(e.get("result") == "pass" or (e.get("result"), e.get("cause")) == ("unknown", "line")
+                              for e in got))
 
 
 def record(a: argparse.Namespace) -> int:
@@ -686,7 +694,7 @@ def record(a: argparse.Namespace) -> int:
         return 1
     heavyf = a.state / f"{a.record}.heavy"
     heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
-    boot, checked = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
+    boot, (checked, settled) = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
                           f"prev={last_good(a.state, a.record)}", f"heavy_builds={heavy}",
@@ -706,7 +714,7 @@ def record(a: argparse.Namespace) -> int:
     if was != head:
         write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'} {was} {prev or 'unknown'}")
     write(a.state, f"{a.record}.sha", head)
-    if checked == "pass" and not boot:
+    if settled and not boot:
         write(a.state, f"{a.record}.verified", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)
