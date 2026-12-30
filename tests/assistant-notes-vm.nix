@@ -133,33 +133,25 @@ acerPkgs.testers.runNixOSTest {
       };
 
     notes =
-      { config, ... }:
-      let
-        listener = config.sam.fleet.listeners.assistant-notes;
-        inherit (config.sam.fleet) hosts;
-      in
+      { lib, ... }:
       {
         imports = [
           (fleetNode "lenovo-21CB001PMX")
+          ../modules/core/network.nix
           ../modules/homelab/assistant-notes-server.nix
           ../modules/core/memory-budget.nix
           directory
           seed
         ];
-        virtualisation.memorySize = 1024;
-        homelab.assistant.notes.serve = true;
-        networking.firewall = {
-          inherit
-            ((import ../lib/firewall.nix lib).mkDualBackendFirewall {
-              nftComment = "assistant-notes: ${toString listener.from}";
-              sources = lib.concatMap (h: [ hosts.${h}.address ] ++ hosts.${h}.extraAddresses) listener.from;
-              ports = [ listener.port ];
-              interfaces = [ ];
-              inherit (config.networking.firewall) backend;
-            })
-            extraInputRules
-            extraCommands
-            ;
+        options.sam = {
+          profile.hostname = lib.mkOption { type = lib.types.str; };
+          desktop.enable = lib.mkEnableOption "desktop";
+        };
+        config = {
+          sam.profile.hostname = "lenovo-21CB001PMX";
+          networking.networkmanager.enable = lib.mkForce false;
+          virtualisation.memorySize = 1024;
+          homelab.assistant.notes.serve = true;
         };
       };
 

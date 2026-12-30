@@ -51,6 +51,7 @@ import math
 import os
 import pathlib
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -211,6 +212,10 @@ def run(argv: list[str], timeout: int = 20) -> str:
     if done.returncode != 0:
         raise Failed(f"{argv} exited {done.returncode}: {done.stderr.strip()[:200]}")
     return done.stdout
+
+
+def herdr_on(host: str) -> list[str]:
+    return ["herdr"] if host == socket.gethostname() else ["herdr", "--machine", host]
 
 
 def parse(argv: list[str]) -> Any:
@@ -382,13 +387,13 @@ def proving(argv: list[str]) -> tuple[str, list[int]] | None:
 def read_host(host: str, slots: list[str]) -> Host:
     out = Host()
     try:
-        panes = parse(["herdr", "--machine", host, "pane", "list"])["result"]["panes"]
-        spaces = parse(["herdr", "--machine", host, "workspace", "list"])["result"]["workspaces"]
+        panes = parse([*herdr_on(host), "pane", "list"])["result"]["panes"]
+        spaces = parse([*herdr_on(host), "workspace", "list"])["result"]["workspaces"]
         labels = {str(w["workspace_id"]): str(w["label"]) for w in spaces}
         for p in panes:
             pane = str(p["pane_id"])
             out.roots.setdefault(labels.get(str(p["workspace_id"]), ""), pane)
-            procs = parse(["herdr", "--machine", host, "pane", "process-info", "--pane", pane])
+            procs = parse([*herdr_on(host), "pane", "process-info", "--pane", pane])
             procs = procs["result"]["process_info"]["foreground_processes"]
             if all(proc["name"] in SHELLS for proc in procs):
                 out.idle.add(pane)
@@ -758,7 +763,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "review"
             relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
                           and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
-            proved = bool(m) and not passed or fresh or it.main in proved_on(it)
+            proved = (bool(m) and not passed and not (desc.startswith("UNKNOWN") and tries(it, "Prove")[it.main] < 2)
+                      or fresh or it.main in proved_on(it))
             return "prove" if relive else None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
@@ -1075,7 +1081,7 @@ def session(machine: list[str], pane: str) -> bool:
 def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
     repo, _, number = step["item"].rpartition("#")
     issue = f"repos/{repo}/issues/{number}"
-    machine = ["herdr", "--machine", step.get("host", "")]
+    machine = herdr_on(step.get("host", ""))
     if step["do"] == "reap":
         try:
             run([*machine, "pane", "run", step["pane"], "/exit"])

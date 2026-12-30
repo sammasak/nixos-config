@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,7 @@ PI = ["triage", "review"]
 HEAD = "abcdef0123456789abcdef0123456789abcdef01"
 OLD_HEAD = "1234567890abcdef1234567890abcdef12345678"
 MAIN = "0123456789abcdef0123456789abcdef01234567"
+LOCAL = "lenovo-21CB001PMX"
 OLD_MAIN = "fedcba9876543210fedcba9876543210fedcba98"
 FAKE = r'''
 import json, os, sys
@@ -127,8 +129,11 @@ elif TOOL == "ssh":
         sys.exit(1)
     print(state)
 else:
-    host = args[args.index("--machine") + 1]
-    rest = args[args.index("--machine") + 2:]
+    rest = args[2:] if args[:1] == ["--machine"] else args
+    host = args[1] if rest is not args else LOCAL
+    if rest is not args and host == LOCAL:
+        print(f"error: unknown machine '{host}'; use `herdr machine list`", file=sys.stderr)
+        sys.exit(2)
     h = world["herdr"][host]
     if isinstance(h, str):
         print(h)
@@ -141,7 +146,7 @@ else:
     elif rest[:2] == ["pane", "process-info"]:
         pane = rest[rest.index("--pane") + 1]
         said = open(os.environ["FP_LOG"]).read()
-        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in said and (
+        exited = json.dumps(["herdr", *args[:len(args) - len(rest)], "pane", "run", pane, "/exit"]) in said and (
             pane not in world.get("dialog", []) or f'"send-keys", "{pane}"' in said)
         procs = [{"argv": ["fish"], "name": "fish", "pid": 2}] if exited and not world.get("stays") else h["procs"][pane]
         print(json.dumps({"id": "cli:pane:process_info", "result": {"type": "pane_process_info", "process_info": {
@@ -326,7 +331,7 @@ def fake_run(argv, capture_output=True, text=True, timeout=None, check=False):
     sys.argv = list(argv)
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            exec(FAKE_CODE, {"TOOL": argv[0], "__name__": "fake"})
+            exec(FAKE_CODE, {"TOOL": argv[0], "LOCAL": LOCAL, "__name__": "fake"})
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
     finally:
@@ -342,6 +347,7 @@ def in_process(argv, env):
         sys.modules[spec.name] = PICK
         spec.loader.exec_module(PICK)
         PICK.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
+        PICK.socket = types.SimpleNamespace(gethostname=lambda: LOCAL)
     out, err, saved, path, rc = io.StringIO(), io.StringIO(), (sys.argv, dict(os.environ)), list(sys.path), 0
     sys.argv = argv[1:]
     os.environ.update(env)
@@ -1244,6 +1250,19 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a weekday night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
               f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+
+
+def check_local_herdr(tmp):
+    world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}, "herdr": {"acer-swift": herdr(), LOCAL: herdr()}}
+    r = run(tmp, world, slots=[slot("dev1", host=LOCAL), slot("dev1")], args=APPLY)
+    herdrs = [c[1:] for c in r.calls if c[0] == "herdr"]
+    check(r.rc == 0 and sorted(r.claims()) == [("acer-swift-dev1", "o/r#8", "triage"), (f"{LOCAL}-dev1", "o/r#7", "triage")]
+          and sorted(r.herdrwrites()) == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 8, 8, start=False)],
+                                          ["pane", "run", "w1:p1", launch("dev1", "o/r", 7, 7, start=False)]]
+          and all(c[:2] == ["--machine", "acer-swift"] or "--machine" not in c for c in herdrs)
+          and any(c[:2] == ["pane", "list"] for c in herdrs) and any(c[:2] == ["workspace", "list"] for c in herdrs),
+          f"the picker's own host is read and launched on by plain herdr, a remote one with --machine "
+          f"({r.rc}, {r.claims()}, {r.herdrwrites()}, {r.err[-300:]})")
 
 
 def check_failures(tmp):
@@ -2550,12 +2569,21 @@ def check_merge(tmp):
             ("a passing proof on the older main", [status(main=OLD_MAIN)],
              [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
-            ("an UNKNOWN proof on the older main", [status("failure", main=OLD_MAIN, unknown=True)], old),
+            ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
+            ("an UNKNOWN proof on the older main after two proofs on the current main", [status(
+                "failure", main=OLD_MAIN, unknown=True)], [*retried, *(comment(93 + i, f"{w}: acer-swift (head {HEAD})"
+                                                                     f"\nMain: {MAIN}") for i, w in enumerate(
+                                                             ("Prove", "Prove-retry")))]),
             ("a success on the current main with no Prove: naming it, refused for its Evidence:", [status()],
              reviewed(comment(1, f"Grade: 9/10 (head {HEAD})")))]:
         r = run(tmp, ready(statuses=statuses, comments=comments), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [], f"{what}: no second prove job on the same main, and no review, fix or proof on a failed "
                             f"one ({r.plan}, {r.err[-200:]})")
+    for what, comments in [("", old), (" once more after its proof found another running", retried)]:
+        r = run(tmp, ready(statuses=[status("failure", main=OLD_MAIN, unknown=True)], comments=comments),
+                slots=[slot("dev1")], args=args[:-1])
+        check(r.rc == 0 and not r.merges() and [p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"],
+              f"an UNKNOWN proof on the older main is proved on the current main{what} ({r.plan}, {r.err[-200:]})")
     r = go(ready(statuses=[status(src=OLD_MAIN)], pr={"mergeable_state": "behind"}))
     check(r.rc == 0 and r.merges() == [merge] and f"main={MAIN[:12]} from={OLD_MAIN[:12]} tree=" in r.ghwrites()[0][2]
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
@@ -3058,10 +3086,10 @@ def main():
         PROM = f"http://127.0.0.1:{server.server_port}"
         for tool in ("gh", "herdr", "ssh"):
             f = tmp / "bin" / tool
-            f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\n" + FAKE)
+            f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_interrupt, check_merge,
                      check_transitions, check_records):
             test(tmp)
