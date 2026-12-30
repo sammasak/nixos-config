@@ -902,10 +902,11 @@ def delete(n, label):
 EXIT = ["--machine", "acer-swift", "pane", "run", "w1:p1", "/exit"]
 
 
-def closing(tmp, job, body, labels=(), busy=True, extra=None, work=0):
+def closing(tmp, job, body, labels=(), busy=True, extra=None, work=0, pr=False):
     target = 21 if job in ("review", "fix") else 20
     world = {"issues": {"o/r": [issue(20, 1, *(labels if target == 20 else ["agent:pool-running"]))]},
-             "pulls": {"o/r": [pull(21, 2, *(labels if target == 21 else []), body="Closes #20")]} if target == 21 else {},
+             "pulls": {"o/r": [pull(21, 2, *(labels if target == 21 else []), body="Closes #20")]}
+             if target == 21 or pr else {},
              "comments": {f"o/r#{target}": [claim(5, "dev1", job), comment(6, body), *(extra or [])]},
              "herdr": {"acer-swift": herdr(dev1="w1:p1") if busy else herdr()}, "work": {"acer-swift/dev1": work}}
     return run(tmp, world, slots=[slot("dev1")], args=APPLY, wip=prom([("x", "1", "a"), ("x", "2", "b")]))
@@ -948,6 +949,20 @@ def check_close(tmp):
         check(r.rc == 0 and r.ghwrites() == [*writes, freed_on(target)] and r.herdrwrites() == [EXIT] and r.units() == IDLE,
               f"{job}, Done: none is Next: none: {writes or 'no label'}, then the reap and the free "
               f"({r.mutations()}, {r.err[-300:]})")
+    for short in (HEAD[:7], HEAD[:12], HEAD[:39]):
+        r = closing(tmp, "implement", f"Done: PR #21 (head {short})\n\n-- acer-swift-dev1", labels=["agent:pool-running"],
+                    pr=True)
+        check(r.rc == 0 and r.ghwrites() == [delete(20, "agent:pool-running"), freed_on()] and r.herdrwrites() == [EXIT]
+              and r.units() == IDLE,
+              f"implement, Done: PR #21 with a {len(short)}-character prefix of the PR's head closes the claim as its "
+              f"full head (#2548) ({r.mutations()}, {r.err[-300:]})")
+    for short in (OLD_HEAD[:12], HEAD[:6], HEAD[1:13]):
+        r = closing(tmp, "implement", f"Done: PR #21 (head {short})", labels=["agent:pool-running"], pr=True, work=3)
+        check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/20/comments", "body=Unparsed: acer-swift-dev1"),
+                                             post(20, HOLD), delete(20, "agent:pool-running")]
+              and not r.herdrwrites() and not r.units(),
+              f"implement, Done: PR #21 with head {short!r}, no prefix of 7 or more of the PR's head: Unparsed: and held "
+              f"(#2548) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     for job, body, labels in [("triage", "Triage: Ready", ()), ("triage", "Triage: ready now", ()),
                               ("triage", "Triage: needs-decision", ()),
                               ("implement", "Done: acer-swift-dev2\nNext: review", ["agent:pool-running"]),

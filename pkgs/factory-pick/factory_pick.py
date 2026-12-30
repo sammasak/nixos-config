@@ -115,6 +115,7 @@ TRY = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)[ \t]*(?:\nMa
 PANE = re.compile(r"Unmatched: (\S+)\nPane: [A-Za-z0-9][A-Za-z0-9._-]*/([A-Za-z0-9][A-Za-z0-9._-]*)"
                   r"#([1-9][0-9]{0,9})\s*")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
+SHORT_DONE = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{7,39})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
                       re.MULTILINE)
@@ -503,6 +504,17 @@ def free(ctx: Step, slot: str, task: str, full: bool, waits: bool = False) -> li
                      "edge": ["slot", "closing" if full else "exiting", "free"]}]
 
 
+def expand(items: list[Item]) -> None:
+    heads = {(it.repo, it.number): it.sha for it in items if it.pr}
+    for it in items:
+        for k, (i, b) in enumerate(it.comments):
+            first, sep, rest = b.partition("\n")
+            m = SHORT_DONE.fullmatch(first.rstrip())
+            sha = heads.get((it.repo, int(m.group(1))), "") if m else ""
+            if m and sha.startswith(m.group(2)):
+                it.comments[k] = (i, f"Done: PR #{m.group(1)} (head {sha}){sep}{rest}")
+
+
 def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str | None:
     return next((b for i, b in reversed(c.item.comments)
                  if c.id < i < until and b.startswith("Triage:" if c.job == "triage" else "Done:")), None) or next(
@@ -541,6 +553,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
          configured: set[str] | None = None) -> list[list[Step]]:
+    expand(items)
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
