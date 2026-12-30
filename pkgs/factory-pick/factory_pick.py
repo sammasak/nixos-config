@@ -1164,7 +1164,8 @@ def main() -> int:
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
-                   help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
+                   help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more; "
+                        "one with a window slot only while a slot of it takes a job")
     p.add_argument("--stamp", help="textfile for the tick's seconds, the counts of ticks past the deadline, in all "
                                    "and in a row, and, on exit 0, the time of success")
     p.add_argument("--merge", action="store_true",
@@ -1185,7 +1186,8 @@ def main() -> int:
             listed: list[dict[str, Any]] = json.load(f)
         slots: list[dict[str, Any]] = [w for s in listed if (w := windowed(s, now))]
         configured = {f"{s['host']}-{s['slot']}" for s in listed}
-        names = sorted({str(s["host"]) for s in slots} | set(a.prove))
+        prove = tuple(h for h in a.prove if all(s["host"] != h for s in listed)
+                      or any(s["host"] == h and s["kinds"] for s in slots))
         got: list[list[Item]] = []
         read_ok: set[str] = set()
         for repo in a.repo:
@@ -1201,7 +1203,7 @@ def main() -> int:
         log(f"{e}; pass stopped")
         return 1
     hosts: dict[str, Host] = {}
-    for name in names:
+    for name in sorted({str(s["host"]) for s in slots} | set(prove)):
         try:
             hosts[name] = read_host(name, [str(s["slot"]) for s in slots if s["host"] == name])
         except Failed as e:
@@ -1256,7 +1258,7 @@ def main() -> int:
             except OSError as e:
                 log(f"{a.reviews}: records of closed PRs not pruned ({e!r})")
             dispatched = kept
-    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
+    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), prove, locked,
                   counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched, configured)
     for steps in groups:
         if a.apply and time.monotonic() - started > DEADLINE:

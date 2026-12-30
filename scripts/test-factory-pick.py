@@ -2068,6 +2068,19 @@ def check_prove(tmp):
     r = run(tmp, w, slots=[slot("dev1")], args=("--repo", repo, "--prove", "msi-ms7758"))
     check([x[1] for x in proves(r)] == ["msi-ms7758", f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}"],
           f"a --prove host with no slot is read and proves ({proves(r)}, {r.err[-200:]})")
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    for case, at, expect, read in [
+            ("inside its window", NOW,
+             [("launch", "msi-ms7758"), ("comment", f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}")], True),
+            ("60 min before its off time", "2026-12-22T20:00:00+00:00", [], True),
+            ("after its off time", "2026-12-22T21:30:00+00:00", [], False),
+            ("on a Saturday", "2026-12-26T12:00:00+00:00", [], False)]:
+        r = run(tmp, json.loads(json.dumps(w)), slots=[{**slot("dev1", host="msi-ms7758"), "window": win}],
+                args=("--repo", repo, "--prove", "msi-ms7758"), now=at)
+        reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
+        check([x[:2] for x in proves(r)] == expect and bool(reached) == read,
+              f"a --prove host with a windowed slot, {case}, proves only while its slots take a job and is not "
+              f"reached outside its window (rule 5) ({proves(r)}, {reached[:2]}, {r.err[-200:]})")
     for c, what in [(comment(90, f"Prove: acer-swift (head {OLD_HEAD})"), "a Prove: on an older head"),
                     (comment(90, f"Prove: acer-swift (head {HEAD})", user="stranger"), "a stranger's Prove:"),
                     (comment(90, f"Prove: acer-swift (head {HEAD[:7]})\nMain: {MAIN}"), "a Prove: with a short head"),
@@ -2111,8 +2124,8 @@ def check_merge(tmp):
             f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8{LIVE_OK}) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
-    def go(world, wip=None, a=args):
-        return run(tmp, world, slots=[REVIEWER], wip=wip, args=a)
+    def go(world, wip=None, a=args, slots=(REVIEWER,)):
+        return run(tmp, world, slots=list(slots), wip=wip, args=a)
 
     def reads(r, route):
         at = r.calls.index(["gh", *merge]) if ["gh", *merge] in r.calls else len(r.calls)
@@ -2158,7 +2171,7 @@ def check_merge(tmp):
     check(r.rc == 0 and r.plan == [] and not r.merges() and not r.mutations(),
           f"without --merge a PR ready to merge is not merged ({r.plan}, {r.merges()}, {r.err[-300:]})")
     r = go(ready(statuses=[status(main=OLD_MAIN)], comments=reviewed(comment(1, EVIDENCED))),
-           a=("--repo", MERGE_REPO, "--prove", "acer-swift"))
+           a=("--repo", MERGE_REPO, "--prove", "acer-swift"), slots=(REVIEWER, slot("pi1", ["triage"])))
     check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [PROVE_CMD],
           f"without --merge a head with a proof on an older main is proved, with no carry ({r.plan}, {r.err[-300:]})")
     r = go(ready(), a=args[:-1])
@@ -2177,10 +2190,10 @@ def check_merge(tmp):
           f"a host-changing PR graded 9/10 naming a check its proof found declared on each changed host is merged "
           f"({r.merges()}, {r.err[-300:]})")
     edited = ready(pr={"body": named})
-    r = go(edited, a=args[:-1])
+    r = go(edited, a=args[:-1], slots=(REVIEWER, slot("pi1", ["triage"])))
     twice = ready(pr={"body": named}, comments=[*edited["comments"][f"{MERGE_REPO}#21"],
                                                 comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")])
-    again = go(twice, a=args[:-1])
+    again = go(twice, a=args[:-1], slots=(REVIEWER, slot("pi1", ["triage"])))
     check([p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"] and not r.merges()
           and not [p for p in again.plan if p.get("job") == "prove"],
           f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it, "
@@ -2848,8 +2861,8 @@ def check_unit(tmp, path, github_hosts):
           and "--review" not in launches[0]["command"] and launches[0]["command"].endswith(" bash sammasak/nixos-config 8"),
           f"the unit's own command hands a PR graded 8/10 inside a review claim to a slot as a fix, launched on the "
           f"linked issue ({r.rc}, {r.claims()}, {launches}, {r.err[-300:]})")
-    check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--prove"] == ["acer-swift"],
-          f"the unit proves on acer alone ({argv})")
+    check([a for k, a in enumerate(argv) if k and argv[k - 1] == "--prove"] == ["acer-swift", "msi-ms7758"],
+          f"the unit proves on acer, and on msi inside its power window ({argv})")
     world["comments"]["sammasak/nixos-config#9"][1] = comment(4, f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: x")
     r = run(tmp, world, argv=argv)
     launches = [p for p in r.plan if p.get("do") == "launch"]
