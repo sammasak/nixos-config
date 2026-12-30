@@ -645,6 +645,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         except Failed:
             return True
 
+    def unmerged(it: Item) -> str:
+        return next((w for w, bad in [("files unread", it.files is None),
+                                      ("a protected file", any(PROTECTED.fullmatch(f) for f in it.files or [])),
+                                      (f"the {MANUAL} label", any(MANUAL in x.labels for x in group(it))),
+                                      ("not dispatched by the picker", implemented(it) is None)] if bad), "")
+
     def job(it: Item) -> str | None:
         if any(x.labels & STOP for x in group(it)) or any(running(x) for x in group(it)):
             return None
@@ -1000,11 +1006,15 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                    and it.repo not in merged]
         if h is None or not due:
             continue
-        batch = [it for it in due if it.repo == due[0].repo]
+        same = [it for it in due if it.repo == due[0].repo]
+        batch = [it for it in same if not unmerged(it)] if len(same) > 1 else same
+        batch = batch or same[:1]
         proof, pane = batch[0], h.roots.get("prove")
         if pane is not None and pane not in h.idle:
             log(f"{host}: prove pane {pane} runs no idle shell, {proof.key} waits")
             continue
+        for it in (x for x in same if x not in batch):
+            log(f"{it.key}: left out of the --batch proof on {host}, the picker may not merge it: {unmerged(it)}")
         taken.update(it.key for it in batch)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         carry = (f"--carry {old.group(1)} --head {proof.sha} " if (old := PROOF.fullmatch((proof.proof or ("", ""))[1]))
