@@ -490,7 +490,7 @@ in
               == lib.foldl' (s: v: s + bytes v) 0 (lib.attrValues mem.floors)
             );
           assert x
-            "lenovo's dev1 and dev2 run at CPUQuota 400% with no swap, in a slice at CPU and IO weight 20, resolving through 1.1.1.1"
+            "lenovo's dev1 and dev2 run at MemoryMax 3G and CPUQuota 400% with no swap, in a slice at CPU and IO weight 20, resolving through 1.1.1.1"
             (
               lib.all
                 (
@@ -498,7 +498,8 @@ in
                   let
                     sc = c.systemd.services."container@${n}".serviceConfig;
                   in
-                  sc.CPUQuota == "400%"
+                  bytes sc.MemoryMax == 3221225472
+                  && sc.CPUQuota == "400%"
                   && sc.MemorySwapMax == 0
                   && c.containers.${n}.config.networking.nameservers == [ "1.1.1.1" ]
                 )
