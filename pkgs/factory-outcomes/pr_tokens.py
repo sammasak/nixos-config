@@ -76,7 +76,7 @@ def load(kept: pathlib.Path) -> dict[tuple[str, str], list[str]]:
 
 
 def export(add: Callable[..., None], loki: str, prs: list[tuple[str, str, float, list[str]]], days: int,
-           deadline: float, kept: pathlib.Path, now: float) -> bool:
+           deadline: float, kept: pathlib.Path, now: float, priced: frozenset[tuple[str, str]] = frozenset()) -> bool:
     whole = True
     listed = {(repo, pr) for repo, pr, _, _ in prs}
     repos = {repo for repo, _ in listed}
@@ -85,6 +85,8 @@ def export(add: Callable[..., None], loki: str, prs: list[tuple[str, str, float,
     changed = len(rows) < len(loaded)
     seen = Counter(s for _, _, _, ss in prs for s in ss)
     for repo, pr, merged, ss in prs:
+        if (repo, pr) in priced:
+            continue
         if not ss:
             add("factory_pr_tokens_unknown", 1, repo=repo, pr=pr)
             continue
@@ -169,6 +171,11 @@ def ended(body: str, slot: str) -> bool:
                             or (lines[0].startswith("Done:") and lines[-1].strip() == f"-- {slot}"))
 
 
+def claimer(body: str) -> str | None:
+    m = CLAIM.fullmatch(body.strip())
+    return f"{m[1]}-{m[2]}" if m else None
+
+
 def jobs(said: list[tuple[float, str]], until: float) -> tuple[Job, ...]:
     said = sorted(said)
     found = []
@@ -177,7 +184,7 @@ def jobs(said: list[tuple[float, str]], until: float) -> tuple[Job, ...]:
         if m is None or at >= until:
             continue
         slot = f"{m[1]}-{m[2]}"
-        end = min([t for t, b in said[i + 1:] if ended(b, slot)] + [until])
+        end = min([t for t, b in said[i + 1:] if ended(b, slot) or claimer(b) == slot] + [until])
         found.append(Job(m[1], m[2], m[3], at, end))
     return tuple(found)
 
@@ -193,10 +200,14 @@ def roles_logql(field: str) -> str:
             f'event_name="api_request"}} | json | unwrap attributes_{field} | __error__="" [1d]))')
 
 
+class Spent(Exception):
+    pass
+
+
 def ask(loki: str, query: str, at: float, deadline: float) -> list[dict[str, Any]]:
     left = deadline - time.monotonic()
     if left <= 0:
-        raise TimeoutError("run budget spent")
+        raise Spent
     q = urllib.parse.urlencode({"query": query, "time": f"{at:.0f}"})
     with urllib.request.urlopen(f"{loki}/loki/api/v1/query?{q}", timeout=min(20.0, left)) as r:
         rows: list[dict[str, Any]] = json.load(r)["data"]["result"]
@@ -285,6 +296,7 @@ def export_tasks(add: Callable[..., None], loki: str, tasks: list[Task], deadlin
     repos = {t.repo for t in tasks}
     rows_kept = {k: v for k, v in old.items() if k.split("\t")[0] not in repos or k in listed}
     written: set[tuple[str, str]] = set()
+    spent = False
     for t in tasks:
         if not t.jobs:
             continue
@@ -295,7 +307,8 @@ def export_tasks(add: Callable[..., None], loki: str, tasks: list[Task], deadlin
         if entry.get("jobs") != len(t.jobs) or entry.get("outcome") != t.outcome:
             entry = {}
         rows = kept_rows(entry["rows"]) if isinstance(entry.get("rows"), list) else None
-        if rows is None and not (isinstance(entry.get("tried"), (int, float)) and now - entry["tried"] < RETRY):
+        if rows is None and not spent and not (isinstance(entry.get("tried"), (int, float))
+                                               and now - entry["tried"] < RETRY):
             rows = []
             try:
                 for job in t.jobs:
@@ -304,11 +317,14 @@ def export_tasks(add: Callable[..., None], loki: str, tasks: list[Task], deadlin
                         rows = None
                         break
                     rows += got
+            except Spent:
+                rows = None
+                spent = True
             except FAILED as e:
                 print(f"factory-outcomes: loki tasks {t.repo}#{t.pr}: {e}", file=sys.stderr)
                 whole = False
                 rows = None
-            if now - t.end > SETTLE:
+            if now - t.end > SETTLE and not spent:
                 rows_kept[key] = {"jobs": len(t.jobs), "outcome": t.outcome} | (
                     {"rows": rows} if rows is not None else {"tried": now})
         add("factory_task_tokens_unknown", 1 if rows is None else 0, repo=t.repo, item=t.item, pr=t.pr)
@@ -359,6 +375,8 @@ def export_roles(add: Callable[..., None], loki: str, kept: pathlib.Path, deadli
                     rows.append([role, m.get("host_name") or "unknown", m.get("attributes_model") or "unknown", kind,
                                  row["value"]])
             got = {"at": now, "rows": rows}
+        except Spent:
+            got = None
         except FAILED as e:
             print(f"factory-outcomes: loki roles: {e}", file=sys.stderr)
             whole, got = False, None

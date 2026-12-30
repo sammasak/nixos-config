@@ -430,7 +430,7 @@ in
         type = "row";
         title = "Tokens and cost per task";
         collapsed = false;
-        gridPos = grid 0 28 24 1;
+        gridPos = grid 0 45 24 1;
         panels = [ ];
       }
       (
@@ -438,7 +438,7 @@ in
           p = tile {
             title = "Cost per merged change";
             description = "The median and the 90th percentile of the estimated model cost, in US dollars, of the pull requests merged in the last 7 days. A change whose sessions are not all known is left out; its share is the Cost not known tile.";
-            gridPos = grid 0 29 6 8;
+            gridPos = grid 0 46 6 8;
             expr = costAt "0.5";
             unit = "currencyUSD";
             decimals = 2;
@@ -457,7 +457,7 @@ in
       )
       (byRole "Output tokens by role"
         "Output tokens of the implement, review, fix and triage sessions of the pull requests merged in the last 7 days, summed by role. Output tokens only: cache reads dwarf every other type and would hide the split."
-        (grid 6 29 6 8)
+        (grid 6 46 6 8)
         "short"
         "no tokens are known"
         "sum by (role) (${ofChosen ''factory_task_tokens{${job}${sel},type="output"}''})"
@@ -465,7 +465,7 @@ in
       (noneKnown "no cost is known" (tile {
         title = "Cost of changes never merged";
         description = "Estimated model cost, in US dollars, of the sessions of pull requests closed without merging in the last 14 days the exporter keeps: work paid for that did not ship.";
-        gridPos = grid 12 29 4 8;
+        gridPos = grid 12 46 4 8;
         expr = ''sum(factory_task_cost_usd{${job}${sel},outcome="closed"})'';
         unit = "currencyUSD";
         decimals = 2;
@@ -473,7 +473,7 @@ in
       (noneKnown "no merged change is known" (tile {
         title = "Cost not known, %";
         description = "Share of the pull requests merged in the last 7 days whose sessions' tokens or cost are not all known, so the cost tiles leave them out. 0 is healthy.";
-        gridPos = grid 16 29 3 8;
+        gridPos = grid 16 46 3 8;
         expr = "100 * avg(${ofChosen (series "factory_pr_tokens_unknown")})";
         unit = "percent";
         steps = [
@@ -483,14 +483,14 @@ in
       }))
       (byRole "Cost by role, last 24 h"
         "Estimated model cost, in US dollars, of every harness session of the last 24 hours, by who ran it: the coordinator, a hand-driven pane or a factory slot. Hand work has its price next to factory work. Fleet-wide, not this project alone."
-        (grid 19 29 5 8)
+        (grid 19 46 5 8)
         "currencyUSD"
         "no cost is known"
         "sum by (role) (factory_role_cost_usd_24h{${job}})"
       )
       (list "Open pull requests and where their review stands"
         "Every open pull request of this project: its review at the current head (passed, findings, stale, unreviewed), the latest grade, whether GitHub can merge it, and hours since it was opened."
-        (grid 0 37 14 8)
+        (grid 0 28 14 8)
         "no pull request is open"
         "shipping_pr_open_age_hours{${job}${sel}}"
         "h"
@@ -508,7 +508,7 @@ in
         title = "What is wrong now: alerts firing for this project";
         description = "Alert rules firing for this project, and for which step of the work. Empty means none. The factory map names who acts next for each step.";
         datasource = prom;
-        gridPos = grid 14 37 10 8;
+        gridPos = grid 14 28 10 8;
         targets = [
           (table "A" ''count by (alertname, state, severity) (ALERTS{alertstate="firing"${sel}})'')
         ];

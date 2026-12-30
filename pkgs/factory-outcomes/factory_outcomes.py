@@ -1313,8 +1313,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.loki:
         whole, priced = pr_tokens.export_tasks(out.add, a.loki, jobbed, DEADLINE[0] - 80,
                                                pathlib.Path(a.state) / "task-tokens.json", now.timestamp())
-        whole = pr_tokens.export(out.add, a.loki, [m for m in merged if m[:2] not in priced], a.days,
-                                 DEADLINE[0] - 20, pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp()) and whole
+        whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
+                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp(), frozenset(priced)) and whole
         whole = pr_tokens.export_roles(out.add, a.loki, pathlib.Path(a.state) / "role-tokens.json", DEADLINE[0] - 20,
                                        now.timestamp()) and whole
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")

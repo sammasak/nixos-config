@@ -223,7 +223,10 @@ def check_tasks(exe, loki, tmp):
         92: [c("2026-12-21T07:00:00Z", "Slot: acer-swift-dev9\nJob: implement"),
              c("2026-12-21T07:30:00Z", "Freed: acer-swift-dev9")],
         93: [c("2026-12-21T11:30:00Z", "Slot: asus-b460m-dev1\nJob: implement"),
-             c("2026-12-21T11:40:00Z", "Timeout: asus-b460m-dev1")]}
+             c("2026-12-21T11:40:00Z", "Timeout: asus-b460m-dev1")],
+        94: [c("2026-12-21T10:00:00Z", "Slot: acer-swift-dev2\nJob: review"),
+             c("2026-12-21T10:20:00Z", "Slot: acer-swift-dev2\nJob: fix"),
+             c("2026-12-21T10:30:00Z", "Freed: acer-swift-dev2")]}
     nodes = [task_pr(400, "CLOSED", "2026-12-21T08:10:00Z", "2026-12-21T08:30:00Z", 90, []),
              task_pr(401, "MERGED", "2026-12-21T09:05:00Z", "2026-12-21T10:00:00Z", 90,
                      [c("2026-12-21T09:30:00Z", "Slot: asus-b460m-dev1\nJob: review"),
@@ -231,20 +234,25 @@ def check_tasks(exe, loki, tmp):
                       c("2026-12-21T10:30:00Z", "Slot: asus-b460m-dev1\nJob: review")], body=f"Session: {S1}\n"),
              task_pr(402, "MERGED", "2026-12-21T08:05:00Z", "2026-12-21T09:00:00Z", 91, []),
              task_pr(403, "MERGED", "2026-12-21T07:05:00Z", "2026-12-21T08:00:00Z", 92, []),
-             task_pr(404, "MERGED", "2026-12-21T11:35:00Z", "2026-12-21T11:50:00Z", 93, [])]
+             task_pr(404, "MERGED", "2026-12-21T11:35:00Z", "2026-12-21T11:50:00Z", 93, []),
+             task_pr(405, "MERGED", "2026-12-21T09:55:00Z", "2026-12-21T11:00:00Z", 94, []),
+             pr(406, "MERGED", f"Session: {S1}\n")]
     world(tmp, {"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},
                                                          "nodes": nodes}}}})
     FakeLoki.queries.clear()
     FakeLoki.mode = "ok"
     r, rows = run(exe, tmp, "--loki", loki)
 
-    def got(name, **want):
-        return {k: v for k, v in rows.items() if k.startswith(name + "{")
+    def got_in(series, name, **want):
+        return {k: v for k, v in series.items() if k.startswith(name + "{")
                 and all(f'{a}="{b}"' in k for a, b in want.items())}
+
+    def got(name, **want):
+        return got_in(rows, name, **want)
 
     stamp = {t: f"{datetime.fromisoformat(t).timestamp():.0f}"
              for t in ("2026-12-21T07:30:00Z", "2026-12-21T08:20:00Z", "2026-12-21T09:10:00Z", "2026-12-21T09:40:00Z",
-                       "2026-12-21T09:50:00Z", "2026-12-21T11:40:00Z")}
+                       "2026-12-21T09:50:00Z", "2026-12-21T10:20:00Z", "2026-12-21T10:30:00Z", "2026-12-21T11:40:00Z")}
     shaped = {(q.split('host_name="')[1].split('"')[0], q.rsplit("[", 1)[1].split("]")[0], t)
               for q, t in FakeLoki.queries if 'attributes_worker="' in q}
     check(r.returncode == 0 and shaped == {("acer-swift", "1200s", stamp["2026-12-21T08:20:00Z"]),
@@ -252,10 +260,13 @@ def check_tasks(exe, loki, tmp):
                                            ("asus-b460m", "600s", stamp["2026-12-21T09:40:00Z"]),
                                            ("acer-swift", "1800s", stamp["2026-12-21T07:30:00Z"]),
                                            ("asus-b460m", "600s", stamp["2026-12-21T11:40:00Z"]),
+                                           ("acer-swift", "1200s", stamp["2026-12-21T10:20:00Z"]),
+                                           ("acer-swift", "600s", stamp["2026-12-21T10:30:00Z"]),
                                            ("msi-ms7758", "3600s", f"{datetime.fromisoformat('2026-12-21T09:00:00Z').timestamp():.0f}")},
           f"each slot job is read from its slot's host and worker in the window from its Slot:/Job: claim to its "
           f"Freed:, Timeout: or signed Done:, else the PR's end; another slot's Freed:, an unsigned Done: and a "
-          f"claim after the merge end nothing and a quoted claim is none (rc {r.returncode}, "
+          f"claim after the merge end nothing, the slot's next claim ends its job, and a quoted claim is none "
+          f"(rc {r.returncode}, "
           f"{sorted(shaped)}, {r.stderr[-300:]})")
     implement = got("factory_task_cost_usd", pr="401", role="implement", slot="acer-swift-dev2")
     review = got("factory_task_cost_usd", pr="401", role="review", slot="asus-b460m-dev1")
@@ -287,6 +298,9 @@ def check_tasks(exe, loki, tmp):
           and rows.get('factory_pr_tokens_unknown{pr="403",repo="nixos-config"}') == 1
           and rows.get('factory_task_tokens_unknown{item="nixos-config#92",pr="403",repo="nixos-config"}') == 1,
           "a job whose slot has no events at all is unknown, never 0")
+    check(rows.get('factory_pr_tokens_unknown{pr="406",repo="nixos-config"}') == 1
+          and 'factory_pr_cost_usd{pr="406",repo="nixos-config"}' not in rows,
+          "a Session: line shared with a PR priced from its jobs is still a shared session: unknown, no number")
     check(rows.get('factory_pr_cost_usd{pr="404",repo="nixos-config"}') == 2.0,
           "a PR that ended 10 min ago is priced from its job")
     roles = {k: v for k, v in rows.items() if k.startswith("factory_role_cost_usd_24h{")}
@@ -318,6 +332,7 @@ def check_tasks(exe, loki, tmp):
     nodes[1]["comments"]["nodes"][2:2] = [c("2026-12-21T09:45:00Z", "Slot: asus-b460m-dev1\nJob: fix"),
                                           c("2026-12-21T09:50:00Z", "Freed: asus-b460m-dev1")]
     del nodes[4]
+    nodes[0] |= {"state": "MERGED", "mergedAt": nodes[0]["closedAt"], "mergeCommit": {"oid": "8" * 40}}
     (tmp / "page.json").write_text(json.dumps(
         {"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},
                                                   "nodes": nodes}}}}))
@@ -327,10 +342,13 @@ def check_tasks(exe, loki, tmp):
                for q, t in FakeLoki.queries if 'attributes_worker="' in q}
     kept = json.loads((tmp / "state" / "task-tokens.json").read_text())["tasks"]
     check(r.returncode == 0 and ("asus-b460m", "300s", stamp["2026-12-21T09:50:00Z"]) in windows
+          and ("acer-swift", "1200s", stamp["2026-12-21T08:20:00Z"]) in windows
+          and grown.get('factory_pr_cost_usd{pr="400",repo="nixos-config"}') == 2.25
+          and all('outcome="merged"' in k for k in got_in(grown, "factory_task_cost_usd", pr="400"))
           and grown.get('factory_pr_cost_usd{pr="401",repo="nixos-config"}') == 6.25
           and grown.get('factory_task_rounds{item="nixos-config#90",pr="401",repo="nixos-config"}') == 3
           and "nixos-config\t404" not in kept and "nixos-config\t401" in kept,
-          f"a kept PR with a new job is read again with it, and a kept PR no longer listed is pruned "
+          f"a kept PR with a new job or a new outcome is read again, and a kept PR no longer listed is pruned "
           f"({sorted(windows)}, {sorted(kept)})")
 
 
