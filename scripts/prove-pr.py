@@ -2,12 +2,12 @@
 """The PR-plus-main proof for a merge comment (nixos-config#1863): a fresh clone of sammasak/REPO, each PR in order
 merged onto origin/main by `git merge-tree --write-tree` and `git commit-tree`, the checks run once on the final tree,
 each under the heavy-work lock, stopping at the first failure unless --keep-going (#2087), and for nixos-config
-what each changed file selects (#1979), each run bounded by --timeout once it holds the lock: what a test file selects
-first, each check built unless its output on the tree's drvPath is already in the store (#2501: a built check counts as
-run, the same derivation gives the same result), then nixos:push-eval and the --check commands, then
-what the other changed files select, its checks in `nix build --keep-going` calls of CHUNK each (one call of every check ran out of memory on a 15 GB
-host; a cached result on the same
-derivation is the same evidence), flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
+what each changed file selects (#1979), each run bounded by --timeout once it holds the lock: first every selected
+check and pkgsDir package in one `nix eval --json` of their drvPath and outPath (#2525), each outPath whose
+`nix-store --check-validity` (no eval, no lock) finds it in the store reused (#2501: the same derivation gives the
+same result), the rest in one `nix build --no-link --keep-going <drvPath>^*` bounded by --timeout per check, a check
+passing when its outPath is valid afterwards; then what a test file selects as a devenv task, nixos:push-eval and the
+--check commands, then the other changed files' devenv tasks and liveChecks build; flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
 when either side's eval fails or is killed (main's first; the tree's is then skipped), flake.nix and flake.lock are
 unmapped, the verdict UNKNOWN, never every check: one eval of every check ran out of memory at 8.4 GB on acer-dev1;
 each eval bounded by --timeout). A file selects every check the
@@ -17,8 +17,8 @@ check whose module names the file, its pkgs/<name>/ directory or, for scripts/te
 monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/test-* file; a build of the liveChecks
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
-legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree, one eval at a
-time under the lock and --timeout (rule 2: the proof evaluates each host the PR touches, #2352); a host whose eval
+legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree and on main, one eval
+each side under the lock and --timeout, a host per eval only when that side's eval fails as a whole (rule 2: the proof evaluates each host the PR touches, #2352); a host whose eval
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that selects nothing, or is named only outside any check, is printed unmapped. Last the glue
 ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
@@ -61,8 +61,8 @@ tree, none for herman), then for nixos-config with a host ` live=ok:<digest>` or
 each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line in the PR
 body, read with gh, whose NAME the tree's liveChecks.<host> declares, no when one has none or the body or liveChecks
 is unread; the digest is the first 8 hex of sha256 over the body's sorted distinct names joined by newlines, so the
-picker can tell the body it judged; then ` built=<n> reused=<n>` when a check was selected (a check in a
-`--keep-going` call counts as built); an UNKNOWN verdict posts failure, described `UNKNOWN main=...`, never success;
+picker can tell the body it judged; then ` built=<n> reused=<n>` when a check was selected, and ` failed=<names>` naming
+the checks that failed, cut to the 140 characters a status holds with `+<n>` for the rest; an UNKNOWN verdict posts failure, described `UNKNOWN main=...`, never success;
 a proof past --total seconds (default 3600, #2501) starts no further check or eval and posts failure on each PR not
 yet posted, described `TIMEOUT total=<S>s main=...`; a carry is described `main=<sha12> from=<sha12> tree=...`; a stack
 without --batch posts none, its tree is no single head's, nor does a host without gh. A failed post is printed and leaves rc as the
@@ -116,8 +116,6 @@ DEFS = ("let f = builtins.getFlake (toString ./.); ev = f.inputs.flake-parts.lib
 CHECK_DEFS = f"nix eval --impure --json --expr {shlex.quote(DEFS)}"
 LIVE = "liveChecks"
 FLAKE = ("flake.nix", "flake.lock")
-CHUNK = 8
-REUSED = "reused"
 DEADLINE = math.inf
 DRVS = "nix eval --json {ref}#{attr} --apply 'builtins.mapAttrs (_: c: c.drvPath)'"
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
@@ -131,6 +129,12 @@ TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
 TOPLEVEL = "nix eval --option builders '' --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
+TOPLEVELS = ("nix eval --option builders '' --json {ref}#nixosConfigurations --apply 'builtins.mapAttrs (_: c: let r = "
+             "builtins.tryEval c.config.system.build.toplevel.drvPath; in if r.success then r.value else null)'")
+OUTPUTS = ("let f = builtins.getFlake {ref}; c = f.checks.x86_64-linux; p = f.{pkgs}; t = x: let v = {{ inherit (x) "
+           "drvPath outPath; }}; r = builtins.tryEval (builtins.deepSeq v v); in if r.success then r.value else null; "
+           "in {{ {body} }}")
+STATUS_MAX = 140
 DECLARED = "nix eval --option builders '' --json .#liveChecks --apply 'builtins.mapAttrs (_: builtins.attrNames)'"
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
 AUTHOR = "sammasak"
@@ -173,12 +177,6 @@ def stack(clone: Path, prs: list[int], kept: list[int] | None = None) -> int:
         running = git(clone, "commit-tree", t, "-p", running, "-p", head, "-m", f"proof #{n}").stdout.strip()
         print(f"#{n} head={head} merge={running} tree={t}")
     return git(clone, "checkout", "-q", running).returncode and 9
-
-
-def build(name: str, timeout: int, attr: str = "checks.x86_64-linux") -> str:
-    c = f".#{attr}.{name}"
-    return f"timeout -k 30 {timeout} bash -c " + shlex.quote(
-        f"if nix path-info {c} >/dev/null 2>&1; then echo {REUSED}; else nix build --no-link {c}; fi")
 
 
 def expired() -> bool:
@@ -257,25 +255,78 @@ def toplevels(clone: Path, lock: str, timeout: int) -> tuple[int, int, list[str]
         print(f"[{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * bool(p.returncode)))
         return p
 
-    listed = ev(HOSTS.format(ref="."))
+    def each(ref: str, names: list[str]) -> dict[str, str | None]:
+        return {h: None if (p := ev(TOPLEVEL.format(ref=ref, host=h))).returncode else p.stdout.strip() for h in names}
+
+    def at(ref: str) -> dict[str, str | None] | None:
+        p = ev(TOPLEVELS.format(ref=ref))
+        try:
+            got = json.loads(p.stdout) if not p.returncode else None
+        except ValueError:
+            got = None
+        return got if isinstance(got, dict) and got and all(
+            re.fullmatch(r"[A-Za-z0-9_-]+", h) and (d is None or isinstance(d, str)) for h, d in got.items()) else None
+
+    tree = at(".")
+    if tree is None:
+        listed = ev(HOSTS.format(ref="."))
+        try:
+            names = json.loads(listed.stdout) if not listed.returncode else None
+        except ValueError:
+            names = None
+        if not isinstance(names, list) or not names or not all(
+                isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9_-]+", h) for h in names):
+            return 0, 0, ["the host list"], []
+        tree = each(".", names)
+    else:
+        each(".", [h for h, d in tree.items() if d is None])
+    was = at(shlex.quote(main)) or each(shlex.quote(main), list(tree))
+    changed = [h for h, d in tree.items() if d is not None and was.get(h) != d]
+    unknown = [f"host {h}, whose toplevel fails on main too" for h, d in tree.items() if d is None and was.get(h) is None]
+    ok = sum(d is not None for d in tree.values())
+    print(f"hosts: {ok}/{len(tree)} toplevel drvPaths evaluated, changed: {' '.join(changed) or 'none'}")
+    return ok, len(tree), unknown, changed
+
+
+def invalid(paths: list[str]) -> set[str] | None:
+    if not paths:
+        return set()
+    p = subprocess.run(["nix-store", "--check-validity", "--print-invalid", *paths], capture_output=True, text=True)
+    return None if p.returncode else set(p.stdout.split())
+
+
+def outputs(clone: Path, lock: str, timeout: int, labels: list[str]) -> tuple[list[str], int, int]:
+    ref = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'HEAD').stdout.strip()}"
+    expr = OUTPUTS.format(ref=json.dumps(ref), pkgs=PKGS, body=" ".join(
+        f"{json.dumps(n)} = t {'p' if n.startswith('pkg:') else 'c'}.{json.dumps(n.removeprefix('pkg:'))};"
+        for n in labels))
+    cmd = f"timeout -k 30 {timeout} nix eval --option builders '' --json --expr {shlex.quote(expr)}"
+    p = subprocess.run(bounded(lock, cmd), cwd=clone, capture_output=True, text=True)
     try:
-        names = json.loads(listed.stdout) if not listed.returncode else None
+        got = json.loads(p.stdout) if not p.returncode else None
     except ValueError:
-        names = None
-    if not isinstance(names, list) or not names or not all(isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9_-]+", h)
-                                                           for h in names):
-        return 0, 0, ["the host list"], []
-    ok, unknown, changed = 0, list[str](), list[str]()
-    for h in names:
-        if not (tree := ev(TOPLEVEL.format(ref=".", host=h))).returncode:
-            ok += 1
-            was = ev(TOPLEVEL.format(ref=shlex.quote(main), host=h))
-            if was.returncode or was.stdout.strip() != tree.stdout.strip():
-                changed.append(h)
-        elif ev(TOPLEVEL.format(ref=shlex.quote(main), host=h)).returncode:
-            unknown.append(f"host {h}, whose toplevel fails on main too")
-    print(f"hosts: {ok}/{len(names)} toplevel drvPaths evaluated, changed: {' '.join(changed) or 'none'}")
-    return ok, len(names), unknown, changed
+        got = None
+    print(f"[nix eval of {len(labels)} selected outputs] rc={p.returncode}"
+          + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * (not isinstance(got, dict))))
+    paths = {n: v["outPath"] for n, v in (got if isinstance(got, dict) else {}).items()
+             if n in labels and isinstance(v, dict) and isinstance(v.get("outPath"), str)
+             and isinstance(v.get("drvPath"), str)}
+    drvs = {n: got[n]["drvPath"] for n in paths} if isinstance(got, dict) else {}
+    gone = invalid(list(paths.values()))
+    todo = [n for n in paths if gone is None or paths[n] in gone]
+    if todo and not expired():
+        cmd = (f"timeout -k 30 {(limit := timeout * len(todo))} nix build --no-link --keep-going "
+               + " ".join(shlex.quote(f"{drvs[n]}^*") for n in todo))
+        b = subprocess.run(bounded(lock, cmd), cwd=clone, capture_output=True, text=True)
+        print(f"[nix build --no-link --keep-going of {len(todo)} unbuilt] rc={b.returncode}"
+              + (f" (timed out after {limit} s)" if b.returncode == 124 else "")
+              + (" (the proof's total time limit)" if expired() else "")
+              + "".join(f"\n{ln}" for ln in (b.stdout + b.stderr).splitlines()[-30:] * bool(b.returncode)))
+    after = invalid([paths[n] for n in todo]) if todo else set()
+    failed = [n for n in labels if n not in paths or n in todo and (after is None or paths[n] in after)]
+    for n in labels:
+        print(f"{shown(n)}: {'FAILED' if n in failed else 'built' if n in todo else 'reused'}")
+    return failed, len(todo) - len(set(todo) & set(failed)), len(paths) - len(todo)
 
 
 def live(clone: Path, repo: str, pr: int, lock: str, timeout: int, changed: list[str]) -> str:
@@ -314,11 +365,7 @@ def command(label: str, timeout: int) -> str:
     if label == LIVE:
         return f"timeout -k 30 {timeout} bash -c " + shlex.quote(
             f"a=$({LIVE_ATTRS}) && {{ [ -z \"$a\" ] || nix build --no-link $a; }}")
-    if label.startswith("devenv:"):
-        return f"timeout -k 30 {timeout} devenv tasks run {label[7:]}"
-    if label.startswith("pkg:"):
-        return build(label[4:], timeout, PKGS)
-    return build(label, timeout)
+    return f"timeout -k 30 {timeout} devenv tasks run {label[7:]}"
 
 
 def shown(label: str) -> str:
@@ -390,7 +437,8 @@ def package_drvs(clone: Path, lock: str, timeout: int) -> set[str] | None:
     return None if was is None or now is None else {f"pkg:{n}" for n, d in now.items() if was.get(n) != d}
 
 
-def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[str], int, list[str], list[str]]:
+def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[str], int, list[str], list[str],
+                                                               list[str]]:
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     held = {f for f in changed if TEST_FILE.fullmatch(f) or RULES.fullmatch(f) or re.fullmatch(
         r"flake-modules/[^/]+\.nix", f) and (clone / f).is_file() and "checks" in (clone / f).read_text()}
@@ -401,10 +449,10 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
     changed = [f for f in changed if f not in unknown and (f in held or f in FLAKE or PKG_FILE.fullmatch(f) or SCANNED.fullmatch(
         f) and (clone / f).is_file() or any(named_by(f).search(t) for t in texts))]
     if not changed:
-        return [], [], 0, unknown, []
+        return [], [], 0, unknown, [], []
     owners = owners_of(clone, lock)
     if owners is None:
-        return [], [], 1, unknown, []
+        return [], [], 1, unknown, [], []
     drvs = moved(clone, lock, timeout) if set(changed) & set(FLAKE) else set()
     pkgs = package_drvs(clone, lock, timeout) if any(PKG_FILE.fullmatch(f) for f in changed) else set()
     own, other = list[str](), list[str]()
@@ -423,15 +471,14 @@ def test_checks(clone: Path, lock: str, timeout: int) -> tuple[list[str], list[s
         elif f in held:
             print(f"unmapped: {f}" + (f" (maps to {len(hit)}: {', '.join(hit)})" if hit else ""))
             unknown.append(f)
-    batch = [n for n in other if n not in own and n != LIVE and not n.startswith(("devenv:", "pkg:"))]
-    return [command(n, timeout) for n in own], [command(n, timeout) for n in other if n not in own + batch] + [
-        f"timeout -k 30 {timeout} nix build --no-link --keep-going "
-        + " ".join(f".#checks.x86_64-linux.{n}" for n in batch[i:i + CHUNK]) for i in range(0, len(batch), CHUNK)], \
-        0, unknown, [*own, *other]
+    store = list(dict.fromkeys(n for n in [*own, *other] if n != LIVE and not n.startswith("devenv:")))
+    return [command(n, timeout) for n in own if n not in store], [
+        command(n, timeout) for n in other if n not in own and n not in store], 0, unknown, [*own, *other], store
 
 
 def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, keep_going: bool = False,
-           old: str = "", head: str = "") -> tuple[int, list[str], str, tuple[int, int, list[str]] | None, tuple[int, int]]:
+           old: str = "", head: str = "") -> tuple[int, list[str], str, tuple[int, int, list[str]] | None,
+                                                    tuple[int, int, tuple[str, ...]]]:
     env = dict(os.environ)
     if repo == "herman":
         env |= {"CARGO_PROFILE_DEV_DEBUG": "0",
@@ -440,26 +487,28 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
-        return 0, [], "", (0, 0, []), (0, 0)
-    carried, built, reused = "", 0, 0
+        return 0, [], "", (0, 0, []), (0, 0, ())
+    carried, built, reused, bad = "", 0, 0, list[str]()
     if old and repo != "nixos-config":
         print(f"needs proof on new main: {repo} has no path rules")
     if repo == "nixos-config":
-        own, rest, failed, unknown, labels = test_checks(clone, lock, timeout)
+        own, rest, failed, unknown, labels, store = test_checks(clone, lock, timeout)
         if failed and not keep_going:
             print(f"stopped at the first failure, a selection eval; not run: {' '.join(map(shlex.quote, cmds))}")
         if old and (failed or unknown):
             print("needs proof on new main: the PR's checks could not be selected")
         elif old and carries(clone, old, labels, lock, head):
-            carried, own, rest = old[:12], [], []
-        extra, cmds = [*own, *rest], [*own, *cmds, *rest] if keep_going or not failed else []
+            carried, own, rest, store = old[:12], [], [], []
+        if store and (keep_going or not failed):
+            bad, built, reused = outputs(clone, lock, timeout, store)
+            if bad and not keep_going:
+                print(f"stopped at the first failure, {' '.join(bad)}; --keep-going runs the rest")
+            failed |= bool(bad)
+        extra, cmds = [*own, *rest], [*own, *cmds, *rest] if (keep_going or not failed) and not expired() else []
     for cmd in cmds:
         p = subprocess.run(bounded(lock, cmd), cwd=clone, env=env, capture_output=True, text=True)
         lines = (p.stdout + p.stderr).splitlines()
-        if cmd in extra and not p.returncode:
-            hit = REUSED in p.stdout.splitlines()
-            reused += hit
-            built += 0 if hit else len(re.findall(r" \.#\S+", cmd)) if " --keep-going " in cmd else 1
+        built += cmd in extra and not p.returncode
         print(f"[{cmd}] rc={p.returncode}" + (f" (timed out after {timeout} s)" if p.returncode == 124 and cmd in extra else "")
               + (" (the proof's total time limit)" if expired() else ""))
         if repo in SUMMARY:
@@ -487,7 +536,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         failed |= p.returncode != 0
         print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
-    return failed, unknown, carried, hosts, (built, reused)
+    return failed, unknown, carried, hosts, (built, reused, tuple(bad))
 
 
 def gh(*args: str) -> object:
@@ -711,9 +760,16 @@ def survives(clone: Path, slug: str, n: int, head: str, desc: str) -> None:
           + (f"\n{post.stderr.strip()[-300:]}" if post.returncode else ""))
 
 
+def failed_term(bad: tuple[str, ...], room: int) -> str:
+    for k in range(len(bad), 0, -1):
+        if len(term := f" failed={','.join([*bad[:k], *[f'+{len(bad) - k}'] * (k < len(bad))])}") <= room:
+            return term
+    return f" failed=+{len(bad)}"
+
+
 def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknown: list[str], seconds: int,
              carried: str = "", hosts: tuple[int, int, list[str]] | None = None, members: int = 0,
-             counts: tuple[int, int] = (0, 0)) -> None:
+             counts: tuple[int, int, tuple[str, ...]] = (0, 0, ())) -> None:
     if not shutil.which("gh"):
         print("status: none posted, no gh on this host; rc is the checks' own")
         return
@@ -728,7 +784,9 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
         desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown else ''}main={main} "
                 f"{f'from={carried} ' if carried else ''}tree={tree} {seconds}s"
                 f"{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}{seen}"
-                f"{f' built={counts[0]} reused={counts[1]}' if any(counts) else ''}{f' batch={members}' if members else ''}")
+                f"{f' built={counts[0]} reused={counts[1]}' if any(counts) else ''}")
+        tail = f" batch={members}" if members else ""
+        desc += (failed_term(counts[2], STATUS_MAX - len(desc + tail)) if counts[2] else "") + tail
         p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
                             f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
                            capture_output=True, text=True)
@@ -777,7 +835,8 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
 
 
 def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
-           hosts: tuple[int, int, list[str]] | None = None, counts: tuple[int, int] = (0, 0)) -> int:
+           hosts: tuple[int, int, list[str]] | None = None,
+           counts: tuple[int, int, tuple[str, ...]] = (0, 0, ())) -> int:
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
     if rc in (0, 1) and a.batch:
         print("status: posted per proved part above")
@@ -863,7 +922,7 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
-        carried, hosts, counts = "", None, (0, 0)
+        carried, hosts, counts = "", None, (0, 0, tuple[str, ...]())
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
