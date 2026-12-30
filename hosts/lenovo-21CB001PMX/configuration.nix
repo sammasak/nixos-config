@@ -1,8 +1,12 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
+let
+  slots = map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots);
+in
 {
   imports = [
     ./hardware-configuration.nix
@@ -41,7 +45,10 @@
       nativeOtel = true;
     };
     storeCache.enable = true;
-    workers.egressPagesOwner = true;
+    workers = {
+      egressPagesOwner = true;
+      slots = 2;
+    };
     cliTools.factum.enable = true;
     cliTools.nixAudit.enable = true;
     claude = {
@@ -74,6 +81,10 @@
         label = "asus-b460m";
         target = "asus-b460m";
       }
+      {
+        label = "lenovo-21CB001PMX";
+        target = "lenovo-21CB001PMX";
+      }
     ];
     # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
     powerSchedule.waker.enable = true;
@@ -104,15 +115,25 @@
         "adguardhome.service" = "256M";
         "sshd.service" = "64M";
       };
+      expendable."environments.slice" =
+        "the night slots and the units that serve only them: a guest's work is redone, DNS, ntfy and the deploys are not";
     };
 
     # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
     thermal.platform = "thinkpad";
   };
-  services.devEnvironments.hostEgress = [
-    "anthropic"
-    "gateway"
-  ];
+  services.devEnvironments = {
+    prefix = "lenovo";
+    hostEgress = [
+      "anthropic"
+      "gateway"
+    ];
+    pool.memory = "6G";
+    nameservers = lib.mkForce [ "1.1.1.1" ];
+    instances = lib.genAttrs slots (_: {
+      memory.max = "3G";
+    });
+  };
 
   # Declared here, not in a module every host imports, so acer never
   # decrypts the private signing key — it only needs the public half already
@@ -143,15 +164,45 @@
   # the deploy-<host> units (modules/homelab/deploy-units.nix) and dry-activate share the daemon's budget: both build the
   # toplevel before deploy-rs evaluates, so the two do not peak together; the budget counts the slice, not the daemon in it.
   # The switch that moves it restarts the daemon; a build already running finishes outside the slice (KillMode=process).
-  systemd.services = {
-    nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
-    adguardhome.serviceConfig.OOMScoreAdjust = -900;
-    sshd.serviceConfig.OOMScoreAdjust = -900;
+  systemd = {
+    services = {
+      nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
+      adguardhome.serviceConfig.OOMScoreAdjust = -900;
+      sshd.serviceConfig.OOMScoreAdjust = -900;
+    }
+    // lib.genAttrs (map (s: "container@${s}") slots) (_: {
+      serviceConfig = {
+        CPUQuota = "400%";
+        MemorySwapMax = lib.mkForce 0;
+        OOMScoreAdjust = 500;
+      };
+    })
+    //
+      lib.genAttrs
+        (
+          [
+            "cadvisor"
+            "exec-pool-push-filter"
+            "nav-metrics-guest@"
+            "worker-metrics"
+          ]
+          ++ map (s: "shunt-metrics-guest-${s}") slots
+        )
+        (_: {
+          serviceConfig = {
+            Slice = "environments.slice";
+            OOMScoreAdjust = 500;
+          };
+        });
+    slices.environments.sliceConfig = {
+      CPUWeight = 20;
+      IOWeight = 20;
+    };
+    tmpfiles.rules = [
+      "d /run/deploy 0755 root root -"
+      "f /run/deploy/lane.lock 0644 root root -"
+    ];
   };
-  systemd.tmpfiles.rules = [
-    "d /run/deploy 0755 root root -"
-    "f /run/deploy/lane.lock 0644 root root -"
-  ];
 
   homelab = {
     deployUnits = {

@@ -74,6 +74,7 @@ let
   hosts = {
     lenovo-21CB001PMX = {
       address = "192.168.10.154";
+      slots = true;
       storeCacheKey = "lenovo-21CB001PMX-store-1:Ifjt/zTBnDw6GFhAw6w6L0JGWHblrWr4V7L/BfphwPU=";
       quiet = {
         driver = "intel_pstate";
