@@ -1013,7 +1013,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         top = [it for it in due if hot(it) == hot(due[0])]
         same = sorted((it for it in top if it.repo == due[0].repo), key=passed_at)
         carry_first = [it for it in top if carried(it)][:1]
-        batch = carry_first or ([it for it in same if not unmerged(it)] if len(same) > 1 else same)[:4] or same[:1]
+        batch = carry_first or [it for it in same if not unmerged(it)][:4] or same[:1]
         proof, pane = batch[0], h.roots.get("prove")
         if pane is not None and pane not in h.idle:
             log(f"{host}: prove pane {pane} runs no idle shell, {proof.key} waits")

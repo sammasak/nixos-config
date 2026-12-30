@@ -2096,6 +2096,11 @@ def check_prove(tmp):
     check(r.rc == 0 and "--carry" not in json.dumps(steps(r)) and [x[1] for x in steps(r)][:1] == ["sammasak/herman#21"]
           and len(steps(r)) == 5, f"a herman head that passed on an older main is batched, never carried alone "
                                   f"({steps(r)}, {r.err[-300:]})")
+    side = five((1, 2, 3, 4, 5), carry=3)
+    side["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, side, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and [x[1] for x in steps(r)] == [f"{repo}#24", f"{repo}#24"] and "left out" not in r.err,
+          f"a carry tick logs no PR as left out of a batch it did not start ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
     check(r.rc == 0 and "--carry" not in json.dumps(steps(r)) and len(steps(r)) == 5,
           f"without --merge nothing is carried and the four oldest graded start one batch ({steps(r)}, {r.err[-300:]})")
@@ -2109,6 +2114,9 @@ def check_prove(tmp):
     mixed["pulls"][herman] = [pull(31, 2, ref="pool/herman-30", sha=OLD_HEAD)]
     mixed["pulls"][repo][1]["created_at"] = "2026-12-04T00:00:00Z"
     mixed["comments"][f"{herman}#31"] = reviewed(comment(7, f"Grade: 9/10 (head {OLD_HEAD[:7]})"))
+    mixed["comments"][f"{herman}#30"] = [claim(6, "dev1", "implement"),
+                                          comment(7, f"Done: PR #31 (head {OLD_HEAD})\n\n-- acer-swift-dev1"),
+                                          comment(8, "Freed: acer-swift-dev1")]
     both = (*prove, "--repo", herman)
     r = run(tmp, mixed, slots=[slot("dev1")], args=both)
     check(r.rc == 0 and steps(r)[:1] == pair[:1] and [x[1] for x in steps(r)] == [f"{repo}#21", f"{repo}#21", f"{repo}#22"],
