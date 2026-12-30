@@ -50,7 +50,10 @@ With --batch (#2470) the PRs are taken in parts of at most 4, each with its own 
 rest of a part are proved as one stack, and a pass posts each member's status as for one PR, its tree the stack's, its live=
 read from that member's body against every host the stack changes, and its description ending ` batch=<members>`; a stack whose check fails is split in two halves (an UNKNOWN or TIMEOUT part is posted, never split), each proved alone on
 origin/main, until a part passes or one PR's own verdict is posted; a PR that conflicts with main alone is dropped and
-named. It exits 1 when a PR's own proof failed, else 8 when a PR was dropped, else 0.
+named. It exits 1 when a PR's own proof failed, else 8 when a PR was dropped, else 0. Parts run without push-eval
+(#2552): it runs once before them, under its own deadline, on main and the PRs that change flake.nix, flake.lock, a
+flake-modules or lib .nix file or a pkgsDir file, and is skipped when none does; a failure or timeout there posts
+UNKNOWN on those PRs only, never failed=.
 
 Usage: prove-pr.py [--check CMD]... [--remote URL] [--workdir DIR] [--lock FILE] [--proof-lock FILE] [--timeout S]
                    [--total S] [--pin] [--carry M --head H] [--batch] REPO N...
@@ -747,10 +750,35 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
             survives(clone, f"sammasak/{a.repo}", n, head, desc)
 
 
+def push_eval(clone: Path, a: argparse.Namespace) -> set[int]:
+    global DEADLINE
+    git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in a.prs))
+    picked = [n for n in a.prs if any(f in FLAKE or SCANNED.fullmatch(f) or PKG_FILE.fullmatch(f) for f in git(
+        clone, "diff", "--no-renames", "--name-only", f"origin/main...refs/prove/{n}").stdout.split())]
+    if not picked:
+        print("batch: push-eval skipped, no PR changes flake.nix, flake.lock, flake-modules, lib or pkgs")
+        return set()
+    DEADLINE = time.monotonic() + a.total
+    kept: list[int] = []
+    rc = stack(clone, picked, kept)
+    p = subprocess.run(bounded(a.lock, PUSH_EVAL), cwd=clone, capture_output=True, text=True) if not rc else None
+    rc = p.returncode if p else rc
+    print(f"batch: [{PUSH_EVAL}] on main and {' '.join(f'#{n}' for n in kept)} rc={rc}"
+          + (" (its own time limit)" if expired() else ""))
+    if p and rc:
+        print("\n".join((p.stdout + p.stderr).splitlines()[-30:]))
+    lost = set(picked) if rc else set(picked) - set(kept)
+    if lost:
+        print(f"batch: push-eval UNKNOWN for {' '.join(f'#{n}' for n in sorted(lost))}")
+    return lost
+
+
 def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
     global DEADLINE
     a.total = min(a.total, PART_SEC)
     dropped, failed = False, False
+    lost = push_eval(clone, a) if PUSH_EVAL in cmds else set()
+    cmds = [c for c in cmds if c != PUSH_EVAL]
     parts = [(a.prs[i:i + PART], True) for i in range(0, len(a.prs), PART)]
     while parts:
         part, fresh = parts.pop(0)
@@ -781,7 +809,11 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
             parts[:0] = [(part[:len(part) // 2], False), (part[len(part) // 2:], False)]
             continue
         failed |= bool(rc)
-        statuses(clone, a, part, rc, unknown, round(time.monotonic() - start), "", hosts, len(part), counts)
+        for group, more in (([n for n in part if n not in lost], []),
+                            ([n for n in part if n in lost], ["push-eval, which failed or timed out"])):
+            if group:
+                statuses(clone, a, group, rc, unknown + more, round(time.monotonic() - start), "", hosts, len(part),
+                         counts)
     return 1 if failed else 8 if dropped else 0
 
 
