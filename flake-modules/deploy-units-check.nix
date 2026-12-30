@@ -500,7 +500,7 @@ in
             (
               real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 11..16:10/15"
               && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:02/15"
-              && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:05/15"
+              && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 11..16:05/15"
               && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
               &&
                 (onDutyAt "Mon-Fri 08:41" [ ]).systemd.timers.deploy-black-pi.timerConfig.OnCalendar
