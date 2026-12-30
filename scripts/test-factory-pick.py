@@ -1600,6 +1600,11 @@ def check_free(tmp):
           and r.units() == FREE and r.ghwrites() == [freed_on(21)],
           f"the same with the 'Background work is running' dialog: its Done: none closes the claim, so option 1, then "
           f"the free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "dialog": ["w1:p1"], "comments": {"o/r#21": review[:1]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites()[:2] == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "down",
+                                                       "enter"]] and r.units() == FREE,
+          f"the same with no closing line on the merged PR's claim: option 2 (move to background and exit), then the "
+          f"free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running")]},
              "comments": {"o/r#21": review, "o/r#7": [claim(2, "dev1", "implement"),
                                                       comment(3, "Timeout: acer-swift-dev1"),

@@ -920,7 +920,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 f"{tail[0]}#{tail[1]}: reaped, task {entry} freed")
             groups.append([{"slot": sid, "job": "free", "item": prior.item.key, "do": "reap", "host": s["host"],
                             "pane": on[0], "wait": EXIT_SEC,
-                            "done": closing(prior, issue=linked.get(prior.item.key)) is not None, "edge": ["slot", "working", "close"]},
+                            "done": closing(prior, issue=linked.get(prior.item.key)) is not None,
+                            "edge": ["slot", "working", "close"]},
                            *free({"slot": sid, "job": "free", "item": prior.item.key, "host": s["host"]}, s["slot"],
                                  entry, True)])
             continue
