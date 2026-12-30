@@ -4,7 +4,7 @@ held to its own text there (the blob of the same path, or of the path it was ren
 
   lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers, extendModules names,
                                     inline-shell Exec* values and os.replace calls in a Python file with a
-                                    `# HELP` or `# TYPE` string (a hand-rolled Prometheus textfile writer)
+                                    `# HELP ` or `# TYPE ` str constant (a hand-rolled Prometheus textfile writer)
 
 The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
 also prints the repo's totals. Without a merge base the hook compares with HEAD and the gate exits 2. Exit 0 clean,

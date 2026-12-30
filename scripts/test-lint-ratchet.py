@@ -46,8 +46,9 @@ def lint(repo: pathlib.Path, *args: str, staged: bool = False, env: dict[str, st
 
 WRITER = '{ pkgs, ... }:\n{\n  a = pkgs.writeShellScript "a" "echo writeShellApplication";\n}\n'
 EXTEND = '{ h, ... }:\n{\n  c = (h.extendModules { modules = [ ]; }).config;\n}\n'
-PROM = ('import os\n\n\ndef write(path, text):\n    with open(f"{path}.tmp", "w") as f:\n'
-        '        f.write(f"# HELP x_up Up.\\n# TYPE x_up gauge\\nx_up 1\\n")\n    os.replace(f"{path}.tmp", path)\n')
+PROM = ('import os\n\n\ndef write(path, text, a):\n    with open(f"{path}.tmp", "w") as f:\n'
+        '        f.write(f"# HELP x_up Up.\\nx_up 1\\n")\n    os.chmod(path, 0o644)\n    a.os.replace(path, "b")\n'
+        '    text.replace("a", "b")\n    os.replace(f"{path}.tmp", path)\n')
 EXEC = '{ pkgs, ... }:\n{\n  ExecStart = "${pkgs.bash}/bin/bash -c \'true; x\'";\n  ExecStop = "true";\n}\n'
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -265,16 +266,20 @@ with tempfile.TemporaryDirectory() as tmp:
     python_row = "python\t9\t#2437\twhen the exporter goes\n"
     (repo / "scripts" / "x-metrics.py").write_text(PROM)
     (repo / "scripts" / "test-x-metrics.py").write_text(PROM)
-    (repo / "scripts" / "y.py").write_text(PROM.replace("# HELP x_up Up.", "x_up 1").replace("# TYPE x_up gauge", ""))
-    (repo / "scripts" / "z.py").write_text("# HELP x_up Up.\n" + PROM.replace("# HELP", "").replace("# TYPE", ""))
-    for name in ("x-metrics.py", "y.py", "z.py"):
+    (repo / "scripts" / "w-metrics.py").write_text(PROM.replace("# HELP x_up Up.", "# TYPE x_up gauge"))
+    (repo / "scripts" / "y.py").write_text(PROM.replace("# HELP x_up Up.", "x_up 1"))
+    (repo / "scripts" / "z.py").write_text("# HELP x_up Up.\n" + PROM.replace("# HELP", ""))
+    for name in ("x-metrics.py", "w-metrics.py", "y.py", "z.py"):
         rows(f"scripts/{name}", python_row)
     git(repo, "add", ".")
     r = glue()
     expect(r.returncode == 1 and "scripts/x-metrics.py: textfile-writer 1, 0 at" in r.stderr
-           and "lint-ratchet glue: 1 problem(s)" in r.stderr,
+           and "scripts/w-metrics.py: textfile-writer 1, 0 at" in r.stderr
+           and "lint-ratchet glue: 2 problem(s)" in r.stderr,
            f"glue, a new exporter with its own textfile writer is refused, alone: {r.returncode} {r.stderr}")
-    rows("scripts/x-metrics.py", python_row + "textfile-writer\t1\t#2437\twhen it writes through the shared module\n")
+    writer_row = "textfile-writer\t1\t#2437\twhen it writes through the shared module\n"
+    rows("scripts/x-metrics.py", python_row + writer_row)
+    rows("scripts/w-metrics.py", python_row + writer_row)
     git(repo, "add", ".")
     r = glue()
     expect(r.returncode == 0, f"glue, a textfile-writer row up to its count: {r.returncode} {r.stderr}")
@@ -282,7 +287,7 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     (repo / "scripts" / "x-metrics.py").write_text(PROM + "\n")
     r = glue()
-    expect(r.returncode == 0 and "totals scripts-textfile-writer: 1" in r.stdout,
+    expect(r.returncode == 0 and "totals scripts-textfile-writer: 2" in r.stdout,
            f"glue, an exporter kept at its base count: {r.returncode} {r.stdout} {r.stderr}")
     (repo / "scripts" / "x-metrics.py").write_text(PROM + '    os.replace(path, f"{path}.old")\n')
     r = glue()
