@@ -181,7 +181,7 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected (no toolIds in DEFAULT_MODEL_METADATA), the admin picks one per chat. Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected for every chat (no toolIds in DEFAULT_MODEL_METADATA): the admin picks one per chat, or picks a preset whose meta.toolIds attach some (acer's homelab-ops: fleet, notes and GitHub). Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
       type = types.attrsOf (
         types.submodule {
           options = {

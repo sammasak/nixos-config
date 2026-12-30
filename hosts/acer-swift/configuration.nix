@@ -56,6 +56,32 @@ in
           params.system = "Du är hushållets assistent. Svara alltid på svenska, kort och tydligt, och säg till när du är osäker.";
           meta.description = "Den lokala modellen, svarar på svenska.";
         };
+        homelab-ops = {
+          name = "Homelab";
+          base_model_id = "local";
+          params = {
+            function_calling = "native";
+            system = "You are the homelab's assistant. Hosts: lenovo (deployer), acer-swift (always on), black-pi (monitoring), msi-ms7758 and asus-b460m (off at night). The factory is the agents that turn GitHub issues into merged PRs. Answer live questions from your tools, never from memory.";
+          };
+          meta = {
+            description = "The local model with the fleet, notes and GitHub tools.";
+            toolIds =
+              map
+                (
+                  id:
+                  "server:${
+                    lib.optionalString (config.homelab.assistant.toolServers.${id}.type == "mcp") "mcp:"
+                  }${id}"
+                )
+                (
+                  lib.filter (id: config.homelab.assistant.toolServers ? ${id}) [
+                    "fleet"
+                    "notes"
+                    "github"
+                  ]
+                );
+          };
+        };
       };
     };
     journalCollector.enable = true;
