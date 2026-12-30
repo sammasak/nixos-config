@@ -1013,23 +1013,21 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         top = [it for it in due if hot(it) == hot(due[0])]
         same = sorted((it for it in top if it.repo == due[0].repo), key=passed_at)
         carry_first = [it for it in top if carried(it)][:1]
-        batch = carry_first or [it for it in same if not unmerged(it)][:4] or same[:1]
+        batch = carry_first or [it for it in same if not unmerged(it)] or same[:1]
         proof, pane = batch[0], h.roots.get("prove")
         if pane is not None and pane not in h.idle:
             log(f"{host}: prove pane {pane} runs no idle shell, {proof.key} waits")
             continue
         for it in (x for x in same if not carry_first and x not in batch and unmerged(x)):
             log(f"{it.key}: left out of the --batch proof on {host}, the picker may not merge it: {unmerged(it)}")
-        taken.update(it.key for it in batch)
+        taken.add(proof.key)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         carry = f"--carry {old} --head {proof.sha} " if (old := carried(proof)) else ""
-        command = (PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
-                                main=proof.main) if len(batch) == 1 else
-                   PROVE_BATCH.format(repo=proof.repo.split("/")[1], host=host, main=proof.main,
-                                      members=" ".join(f"{it.number} {it.sha}" for it in batch)))
+        command = PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
+                               main=proof.main)
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command},
-                       *({**ctx, "item": it.key, "do": "comment", "edge": ["work-item", "mergeable", "prove"],
-                          "body": f"Prove: {host} (head {it.sha})\nMain: {it.main}"} for it in batch)])
+                       {**ctx, "do": "comment", "edge": ["work-item", "mergeable", "prove"],
+                        "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}"}])
     return groups
 
 

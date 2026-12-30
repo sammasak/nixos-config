@@ -35,6 +35,6 @@ in
     default = notes;
     readOnly = true;
     defaultText = lib.literalMD "the Markdown under `docs/` and the top-level files of each source, one directory per source, without any path naming ARTEX";
-    description = "The assistant's notes, built from this flake and the owner's pinned inputs at each deploy (docs/adr/0105-assistant-notes-and-calendar.md, slice 1); declared on every host because only fleetModules has the inputs, and read only by modules/homelab/assistant-notes-server.nix where the assistant runs. A test sets it once.";
+    description = "The assistant's notes, built from this flake and the owner's pinned inputs at each deploy (docs/adr/0105-assistant-notes-and-calendar.md, slice 1); declared on every host because only fleetModules has the inputs, and read only by modules/homelab/assistant-notes-server.nix on the host serving sam.fleet.listeners.assistant-notes. A test sets it once.";
   };
 }
