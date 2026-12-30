@@ -991,6 +991,7 @@ let
     inherit (dev) uid;
     inherit (dev.egress.github) port;
     repos = c.sam.workers.repos;
+    inherit (c.networking) hostName;
   };
   seeded = flake.nixosConfigurations.acer-swift.extendModules { modules = [ {
     sam.workers.ghTokenFile = null;
@@ -1292,7 +1293,7 @@ def check_signer():
               "its rule in secrets/.sops.yaml; no slot host's proxy evaluates without it, so nothing else was checked")
         return False
     hosts = got.get("hosts", {})
-    check(sorted(hosts) == ["acer-swift", "asus-b460m", "msi-ms7758"], f"acer, asus and msi evaluate as committed ({out.stderr.strip()[-600:]})")
+    check(sorted(hosts) == ["acer-swift", "asus-b460m", "lenovo", "msi-ms7758"], f"acer, asus, lenovo and msi evaluate as committed ({out.stderr.strip()[-600:]})")
     seeded = got.get("seeded", [])
     for what, marks in SEEDED.items():
         check(any(all(m in message for m in marks) for message in seeded),
@@ -1312,7 +1313,7 @@ def check_signer():
               f"listens without the uid rule, and a guard that fails pages ({v['order']}, {v['guardAlert']})")
         targets = set(re.findall(r"reverse_proxy (\S+)", "".join(s for n, s in sites_of(v["caddy"]).items() if n.startswith("github-"))))
         check(caddy_wrong(v["caddy"]) == [] and "4190" not in v["caddy"] and "X-Pool-Slot" not in v["caddy"]
-              and targets and all(re.fullmatch(r"https://(api\.)?github\.com|unix//run/exec-pool-push-filter/" + re.escape(h) + r"-[a-z0-9-]+\.sock", t) for t in targets),
+              and targets and all(re.fullmatch(r"https://(api\.)?github\.com|unix//run/exec-pool-push-filter/" + re.escape(v["hostName"]) + r"-[a-z0-9-]+\.sock", t) for t in targets),
               f"{h}: its Caddyfile holds only the sites and binds a proxy may have, and its GitHub sites call GitHub and this host's "
               f"own filter sockets alone, no other host and no slot header ({caddy_wrong(v['caddy'])}, {sorted(targets)})")
         with tempfile.TemporaryDirectory() as d:
@@ -1330,7 +1331,7 @@ def check_signer():
               and pushed == {"/sammasak/nixos-config.git/git-receive-pack": "Basic dGVzdA==", "/repos/sammasak/nixos-config/pulls": "token test-token"},
               f"{h}: dev1's site and the push site sign a listed repository's git with the basic credential and its "
               f"REST with the token credential, and another repository's fetch with nothing ({wrong}, {push_wrong}, {seen}, {pushed})")
-        check_host_pane(h, v)
+        check_host_pane(v["hostName"], v)
         check_pane_guard(h, v)
     return True
 
