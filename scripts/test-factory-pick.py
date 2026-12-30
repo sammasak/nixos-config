@@ -1840,18 +1840,31 @@ def check_fix_done(tmp):
 
 CLOCK = r"""
 import os, runpy, subprocess, sys, time
+read, write = float(sys.argv[1]), float(sys.argv[2])
 def clock():
     with open(os.environ["FP_LOG"]) as f:
-        return 1000.0 * sum('"-X"' in line for line in f)
+        lines = f.readlines()
+    return read * bool(lines) + write * sum('"-X"' in line for line in lines)
 time.monotonic = clock
-sys.argv = sys.argv[1:]
+sys.argv = sys.argv[3:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
 def check_deadline(tmp):
-    argv = [sys.executable, "-c", CLOCK, EXE, "--slots", str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"),
-            "--night", NIGHT, "--now", NOW, "--prometheus", PROM, *APPLY]
+    clocked = lambda read, write: [sys.executable, "-c", CLOCK, str(read), str(write), EXE, "--slots",
+                                   str(tmp / "slots.json"), "--wip-file", str(tmp / "factory.prom"), "--night", NIGHT,
+                                   "--now", NOW, "--prometheus", PROM, *APPLY]
+    argv = clocked(0, 1000)
+    two = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], argv=clocked(200, 0))
+    check(r.rc == 0 and len(r.ghwrites()) == 2 and len(r.herdrwrites()) == 2 and "deadline" not in r.err,
+          f"reads that take past the deadline still leave the whole deadline to apply the groups ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, two, slots=[slot("dev1"), slot("dev2")], argv=clocked(200, 1000))
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
+          and len(r.herdrwrites()) == 1 and "deadline" in r.err,
+          f"after slow reads, a group that runs past the deadline still leaves the remaining groups to the next tick "
+          f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {"issues": {"o/r": [issue(7, 1), issue(8, 2)]}}, slots=[slot("dev1"), slot("dev2")], argv=argv)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: triage")]
           and len(r.herdrwrites()) == 1 and "deadline" in r.err,
