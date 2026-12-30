@@ -112,8 +112,9 @@ FLOOR = re.compile(r"modules/homelab/(?:edge\.nix|authentik(?:\.nix|-offhost\.ni
                    r"|postgresql\.nix|sqlite-backup\.(?:nix|py)|deploy-units\.nix)|pkgs/authentik/.*"
                    r"|modules/hardware/disko[^/]*\.nix|flake-modules/(?:hosts|deploy)\.nix|pkgs/patches/deploy-rs[^/]*\.patch"
                    r"|modules/roles/.*|scripts/rotate-secret\.py|Justfile"
-                   r"|flake-modules/[^/]*(?:check|checks|test)\.nix|(?:.*/)?[^/]+\.allow|(?:.*/)?[^/]*baseline[^/]*\.json"
-                   r"|statix\.toml|\.gitattributes|devenv\.(?:nix|lock|yaml)")
+                   r"|flake-modules/(?:[^/]*(?:checks?|test)|llm-bench|seventh-host)\.nix|modules/homelab/flake-check\.nix"
+                   r"|pkgs/flake-check/.*|lib/python-check\.nix|scripts/(?:check-[^/]+|lint-[^/]+|path-pointers\.awk|gate-probe\.nix)"
+                   r"|(?:.*/)?[^/]+\.allow|(?:.*/)?[^/]*baseline[^/]*\.json|statix\.toml|\.gitattributes")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")

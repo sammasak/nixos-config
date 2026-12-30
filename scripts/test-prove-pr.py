@@ -447,7 +447,9 @@ with tempfile.TemporaryDirectory() as t:
     floor, _ = remote(tmp, "floor", floor_base, {
         51: {"modules/homelab/x.nix": "{ a = 1; }\n", "scripts/test-x.py": "y\n"},
         52: {"modules/homelab/edge.nix": "{ a = 1; }\n"}, 53: {"scripts/test-x.py": None},
-        54: {"scripts/glue-ratchet/scripts/x.py.allow": "python\t2\t#1\tr\n"}, 55: {"docs/x.md": "x\n"}})
+        54: {"scripts/glue-ratchet/scripts/x.py.allow": "python\t2\t#1\tr\n"}, 55: {"docs/x.md": "x\n"},
+        56: {"CLAUDE.md": "rule\n"}, 57: {"scripts/path-pointers.allow": "x\n"}, 58: {"comment-ban-baseline.json": "{}\n"},
+        59: {"flake-modules/llm-bench.nix": "{ }\n"}})
 
     def floor_of(n: int, script: Path = SCRIPT) -> list[str]:
         argv, env = argv_env(tmp, "nixos-config", floor, [n], [])
@@ -456,7 +458,9 @@ with tempfile.TemporaryDirectory() as t:
         return [ln for ln in out.splitlines() if ln.startswith("stage-floor:")]
 
     for n, what, want in ((51, "a module file and its test edited", 1), (52, "modules/homelab/edge.nix", 4),
-                          (53, "a deleted test", 4), (54, "an allow file", 4), (55, "a prose-only PR", 1)):
+                          (53, "a deleted test", 4), (54, "an allow file", 4), (55, "a prose-only PR", 1),
+                          (56, "a PROTECTED file", 4), (57, "an allow file outside the ratchet", 4), (58, "a baseline", 4),
+                          (59, "a check module not named -check", 4)):
         check(f"stage floor: {what} prints {want}", floor_of(n), [f"stage-floor: {want}"])
     mutant = tmp / "mutant"
     for rel in ("scripts/prove-pr.py", "pkgs/factory-pick/factory_pick.py",
