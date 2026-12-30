@@ -38,10 +38,10 @@ let
                 enable = true;
                 hosts = {
                   acer-swift.calendar = "*-*-* 08..19:50";
-                  msi-ms7758.calendar = "Mon-Fri 09..16:10";
-                  asus-b460m.calendar = "Mon-Fri 09..16:50";
+                  msi-ms7758.calendar = "Mon-Fri 11..16:10";
+                  asus-b460m.calendar = "Mon-Fri 11..16:50";
                   black-pi = {
-                    calendar = "Mon-Fri 09..16:30";
+                    calendar = "Mon-Fri 11..16:30";
                     needs = [ "msi-ms7758" ];
                   };
                 };
@@ -56,10 +56,10 @@ let
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   lateHourly = bare [
-    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..17:10"; }
+    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 11..17:10"; }
   ];
   lateStep = bare [
-    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..17:00/15"; }
+    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 11..17:00/15"; }
   ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
@@ -354,7 +354,7 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), black-pi every 15 min every day to 19:47, msi and asus every 15 min on msi's weekdays with each last run 4 h before power-off (#1926)"
+            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), black-pi every 15 min every day to 19:47, msi and asus every 15 min on msi's weekdays from 11:05 with each last run 4 h before power-off (#1926)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
                 OnCalendar = "*-*-* 09..19:00/15";
@@ -367,8 +367,8 @@ in
                 }
               && !(c.systemd.timers ? deploy-lenovo)
               && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "*-*-* 09..19:02/15"
-              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10/15"
-              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09..16:05/15"
+              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 11..16:10/15"
+              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 11..16:05/15"
             );
           assert expect
             "every deploy's failure pager pages once per failure streak: deploy-due --first-failure as its ExecCondition (#1876)"
@@ -498,7 +498,7 @@ in
           assert expect
             "off duty: msi's and black-pi's timers keep msi's weekdays, asus, still on duty, runs every day, and a single HH:MM keeps its time on duty"
             (
-              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10/15"
+              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 11..16:10/15"
               && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:02/15"
               && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:05/15"
               && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
@@ -553,12 +553,12 @@ in
           assert expect
             "seeded: msi hourly to Mon-Fri 17:10, its last run's 2 h bound past power-off less two hours, passes"
             (
-              caught "msi-ms7758 at Mon-Fri 09..17:10 is not inside the window of msi-ms7758" (failing lateHourly)
+              caught "msi-ms7758 at Mon-Fri 11..17:10 is not inside the window of msi-ms7758" (failing lateHourly)
             );
           assert expect
             "seeded: msi every 15 min to Mon-Fri 17:00, its last run at 17:45 plus 4 h past power-off where 17:00 alone fits, passes"
             (
-              caught "msi-ms7758 at Mon-Fri 09..17:00/15 is not inside the window of msi-ms7758" (
+              caught "msi-ms7758 at Mon-Fri 11..17:00/15 is not inside the window of msi-ms7758" (
                 failing lateStep
               )
             );
