@@ -172,6 +172,7 @@ let
       runtime = [
         "acer-swift"
         "asus-b460m"
+        "lenovo-21CB001PMX"
         "msi-ms7758"
       ];
       windowed = lib.attrNames (lib.filterAttrs (_: h: h.power != null) lenovo.sam.fleet.hosts);
@@ -200,8 +201,8 @@ let
     assert expect "lenovo opens AdGuard or ntfy beyond lanCidr and tailscale0" (
       lib.all (
         sc:
-        sc.allowedTCPPorts ++ sc.allowedUDPPorts ++ sc.allowedTCPPortRanges ++ sc.allowedUDPPortRanges
-        == [ ]
+        sc.allowedTCPPortRanges ++ sc.allowedUDPPortRanges == [ ]
+        && !lib.any (p: lib.elem p.port (sc.allowedTCPPorts ++ sc.allowedUDPPorts)) dns
       ) (lib.attrValues fw.interfaces)
       && !lib.elem 53 (fw.allowedUDPPorts ++ fw.allowedTCPPorts)
       && !lib.elem ports.ntfy fw.allowedTCPPorts
@@ -581,7 +582,7 @@ let
       found =
         caught
           [
-            "sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts"
+            "sam.herdr.machines targets acer-swift msi-ms7758 lenovo-21CB001PMX, not the runtime hosts"
           ]
           (
             failing (
@@ -610,10 +611,15 @@ let
           };
         in
         table.configurations.nixos ? asus-b460m
-        && caught [ "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" ] (
-          failing
-            (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
-        );
+        &&
+          caught
+            [
+              "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m lenovo-21CB001PMX, not the runtime hosts"
+            ]
+            (
+              failing
+                (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
+            );
     };
     inside-job-narrowed = {
       what = "black-pi's inside-names job without ntfy, which insideNames names";

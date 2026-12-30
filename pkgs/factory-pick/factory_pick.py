@@ -58,7 +58,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 AUTHOR = "sammasak"
@@ -502,11 +502,11 @@ def windowed(s: Step, now: datetime) -> Step | None:
     if not w:
         return s
     local = now.astimezone()
-    minute = local.hour * 60 + local.minute
     wake, off = (int(w[k][:2]) * 60 + int(w[k][3:]) for k in ("wake", "off"))
-    if local.isoweekday() not in w["days"] or not wake + WAKE_MIN <= minute < off - OFF_MIN:
+    left = (off - wake) % 1440 - (since := (local.hour * 60 + local.minute - wake) % 1440)
+    if (local - timedelta(minutes=since)).isoweekday() not in w["days"] or since < WAKE_MIN or left <= OFF_MIN:
         return None
-    return {**s, "kinds": []} if (off - minute) * 60 < TIMEOUT else s
+    return {**s, "kinds": []} if left * 60 < TIMEOUT else s
 
 
 def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> int:
@@ -666,6 +666,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                                   or close(c, issue=linked.get(it.key)) is None))
         except Failed:
             return True
+
+    def unmerged(it: Item) -> str:
+        return next((w for w, bad in [("files unread", it.files is None),
+                                      ("a protected file", any(PROTECTED.fullmatch(f) for f in it.files or [])),
+                                      (f"the {MANUAL} label", any(MANUAL in x.labels for x in group(it))),
+                                      ("not dispatched by the picker", implemented(it) is None)] if bad), "")
 
     def job(it: Item) -> str | None:
         if any(x.labels & STOP for x in group(it)) or any(running(x) for x in group(it)):
@@ -1030,11 +1036,15 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         if h is None or not due:
             continue
-        batch = [it for it in due if it.repo == due[0].repo]
+        same = [it for it in due if it.repo == due[0].repo]
+        batch = [it for it in same if not unmerged(it)] if len(same) > 1 else same
+        batch = batch or same[:1]
         proof, pane = batch[0], h.roots.get("prove")
         if pane is not None and pane not in h.idle:
             log(f"{host}: prove pane {pane} runs no idle shell, {proof.key} waits")
             continue
+        for it in (x for x in same if x not in batch):
+            log(f"{it.key}: left out of the --batch proof on {host}, the picker may not merge it: {unmerged(it)}")
         taken.update(it.key for it in batch)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         carry = (f"--carry {old.group(1)} --head {proof.sha} " if (old := PROOF.fullmatch((proof.proof or ("", ""))[1]))
@@ -1311,10 +1321,11 @@ def main() -> int:
             except OSError as e:
                 log(f"{a.reviews}: records of closed PRs not pruned ({e!r})")
             dispatched = kept
-    groups = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
-                  counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched, configured)
+    groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
+                            counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
+                            configured), time.monotonic()
     for steps in groups:
-        if a.apply and time.monotonic() - started > DEADLINE:
+        if a.apply and time.monotonic() - applying > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
             break
         for step in steps:
