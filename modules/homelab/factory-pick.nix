@@ -21,6 +21,10 @@ let
       "dev2"
     ];
     asus-b460m = [ "dev1" ];
+    ${config.networking.hostName} = [
+      "dev1"
+      "dev2"
+    ];
   };
   alwaysOn = h: h.power == null || h.alwaysOnUntilOwnerSays != null;
   inherit (config.sam.fleet) night;
@@ -80,7 +84,15 @@ let
     map (slot: {
       host = m.label;
       inherit slot;
-      window = window config.sam.fleet.hosts.${m.label};
+      window =
+        if m.label == config.networking.hostName then
+          {
+            days = lib.range 1 7;
+            wake = night.start;
+            off = night.end;
+          }
+        else
+          window config.sam.fleet.hosts.${m.label};
       kinds = [
         "implement"
         "review"
@@ -94,7 +106,7 @@ in
     type = lib.types.path;
     readOnly = true;
     default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
-    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus's dev1 alone, which holds no GPU device, under the 4G cap of its environments.slice";
+    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus's dev1 alone, which holds no GPU device, under the 4G cap of its environments.slice, and the picker's own host's slots in the fleet's night alone";
     description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
   };
 
