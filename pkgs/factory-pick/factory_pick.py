@@ -126,16 +126,17 @@ TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work
 LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
 PROVE = ("bash -c 'd=$(mktemp -d) && "
          "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+         "python3 -I \"$d/src/scripts/prove-pr.py\" {evals}{carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
          "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
          "{repo} {n} 'Prove-retry: {host} (head {sha})\\nMain: {main}'")
 PROVE_BATCH = ("bash -c 'r=$0 h=$1 m=$2; shift 2; ns=(); for ((i=1; i<$#; i+=2)); do ns+=(\"${{!i}}\"); done; "
                "d=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-               "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${{ns[@]}}\"; rc=$?; rm -rf \"$d\"; "
+               "python3 -I \"$d/src/scripts/prove-pr.py\" {evals}--batch \"$r\" \"${{ns[@]}}\"; rc=$?; rm -rf \"$d\"; "
                "[ $rc != 7 ] || while [ $# -gt 1 ]; do "
                "gh api --silent -X POST \"repos/sammasak/$r/issues/$1/comments\" "
                "-f \"body=$(printf \"Prove-retry: %s (head %s)\\nMain: %s\" \"$h\" \"$2\" \"$m\")\"; shift 2; done; "
                "exit $rc' {repo} {host} {main} {members}")
+EVAL_LOCK = {"msi-ms7758": "--eval-lock /run/work-locks/light-work.lock "}
 CMD = {"claude": "claude --dangerously-skip-permissions", "pi": "pi --model homelab/local"}
 
 
@@ -999,9 +1000,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         carry = (f"--carry {old.group(1)} --head {proof.sha} " if (old := PROOF.fullmatch((proof.proof or ("", ""))[1]))
                  and merging and not tries(proof, "Prove-retry")[proof.main] else "")
+        evals = EVAL_LOCK.get(host, "")
         command = (PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
-                                main=proof.main) if len(batch) == 1 else
-                   PROVE_BATCH.format(repo=proof.repo.split("/")[1], host=host, main=proof.main,
+                                main=proof.main, evals=evals) if len(batch) == 1 else
+                   PROVE_BATCH.format(repo=proof.repo.split("/")[1], host=host, main=proof.main, evals=evals,
                                       members=" ".join(f"{it.number} {it.sha}" for it in batch)))
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command},
                        *({**ctx, "item": it.key, "do": "comment", "edge": ["work-item", "mergeable", "prove"],

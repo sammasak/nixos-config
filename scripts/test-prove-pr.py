@@ -549,6 +549,12 @@ with tempfile.TemporaryDirectory() as t:
                              r'"git\+file:///\S+\?rev=[0-9a-f]{40}"; .* in \{ "foo" = t c\."foo"; \}', r)) for r in runs
            if r.startswith("eval")], [True])
     check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-3:-2], ["verdict: PASS"])
+    store_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [35], [], ("--eval-lock", str(tmp / "light.lock")))
+    runs = store_runs.read_text().splitlines() if store_runs.exists() else []
+    check("with --eval-lock the selection eval holds that lock and the build still holds --lock (#2469)",
+          (p.returncode, [r.split()[:2] for r in runs]),
+          (0, [["eval", "free"], ["store", "free"], ["build", "locked"], ["store", "free"]]))
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [36], [])
     check("a PR that edits no test gets no extra check and no eval",

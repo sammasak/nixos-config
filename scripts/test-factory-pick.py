@@ -2049,7 +2049,8 @@ def check_prove(tmp):
           f"a batch takes only the first due item's repo, the other repo's PR waits ({steps(r)}, {r.err[-300:]})")
     mixed["herdr"]["msi-ms7758"] = herdr()
     r = run(tmp, mixed, slots=[slot("dev1")], args=(*both, "--prove", "msi-ms7758"))
-    single = PROVE_CMD.replace("acer-swift", "msi-ms7758").replace("nixos-config 21", "herman 31").replace(HEAD, OLD_HEAD)
+    single = PROVE_CMD.replace("acer-swift", "msi-ms7758").replace("nixos-config 21", "herman 31").replace(HEAD, OLD_HEAD).replace(
+        'prove-pr.py\" ', 'prove-pr.py\" --eval-lock /run/work-locks/light-work.lock ')
     check(r.rc == 0 and steps(r)[:3] == pair and steps(r)[3:] == [
               ("launch", f"{herman}#31", single), ("comment", f"{herman}#31", f"Prove: msi-ms7758 (head {OLD_HEAD})\nMain: {MAIN}")],
           f"items of two repos do not mix: a second --prove host proves the other repo's PR alone ({steps(r)}, "
@@ -2123,6 +2124,10 @@ def check_prove(tmp):
         check([x[:2] for x in proves(r)] == expect and bool(reached) == read,
               f"a --prove host with a windowed slot, {case}, proves only while its slots take a job and is not "
               f"reached outside its window (rule 5) ({proves(r)}, {reached[:2]}, {r.err[-200:]})")
+        if expect:
+            check('/prove-pr.py\" --eval-lock /run/work-locks/light-work.lock \"$0\" \"$1\"' in proves(r)[0][3],
+                  f"msi's proof evaluates under light-work.lock and builds under prove-pr.py's heavy-work.lock "
+                  f"(#2469) ({proves(r)[:1]})")
     for c, what in [(comment(90, f"Prove: acer-swift (head {OLD_HEAD})"), "a Prove: on an older head"),
                     (comment(90, f"Prove: acer-swift (head {HEAD})", user="stranger"), "a stranger's Prove:"),
                     (comment(90, f"Prove: acer-swift (head {HEAD[:7]})\nMain: {MAIN}"), "a Prove: with a short head"),
