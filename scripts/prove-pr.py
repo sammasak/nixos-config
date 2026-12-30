@@ -20,7 +20,9 @@ monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/t
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
 legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree and on main, one eval
-per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529); a host whose eval
+per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529), the hosts chosen from the changed paths and
+printed `hosts chosen: <rule>: <hosts>` (#2589): none when every path is NO_HOST, the one whose hosts.nix hostDir
+holds every path when no other .nix file names that directory and none is its ssh_known_hosts, else all; a host whose eval
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that nothing selects is printed unreferenced and passes (#2562); one named only outside any check,
 or mapping to a check that cannot run, is printed unmapped. Last the glue
@@ -124,6 +126,8 @@ PKGS = "legacyPackages.x86_64-linux.pkgsDir"
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
+NO_HOST = re.compile(r"tests/.+|flake-modules/[^/]+-check\.nix|scripts/test-[^/]+\.py|scripts/glue-ratchet/.+|\.github/.+")
+HOST_DIR = re.compile(r"hosts/([^/]+)/(?!ssh_known_hosts$).+")
 TOPLEVEL = "nix eval --option builders '' --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
 ABSENT = ("let c = (builtins.getFlake {ref}).checks.x86_64-linux; names = builtins.attrNames c; "
           "in builtins.filter (n: !(builtins.elem n names)) {names}")
@@ -148,6 +152,10 @@ _spec = importlib.util.spec_from_file_location(
 assert _spec is not None and _spec.loader is not None
 lane = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lane)
+_spec = importlib.util.spec_from_file_location("hosts_table", Path(__file__).resolve().parent / "hosts-table.py")
+assert _spec is not None and _spec.loader is not None
+hosts_table = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hosts_table)
 
 
 def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -247,6 +255,20 @@ def drv_diff(clone: Path, timeout: int, attr: str) -> tuple[dict[str, str] | Non
     return sides[0], sides[1]
 
 
+def shared(clone: Path, d: str) -> bool:
+    return git(clone, "grep", "-qF", f"hosts/{d}/", "--", "*.nix", f":!hosts/{d}/", ":!tests/",
+               ":!flake-modules/*-check.nix").returncode != 1
+
+
+def reach(clone: Path, paths: list[str], names: list[str]) -> tuple[str, list[str]]:
+    dirs = {d: n for n, d in hosts_table.read_entries(str(clone / "flake-modules/hosts.nix"))}
+    own = {dirs.get(m.group(1)) if (m := HOST_DIR.fullmatch(f)) and not shared(clone, m.group(1)) else None
+           for f in paths}
+    if len(own) == 1 and (one := own.pop()) in names:
+        return "every changed path is under its own host directory", [one]
+    return "a changed path any host may read", names
+
+
 def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]]:
     main = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
 
@@ -258,6 +280,10 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     def each(ref: str, names: list[str]) -> dict[str, str | None]:
         return {h: None if (p := ev(TOPLEVEL.format(ref=ref, host=h))).returncode else p.stdout.strip() for h in names}
 
+    paths = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    if paths and all(NO_HOST.fullmatch(f) for f in paths):
+        print("hosts chosen: no host reads any changed path: none")
+        return 0, 0, [], []
     listed = ev(HOSTS.format(ref="."))
     try:
         names = json.loads(listed.stdout) if not listed.returncode else None
@@ -266,6 +292,8 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     if not isinstance(names, list) or not names or not all(
             isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9_-]+", h) for h in names):
         return 0, 0, ["the host list"], []
+    why, names = reach(clone, paths, names)
+    print(f"hosts chosen: {why}: {' '.join(names)}")
     tree = each(".", names)
     was = each(shlex.quote(main), names)
     changed = [h for h, d in tree.items() if d is not None and was.get(h) != d]
@@ -755,7 +783,7 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
     tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
     for n in prs:
         head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
-        seen = f" live={live(clone, a.repo, n, a.timeout, hosts[2])}" if hosts and hosts[1] and not expired() \
+        seen = f" live={live(clone, a.repo, n, a.timeout, hosts[2])}" if hosts and not expired() \
             else ""
         desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown else ''}main={main} "
                 f"{f'from={carried} ' if carried else ''}tree={tree} {seconds}s"
