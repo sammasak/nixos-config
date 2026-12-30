@@ -6,53 +6,50 @@
   ...
 }:
 let
-  cfg = config.homelab.assistant;
-  port = 8098;
+  cfg = config.homelab.assistant.notes;
+  inherit (config.sam.fleet) hosts;
+  listener = config.sam.fleet.listeners.assistant-notes;
+  callers = lib.concatMap (h: [ hosts.${h}.address ] ++ hosts.${h}.extraAddresses) listener.from;
 in
 {
-  config = lib.mkIf cfg.enable {
+  options.homelab.assistant.notes.serve =
+    lib.mkEnableOption "the assistant's notes tool server, mcp-server-filesystem read-only over homelab.assistant.notes.directory, on this host's LAN address at sam.fleet.listeners.assistant-notes; the kernel admits only that listener's callers (IPAddressAllow), as the firewall does (modules/core/network.nix)";
+
+  config = lib.mkIf cfg.serve {
     assertions = [
       {
         assertion = options.homelab.assistant ? notes && options.homelab.assistant.notes ? directory;
-        message = "homelab.assistant: the notes server needs homelab.assistant.notes.directory, declared by modules/homelab/assistant-notes.nix through fleetModules.";
+        message = "homelab.assistant.notes.serve: the notes server needs homelab.assistant.notes.directory, declared by modules/homelab/assistant-notes.nix through fleetModules.";
+      }
+      {
+        assertion = listener.host == config.networking.hostName;
+        message = "homelab.assistant.notes.serve is set on ${config.networking.hostName}, but sam.fleet.listeners.assistant-notes is served by ${listener.host}; the firewall rule and the assistant's URL follow the listener, so move the listener with the server.";
       }
     ];
 
-    homelab.assistant.toolServers.notes = {
-      name = "Notes";
-      description = "Read-only project notes: the Markdown docs and ADRs of nixos-config and the owner's pinned repositories, as of acer's last deploy";
-      type = "mcp";
-      url = "http://127.0.0.1:${toString port}/mcp";
-      functions = [
-        "list_directory"
-        "search_files"
-        "read_text_file"
-      ];
-    };
-
     sam.memory.expendable."assistant-notes.slice" =
-      "the assistant's notes tool: stateless and read-only, so a kill fails one notes read and the unit restarts; the assistant keeps answering";
+      "the assistant's notes tool: stateless and read-only, so a kill fails one notes read on acer's assistant and the unit restarts; the assistant keeps answering";
 
     systemd.slices.assistant-notes.sliceConfig.MemoryMax = "144M";
 
     systemd.services.assistant-notes = {
-      description = "mcp-server-filesystem, read-only, over the assistant's notes on loopback";
+      description = "mcp-server-filesystem, read-only, over the assistant's notes, for the assistant host only";
       wantedBy = [ "multi-user.target" ];
-      after = [ "assistant-port-firewall.service" ];
-      before = [ "assistant.service" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
       environment = {
-        HOST = "127.0.0.1";
-        PORT = toString port;
+        HOST = hosts.${listener.host}.address;
+        PORT = toString listener.port;
       };
       serviceConfig = {
-        ExecStart = "${lib.getExe pkgs.mcp-server-filesystem} --transport streamable-http --read-only ${cfg.notes.directory}";
+        ExecStart = "${lib.getExe pkgs.mcp-server-filesystem} --transport streamable-http --read-only ${cfg.directory}";
         DynamicUser = true;
         Restart = "on-failure";
         RestartSec = 5;
         Slice = "assistant-notes.slice";
         OOMScoreAdjust = 500;
         IPAddressDeny = "any";
-        IPAddressAllow = "localhost";
+        IPAddressAllow = callers;
         UMask = "0077";
         ProtectSystem = "strict";
         ProtectHome = true;
