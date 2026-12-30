@@ -2037,6 +2037,12 @@ def check_prove(tmp):
           and r.ghwrites() == [("POST", f"repos/{repo}/issues/{n}/comments",
                                 f"body=Prove: acer-swift (head {sha})\nMain: {MAIN}") for n, sha in ((21, HEAD), (22, OLD_HEAD))],
           f"--apply runs the batch once and posts Prove: on both PRs ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**two(), "moved": {f"repos/{repo}/pulls/22": [2, {"state": "closed"}]}}, slots=[slot("dev1")],
+            args=(*prove, "--apply"))
+    check(r.rc == 1 and not any(c[3] == "run" for c in r.herdrwrites()) and r.ghwrites() == []
+          and "[22] not open since the tick's read" in r.err,
+          f"a batch whose second member closed between the read and the launch starts no proof and posts no Prove: "
+          f"({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
                      {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and steps(r) == pair and "--carry" not in pair[0][2],
