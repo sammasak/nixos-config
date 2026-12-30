@@ -3,10 +3,11 @@
 host, reap the slots whose claimed job is finished and free them once their pane has exited, hold an item whose
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per free
 slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
-head graded 9 or more and main in each --prove host's idle prove pane (two or more due PRs of one repo as one
-`--batch` proof in pool order), then post Prove: and Main: on each PR; a proof
+head graded 9 or more and main in each --prove host's idle prove pane (two to four due PRs of one repo as one
+`--batch` proof, oldest passing grade first), then post Prove: and Main: on each PR; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
-tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main),
+tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` alone, before any batch (needs
+proof on new main, #2536),
 one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
 picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo a
 tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments and its
@@ -985,20 +986,28 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
                         "edge": ["slot", "free", kind]},
                        *(swapped if kind == "implement" else [])])
+    def carried(it: Item) -> str | None:
+        state, desc = it.proof or ("", "")
+        m = PROOF.fullmatch(desc)
+        return m.group(1) if m and state == "success" and not desc.startswith("UNKNOWN") and merging \
+            and not tries(it, "Prove-retry")[it.main] else None
+
     for host in prove:
         h, due = hosts.get(host), [it for k, it in pool if k == "prove" and it.key not in taken
                                    and it.repo not in merged]
         if h is None or not due:
             continue
-        batch = [it for it in due if it.repo == due[0].repo]
+        carries = [it for it in due if carried(it)]
+        batch = carries[:1] or sorted((it for it in due if it.repo == due[0].repo), key=lambda it: (
+            not any(HOTFIX in x.labels for x in group(it)), max(
+                (g[5] for g in grades(it) if g[0] >= 9 and credited(it).startswith(g[1])), default=math.inf)))[:4]
         proof, pane = batch[0], h.roots.get("prove")
         if pane is not None and pane not in h.idle:
             log(f"{host}: prove pane {pane} runs no idle shell, {proof.key} waits")
             continue
         taken.update(it.key for it in batch)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
-        carry = (f"--carry {old.group(1)} --head {proof.sha} " if (old := PROOF.fullmatch((proof.proof or ("", ""))[1]))
-                 and merging and not tries(proof, "Prove-retry")[proof.main] else "")
+        carry = f"--carry {old} --head {proof.sha} " if (old := carried(proof)) else ""
         command = (PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
                                 main=proof.main) if len(batch) == 1 else
                    PROVE_BATCH.format(repo=proof.repo.split("/")[1], host=host, main=proof.main,

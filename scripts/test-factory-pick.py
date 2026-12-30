@@ -2002,8 +2002,37 @@ def check_prove(tmp):
           f"--apply runs the batch once and posts Prove: on both PRs ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
                      {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == pair and "--carry" not in pair[0][2],
-          f"a batch never carries, even when each member passed on an older main ({steps(r)}, {r.err[-300:]})")
+    carried = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
+    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#21", carried), pair[1]],
+          f"of two due PRs that each passed on an older main the oldest is carried alone, the other waits, no batch "
+          f"({steps(r)}, {r.err[-300:]})")
+    heads = [f"{n:02d}" * 20 for n in range(31, 36)]
+
+    def five(order, carry=None):
+        w = world([], pulls=[pull(21 + k, 2 + k, ref="pool/nixos-config-20", sha=sha) for k, sha in enumerate(heads)])
+        for k, sha in enumerate(heads):
+            w["comments"][f"{repo}#{21 + k}"] = [*reviewed(comment(order[k], f"Grade: 9/10 (head {sha[:7]})")),
+                                                 *([comment(900, f"Prove: acer-swift (head {sha})\nMain: {OLD_MAIN}")]
+                                                   if k == carry else [])]
+        return w | ({"statuses": {heads[carry]: [status(main=OLD_MAIN)]}} if carry is not None else {})
+
+    r = run(tmp, five((5, 1, 4, 2, 3)), slots=[slot("dev1")], args=prove)
+    four = [22, 24, 25, 23]
+    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#22", batch(*((n, heads[n - 21]) for n in four))),
+                                     *(("comment", f"{repo}#{n}", f"Prove: acer-swift (head {heads[n - 21]})\nMain: {MAIN}")
+                                       for n in four)],
+          f"five due PRs start one --batch of the four graded first, oldest grade first, the fifth waits "
+          f"({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == [
+              ("launch", f"{repo}#24", PROVE_CMD.replace("nixos-config 21", "nixos-config 24").replace(HEAD, heads[3])
+               .replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {heads[3]} ')),
+              ("comment", f"{repo}#24", f"Prove: acer-swift (head {heads[3]})\nMain: {MAIN}")],
+          f"a head that passed on an older main is carried alone before the batch of the others, which waits "
+          f"({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
+    check(r.rc == 0 and "--carry" not in json.dumps(steps(r)) and len(steps(r)) == 5,
+          f"without --merge nothing is carried and the four oldest graded start one batch ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
         "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
