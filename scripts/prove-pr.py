@@ -336,17 +336,24 @@ def outputs(clone: Path, lock: str, timeout: int, labels: list[str]) -> tuple[li
     return failed, lost, len(todo) - len(set(todo) & set(failed)), len(paths) - len(todo)
 
 
-def live(clone: Path, repo: str, pr: int, timeout: int, changed: list[str]) -> str:
+def toplevel(clone: Path, timeout: int, rev: str, host: str) -> str | None:
+    cmd = TOPLEVEL.format(ref=shlex.quote(f"git+file://{clone.resolve()}?rev={rev}"), host=host)
+    p = subprocess.run(bounded(None, f"timeout -k 30 {timeout} {cmd}"), cwd=clone, capture_output=True, text=True)
+    print(f"live: [{cmd}] rc={p.returncode}" + "".join(f"\n{ln}" for ln in p.stderr.splitlines()[-8:] * bool(p.returncode)))
+    return None if p.returncode or not p.stdout.strip() else p.stdout.strip()
+
+
+def live(clone: Path, repo: str, pr: int, timeout: int, changed: list[str], alone: bool = False) -> tuple[str, str]:
     try:
         body = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/pulls/{pr}", "--jq", ".body"],
                               capture_output=True, text=True, timeout=60, check=True).stdout
     except (OSError, subprocess.SubprocessError) as e:
         print(f"live: the PR body unread ({e}): live=no")
-        return "no:" + hashlib.sha256(b"unread").hexdigest()[:8]
+        return "no:" + hashlib.sha256(b"unread").hexdigest()[:8], ""
     names = sorted(set(LIVE_LINE.findall(body)))
     digest = hashlib.sha256("\n".join(names).encode()).hexdigest()[:8]
     if not changed:
-        return f"ok:{digest}"
+        return f"ok:{digest}", ""
     p = subprocess.run(bounded(None, f"timeout -k 30 {timeout} {DECLARED}"), cwd=clone, capture_output=True, text=True)
     try:
         declared = json.loads(p.stdout) if not p.returncode else None
@@ -354,12 +361,31 @@ def live(clone: Path, repo: str, pr: int, timeout: int, changed: list[str]) -> s
         declared = None
     if not isinstance(declared, dict):
         print(f"live: [{DECLARED}] rc={p.returncode} read no liveChecks: live=no")
-        return f"no:{digest}"
+        return f"no:{digest}", ""
     missing = [h for h in changed if not set(names) & set(declared.get(h) or [])]
+    kept = []
+    if alone and missing:
+        base = git(clone, "rev-parse", "origin/main").stdout.strip()
+        tree = git(clone, "merge-tree", "--write-tree", base, f"refs/prove/{pr}")
+        rev = "" if tree.returncode else git(clone, "commit-tree", tree.stdout.split()[0], "-p", base, "-p",
+                                             f"refs/prove/{pr}", "-m", f"alone #{pr}").stdout.strip()
+        if rev:
+            git(clone, "update-ref", f"refs/prove/alone-{pr}", rev)
+        for h in missing:
+            was = toplevel(clone, timeout, base, h)
+            now = toplevel(clone, timeout, rev, h) if rev and was else None
+            if now is None:
+                print(f"live: {h}: #{pr} on main alone could not be evaluated: UNKNOWN")
+                return f"no:{digest}", f"live-eval={h}"
+            if now == was:
+                kept.append(h)
+                print(f"live: {h}: #{pr} on main alone leaves its toplevel as main's")
+    missing = [h for h in missing if h not in kept]
     for h in changed:
-        print(f"live: {h}: " + (f"no Live-check: line names a check liveChecks.{h} declares" if h in missing else
-                                ", ".join(n for n in names if n in (declared.get(h) or []))))
-    return f"{'no' if missing else 'ok'}:{digest}"
+        if h not in kept:
+            print(f"live: {h}: " + (f"no Live-check: line names a check liveChecks.{h} declares" if h in missing else
+                                    ", ".join(n for n in names if n in (declared.get(h) or []))))
+    return f"{'no' if missing else 'ok'}:{digest}", ""
 
 
 def inside(lines: list[str], start: int, at: int) -> bool:
@@ -750,20 +776,22 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
         print("status: none posted, no gh on this host; rc is the checks' own")
         return
     main = git(clone, "rev-parse", "origin/main").stdout.strip()[:12]
-    state = "failure" if rc or unknown or expired() else "success"
     top = f"refs/prove/{prs[0]}" if a.pin else "HEAD"
     tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
     for n in prs:
         head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
-        seen = f" live={live(clone, a.repo, n, a.timeout, hosts[2])}" if hosts and hosts[1] and not expired() \
-            else ""
-        desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown else ''}main={main} "
+        got, why = live(clone, a.repo, n, a.timeout, hosts[2], members > 1) if hosts and hosts[1] and not expired() \
+            else ("", "")
+        seen = f" live={got}" if got else ""
+        state = "failure" if rc or unknown or why or expired() else "success"
+        desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown or why else ''}main={main} "
                 f"{f'from={carried} ' if carried else ''}tree={tree} {seconds}s"
                 f"{f' hosts={hosts[0]}/{hosts[1]}' if hosts else ''}{seen}"
                 f"{f' built={counts[0]} reused={counts[1]}' if any(counts) else ''}")
         tail = f" batch={members}" if members else ""
         desc += (failed_term(counts[2], STATUS_MAX - len(desc + tail)) if counts[2] else "") + tail
         desc += f" push-eval={reason}"[:max(0, STATUS_MAX - len(desc))] if reason else ""
+        desc += f" {why}"[:max(0, STATUS_MAX - len(desc))] if why else ""
         p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
                             f"state={state}", "-f", "context=prove/pr-plus-main", "-f", f"description={desc}"],
                            capture_output=True, text=True)

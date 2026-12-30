@@ -381,6 +381,43 @@ with tempfile.TemporaryDirectory() as t:
     check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
           ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])
     Path(f"{gh_body}-fail").unlink()
+    alone_fails = tmp / "alone-fails"
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"a\", \"b\"]';;\n*rev=*nixosConfigurations.a.*) rev=$(echo \"$*\" | sed 's/.*rev=\\([0-9a-f]*\\).*/\\1/'); "
+        f"[ -e {alone_fails} ] && git log -1 --format=%s $rev | grep -q '^alone' && exit 3; "
+        "echo /nix/store/$(git show $rev:ha 2>/dev/null || echo none).drv;;\n"
+        "*nixosConfigurations.a.*) echo /nix/store/$(cat ha 2>/dev/null || echo none).drv;;\n"
+        f"*toplevel.drvPath*) echo /nix/store/b.drv;;\n*liveChecks*) cat {declared};;\nesac\nexit 0\n")
+    declared.write_text('{"a": ["svc"]}')
+    gh_body.write_text("x\n")
+    per_pr, heads = remote(tmp, "per-pr", {"scripts/lint_ratchet.py": "print('glue')\n"},
+                           {101: {"ha": "1\n"}, 102: {"g": "1\n"}})
+
+    def batch_live() -> list[tuple[str, str, str]]:
+        gh_runs.unlink(missing_ok=True)
+        prove(tmp, "nixos-config", per_pr, [101, 102], [], ("--batch",))
+        return re.findall(r"statuses/([0-9a-f]{40}) -f state=(\w+) -f context=prove/pr-plus-main -f description=(.*)$",
+                          gh_runs.read_text(), re.M) if gh_runs.exists() else []
+
+    got = batch_live()
+    fp = importlib.util.spec_from_file_location("factory_pick", SCRIPT.parent.parent / "pkgs/factory-pick/factory_pick.py")
+    proof = sys.modules["factory_pick"] = importlib.util.module_from_spec(fp)
+    fp.loader.exec_module(proof)
+    check("batch: a PR that leaves every host's toplevel as main's is live=ok beside one that changes a host, which "
+          "is live=no without its Live-check line (#2572)",
+          [(h, st, re.search(r" live=(\S+)", d).group(1) if " live=" in d else None, d.startswith("UNKNOWN"),
+            d.endswith(" batch=2")) for h, st, d in got],
+          [(heads[101], "success", "no:e3b0c442", False, True), (heads[102], "success", "ok:e3b0c442", False, True)])
+    check("batch: the per-PR status still reads as the picker's PROOF (#2572)",
+          [bool(proof.PROOF.fullmatch(d)) for _, _, d in got], [True, True])
+    alone_fails.touch()
+    got = batch_live()
+    alone_fails.unlink()
+    check("batch: a PR whose toplevel on main alone cannot be evaluated is UNKNOWN with its reason, never live=ok "
+          "(#2572)",
+          [(h, st, d.startswith("UNKNOWN "), " live=ok" in d, d.endswith(" live-eval=a")) for h, st, d in got],
+          [(heads[101], "failure", True, False, True), (heads[102], "failure", True, False, True)])
     for f in (gh_body, declared):
         f.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(
