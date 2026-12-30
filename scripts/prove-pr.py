@@ -793,8 +793,8 @@ def push_eval(clone: Path, a: argparse.Namespace) -> tuple[set[int], str]:
     if p and rc:
         print("\n".join(tail))
     lost = set(picked) if rc else set(picked) - set(kept)
-    why = ("timeout" if rc == 124 or expired() else f"rc={rc}" + f" {last}" * bool(last)
-           if p else f"rc={rc} the stack" if rc else "a conflict, set aside")
+    why = ("a conflict, set aside" if not rc else "timeout" if rc == 124 or expired()
+           else f"rc={rc}" + f" {last}" * bool(last) if p else f"rc={rc} the stack")
     if lost:
         print(f"batch: push-eval UNKNOWN for {' '.join(f'#{n}' for n in sorted(lost))}: {why}")
     return lost, why if lost else ""

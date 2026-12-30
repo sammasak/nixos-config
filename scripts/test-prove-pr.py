@@ -966,7 +966,8 @@ with tempfile.TemporaryDirectory() as t:
     bare, heads = remote(tmp, "pe", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
                                      "scripts/test-foo.py": "1\n", "flake-modules/baz-vm-check.nix": "{\n  baz = 1;\n}\n"},
                          {91: {"scripts/test-foo.py": "2\n"}, 92: {"g": "1\n"}, 93: {"h": "1\n"},
-                          94: {"flake.lock": "{}\n"}, 95: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"}})
+                          94: {"flake.lock": "{}\n"}, 95: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"},
+                          96: {"flake.lock": "[]\n"}})
     nix_sh = (tmp / "bin" / "nix").read_text()
     (tmp / "bin" / "nix").write_text("#!/bin/sh\ncase \"$*\" in *\"c: c.drvPath\"*) echo '{}'; exit 0;; esac\n"
                                      + nix_sh.removeprefix("#!/bin/sh\n"))
@@ -987,6 +988,12 @@ with tempfile.TemporaryDirectory() as t:
            out.find("push-eval] on main") < out.find("batch: proving #91 #92 #93 #94"),
            [(h, st, u, int(sec) < 3) for h, st, u, sec in pe_posted()]),
           (0, 1, True, True, [(heads[n], "success", "", True) for n in (91, 92, 93, 94)]))
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [94, 96], [], ("--batch",))
+    check("batch: a flake.lock PR set aside by a conflict while push-eval passes is UNKNOWN for that reason only (#2562)",
+          (p.returncode, re.findall(r"statuses/([0-9a-f]{40}) .* push-eval=(.*)$", gh_runs.read_text(), re.M)
+           if gh_runs.exists() else None),
+          (0, [(heads[96], "a conflict, set aside")]))
     pe_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [91, 92, 95], [], ("--batch",))
     check("batch: a batch whose only flake-modules PR changes no flake.nix or flake.lock runs no push-eval (#2562)",
