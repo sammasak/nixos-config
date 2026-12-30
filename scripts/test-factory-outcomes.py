@@ -690,10 +690,11 @@ def check_states(fo, exe):
              "done": [*claimed, (4, "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1")],
              "timeout": [*claimed, (4, "Timeout: acer-swift-pi1")],
              "other-timeout": [*claimed, (5, "Slot: acer-swift-dev2\nJob: review"), (4, "Timeout: acer-swift-dev2")],
-             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")]}
+             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")],
+             "tasked": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-pi1\nJob: review\nTask: r-9")]}
     got = {k: fo.ready(pr(27, comments=c) | {"mergeable": "MERGEABLE"}, good, False) for k, c in cases.items()}
     check(got == {"open": None, "own-open": None, "done": now - 300, "timeout": now - 300, "other-timeout": None,
-                  "implement": now - 300},
+                  "implement": now - 300, "tasked": None},
           f"a 9 on the head is not ready while a review claim (Slot:/Job: review) on the PR has no Done: or Timeout: of "
           f"its slot after it, its own reviewer's included; the same PR after Done: or the picker's Timeout: is ready, "
           f"another slot's Timeout: closes no claim and a claim of another job blocks nothing ({got})")
@@ -757,9 +758,10 @@ def check_states(fo, exe):
              pr(33, merged=4, comments=machine), pr(34, issue=9, on_issue=machine),
              pr(35, issue=9, merged=4, on_issue=[*machine, (10, "Grade: 9/10 (head " + head + ")\nAlso fix x.")]),
              pr(36, issue=9, merged=4, on_issue=[*machine, (10, "> Slot: acer-swift-dev1")]),
-             pr(37, issue=9, merged=4, on_issue=machine[2:])]
+             pr(37, issue=9, merged=4, on_issue=machine[2:]),
+             pr(38, issue=9, merged=4, on_issue=[machine[0], (50, machine[1][1] + "\nTask: r-9"), *machine[2:]])]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
+    check(got == [True, False, True, False, False, False, False, False, True], f"unattended: merged with a closing issue "
           f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
           f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
     sha = "c" * 40
