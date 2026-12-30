@@ -1831,6 +1831,11 @@ def check_fix_done(tmp):
           f"a fix claim on PR #21 and, after it, a Done: on linked issue #20 naming PR #21 and its head: dev1 alone is "
           f"reaped and freed with Freed: on the PR, and dev2's fix claim on PR #23 stays open (#1994) "
           f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    short = {**world, "comments": {**world["comments"], "o/r#20": [*first, comment(30, done.replace(HEAD, HEAD[:12]))]}}
+    r = run(tmp, short, slots=slots, args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites() == [freed],
+          f"the fix claim's Done: on issue #20 with a 12-character prefix of PR #21's head closes it as the full head "
+          f"(#2548) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     none = {**world, "comments": {**world["comments"], "o/r#20": [*first, comment(30, "Done: none\nlanded in #19")]}}
     r = run(tmp, none, slots=slots, args=APPLY)
     check(r.rc == 0 and r.herdrwrites() == [EXIT] and r.units() == FREE and r.ghwrites() == [freed],
@@ -1856,6 +1861,8 @@ def check_fix_done(tmp):
             ("none by a stranger", {"o/r#20": [*first, comment(30, "Done: none", user="stranger")]}),
             ("naming another PR of the same head", {"o/r#20": [*first, comment(30, f"Done: PR #23 (head {HEAD})")]}),
             ("naming a head the PR has left", {"o/r#20": [*first, comment(30, f"Done: PR #21 (head {OLD_HEAD})")]}),
+            ("naming a short head the PR has left",
+             {"o/r#20": [*first, comment(4, "Freed: acer-swift-dev1"), comment(30, f"Done: PR #21 (head {OLD_HEAD[:12]})")]}),
             ("in the slot form", {"o/r#20": [*first, comment(30, "Done: acer-swift-dev1\nNext: review")]}),
             ("by a stranger", {"o/r#20": [*first, comment(30, done, user="stranger")]}),
             ("on an issue the PR does not link", {"o/r#20": first, "o/r#22": [comment(30, done)]}),
