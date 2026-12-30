@@ -1,7 +1,9 @@
 """pkgs/flake-check's morning mode (#2514) on fake git and nix: a check whose drvPath has a pass row in passes.tsv is
 reused and not built, a failed row is no pass, a changed drvPath builds again; each build appends its row (drvPath,
 check, result, sha, seconds) with --max-jobs; the one line names built, reused and the result; a failed evaluation is
-result=fail with nothing built; a failed ls-remote, clone or fetch is result=unknown and exit 1; no build takes the heavy lock when everything is reused.
+result=fail with nothing built; a failed ls-remote, clone or fetch is result=unknown and exit 1; no build takes the heavy lock when everything is reused;
+with no pass in the table nothing is evaluated or built and the line is result=unknown reason=no-baseline (#2546); --seed
+records a pass for each check whose outputs are valid in the store and builds nothing.
 Run: python3 scripts/test-flake-check-morning.py FLAKE_CHECK"""
 
 import importlib.machinery
@@ -39,6 +41,12 @@ if name == "nix":
         print(os.environ["FAKE_DRVS"])
     if args[0] == "build":
         sys.exit(1 if "bad" in args[-1] else 0)
+if name == "nix-store":
+    if args[:2] == ["--query", "--outputs"]:
+        print(args[2].removesuffix(".drv") + "-out")
+    if args[0] == "--check-validity":
+        sys.exit(0 if all(any(v in a for v in os.environ.get("FAKE_VALID", "").split(",") if v)
+                          for a in args[1:]) else 1)
 '''
 
 
@@ -54,7 +62,7 @@ def load(path):
 def morning(fc, t, drvs, *extra, state="state", **env):
     bin_ = t / "bin"
     bin_.mkdir(exist_ok=True)
-    for n in ("git", "nix"):
+    for n in ("git", "nix", "nix-store"):
         (bin_ / n).write_text(f"#!{sys.executable}\n{FAKE}")
         (bin_ / n).chmod(0o755)
     log = t / "log"
@@ -83,9 +91,22 @@ def main():
         (t / "state").mkdir()
         drvs = {"one": "/nix/store/1-one.drv", "two": "/nix/store/2-two.drv"}
         p, builds = morning(fc, t, drvs, "--max-jobs", "2")
-        check(p.returncode == 0 and f"gate=morning sha={HEAD} built=2 reused=0 result=pass" in p.stdout,
-              f"first run builds every check: {p.stdout!r} {p.stderr[-300:]!r}")
-        check(all(b[2:4] == ["--no-link", "--max-jobs"] and b[4] == "2" for b in builds) and len(builds) == 2,
+        calls = [json.loads(c)[0] for c in (t / "log").read_text().splitlines()]
+        check(p.returncode == 0 and p.stdout.splitlines()[-1:]
+              == [f"gate=morning sha={HEAD} built=0 reused=0 result=unknown reason=no-baseline"]
+              and "nix" not in calls and not (t / "state" / "passes.tsv").exists(),
+              f"an empty table evaluates and builds nothing: {p.stdout!r} {calls}")
+
+        p, builds = morning(fc, t, drvs, "--seed", FAKE_VALID="one")
+        rows = [r.split("\t") for r in (t / "state" / "passes.tsv").read_text().splitlines()]
+        check(p.returncode == 0 and f"gate=morning sha={HEAD} built=0 reused=1 result=unknown reason=seeded" in p.stdout
+              and not builds and rows == [[drvs["one"], "one", "pass", HEAD, "0"]],
+              f"--seed records only the check whose outputs are valid and builds nothing: {p.stdout!r} {rows} {builds}")
+
+        p, builds = morning(fc, t, drvs, "--max-jobs", "2")
+        check(p.returncode == 0 and f"gate=morning sha={HEAD} built=1 reused=1 result=pass" in p.stdout,
+              f"the seeded check is reused, the other builds: {p.stdout!r} {p.stderr[-300:]!r}")
+        check(len(builds) == 1 and builds[0][2:5] == ["--no-link", "--max-jobs", "2"],
               f"each build has --max-jobs 2: {builds}")
         rows = [r.split("\t") for r in (t / "state" / "passes.tsv").read_text().splitlines()]
         check([r[:4] for r in rows] == [[drvs["one"], "one", "pass", HEAD], [drvs["two"], "two", "pass", HEAD]]

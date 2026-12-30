@@ -22,3 +22,4 @@ python	+5	#2427	the no live check refusal: a host-changing PR merges only on a p
 python	+3	#2474	a 404 on removing a label already gone taken as done, not a failed pass (#2474); retire with the base row
 python	+6	#2523	the one answer to the "Background work is running" dialog after /exit: option 1 with a closing line, option 2 on a timeout, so the slot frees in the same pass (#2523); retire with the base row
 python	+5	#2548	a closing Done: PR #<n> with a 7 to 39 character head, Unparsed at its reap unless it prefixes that PR's head, so a short head no longer holds the slot (acer dev1, 30 Dec) (#2548); retire with the base row
+python	+6	#2562	the batch builder leaves out of a --batch proof each PR the picker may not merge (files unread, a protected file, agent:no-auto-merge, no picker implement claim) with one line each, so one held PR does not hold the proof of the others (#2562 item 1); retire with the base row
