@@ -2068,17 +2068,26 @@ def check_prove(tmp):
     for n, change, why in [(22, {"files": ".sops.yaml"}, "a protected file"), (21, {"files": "flake.lock"}, "a protected file"),
                            (22, {"label": "agent:no-auto-merge"}, "the agent:no-auto-merge label"),
                            (22, {"label": "agent:pool-hold"}, None),
-                           (22, {"undispatched": True}, "not dispatched by the picker")]:
+                           (22, {"undispatched": True}, "not dispatched by the picker"),
+                           (22, {"issue": "agent:no-auto-merge"}, "the agent:no-auto-merge label"),
+                           (22, {"unread": True}, "files unread"),
+                           (22, {"both": "secrets/x.yaml"}, "a protected file")]:
         w = two()
         if "files" in change:
             w["files"] = {f"{repo}#{n}": [{"filename": change["files"]}]}
+        if "issue" in change:
+            w["issues"][repo][0]["labels"].append({"name": change["issue"]})
+        if "unread" in change:
+            w["pulls"][repo][n - 21]["changed_files"] = 2
+        if "both" in change:
+            w["files"] = {f"{repo}#{m}": [{"filename": change["both"]}] for m in (21, 22)}
         if "label" in change:
             w["pulls"][repo][n - 21]["labels"].append({"name": change["label"]})
         if "undispatched" in change:
             w["comments"][f"{repo}#20"] = IMPLEMENTED
         r = run(tmp, w, slots=[slot("dev1")], args=prove)
         said = f"{repo}#{n}: left out of the --batch proof on acer-swift, the picker may not merge it: {why}"
-        check(r.rc == 0 and steps(r) == alone[43 - n] and (why is None or said in r.err),
+        check(r.rc == 0 and steps(r) == alone[43 - n] and (why is None or r.err.count(f"{repo}#{n}: left out") == 1 == r.err.count("left out") and said in r.err),
               f"a PR the picker may not merge ({change}) stays out of the batch, the other is proved alone and the "
               f"left-out PR is logged ({steps(r)}, {r.err[-300:]})")
     w = two()
