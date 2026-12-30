@@ -149,7 +149,7 @@ acerPkgs.testers.runNixOSTest {
                          dict(query="up", range="1h"), dict(range="1h", step="1m")):
               code, out = tool("prometheus-range?" + q(**params))
               assert code == "400" and "status" not in out, f"assistant-prometheus-vm: a range over the bound answered: {params} {code} {out[:200]}"
-          for params in (dict(query="x" * 1001), dict(), dict(query="up[15d:1s]"), dict(query="rate(up[2h])"), dict(query="up[5m:]")):
+          for params in (dict(query="x" * 1001), dict(), dict(query="up[15d:1s]"), dict(query="rate(up[2h])"), dict(query="rate(up[60m])"), dict(query="rate(up[99m])"), dict(query="rate(up[0m])"), dict(query="up[5m:]")):
               code, out = tool("prometheus-query?" + q(**params))
               assert code == "400" and "status" not in out, f"assistant-prometheus-vm: a query over the bound answered: {params} {code} {out[:200]}"
           print("PASS: a 48h range, a 1s step, a missing step or query, a 1001-character query, a subquery, an escaped range and a range selector over 1h are each refused with 400")

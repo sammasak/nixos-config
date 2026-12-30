@@ -27,7 +27,7 @@ let
     name = "query";
     "in" = "query";
     required = true;
-    description = "A PromQL expression; a range selector is at most [1h] and a subquery is refused. Hosts are the instance label, e.g. 100 * (1 - node_memory_MemAvailable_bytes{instance=\"acer-swift\"} / node_memory_MemTotal_bytes{instance=\"acer-swift\"}) is acer-swift's memory use in percent.";
+    description = "A PromQL expression; a range selector is at most [1h] (seconds, minutes or 1h), and a subquery or any other bracket, a regex character class included, is refused; offset and @ move the window back. Hosts are the instance label, e.g. 100 * (1 - node_memory_MemAvailable_bytes{instance=\"acer-swift\"} / node_memory_MemTotal_bytes{instance=\"acer-swift\"}) is acer-swift's memory use in percent.";
     schema = {
       type = "string";
       minLength = 1;
@@ -120,7 +120,7 @@ let
     pass-environment-to-command = map env names;
     trigger-rule.and = [
       (match "query" "^.{1,1000}$")
-      (match "query" ''^(?:[^\[\]]|\[(?:[1-9][0-9]?[sm]|1h)\])+$'')
+      (match "query" ''^(?:[^\[\]]|\[(?:[1-9][0-9]?s|[1-5]?[1-9]m|[1-5]0m|1h)\])+$'')
     ]
     ++ rules;
     trigger-rule-mismatch-http-response-code = 400;
