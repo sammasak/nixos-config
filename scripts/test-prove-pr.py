@@ -185,9 +185,38 @@ with tempfile.TemporaryDirectory() as t:
     check("an unread state is said and the PR proved as an open one",
           (p.returncode, "#61's state is unread, proved as an open PR" in p.stderr, ran.exists(),
            [h for h, _ in posted()]), (0, True, True, [heads[61]]))
-    Path(f"{gh_state}-61").unlink()
     Path(f"{gh_state}-62").unlink()
     ran.unlink()
+    p = prove(tmp, "shut", bare, [62, 61], [f"touch {ran}"])
+    check("a stack without --batch with one PR not open exits 3, proving none",
+          (p.returncode, "#61 is closed" in p.stdout, ran.exists()), (3, True, False))
+    Path(f"{gh_state}-61").unlink()
+    gh_runs.unlink(missing_ok=True)
+    pidfile = tmp / "sleeper"
+    argv, env = argv_env(tmp, "shut", bare, [61], [f"echo $$ > {pidfile}; exec sleep 120"])
+    q = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                         start_new_session=True)
+    end = time.monotonic() + 30
+    while not (pidfile.exists() and pidfile.read_text().strip()) and time.monotonic() < end and q.poll() is None:
+        time.sleep(0.2)
+    sleeper = int(pidfile.read_text()) if pidfile.exists() and pidfile.read_text().strip() else 0
+    os.killpg(q.pid, signal.SIGINT)
+    out, _ = wait_group(q, 20)
+
+    def alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+
+    end = time.monotonic() + 5
+    while sleeper and alive(sleeper) and time.monotonic() < end:
+        time.sleep(0.2)
+    check("ctrl+c to the proof's group ends it with 130 and SIGTERM reaches the check inside its own timeout group: "
+          "no check left running, the clone deleted, no status",
+          (bool(sleeper), q.returncode, "prove-pr: interrupted" in out, sleeper and alive(sleeper),
+           list((tmp / "work").iterdir()), gh_runs.exists()), (True, 130, True, False, [], False))
 
     bare, heads = remote(tmp, "batchok", {"f": "x\n"}, {51: {"a": "1\n"}, 52: {"b": "1\n"}, 53: {"f": "y\n"},
                                                        54: {"f": "z\n"}})

@@ -76,6 +76,10 @@ Before the proof lock and the clone it reads each PR's state with gh (#2527): a 
 with --batch only those PRs are left out, and it exits 3 when none is open. An unread state (gh failed, printed
 nothing or ran past 60 s) is printed and the PR proved as an open one; a host without gh reads none.
 
+On SIGINT (the picker's ctrl+c to a proof of a PR no longer open, #2527) it sends SIGTERM to every process it started,
+each `timeout` in its own process group included, so no build keeps the heavy-work lock, deletes its clone, posts no
+status and exits 130.
+
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
 3 a PR is not open (named),
 7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
@@ -93,6 +97,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -492,6 +497,24 @@ def gh(*args: str) -> object:
     return json.loads(p.stdout)
 
 
+def descendants(pid: int) -> list[int]:
+    try:
+        kids = [int(k) for t in os.listdir(f"/proc/{pid}/task")
+                for k in Path(f"/proc/{pid}/task/{t}/children").read_text().split()]
+    except OSError:
+        return []
+    return [d for k in kids for d in (k, *descendants(k))]
+
+
+def interrupted(*_: object) -> None:
+    for pid in descendants(os.getpid()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    raise KeyboardInterrupt
+
+
 def shut(repo: str, prs: list[int]) -> list[tuple[int, str]]:
     out = []
     for n in prs:
@@ -860,4 +883,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    signal.signal(signal.SIGINT, interrupted)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("prove-pr: interrupted, every check it started sent SIGTERM, its clone deleted, no status")
+        sys.exit(130)

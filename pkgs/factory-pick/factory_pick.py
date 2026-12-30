@@ -6,7 +6,8 @@ slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and
 head graded 9 or more and main in each --prove host's idle prove pane (two or more due PRs of one repo as one
 `--batch` proof in pool order), each PR read open again just before, then post Prove: and Main: on each PR; a
 proof whose prove-pr.py argv names a PR of a --repo that is no longer among the open items gets ctrl+c in its pane
-when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527); a proof
+when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527), and each open member
+of it whose Prove: on its head still counts gets Prove-retry:, so it is proved again; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
 tick; a head whose proof passed on an older main gets `--carry <that main> --head <head>` (needs proof on new main),
 one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
@@ -126,14 +127,15 @@ SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$",
 SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
 LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
-PROVE = ("bash -c 'd=$(mktemp -d) && "
+PROVE = ("bash -c 'd=$(mktemp -d) && trap \"rm -rf $d\" EXIT && "
          "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; [ $rc != 7 ] || "
          "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
          "{repo} {n} 'Prove-retry: {host} (head {sha})\\nMain: {main}'")
 PROVE_BATCH = ("bash -c 'r=$0 h=$1 m=$2; shift 2; ns=(); for ((i=1; i<$#; i+=2)); do ns+=(\"${{!i}}\"); done; "
-               "d=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-               "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${{ns[@]}}\"; rc=$?; rm -rf \"$d\"; "
+               "d=$(mktemp -d) && trap \"rm -rf $d\" EXIT && "
+               "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+               "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${{ns[@]}}\"; rc=$?; "
                "[ $rc != 7 ] || while [ $# -gt 1 ]; do "
                "gh api --silent -X POST \"repos/sammasak/$r/issues/$1/comments\" "
                "-f \"body=$(printf \"Prove-retry: %s (head %s)\\nMain: %s\" \"$h\" \"$2\" \"$m\")\"; shift 2; done; "
@@ -270,6 +272,11 @@ def proved_on(it: Item) -> set[str]:
     return {main for main, n in started.items() if n > busy[main]}
 
 
+def started_on(it: Item) -> str | None:
+    return next((m.group(3) or "" for _, b in sorted(it.comments, reverse=True)
+                 if (m := TRY.match(b)) and m.group(1) == "Prove" and m.group(2) == it.sha), None)
+
+
 def live_digest(body: str) -> str:
     return hashlib.sha256("\n".join(sorted(set(LIVE_LINE.findall(body)))).encode()).hexdigest()[:8]
 
@@ -366,7 +373,7 @@ def proving(argv: list[str]) -> tuple[str, list[int]] | None:
             rest = rest[1:]
         elif not a.startswith("--"):
             words.append(a)
-    if len(words) < 2 or not NAME.fullmatch(words[0]) or not all(ISSUE.fullmatch(w) for w in words[1:]):
+    if len(words) < 2 or not all(ISSUE.fullmatch(w) for w in words[1:]):
         return None
     return words[0], [int(w) for w in words[1:]]
 
@@ -1004,15 +1011,19 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
                         "edge": ["slot", "free", kind]},
                        *(swapped if kind == "implement" else [])])
-    open_prs = {it.key for it in items if it.pr}
+    open_prs = {it.key: it for it in items if it.pr}
     for host in prove:
         h, due = hosts.get(host), [it for k, it in pool if k == "prove" and it.key not in taken
                                    and it.repo not in merged]
-        inflight = h.proving.get(h.roots.get("prove", "")) if h else None
-        if inflight and f"{AUTHOR}/{inflight[0]}" in repos and (
-                gone := [n for n in inflight[1] if f"{AUTHOR}/{inflight[0]}#{n}" not in open_prs]):
-            groups.append([{"slot": f"{host}-prove", "job": "prove", "item": f"{AUTHOR}/{inflight[0]}#{gone[0]}",
-                            "do": "interrupt", "host": host, "pane": h.roots["prove"], "prs": gone}])
+        if h is not None and (inflight := h.proving.get(h.roots.get("prove", ""))) and (
+                slug := f"{AUTHOR}/{inflight[0]}") in repos and (
+                gone := [n for n in inflight[1] if f"{slug}#{n}" not in open_prs]):
+            ctx = {"slot": f"{host}-prove", "job": "prove", "item": f"{slug}#{gone[0]}"}
+            kept = [(member, main) for n in inflight[1] if (member := open_prs.get(f"{slug}#{n}"))
+                    and (main := started_on(member)) is not None and main in proved_on(member)]
+            groups.append([{**ctx, "do": "interrupt", "host": host, "pane": h.roots.get("prove"), "prs": gone},
+                           *({**ctx, "item": it.key, "do": "comment",
+                              "body": f"Prove-retry: {host} (head {it.sha})\nMain: {main}"} for it, main in kept)])
             continue
         if h is None or not due:
             continue
@@ -1089,8 +1100,7 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             raise Stuck(str(e)) from e
     elif step["do"] == "interrupt":
         if not (shut := [n for n in step["prs"] if pr_state(repo, n) != "open"]):
-            log(f"{step['host']}: the proof in {step['pane']} is of open PRs {step['prs']}, not interrupted")
-            return
+            raise Waits(f"{step['host']}: the proof in {step['pane']} is of open PRs {step['prs']}, not interrupted")
         log(f"{step['host']}: {repo} {shut} not open, ctrl+c to the proof in {step['pane']}")
         run([*machine, "pane", "send-keys", step["pane"], "ctrl+c"])
     elif step["do"] == "launch":
