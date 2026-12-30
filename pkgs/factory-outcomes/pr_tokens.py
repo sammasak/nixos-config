@@ -292,6 +292,8 @@ def export_tasks(add: Callable[..., None], loki: str, tasks: list[Task], deadlin
         key = f"{t.repo}\t{t.pr}"
         found = rows_kept.get(key)
         entry: dict[str, Any] = found if isinstance(found, dict) else {}
+        if entry.get("jobs") != len(t.jobs) or entry.get("outcome") != t.outcome:
+            entry = {}
         rows = kept_rows(entry["rows"]) if isinstance(entry.get("rows"), list) else None
         if rows is None and not (isinstance(entry.get("tried"), (int, float)) and now - entry["tried"] < RETRY):
             rows = []
@@ -307,7 +309,8 @@ def export_tasks(add: Callable[..., None], loki: str, tasks: list[Task], deadlin
                 whole = False
                 rows = None
             if now - t.end > SETTLE:
-                rows_kept[key] = {"rows": rows} if rows is not None else {"tried": now}
+                rows_kept[key] = {"jobs": len(t.jobs), "outcome": t.outcome} | (
+                    {"rows": rows} if rows is not None else {"tried": now})
         add("factory_task_tokens_unknown", 1 if rows is None else 0, repo=t.repo, item=t.item, pr=t.pr)
         if rows is not None:
             put_task(add, t, rows)
