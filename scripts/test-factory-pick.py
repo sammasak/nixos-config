@@ -1998,14 +1998,6 @@ def check_prove(tmp):
     r = run(tmp, busy, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and proves(r) == [] and "prove pane w4:p1" in r.err,
           f"a busy prove pane starts no second proof and says so ({proves(r)}, {r.err[-300:]})")
-    def batch(*members, host="acer-swift", repo="nixos-config"):
-        return (f"bash -c 'r=$0 h=$1 m=$2; shift 2; ns=(); for ((i=1; i<$#; i+=2)); do ns+=(\"${{!i}}\"); done; "
-                "d=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-                "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${ns[@]}\"; rc=$?; rm -rf \"$d\"; "
-                "[ $rc != 7 ] || while [ $# -gt 1 ]; do gh api --silent -X POST \"repos/sammasak/$r/issues/$1/comments\" "
-                "-f \"body=$(printf \"Prove-retry: %s (head %s)\\nMain: %s\" \"$h\" \"$2\" \"$m\")\"; shift 2; done; "
-                f"exit $rc' {repo} {host} {MAIN} " + " ".join(f"{n} {sha}" for n, sha in members))
-
     def steps(r):
         return [(p["do"], p["item"], p.get("command") or p["body"]) for p in r.plan if p.get("job") == "prove"]
 
@@ -2020,23 +2012,30 @@ def check_prove(tmp):
                                        comment(8, "Freed: acer-swift-dev1")]
         return {**w, **({"statuses": statuses} if statuses else {})}
 
-    pair = [("launch", f"{repo}#21", batch((21, HEAD), (22, OLD_HEAD))),
+    second = PROVE_CMD.replace("nixos-config 21", "nixos-config 22").replace(HEAD, OLD_HEAD)
+    pair = [("launch", f"{repo}#21", PROVE_CMD),
             ("comment", f"{repo}#21", f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}"),
             ("comment", f"{repo}#22", f"Prove: acer-swift (head {OLD_HEAD})\nMain: {MAIN}")]
     r = run(tmp, two(), slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == pair and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove"),
-                                                            ("acer-swift-prove", f"{repo}#22", "prove")],
-          f"two due PRs of one repo start one --batch proof, the oldest first, and post Prove: on each with its own "
-          f"item ({steps(r)}, {r.claims()}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == pair[:2] and r.claims() == [("acer-swift-prove", f"{repo}#21", "prove")]
+          and "--batch" not in r.err,
+          f"two due PRs of one repo start one single proof of the oldest, the other waits ({steps(r)}, {r.claims()}, "
+          f"{r.err[-300:]})")
+    later = two()
+    later["comments"][f"{repo}#21"].append(comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}"))
+    r = run(tmp, later, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#22", second), pair[2]],
+          f"the waiting PR gets its own single proof on a later pass ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, two(), slots=[slot("dev1")], args=(*prove, "--apply"))
-    check(r.rc == 0 and r.herdrwrites()[-1] == ["--machine", "acer-swift", "pane", "run", "w9:p1", pair[0][2]]
-          and r.ghwrites() == [("POST", f"repos/{repo}/issues/{n}/comments",
-                                f"body=Prove: acer-swift (head {sha})\nMain: {MAIN}") for n, sha in ((21, HEAD), (22, OLD_HEAD))],
-          f"--apply runs the batch once and posts Prove: on both PRs ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    check(r.rc == 0 and r.herdrwrites()[-1] == ["--machine", "acer-swift", "pane", "run", "w9:p1", PROVE_CMD]
+          and r.ghwrites() == [("POST", f"repos/{repo}/issues/21/comments", f"body=Prove: acer-swift (head {HEAD})\nMain: {MAIN}")],
+          f"--apply runs one single proof and posts Prove: on its PR only ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
                      {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == pair and "--carry" not in pair[0][2],
-          f"a batch never carries, even when each member passed on an older main ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#21",
+                                      PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')),
+                                     pair[1]],
+          f"the first of two due PRs keeps its carry and the other waits ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
         "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
@@ -2049,19 +2048,19 @@ def check_prove(tmp):
     mixed["comments"][f"{herman}#31"] = reviewed(comment(7, f"Grade: 9/10 (head {OLD_HEAD[:7]})"))
     both = (*prove, "--repo", herman)
     r = run(tmp, mixed, slots=[slot("dev1")], args=both)
-    check(r.rc == 0 and steps(r)[:1] == pair[:1] and [x[1] for x in steps(r)] == [f"{repo}#21", f"{repo}#21", f"{repo}#22"],
-          f"a batch takes only the first due item's repo, the other repo's PR waits ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == pair[:2],
+          f"one proof per pass: the first due PR is proved, the other repo's PR waits ({steps(r)}, {r.err[-300:]})")
     mixed["herdr"]["msi-ms7758"] = herdr()
     r = run(tmp, mixed, slots=[slot("dev1")], args=(*both, "--prove", "msi-ms7758"))
-    single = PROVE_CMD.replace("acer-swift", "msi-ms7758").replace("nixos-config 21", "herman 31").replace(HEAD, OLD_HEAD)
-    check(r.rc == 0 and steps(r)[:3] == pair and steps(r)[3:] == [
-              ("launch", f"{herman}#31", single), ("comment", f"{herman}#31", f"Prove: msi-ms7758 (head {OLD_HEAD})\nMain: {MAIN}")],
-          f"items of two repos do not mix: a second --prove host proves the other repo's PR alone ({steps(r)}, "
+    on_msi = [("launch", f"{repo}#22", second.replace("acer-swift", "msi-ms7758")),
+              ("comment", f"{repo}#22", f"Prove: msi-ms7758 (head {OLD_HEAD})\nMain: {MAIN}")]
+    check(r.rc == 0 and steps(r) == [*pair[:2], *on_msi],
+          f"a second --prove host proves the next due PR alone and the other repo's PR waits ({steps(r)}, "
           f"{r.err[-300:]})")
     w2 = two()
     w2["herdr"]["msi-ms7758"] = herdr()
     r = run(tmp, w2, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
-    check(r.rc == 0 and steps(r) == pair, f"two --prove hosts still give each head one proof ({steps(r)})")
+    check(r.rc == 0 and steps(r) == [*pair[:2], *on_msi], f"two --prove hosts give each head one proof ({steps(r)})")
     alone = {21: [("launch", f"{repo}#21", PROVE_CMD), pair[1]],
              22: [("launch", f"{repo}#22", PROVE_CMD.replace("nixos-config 21", "nixos-config 22").replace(HEAD, OLD_HEAD)),
                   pair[2]]}
@@ -2098,9 +2097,8 @@ def check_prove(tmp):
                                     comment(13, "Freed: acer-swift-dev1")]
     w["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
     r = run(tmp, w, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r)[:1] == [("launch", f"{repo}#21", batch((21, HEAD), (23, HEAD.replace("a", "c"))))]
-          and [x[1] for x in steps(r)[1:]] == [f"{repo}#21", f"{repo}#23"] and f"{repo}#22: left out" in r.err,
-          f"three due PRs with one protected batch the two others ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == pair[:2] and f"{repo}#22: left out" in r.err and f"{repo}#23: left out" not in r.err,
+          f"three due PRs with one protected prove the first alone, the third waits ({steps(r)}, {r.err[-300:]})")
     for w, args, what in [
             (world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), prove, "a Prove: on this head and main"),
             (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}\nrc pending")]), prove,
@@ -2471,12 +2469,21 @@ def check_merge(tmp):
             ("a passing proof on the older main", [status(main=OLD_MAIN)],
              [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
-            ("an UNKNOWN proof on the older main", [status("failure", main=OLD_MAIN, unknown=True)], old),
+            ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
+            ("an UNKNOWN proof on the older main after two proofs on the current main", [status(
+                "failure", main=OLD_MAIN, unknown=True)], [*retried, *(comment(93 + i, f"{w}: acer-swift (head {HEAD})"
+                                                                     f"\nMain: {MAIN}") for i, w in enumerate(
+                                                             ("Prove", "Prove-retry")))]),
             ("a success on the current main with no Prove: naming it, refused for its Evidence:", [status()],
              reviewed(comment(1, f"Grade: 9/10 (head {HEAD})")))]:
         r = run(tmp, ready(statuses=statuses, comments=comments), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [], f"{what}: no second prove job on the same main, and no review, fix or proof on a failed "
                             f"one ({r.plan}, {r.err[-200:]})")
+    for what, comments in [("", old), (" once more after its proof found another running", retried)]:
+        r = run(tmp, ready(statuses=[status("failure", main=OLD_MAIN, unknown=True)], comments=comments),
+                slots=[slot("dev1")], args=args[:-1])
+        check(r.rc == 0 and not r.merges() and [p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"],
+              f"an UNKNOWN proof on the older main is proved on the current main{what} ({r.plan}, {r.err[-200:]})")
     r = go(ready(statuses=[status(src=OLD_MAIN)], pr={"mergeable_state": "behind"}))
     check(r.rc == 0 and r.merges() == [merge] and f"main={MAIN[:12]} from={OLD_MAIN[:12]} tree=" in r.ghwrites()[0][2]
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],

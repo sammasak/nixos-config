@@ -729,7 +729,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "review"
             relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
                           and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
-            proved = bool(m) and not passed or fresh or it.main in proved_on(it)
+            proved = (bool(m) and not passed and not (desc.startswith("UNKNOWN") and tries(it, "Prove")[it.main] < 2)
+                      or fresh or it.main in proved_on(it))
             return "prove" if relive else None if proved else "prove"
         return "park" if len(graded) >= ROUNDS else "fix"
 
@@ -1005,17 +1006,15 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         for it in (x for x in same if x not in batch):
             log(f"{it.key}: left out of the --batch proof on {host}, the picker may not merge it: {unmerged(it)}")
-        taken.update(it.key for it in batch)
+        taken.add(proof.key)
         ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
         carry = (f"--carry {old.group(1)} --head {proof.sha} " if (old := PROOF.fullmatch((proof.proof or ("", ""))[1]))
                  and merging and not tries(proof, "Prove-retry")[proof.main] else "")
-        command = (PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
-                                main=proof.main) if len(batch) == 1 else
-                   PROVE_BATCH.format(repo=proof.repo.split("/")[1], host=host, main=proof.main,
-                                      members=" ".join(f"{it.number} {it.sha}" for it in batch)))
+        command = PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
+                               main=proof.main)
         groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command},
-                       *({**ctx, "item": it.key, "do": "comment", "edge": ["work-item", "mergeable", "prove"],
-                          "body": f"Prove: {host} (head {it.sha})\nMain: {it.main}"} for it in batch)])
+                       {**ctx, "do": "comment", "edge": ["work-item", "mergeable", "prove"],
+                        "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}"}])
     return groups
 
 
