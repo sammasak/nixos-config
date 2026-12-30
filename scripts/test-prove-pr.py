@@ -932,6 +932,47 @@ with tempfile.TemporaryDirectory() as t:
            re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(UNKNOWN) .* batch=(\d+)$",
                       gh_runs.read_text(), re.M) if gh_runs.exists() else None),
           (0, False, 1, [("failure", "UNKNOWN", "2")] * 2))
+    devenv_sh = (tmp / "bin" / "devenv").read_text()
+    pe_runs, pe_hang = tmp / "pe-runs", tmp / "pe-hang"
+    (tmp / "bin" / "devenv").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'devenv-runs'}\ncase \"$*\" in *push-eval*) "
+                                        f"echo pe >> {pe_runs}; [ -e {pe_hang} ] && exec sleep 20; exec sleep 3;; esac\n")
+    bare, heads = remote(tmp, "pe", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
+                                     "scripts/test-foo.py": "1\n", "flake-modules/baz-vm-check.nix": "{\n  baz = 1;\n}\n"},
+                         {91: {"scripts/test-foo.py": "2\n"}, 92: {"g": "1\n"}, 93: {"h": "1\n"},
+                          94: {"flake-modules/baz-vm-check.nix": "{\n  baz = 2;\n}\n"}})
+
+    def pe_posted() -> list[tuple[str, str, str, str]]:
+        return re.findall(r"statuses/([0-9a-f]{40}) -f state=(\w+) -f context=prove/pr-plus-main -f "
+                          r"description=(UNKNOWN |TIMEOUT )?main=\S+ tree=\S+ (\d+)s", gh_runs.read_text()) \
+            if gh_runs.exists() else []
+
+    gh_runs.unlink(missing_ok=True)
+    pe_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch",))
+    out = p.stdout
+    check("batch: a 4-PR part with one flake-modules/ PR runs push-eval once, before the part and outside its time "
+          "(#2552)",
+          (p.returncode, pe_runs.read_text().count("pe") if pe_runs.exists() else None,
+           "batch: [devenv tasks run nixos:push-eval] on main and #94 rc=0" in out,
+           out.find("push-eval] on main") < out.find("batch: proving #91 #92 #93 #94"),
+           [(h, st, u, int(sec) < 3) for h, st, u, sec in pe_posted()]),
+          (0, 1, True, True, [(heads[n], "success", "", True) for n in (91, 92, 93, 94)]))
+    pe_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [91, 92], [], ("--batch",))
+    check("batch: a batch with no flake, flake-modules, lib or pkgs PR runs no push-eval (#2552)",
+          (p.returncode, pe_runs.exists(), "push-eval skipped" in p.stdout), (0, False, True))
+    pe_hang.touch()
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch", "--total", "2"))
+    pe_hang.unlink()
+    check("batch: a push-eval timeout posts UNKNOWN on the selecting PR only, never failed=, the part still proved "
+          "(#2552)",
+          (p.returncode, "(its own time limit)" in p.stdout, "push-eval UNKNOWN for #94" in p.stdout,
+           [(h, st, u) for h, st, u, _ in pe_posted()],
+           "failed=" in (gh_runs.read_text() if gh_runs.exists() else "")),
+          (0, True, True, [*((heads[n], "success", "") for n in (91, 92, 93)), (heads[94], "failure", "UNKNOWN ")],
+           False))
+    (tmp / "bin" / "devenv").write_text(devenv_sh)
     for what, flag, names in (("a check whose eval throws", "outputs-null", "foo\n"),
                               ("a check whose build fails", "build-broken", "foo\n")):
         (tmp / flag).write_text(names)
