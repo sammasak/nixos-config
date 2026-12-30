@@ -140,13 +140,20 @@ else:
             {"workspace_id": w, "label": label} for w, label in h["spaces"].items()]}}))
     elif rest[:2] == ["pane", "process-info"]:
         pane = rest[rest.index("--pane") + 1]
-        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in open(os.environ["FP_LOG"]).read()
+        said = open(os.environ["FP_LOG"]).read()
+        exited = json.dumps(["herdr", "--machine", host, "pane", "run", pane, "/exit"]) in said and (
+            pane not in world.get("dialog", []) or f'"send-keys", "{pane}"' in said)
         procs = [{"argv": ["fish"], "name": "fish", "pid": 2}] if exited and not world.get("stays") else h["procs"][pane]
         print(json.dumps({"id": "cli:pane:process_info", "result": {"type": "pane_process_info", "process_info": {
             "pane_id": pane, "foreground_processes": procs}}}))
     elif rest[:2] == ["workspace", "create"]:
         print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "tab": {"tab_id": "w9:t1"},
                                      "root_pane": {"pane_id": "w9:p1"}}}))
+    elif rest[:2] == ["pane", "read"]:
+        print("Background work is running\n1. Exit and stop tasks\n2. Move to background and exit\n3. Stay"
+              if rest[2] in world.get("dialog", []) else "> ")
+    elif rest[:2] == ["pane", "send-keys"]:
+        print(json.dumps({"result": {"type": "ok"}}))
     elif rest[:2] == ["pane", "run"] and rest[2] in world.get("gone", []):
         print(json.dumps({"error": {"code": "pane_not_found", "message": f"pane {rest[2]} not found"}}, separators=(",", ":")), file=sys.stderr)
         sys.exit(1)
@@ -1468,6 +1475,17 @@ def check_free(tmp):
           f"a closed claim is reaped and, once its pane has exited, freed in the same tick, so its issue closing by the "
           f"PR's merge before the next tick orphans no slot (#1890) ({[(r.rc, r.mutations()) for r in ticks]}, "
           f"{ticks[0].err[-300:]})")
+    keys = ["--machine", "acer-swift", "pane", "send-keys", "w1:p1"]
+    r = run(tmp, {**busy, "dialog": ["w1:p1"]}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, [*keys, "enter"]] and r.units() == FREE
+          and r.ghwrites()[-1:] == [("POST", "repos/o/r/issues/20/comments", "body=Freed: acer-swift-dev1")]
+          and "answered 1" in r.err,
+          f"a closed claim whose pane shows the 'Background work is running' dialog after /exit gets option 1 (enter) "
+          f"once, then the free chain and Freed: in the same tick (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**busy, "dialog": ["w1:p1"], "stays": True}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, [*keys, "enter"]] and not r.units() and "after /exit" in r.err,
+          f"a dialog pane that still runs its session after the answer is answered once, not every second, starts no "
+          f"unit and is freed later (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {**busy, "stays": True}, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.herdrwrites() == [EXIT] and not r.units() and "after /exit" in r.err,
           f"a pane still in its session after /exit starts no unit, is logged and freed on a later pass, and the tick "
@@ -1581,6 +1599,16 @@ def check_free(tmp):
           f"a review claim whose PR merged before its Done:, its pane still in the session of o/r#20 and one work "
           f"entry r-20 (acer dev2, #2313, 28 Dec): /exit, then snapshot, reset, keep, idle-restart and Freed: on the "
           f"PR ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "dialog": ["w1:p1"]}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "enter"]]
+          and r.units() == FREE and r.ghwrites() == [freed_on(21)],
+          f"the same with the 'Background work is running' dialog: its Done: none closes the claim, so option 1, then "
+          f"the free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**live, "dialog": ["w1:p1"], "comments": {"o/r#21": review[:1]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites()[:2] == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "down",
+                                                       "enter"]] and r.units() == FREE,
+          f"the same with no closing line on the merged PR's claim: option 2 (move to background and exit), then the "
+          f"free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     stale = {**live, "issues": {"o/r": [issue(7, 1, "agent:pool-running")]},
              "comments": {"o/r#21": review, "o/r#7": [claim(2, "dev1", "implement"),
                                                       comment(3, "Timeout: acer-swift-dev1"),
@@ -1655,6 +1683,11 @@ def check_timeout(tmp):
           and order == ["gh", "herdr", *["ssh"] * 5, "gh", "gh", "gh"] and not r.claims(),
           f"an implement claim 91 min old with a live pane and no Done: Timeout:, reap, snapshot first, free, then "
           f"running back to ready, and no new claim this tick ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**world, "dialog": ["w1:p1"]}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.herdrwrites() == [EXIT, ["--machine", "acer-swift", "pane", "send-keys", "w1:p1", "down",
+                                                   "enter"]] and r.units() == FREE and freed in r.ghwrites(),
+          f"the same claim with the 'Background work is running' dialog after /exit and no Done: gets option 2 (move to "
+          f"background and exit), then the free chain (#2523) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     r = run(tmp, {**world, "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(89))]}}, slots=[slot("dev1")],
             args=APPLY)
     check(r.rc == 0 and r.plan == [] and not r.mutations(), f"the same claim at 89 min plans nothing ({r.plan}, {r.err[-200:]})")
