@@ -2014,6 +2014,10 @@ def check_prove(tmp):
                                       pull(22, 3, ref="pool/nixos-config-20", sha=OLD_HEAD)])
         w["comments"][f"{repo}#22"] = [*reviewed(comment(5, f"Grade: 9/10 (head {OLD_HEAD[:7]})")),
                                        *(comment(c["id"] + 100, c["body"].replace(HEAD, OLD_HEAD)) for c in prior)]
+        w["issues"][repo] = [issue(20, 1)]
+        w["comments"][f"{repo}#20"] = [*IMPLEMENTED, claim(6, "dev1", "implement"),
+                                       comment(7, f"Done: PR #22 (head {OLD_HEAD})\n\n-- acer-swift-dev1"),
+                                       comment(8, "Freed: acer-swift-dev1")]
         return {**w, **({"statuses": statuses} if statuses else {})}
 
     pair = [("launch", f"{repo}#21", batch((21, HEAD), (22, OLD_HEAD))),
@@ -2043,6 +2047,10 @@ def check_prove(tmp):
             w["comments"][f"{repo}#{21 + k}"] = [*reviewed(comment(order[k], f"Grade: 9/10 (head {sha[:7]})")),
                                                  *([comment(900, f"Prove: acer-swift (head {sha})\nMain: {OLD_MAIN}")]
                                                    if k == carry else [])]
+        w["issues"][repo] = [issue(20, 1)]
+        w["comments"][f"{repo}#20"] = [*IMPLEMENTED, *(c for k, sha in enumerate(heads) for c in (
+            claim(10 + 3 * k, "dev1", "implement"), comment(11 + 3 * k, f"Done: PR #{21 + k} (head {sha})\n\n-- acer-swift-dev1"),
+            comment(12 + 3 * k, "Freed: acer-swift-dev1")))]
         return w | ({"statuses": {heads[carry]: [status(main=OLD_MAIN)]}} if carry is not None else {})
 
     r = run(tmp, five((5, 1, 4, 2, 3)), slots=[slot("dev1")], args=prove)
@@ -2059,6 +2067,14 @@ def check_prove(tmp):
               ("comment", f"{repo}#24", f"Prove: acer-swift (head {heads[3]})\nMain: {MAIN}")],
           f"a head that passed on an older main is carried alone before the batch of the others, which waits "
           f"({steps(r)}, {r.err[-300:]})")
+    held = five((1, 2, 3, 4, 5))
+    held["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, held, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r)[:1] == [("launch", f"{repo}#21", batch(*((n, heads[n - 21]) for n in (21, 23, 24, 25))))]
+          and len(steps(r)) == 5 and r.err.count("left out") == 1 and f"{repo}#22: left out" in r.err,
+          f"a protected PR is left out before the cap of four, which the next mergeable fills ({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, five((5, 1, 4, 2, 3)), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and "left out" not in r.err, f"a mergeable PR past the cap of four waits unlogged ({r.err[-300:]})")
     hot = five((1, 2, 3, 4, 5), carry=3)
     hot["pulls"][repo][4]["labels"] = [{"name": "hotfix"}]
     r = run(tmp, hot, slots=[slot("dev1")], args=prove)
@@ -2108,6 +2124,45 @@ def check_prove(tmp):
     w2["herdr"]["msi-ms7758"] = herdr()
     r = run(tmp, w2, slots=[slot("dev1")], args=(*prove, "--prove", "msi-ms7758"))
     check(r.rc == 0 and steps(r) == pair, f"two --prove hosts still give each head one proof ({steps(r)})")
+    alone = {21: [("launch", f"{repo}#21", PROVE_CMD), pair[1]],
+             22: [("launch", f"{repo}#22", PROVE_CMD.replace("nixos-config 21", "nixos-config 22").replace(HEAD, OLD_HEAD)),
+                  pair[2]]}
+    for n, change, why in [(22, {"files": ".sops.yaml"}, "a protected file"), (21, {"files": "flake.lock"}, "a protected file"),
+                           (22, {"label": "agent:no-auto-merge"}, "the agent:no-auto-merge label"),
+                           (22, {"label": "agent:pool-hold"}, None),
+                           (22, {"undispatched": True}, "not dispatched by the picker"),
+                           (22, {"issue": "agent:no-auto-merge"}, "the agent:no-auto-merge label"),
+                           (22, {"unread": True}, "files unread"),
+                           (22, {"both": "secrets/x.yaml"}, "a protected file")]:
+        w = two()
+        if "files" in change:
+            w["files"] = {f"{repo}#{n}": [{"filename": change["files"]}]}
+        if "issue" in change:
+            w["issues"][repo][0]["labels"].append({"name": change["issue"]})
+        if "unread" in change:
+            w["pulls"][repo][n - 21]["changed_files"] = 2
+        if "both" in change:
+            w["files"] = {f"{repo}#{m}": [{"filename": change["both"]}] for m in (21, 22)}
+        if "label" in change:
+            w["pulls"][repo][n - 21]["labels"].append({"name": change["label"]})
+        if "undispatched" in change:
+            w["comments"][f"{repo}#20"] = IMPLEMENTED
+        r = run(tmp, w, slots=[slot("dev1")], args=prove)
+        said = f"{repo}#{n}: left out of the --batch proof on acer-swift, the picker may not merge it: {why}"
+        check(r.rc == 0 and steps(r) == alone[43 - n] and (why is None or r.err.count(f"{repo}#{n}: left out") == 1 == r.err.count("left out") and said in r.err),
+              f"a PR the picker may not merge ({change}) stays out of the batch, the other is proved alone and the "
+              f"left-out PR is logged ({steps(r)}, {r.err[-300:]})")
+    w = two()
+    w["pulls"][repo].append(pull(23, 4, ref="pool/nixos-config-20", sha=HEAD.replace("a", "c")))
+    w["comments"][f"{repo}#23"] = reviewed(comment(9, f"Grade: 9/10 (head {HEAD.replace('a', 'c')[:7]})"))
+    w["comments"][f"{repo}#20"] += [claim(11, "dev1", "implement"),
+                                    comment(12, f"Done: PR #23 (head {HEAD.replace('a', 'c')})\n\n-- acer-swift-dev1"),
+                                    comment(13, "Freed: acer-swift-dev1")]
+    w["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, w, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r)[:1] == [("launch", f"{repo}#21", batch((21, HEAD), (23, HEAD.replace("a", "c"))))]
+          and [x[1] for x in steps(r)[1:]] == [f"{repo}#21", f"{repo}#23"] and f"{repo}#22: left out" in r.err,
+          f"three due PRs with one protected batch the two others ({steps(r)}, {r.err[-300:]})")
     for w, args, what in [
             (world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]), prove, "a Prove: on this head and main"),
             (world([comment(90, f"Prove: msi-ms7758 (head {HEAD})\nMain: {MAIN}\nrc pending")]), prove,
@@ -2892,7 +2947,7 @@ def check_unit(tmp, path, github_hosts):
     check(all(s["host"] in github_hosts for s in slots),
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
-    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    win = {"days": [1, 2, 3, 4, 5], "wake": "11:00", "off": "21:00"}
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
             for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
