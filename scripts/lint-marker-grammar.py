@@ -6,9 +6,9 @@
 A marker pattern is a string literal reaching the pattern argument of a `re` call (compile, search, match, fullmatch,
 findall, finditer, sub, subn, split; through `import re as x` or `from re import ...`, and through a module-level
 name bound to a literal) that spells `Grade:`, `Slot:`, `Done:` or `Live:`, alone or in an alternation such as
-`(?:Slot|Live):`. FILE defaults to `git ls-files '*.py'`; tests (test-*, test_*, tests/) are not read. Each file's
+`(?:Slot|Live):`, after a regex escape too. FILE defaults to `git ls-files '*.py'`; tests (test-*, test_*, tests/) are not read. Each file's
 count must equal its entry in scripts/marker-grammar-baseline.json (no entry holds zero): above it is a new pattern,
-below it a stale entry to lower. With --base, an entry above REF's entry, or one REF lacks, fails too, unless REF has
+below it a stale entry to lower (with FILE, only FILE's entries). With --base, an entry above REF's entry, or one REF lacks, fails too, unless REF has
 no baseline file. Exit 1 on a finding, 2 on a usage, read, parse or git failure."""
 
 import ast
@@ -21,7 +21,8 @@ import sys
 BASELINE = "scripts/marker-grammar-baseline.json"
 HOME = "pkgs/factory-machine/factory_machine.py"
 CALLS = frozenset({"compile", "search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "split"})
-MARKER = re.compile(r"(?<![\w-])(?:\w+\|)*(?:Grade|Slot|Done|Live)(?:\|\w+)*\)?:")
+MARKER = re.compile(r"(?<![\w-])(?:Grade|Slot|Done|Live)(?:\|\w+)*\)?:")
+ESCAPE = re.compile(r"\\[A-Za-z]")
 
 
 class Failed(Exception):
@@ -64,7 +65,7 @@ def sites(path, text):
                  and f.value.id in modules) or (isinstance(f, ast.Name) and f.id in functions)):
             continue
         pattern = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "pattern"), None)
-        if pattern is not None and any(MARKER.search(s) for s in literals(pattern, names)):
+        if pattern is not None and any(MARKER.search(ESCAPE.sub(" ", s)) for s in literals(pattern, names)):
             found.append(n.lineno)
     return found
 
@@ -81,7 +82,7 @@ def load(text, where):
         data = json.loads(text)
     except ValueError as e:
         raise Failed(f"{where}: {e}") from None
-    if not isinstance(data, dict) or not all(isinstance(v, int) and v > 0 for v in data.values()):
+    if not isinstance(data, dict) or not all(type(v) is int and v > 0 for v in data.values()):
         raise Failed(f"{where}: not an object of positive counts")
     return data
 
@@ -97,7 +98,7 @@ def base_entries(ref):
 def main(argv):
     base = None
     if argv[:1] == ["--base"]:
-        if len(argv) < 2:
+        if len(argv) < 2 or not argv[1]:
             print("usage: lint-marker-grammar.py [--base REF] [FILE...]", file=sys.stderr)
             return 2
         base, argv = argv[1], argv[2:]
@@ -127,7 +128,7 @@ def main(argv):
         if have > allowed:
             at = ", ".join(f"{path}:{n}" for n in counts[path])
             bad.append(f"{path}: {have} marker pattern(s), {allowed} allowed ({at}); import the grammar from {HOME}")
-        elif have < allowed:
+        elif have < allowed and (not argv or path in files):
             bad.append(f"{path}: {have} marker pattern(s) under its entry {allowed}; lower it in {BASELINE}")
         if old is not None and allowed > old.get(path, 0):
             bad.append(f"{path}: entry {allowed} above {old.get(path, 0)} at {base}; the baseline only shrinks")

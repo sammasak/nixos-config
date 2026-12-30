@@ -1,8 +1,8 @@
 """scripts/lint-marker-grammar.py on a scratch git repo: a script with its own Grade:, Slot:, Done: or Live: pattern
 is refused (direct, in an alternation, through a module name, an f-string, `import re as`, `from re import` or the
-pattern keyword), one at its baseline entry passes, factory_machine.py, tests, Live-check: and a marker word in a
-non-pattern argument pass, a stale entry fails, an entry raised over --base fails, a base with no baseline is not
-compared, and an unknown base, a syntax error or a malformed baseline exits 2.
+pattern keyword, after a regex escape), one at its baseline entry passes, factory_machine.py, tests, Live-check: and a marker word in a
+non-pattern argument pass, a stale entry fails, an entry raised over --base or one --base lacks fails, FILE arguments hold only their entries, a base with no baseline is not
+compared, and an unknown or empty base, a syntax error or a malformed baseline exits 2.
 Run: python3 scripts/test-lint-marker-grammar.py LINT_MARKER_GRAMMAR_PY"""
 
 import json
@@ -30,6 +30,9 @@ REFUSED = [
     ("import re as", 'import re as regex\nG = regex.compile("Grade: 9/10")\n'),
     ("from re import", 'from re import compile as c\nG = c("Live: PASS")\n'),
     ("the pattern keyword", 'import re\nG = re.compile(flags=0, pattern="Grade: 9")\n'),
+    ("after a word-boundary escape", 'import re\nG = re.compile(r"\\bGrade: (\\d+)")\n'),
+    ("after a newline escape", 'import re\nG = re.compile(r"\\S+\\nDone: PR")\n'),
+    ("through an annotated name", 'import re\nPAT: str = "Slot: (\\S+)"\nG = re.compile(PAT)\n'),
 ]
 PASSED = [
     ("Live-check:", 'import re\nL = re.compile(r"^Live-check:[ \\t]*(\\S+)$")\n'),
@@ -37,6 +40,8 @@ PASSED = [
     ("a marker word in a replacement only", 'import re\nX = re.sub(r"x", "Grade: ", "y")\n'),
     ("a marker string outside re", 'BODY = "Slot: a\\nJob: implement"\n'),
     ("a plain word", 'import re\nG = re.compile(r"Grade (\\d+)")\n'),
+    ("a longer word", 'import re\nG = re.compile(r"Alive: (\\d+)|Re-Grade: x")\n'),
+    ("a non-pattern re call", 'import re\nE = re.escape("Grade: 9")\n'),
 ]
 
 with tempfile.TemporaryDirectory() as d:
@@ -60,6 +65,7 @@ with tempfile.TemporaryDirectory() as d:
     put("pkgs/factory-machine/factory_machine.py", 'import re\nGRADE = re.compile(r"^Grade: (\\d+)/10")\n')
     put("scripts/test-x.py", 'import re\nG = re.compile(r"Grade: (\\d+)")\n')
     put("pkgs/p/tests/a.py", 'import re\nG = re.compile(r"Slot: (\\S+)")\n')
+    put("scripts/test_y.py", 'import re\nG = re.compile(r"Done: (\\S+)")\n')
     git("commit", "-q", "-m", "base")
     r = run()
     check(r.returncode == 0, f"factory_machine.py and tests pass ({r.returncode}, {r.stderr.strip()!r})")
@@ -97,13 +103,23 @@ with tempfile.TemporaryDirectory() as d:
     put(BASELINE, "{}\n")
     r = run("--base", "no-such-ref")
     check(r.returncode == 2, f"an unknown base exits 2 ({r.returncode}, {r.stderr.strip()!r})")
+    put("scripts/b.py", REFUSED[0][1])
+    put(BASELINE, json.dumps({"scripts/b.py": 1}))
+    r = run("--base", "main")
+    check(r.returncode == 1 and "scripts/b.py: entry 1 above 0 at main" in r.stderr, f"an entry main lacks fails ({r.stderr!r})")
+    r = run("scripts/a.py")
+    check(r.returncode == 0, f"FILE arguments hold only their own entries ({r.returncode}, {r.stderr.strip()!r})")
+    put("scripts/b.py", "X = 1\n")
+    put(BASELINE, "{}\n")
+    r = run("--base", "")
+    check(r.returncode == 2, f"an empty base exits 2 ({r.returncode})")
     r = run("--base")
     check(r.returncode == 2, f"--base with no ref exits 2 ({r.returncode})")
     put("scripts/a.py", "def (\n")
     r = run()
     check(r.returncode == 2 and "scripts/a.py" in r.stderr, f"a syntax error exits 2 ({r.stderr!r})")
     put("scripts/a.py", "X = 1\n")
-    for bad in ("[", '{"scripts/a.py": 0}', '["scripts/a.py"]'):
+    for bad in ("[", '{"scripts/a.py": 0}', '["scripts/a.py"]', '{"scripts/a.py": "1"}', '{"scripts/a.py": true}'):
         put(BASELINE, bad)
         r = run()
         check(r.returncode == 2, f"baseline {bad!r} exits 2 ({r.returncode}, {r.stderr.strip()!r})")

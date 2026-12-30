@@ -92,7 +92,8 @@ let
     python3 -I scripts/test-removed-names.py
   '';
   markerGrammar = gate "nixos-lint-marker-grammar" ratchetInputs ''
-    python3 scripts/lint-marker-grammar.py --base "$(git merge-base HEAD "''${LINT_RATCHET_UPSTREAM:-origin/main}")"
+    base=$(git merge-base HEAD "''${LINT_RATCHET_UPSTREAM:-origin/main}")
+    python3 scripts/lint-marker-grammar.py --base "$base"
   '';
   removedNames = gate "nixos-lint-removed-names" ratchetInputs ''
     base=''${LINT_RATCHET_UPSTREAM:-origin/main}
