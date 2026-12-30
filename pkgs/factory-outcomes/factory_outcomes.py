@@ -47,11 +47,11 @@ state's time limit. Per repository read whole: items and the oldest age per stat
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
 and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
 to the merge are only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage:
-lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, and, for a PR holding a Picker merge
-(#2101) comment, so are its own comments and reviews to the merge (unattended); a malformed state file is read as
-empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the picker's --slots
-list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy while the guest's CPU
-over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
+lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, on a PR holding a Picker merge
+(#2101) comment whose own comments and reviews to the merge are such comments too (unattended); a malformed state
+file is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that
+the picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy
+while the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
 heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
 nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
@@ -206,7 +206,7 @@ METRICS = {
     "factory_pr_merge_to_live_seconds": "Seconds from the merge to the host's verified live reading.",
     "factory_prs_merged_24h": "PRs of the repository merged in the 24 h before the run, of those read.",
     "factory_prs_delivered_24h": "Deploy-repository PRs merged since --live-since whose delivery finished in the 24 h "
-    "before the run: the last verified live reading, or the merge when no host awaited it.",
+    "before the run: the last verified live reading on a host it awaited, or the merge when no host awaited it.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_pin_behind_seconds": "Age of the oldest merged PR of a repository the deploy repository's flake.lock "
@@ -238,10 +238,10 @@ METRICS = {
     "factory_pool_recent_branch_without_pr_oldest_seconds": "Age of the oldest such branch whose head commit is "
     "younger than 14 days, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
-    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
-    "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
-    "from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own comments "
-    "and reviews to the merge are such comments too.",
+    "factory_unattended_merges_total": "Merged PRs holding a Picker merge (#2101) comment whose closing issue has only "
+    "Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, "
+    "slot-signed comments or merge comments from its implement claim to the merge, and whose own comments and reviews "
+    "to the merge are such comments too.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -820,8 +820,8 @@ def unattended(pr: dict[str, Any]) -> bool:
     issue = said((refs[0].get("comments") or {}).get("nodes") or [])
     own = thread(pr)
     claim = next((i for i, c in enumerate(issue) if CLAIMED.search(c["body"])), None)
-    return claim is not None and quiet(issue[claim:]) and (
-        not any((c.get("body") or "").startswith(PICKED) for c in own) or quiet(said(own)))
+    return claim is not None and quiet(issue[claim:]) and any((c.get("body") or "").startswith(PICKED) for c in own) \
+        and quiet(said(own))
 
 
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
@@ -1142,7 +1142,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
             if at is not None:
                 out.add("factory_pr_verified_live_timestamp_seconds", at, **lab, host=host)
                 out.add("factory_pr_merge_to_live_seconds", max(0.0, at - epoch(pr["mergedAt"])), **lab, host=host)
-                done.append(at)
+                done += [at] if t["scheduled"] and host in owed else []
             elif failing or t["scheduled"] and host in owed:
                 awaiting = True
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
