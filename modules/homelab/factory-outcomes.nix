@@ -88,6 +88,8 @@ in
         listeners.loki.url
         "--transitions"
         "${dir}/factory-transitions.prom"
+        "--evidence"
+        "${dir}/deliveries.json"
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";

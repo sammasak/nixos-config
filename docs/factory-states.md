@@ -325,6 +325,41 @@ verdict), `factory_pr_merged_by{by=picker|coordinator}` (picker when a `Picker m
 reading, or the merge when nothing awaited them, fell in the 24 h before the run; left out, like the batch counts,
 when the journal, git or the deploy repository's PRs were not read).
 
+Legacy and corrected counts (#2504). `factory_pr_merged_by` and `factory_unattended_merges_total` are legacy. The
+first trusts a `Picker merge` comment, and a copied one counts. The second follows #2285: only machine lines up to the
+merge. It counted #2426, #2428, #2429 and #2431, four coordinator merges of 29 Dec, and #2425, which needed a hand
+reading. Both stay, so old windows still compare with old windows. A window before this change and one after it are
+not comparable. The corrected counts are:
+
+- `factory_pr_merge_actor{actor}` and `factory_merges{repo,actor}`. A merge is `picker` only when two things hold.
+  First, the picker unit's own journal has its merge step for the PR's head, followed by its merge transition, within
+  15 min of GitHub's merge time. Its lines count only when journald's trusted `_SYSTEMD_USER_UNIT=factory-pick.service`
+  and `_UID` say so. Second, every `Picker merge` receipt on the PR is one the picker's own comment step posted. A merge
+  is `coordinator` when the journal reaches back to the merge and holds neither. Anything else is `unknown`: an unread
+  journal, one that starts after the merge, a copied receipt, or an event on another head.
+- `factory_deliveries{repo,verdict}`. It counts deploy-repository merges in the `--days` window, one per repository, PR
+  and landed sha:
+  - `excluded`: merged before `--live-since`.
+  - `assisted`: an intervention was seen up to the delivery. `factory_delivery_interventions{kind}` counts each kind:
+    - `hand_merge`: a coordinator merge.
+    - `hand_proof`: a `Prove:` the picker did not post, or a `Prove-retry:` with no such `Prove:` for its head.
+    - `hand_reading`: any `Live:` line.
+    - `steering`: any other comment from a person, from the implement claim on.
+    - `gate_stop`, `slot_reset` and `recovery`: a person's `sudo` command in the hosts' journals in Loki, any host,
+      from the claim to the delivery. The picker's own `sudo` runs as `deploy` and does not count.
+  - `unknown`: a source in `factory_delivery_gaps{gap}` is missing (`actor`, `picker_journal`, `sudo_journal`,
+    `deploy_journal`, a `thread` of 100 comments or more, or no implement `claim`).
+  - `unattended`: a picker merge where every target the files reach has its own reading in `<host>.live`. That
+    reading names the PR's own `Live-check:`, not the batch's. It passed at or after the merge, on a sha that holds the
+    merge, and no later `live=fail` batch holds the merge. A host whose deploy kept the toplevel drvPath needs no
+    reading. A hostless merge delivers at the merge.
+  - `unverified`: none of the above.
+
+The exporter reads the sudo lines 6 h at a time into its state file. A delivery is covered only inside the span read
+so far. The per-sha detail (actor evidence, each host's reading and batch, the state item, the interventions and gaps)
+is in `/var/lib/factory-outcomes/deliveries.json`, not in metric labels. Roll back the exporter alone to drop these
+series, and the legacy ones are unchanged.
+
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
 deploy units all run there. So a merged change to the factory itself has no delivery state on the host it runs on,
 and an improvement can read as delivered while the old picker still runs. MISSING.

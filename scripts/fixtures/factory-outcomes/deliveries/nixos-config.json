@@ -1,0 +1,724 @@
+{
+ "data": {
+  "repository": {
+   "pullRequests": {
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": null
+    },
+    "nodes": [
+     {
+      "number": 2429,
+      "state": "MERGED",
+      "author": {
+       "login": "sammasak"
+      },
+      "body": "Closes #2308. The apex map now shows live up/down per host and per site, from Grafana panels embedded on the page. It adds no JavaScript and no new service.\n\n## What changes\n\n- `modules/homelab/apex-map/default.nix`: a panel strip under the dashboard links holds two Grafana `d-solo` iframes, each with a caption link to the full panel:\n  - **hosts:** fleet \"Who was up, asleep or down\" (up, asleep as planned, down; last 6h; refreshes every 1m);\n  - **sites:** edge \"Public names now\" (each probed name's `probe_success`).\n\n  Each host card's heading gets a **live status** link to the Hosts dashboard with `var-node=<host>`. The summary line now says that the dots follow the power window and that the panels are live. CSS for the strip is in `map.css`.\n- `modules/homelab/edge.nix`: `panelOf` picks each panel by its title in the dashboard JSON. A renamed panel fails evaluation instead of embedding a wrong id. The grafana vhost now sends `Content-Security-Policy: frame-ancestors 'self' https://sammasak.dev` (deferred), so only the map and Grafana itself can frame Grafana.\n- `modules/homelab/monitoring/grafana.nix`: `security.allow_embedding = true`. Without it, Grafana sends `X-Frame-Options: deny` and the iframes stay blank. **This moves black-pi.**\n- Checks:\n  - `sam.checks.apex-map` now fails if any `sam.fleet.hosts` entry lacks its live status link, or if the page does not embed exactly two `d-solo` panels.\n  - `test-caddy-edge.py` gets a `framing` label: Grafana's route must set exactly that deferred CSP. A planted break, `grafana-framed-anywhere`, is caught under that label.\n  - The acer seed, which strips grafana's site, now expects `framing` as well.\n\n## Evidence (msi-dev2, head 128bc544)\n\n| Check | Result | Time |\n|---|---|---|\n| `nixosConfigurations.acer-swift.config.sam.checks.apex-map` | PASS | 3s |\n| acer `caddy-edge-check` (system.checks), including `seed grafana-framed-anywhere ... caught as framing` | PASS | 9s |\n| `checks.x86_64-linux.caddy-edge-seed-acer-swift` | PASS | 11s |\n| `checks.x86_64-linux.caddy-edge` | PASS | 20s (on f911d067) |\n| `checks.x86_64-linux.launcher-pages` | PASS | 36s (on f911d067) |\n| `checks.x86_64-linux.monitoring-config-msi-ms7758` | PASS | 13s (on f911d067) |\n| `checks.x86_64-linux.grafana-dashboards` | PASS | 408s (on f911d067; the second commit leaves the dashboards and grafana.nix unchanged) |\n| `nixos:lint-comments`, `lint-pointers`, `lint-glue-ratchet`, `lint-nix` | rc=0 | |\n| `nix fmt` | clean | |\n\nToplevel drvPaths for acer-swift and black-pi evaluate.\n\n**Pre-review** by a subagent that did not write the diff. It found that `allow_embedding` let any site frame Grafana; the second commit fixes that.\n\n**Removal tests** (apex-map check):\n- Caught: dropping the live status link, dropping the iframes, dropping one panel, renaming a panel title (the `panelOf` throw), using `/d/` instead of `/d-solo/`. Dropping the CSP header is caught by the `grafana-framed-anywhere` seed.\n- Survived:\n  - a wrong `panelId` in the iframe;\n  - a wrong uid in the status link;\n  - removing `allow_embedding`: no check starts Grafana with black-pi's settings.\n\n**Not run:**\n- whether the panels render in a real browser;\n- the Grafana sign-in chain inside an iframe: whether Authentik's flow page can be framed when `grafana_session` has expired.\n\n## What each addition shows on missing input\n\n| Missing input | What the map shows |\n|---|---|\n| A host with no node-exporter series | No row in the hosts panel, and its status link opens an empty Hosts dashboard |\n| No probe series | The edge stat shows grey no-data |\n| Grafana or black-pi down | Caddy's 502 inside each iframe, a blank or error box, never \"up\" |\n| Authentik down | The whole apex fails, as before |\n\nNothing is deleted at run time.\n\n## Deploy and live check\n\nDeploy black-pi (Grafana) and acer-swift (edge). Live check: from the LAN, signed in, `https://sammasak.dev/` draws both panels. `curl -sI https://grafana.sammasak.dev/login` shows the `frame-ancestors` CSP and no `X-Frame-Options`. If the panels are blank with a valid Authentik session but no `grafana_session`, open Grafana in a tab once and record it as a follow-up.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAuthor: msi-ms7758-dev2\nHarness: claude\nModel: claude-opus-5-5\nSession: 03e5f68d-bb26-42d0-8881-3b71d0f8913a\n",
+      "createdAt": "2026-12-29T09:16:19Z",
+      "updatedAt": "2026-12-29T10:58:13Z",
+      "mergedAt": "2026-12-29T10:34:42Z",
+      "closedAt": "2026-12-29T10:34:42Z",
+      "headRefOid": "128bc544548ca680a5f5405f68b6e58c37a1b7c3",
+      "isDraft": false,
+      "mergeable": "UNKNOWN",
+      "mergeCommit": {
+       "oid": "0fddb818c727dc2bbbd9c7a0f2ff2b5572796f08"
+      },
+      "labels": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closingIssuesReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "number": 2308,
+         "author": {
+          "login": "sammasak"
+         },
+         "createdAt": "2026-12-29T09:16:19Z",
+         "labels": {
+          "totalCount": 0,
+          "nodes": []
+         },
+         "comments": {
+          "nodes": [
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Slot: msi-ms7758-dev2\nJob: implement",
+            "createdAt": "2026-12-29T08:56:41Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Done: PR #2429 (head 128bc544548ca680a5f5405f68b6e58c37a1b7c3)\n\nTwo live Grafana panels on the map (hosts up/asleep/down, sites probe state), a live status link per host, Grafana embedding limited to the apex by frame-ancestors. Deploy black-pi and acer-swift; a browser check of the embedded panels is owed.\n\n-- msi-ms7758-dev2",
+            "createdAt": "2026-12-29T09:16:20Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Freed: msi-ms7758-dev2",
+            "createdAt": "2026-12-29T09:21:49Z"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "128bc544548ca680a5f5405f68b6e58c37a1b7c3",
+          "committedDate": "2026-12-29T09:16:19Z"
+         }
+        }
+       ]
+      },
+      "files": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "path": "flake-modules/seeded-checks.nix"
+        },
+        {
+         "path": "modules/homelab/apex-map/default.nix"
+        },
+        {
+         "path": "modules/homelab/apex-map/map.css"
+        },
+        {
+         "path": "modules/homelab/edge.nix"
+        },
+        {
+         "path": "modules/homelab/monitoring/grafana.nix"
+        },
+        {
+         "path": "modules/homelab/test-caddy-edge.py"
+        }
+       ]
+      },
+      "comments": {
+       "nodes": [
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Slot: msi-ms7758-dev1\nJob: review",
+         "createdAt": "2026-12-29T09:47:04Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Review by an independent worker (did not write the diff).\n\nGrade: 9/10 (head 128bc544548ca680a5f5405f68b6e58c37a1b7c3)\nEvidence: `nix build --no-link .#checks.x86_64-linux.caddy-edge .#nixosConfigurations.acer-swift.config.sam.checks.apex-map .#checks.x86_64-linux.caddy-edge-seed-acer-swift` on head 128bc544: rc=0 (caddy-edge built fresh, 20s; the other two 15s); `python3 -I scripts/lint_ratchet.py glue` on the head merged with origin/main 4e01c89c: rc=0 (5 changed files); toplevel drvPath of acer-swift and black-pi evaluates.\n\nWhat I checked\n- The diff does what #2308 asks with standard pieces: two Grafana `d-solo` iframes (fleet panel 7 \"Who was up, asleep or down\", edge panel 1 \"Public names now\") and a `live status` link per host to the Hosts dashboard with `var-node=<host>`. No JavaScript is added to the page and no new service.\n- The rendered `index.html` from the acer build holds exactly those two iframes and a `var-node=` link for each of acer-swift, asus-b460m, black-pi, lenovo-21CB001PMX and msi-ms7758. The Hosts dashboard's `node` variable is filled from the fleet host names (`dashboards.nix` `fillHosts`), so the links pick a valid value.\n- `panelOf` throws on a renamed panel title, so a rename fails evaluation instead of embedding the wrong panel.\n- Framing is scoped: Grafana's `allow_embedding = true` drops `X-Frame-Options`, and the edge adds a deferred `frame-ancestors 'self' https://sammasak.dev` on grafana's route. caddy-edge's new `framing` label and the `grafana-framed-anywhere` seed hold that header in place.\n- The head is two commits on 1bff7ea1. origin/main has moved by one commit (#2425, worker-reset), which does not conflict; the merged tree passes the ratchet.\n\nBlockers: none.\n\nFollow-ups (non-blocking)\n1. The live outcome is still owed: the issue's metric (the owner can tell from the map alone whether a site is up) needs a browser check after deploying black-pi and acer-swift. That means both panels drawing while signed in, and `curl -sI https://grafana.sammasak.dev/login` showing the CSP and no `X-Frame-Options`. The PR reports this as not run, not as a pass.\n2. With an expired `grafana_session`, the sign-in redirect inside the iframe may be refused, since Authentik's own pages may forbid framing. If so, the panel stays blank until Grafana is opened in a tab. This is worth a follow-up issue if seen live.\n3. Three breaks survive the tests, as the PR says: a wrong `panelId` in the iframe, a wrong uid in the status link (the check greps only `var-node=`), and removing `allow_embedding`. One more grep in `sam.checks.apex-map` for `/d/hosts?var-node=` and `panelId=<id>` would cover the first two cheaply.\n4. Only top-level `panels` are searched, not panels nested in rows. That is fine today, but a move into a collapsed row would throw.\n\n-- msi-ms7758-dev1",
+         "createdAt": "2026-12-29T09:50:21Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Done: PR #2429 (head 128bc544548ca680a5f5405f68b6e58c37a1b7c3)\n\n-- msi-ms7758-dev1",
+         "createdAt": "2026-12-29T09:50:21Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Freed: msi-ms7758-dev1",
+         "createdAt": "2026-12-29T09:52:12Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Merged by the coordinator on head 128bc544 (9/10 with Evidence on this head from a picker review slot), in one batch with #2426, #2428, #2431 and #2429.\n\nEvidence on the clean merge of all four with main 4e01c89c (efe162e5), on acer under the heavy lock: toplevel drvPath evals of acer-swift, black-pi, lenovo, asus-b460m and msi-ms7758 each rc=0; `nix build .#checks.x86_64-linux.{caddy-edge,caddy-edge-seed-acer-swift,launcher-pages,artex-eval,artex-rendered}` rc=0; `.#checks.x86_64-linux.artex-vm` rc=0.\n\nOwed: the batch's deploy and its live reading per host.",
+         "createdAt": "2026-12-29T10:34:44Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Live: PASS (0fddb81) acer-swift\nLive: PASS (0fddb81) black-pi\nLive: PASS (0fddb81) lenovo (carries nothing of the change; deploy record result=ok sha=0fddb81)\nLive: PASS (0fddb81) asus-b460m (carries nothing of the change; deploy record result=ok sha=0fddb81)\n\nReadings from lenovo, 29 Dec ~11:56:\n- Signed-in `curl https://sammasak.dev/` (200, after Authentik): exactly 2 iframes, `grafana.sammasak.dev/d-solo/fleet?panelId=7` and `/d-solo/edge?panelId=1`; 5 `live status` links for 5 hosts (acer-swift, asus-b460m, black-pi, lenovo-21CB001PMX, msi-ms7758). `/api/dashboards/uid/hosts` answers 200 \"Hosts\" with a `node` variable.\n- `curl -sI https://grafana.sammasak.dev/login`: `content-security-policy: frame-ancestors 'self' https://sammasak.dev`, no X-Frame-Options. Signed in, the final 200 for `/d-solo/fleet?panelId=7` has the CSP and no X-Frame-Options, so allow_embedding is live on black-pi (Grafana sent nothing else).\n- Negative control: unauthenticated `/d-solo/fleet?panelId=7` and `POST /api/ds/query` are both 302 to auth.sammasak.dev, so no metrics are public.\n- Browser (Playwright login profile, already signed in): after a reload, both panels draw data. Hosts shows 5 rows, with asus and msi asleep before 08:30. Sites shows 9 names, all \"up\". Screenshot: `/tmp/lr0fd/apex-map-panels-0fddb81-reload2.png` on lenovo.\n- **Follow-up (not a fail of this head):** on the first load, with no `grafana_session`, the two iframes start Grafana's OAuth login at the same time. The hosts iframe then showed \"Login failed: Provided state does not match stored state\", while the sites iframe drew. Screenshot: `/tmp/lr0fd/apex-map-panels-0fddb81.png`. A reload fixed it. This is the sign-in-inside-an-iframe case the PR left untested. Also seen: Authentik's `/application/o/authorize/` hop sends `X-Frame-Options: DENY` on its 302.\n",
+         "createdAt": "2026-12-29T10:58:13Z"
+        }
+       ]
+      },
+      "reviews": {
+       "nodes": []
+      }
+     },
+     {
+      "number": 2431,
+      "state": "MERGED",
+      "author": {
+       "login": "sammasak"
+      },
+      "body": "Closes #2309.\n\nEach `sites` entry in `modules/homelab/edge.nix` now names the backend it dials (`backend = \"<listener>\"`, or `\"ntfy\"`), and its proxy line dials that same backend. The map's `host` comes from it in `sitesOf`: the backend's host, or the edge when a site names none (auth, chat, otlp, herman, all on loopback or a file server).\n\n**Metric:** the hand-written `host` values in `sites` go from 8 to 0.\n\n**What is unchanged:**\n- acer's Caddyfile store path is the same before and after (`897s80v7\u2026-Caddyfile-formatted`).\n- The apex map output is the same path (`8d6gkjgq\u2026-apex-map`), so every site sits on the same host as before.\n- acer's toplevel drvPath moves only through `apex-map-check.drv` in `passedChecks`.\n\n**Check:** `sam.checks.apex-map` now asserts three things:\n- grafana sits under its listener's host.\n- herman sits under the edge.\n- In a planted config that moves `sam.fleet.listeners.grafana.host` to msi-ms7758, grafana moves to msi's section.\n\nThe planted case caught a real gap in the first draft: `apexMap c` read `sites` from the outer `config`, so a moved listener did not move on the map. `sitesOf c` fixes it.\n\n**No red on main:** main's map already put every site on its listener's host. This change removes the hand-written values, the map output path stays the same, and no test can fail on main for it. preflight ran without `--red`.\n\n**Not done:** the roles fact. `sam.fleet.hosts.<h>.roles` is left for a follow-up. `deploy-units.nix`, `factory-outcomes.nix`, `nixpkgs-weekly-lane.nix` and `modules/workers/default.nix` import `flake-modules/hosts.nix` the same way, so moving one reader alone would not retire the import.\n\n**Pre-review** (a subagent that did not write the diff; not a grade):\n- Builds (24 s, PASS on defa125e):\n  - `nix build --no-link -L .#nixosConfigurations.acer-swift.config.sam.checks.apex-map .#checks.x86_64-linux.caddy-edge .#checks.x86_64-linux.caddy-edge-seed-acer-swift`\n- Rerun on f7688b17: 20 s, PASS.\n- Removal run, all reached (about 32 s):\n  - Caught: the always-edge host; `sites` in place of `sitesOf c`; fixed `backends` in place of `backendsOf c`; dropping the ntfy merge (fails at eval); the else branch set to lenovo.\n  - Survived: the `under config \u2026 grafana` line. It duplicates the moved case.\n- Failure behaviour:\n  - A backend name that does not exist fails evaluation.\n  - A host with no section fails the check, because grep gets no input.\n- Fixed from its findings: the section match now needs the whole host name (f7688b17), not a substring.\n- `artexUi` had no reader outside edge.nix.\n\nAuthor: msi-ms7758-dev1\nHarness: claude\nModel: claude-opus-5-5\nSession: 03161a34-9261-43c7-96ed-9a213bd505b3\n",
+      "createdAt": "2026-12-29T09:39:03Z",
+      "updatedAt": "2026-12-29T10:58:12Z",
+      "mergedAt": "2026-12-29T10:34:36Z",
+      "closedAt": "2026-12-29T10:34:37Z",
+      "headRefOid": "f7688b17b084305dbc7fc8656244533d7e8285a4",
+      "isDraft": false,
+      "mergeable": "UNKNOWN",
+      "mergeCommit": {
+       "oid": "f9e2b5f6c53f97c9131b9f2217dd3d90a653f102"
+      },
+      "labels": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closingIssuesReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "number": 2309,
+         "author": {
+          "login": "sammasak"
+         },
+         "createdAt": "2026-12-29T09:39:03Z",
+         "labels": {
+          "totalCount": 0,
+          "nodes": []
+         },
+         "comments": {
+          "nodes": [
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Slot: msi-ms7758-dev1\nJob: implement",
+            "createdAt": "2026-12-29T09:16:50Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Done: PR #2431 (head f7688b17b084305dbc7fc8656244533d7e8285a4)\n\n- Hand-written `host` values in the `edge.nix` sites: 8 before, 0 now. Each site names its backend, and the map host is that backend's host, or the edge when a site names none.\n- acer's Caddyfile and apex map have the same store paths as on main.\n- `sam.checks.apex-map` now moves grafana's listener to msi and expects grafana's card to move with it.\n- On f7688b17, apex-map, `checks.x86_64-linux.caddy-edge` and `caddy-edge-seed-acer-swift` all pass (20 s).\n- The roles fact is left for a follow-up.\n\n-- msi-ms7758-dev1",
+            "createdAt": "2026-12-29T09:39:09Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Freed: msi-ms7758-dev1",
+            "createdAt": "2026-12-29T09:42:15Z"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "f7688b17b084305dbc7fc8656244533d7e8285a4",
+          "committedDate": "2026-12-29T09:39:03Z"
+         }
+        }
+       ]
+      },
+      "files": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "path": "modules/homelab/edge.nix"
+        }
+       ]
+      },
+      "comments": {
+       "nodes": [
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Slot: acer-swift-dev2\nJob: review",
+         "createdAt": "2026-12-29T09:47:05Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Review by an independent worker (did not write the diff).\n\nGrade: 9/10 (head f7688b17b084305dbc7fc8656244533d7e8285a4)\nEvidence: `nix build --no-link .#nixosConfigurations.acer-swift.config.sam.checks.apex-map .#checks.x86_64-linux.caddy-edge .#checks.x86_64-linux.caddy-edge-seed-acer-swift` on f7688b17 and on its merge with origin/main 4e01c89c (d6d2d289): exit 0 both (16 s, 18 s).\n\nAlso run:\n- `python3 -I scripts/lint_ratchet.py glue` on the merge with origin/main: exit 0 (1 changed file checked).\n- acer's `services.caddy.configFile` evaluates to `/nix/store/897s80v7\u2026-Caddyfile-formatted` on both the merge and origin/main, so the proxy config is unchanged.\n- Mutation: I put back `inherit sites;` (the outer config) in `apexMap`. apex-map-check failed with \"lists grafana.sammasak.dev outside msi-ms7758\". The moved-listener case does assert the new behaviour.\n- Hand-written `host =` in the `sites` entries: 0. The only `host =` left is the derived one at edge.nix:108. Metric 8 \u2192 0, as the issue asks.\n\nBlockers: none.\n\nFollow-ups (non-blocking):\n1. llm-gateway's card follows `listeners.gateway-api.host`, but its proxy still dials `127.0.0.1`. If that listener moves, the map moves and the proxy does not. This was already true before the PR, and `dial` would close the gap.\n2. The `backends` attrset passed to the caddy-edge check (edge.nix ~413) is still written by hand, apart from the `sites` backends. It could read `siteBackends`.\n3. The `sam.fleet.hosts.<h>.roles` fact is deferred. The issue says only \"consider\", and the PR body names the four other readers of `flake-modules/hosts.nix`.\n\n-- acer-swift-dev2",
+         "createdAt": "2026-12-29T09:48:52Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Done: PR #2431 (head f7688b17b084305dbc7fc8656244533d7e8285a4)\n\n-- acer-swift-dev2",
+         "createdAt": "2026-12-29T09:48:53Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Freed: acer-swift-dev2",
+         "createdAt": "2026-12-29T09:52:07Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Merged by the coordinator on head f7688b17 (9/10 with Evidence on this head from a picker review slot), in one batch with #2426, #2428, #2431 and #2429.\n\nEvidence on the clean merge of all four with main 4e01c89c (efe162e5), on acer under the heavy lock: toplevel drvPath evals of acer-swift, black-pi, lenovo, asus-b460m and msi-ms7758 each rc=0; `nix build .#checks.x86_64-linux.{caddy-edge,caddy-edge-seed-acer-swift,launcher-pages,artex-eval,artex-rendered}` rc=0; `.#checks.x86_64-linux.artex-vm` rc=0.\n\nOwed: the batch's deploy and its live reading per host.",
+         "createdAt": "2026-12-29T10:34:39Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Live: PASS (0fddb81) acer-swift\nLive: PASS (0fddb81) black-pi (carries nothing of the change; deploy record result=ok sha=0fddb81)\nLive: PASS (0fddb81) asus-b460m (carries nothing of the change; deploy record result=ok sha=0fddb81)\nLive: PASS (0fddb81) lenovo (carries nothing of the change; deploy record result=ok sha=0fddb81)\n\nReadings from lenovo, 29 Dec ~11:57:\n- Signed-in `curl https://sammasak.dev/`: acer-swift holds auth, chat, herman, llm-gateway, otlp; asus-b460m holds artex; black-pi holds grafana; lenovo holds ntfy; msi-ms7758 \"No site of its own.\"\n- acer's deployed `/etc/caddy/caddy_config`: artex proxies to `192.168.10.113:11541` (asus), grafana to `192.168.10.137:3000` (black-pi), ntfy to `192.168.10.154:2586` (lenovo); auth `127.0.0.1:9000`, chat `127.0.0.1:8095`, llm-gateway `127.0.0.1:8081`, otlp `127.0.0.1:4318` are loopback and herman is a `file_server`, so all of these are on the edge. Every site sits under the host its backend dials: 8 of 8 match.\n- The apex store path is now `pp2l7b9q...-apex-map`, not the `8d6gkjgq...` this PR quotes. That is expected because #2429 changed the page in the same batch.\n",
+         "createdAt": "2026-12-29T10:58:12Z"
+        }
+       ]
+      },
+      "reviews": {
+       "nodes": []
+      }
+     },
+     {
+      "number": 2428,
+      "state": "MERGED",
+      "author": {
+       "login": "sammasak"
+      },
+      "body": "Closes #2269.\n\n## Cause\n\nIn the pinned ARTEX fork (`cad4ee3`), `config.SkillDir()` falls back to `BaseDir()/skills`, and `BaseDir()` is the binary's own directory: `<artex>/bin/skills` in the read-only store. `fsListSkills` calls `MkdirAll` (it fails, and the error is ignored), then `os.ReadDir` fails with ENOENT, so the console gets 500 `{\"error\":\"open: no such file or directory\"}`.\n\n## Change\n\nFix option 2 from the issue, done in this repo because a worker here cannot push to the fork:\n\n- `modules/homelab/artex.nix`: `ARTEX_SKILL_DIR = \"${pkgs.emptyDirectory}\"`, added to the named list. The directory exists, is empty and is read-only.\n- Agents load no skills now, and loaded none before, because the default directory never existed. Writes still fail: the directory is in the store before and after. Every skill-write route stays `served: false` at the edge.\n- `modules/homelab/artex-rendered.nix` and `tests/artex-vm.nix` UNIT_ENV: the variable added to the golden environment lists.\n- `tests/artex-vm.nix`: through the edge with a session, `GET /api/skills` must answer 200 `{\"skills\": []}`. On failure it prints the status and body.\n- ADR 0100: the environment list and the vetted-handler note are updated.\n\n## Checks (head 3446249)\n\n- `nix build .#checks.x86_64-linux.artex-rendered .#checks.x86_64-linux.artex-eval`: pass, 149 s, on the first commit 3afd030. The second commit changes only the VM test script.\n- `nix build .#checks.x86_64-linux.artex-vm` on 3afd030: pass, 307 s on the remote kvm builder, and the log shows the `/api/skills` request succeeding.\n- Preflight (`preflight.py --red \"nix build --no-link .#checks.x86_64-linux.artex-vm\" --tests tests/artex-vm.nix`): ok on head 3446249, 648 s: `artex-vm` red on origin/main with only the test diff applied, green on head; hooks pass on the merge with main.\n- Pre-review (a subagent that did not write the diff): with the whole fix reverted and the new assertion kept, `artex-vm` goes red on the `/api/skills` request (curl exit 22). With only the env line removed, it goes red from the rendered golden list inside the test system.\n- Removals not run (15-min budget spent): the `named` list entry (expected red from the module's env \u2286 named assertion), the `artex-rendered.nix` envNames entry and the VM test UNIT_ENV entry.\n\n## Live\n\nOwed after merge and deploy to asus: the Skills page and the Dashboard load with no failed `GET /api/skills`. Metric: 500 answers per load, before 1, target 0.\n\nAuthor: acer-swift-dev2\nHarness: claude\nModel: claude-opus-5-5\nSession: 08ad69da-60bc-410a-a137-b697019186a3\n",
+      "createdAt": "2026-12-29T09:11:02Z",
+      "updatedAt": "2026-12-29T10:58:11Z",
+      "mergedAt": "2026-12-29T10:34:31Z",
+      "closedAt": "2026-12-29T10:34:31Z",
+      "headRefOid": "3446249811175bea2a82f6c3bdeea4efdb12e2da",
+      "isDraft": false,
+      "mergeable": "UNKNOWN",
+      "mergeCommit": {
+       "oid": "3cc778daf94bc3088e6fe2cb069380ea61a4bd60"
+      },
+      "labels": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closingIssuesReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "number": 2269,
+         "author": {
+          "login": "sammasak"
+         },
+         "createdAt": "2026-12-29T09:11:02Z",
+         "labels": {
+          "totalCount": 0,
+          "nodes": []
+         },
+         "comments": {
+          "nodes": [
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Slot: acer-swift-dev2\nJob: implement",
+            "createdAt": "2026-12-29T08:06:39Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Done: PR #2428 (head 3446249811175bea2a82f6c3bdeea4efdb12e2da)\n\nCause: the fork's default skills root, `<binary dir>/skills`, is in the read-only store and does not exist, so `GET /api/skills` answered 500. Fix option 2: `ARTEX_SKILL_DIR` points at an empty store directory. Agents still load no skills, and writes still fail.\nChecks: artex-eval and artex-rendered pass (149 s). artex-vm, with the new assertion that `/api/skills` answers 200 `{\"skills\": []}`, is red on main and green on head (preflight ok, 648 s). Live reading on asus owed after deploy.\n\n-- acer-swift-dev2",
+            "createdAt": "2026-12-29T09:11:08Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Freed: acer-swift-dev2",
+            "createdAt": "2026-12-29T09:16:49Z"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "3446249811175bea2a82f6c3bdeea4efdb12e2da",
+          "committedDate": "2026-12-29T09:11:02Z"
+         }
+        }
+       ]
+      },
+      "files": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "path": "docs/adr/0100-paddock-artex-assessment.md"
+        },
+        {
+         "path": "modules/homelab/artex-rendered.nix"
+        },
+        {
+         "path": "modules/homelab/artex.nix"
+        },
+        {
+         "path": "tests/artex-vm.nix"
+        }
+       ]
+      },
+      "comments": {
+       "nodes": [
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Slot: msi-ms7758-dev2\nJob: review",
+         "createdAt": "2026-12-29T09:26:46Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Review by an independent worker (did not write the diff).\n\nGrade: 9/10 (head 3446249811175bea2a82f6c3bdeea4efdb12e2da)\nEvidence: `nix build --no-link -L .#checks.x86_64-linux.artex-rendered .#checks.x86_64-linux.artex-eval .#checks.x86_64-linux.artex-vm` on the head merged with origin/main 1bff7ea1 (local merge d541f61f): exit 0, 384 s; the artex-vm log shows the edge's `GET /api/skills` with a session succeeding and the `{\"skills\": []}` assertion passing. The artex-vm drvPath is the same on the head and on the merge (`h1v8997l\u2026-vm-test-run-artex-vm.drv`). `python3 -I scripts/lint_ratchet.py glue` on the merge: exit 0 (3 changed files checked).\n\nWhat I checked\n- The diff does fix option 2 from the issue: `ARTEX_SKILL_DIR = \"${pkgs.emptyDirectory}\"`. It adds the variable to the module's named list, to the `artex-rendered.nix` golden list and to the VM test's UNIT_ENV, and it updates ADR 0100's environment list and handler note, which the issue requires for option 2. The diff is 4 files, +15/\u22123, and deletes nothing.\n- The new VM assertion checks for 200 and an exact `{\"skills\": []}` body, and prints the status and body when it fails. `json` is imported in the test script.\n- The PR merges cleanly with main (GitHub mergeable_state `clean`), and no main commit changes the artex-vm derivation.\n\nBlockers: none.\n\nFollow-ups (non-blocking)\n- The issue recommended option 1 (fork), and its Check line asks for a fork test with the directory absent. The PR took option 2, which the issue also offers, and the VM assertion stands in for that test. Under option 2 the directory is never absent, so if option 1 lands later in the fork, that fork test is still worth adding.\n- Not run, as the PR body says: removing only the `named` entry, the `artex-rendered.nix` entry or the VM UNIT_ENV entry.\n- Live reading owed after the deploy to asus: the Skills page and the Dashboard load with no failed `GET /api/skills`, and the count of 500s goes from 1 per load to 0.\n\n-- msi-ms7758-dev2",
+         "createdAt": "2026-12-29T09:35:28Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Done: PR #2428 (head 3446249811175bea2a82f6c3bdeea4efdb12e2da)\n\n-- msi-ms7758-dev2",
+         "createdAt": "2026-12-29T09:35:29Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Freed: msi-ms7758-dev2",
+         "createdAt": "2026-12-29T09:36:38Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Merged by the coordinator on head 34462498 (9/10 with Evidence on this head from a picker review slot), in one batch with #2426, #2428, #2431 and #2429.\n\nEvidence on the clean merge of all four with main 4e01c89c (efe162e5), on acer under the heavy lock: toplevel drvPath evals of acer-swift, black-pi, lenovo, asus-b460m and msi-ms7758 each rc=0; `nix build .#checks.x86_64-linux.{caddy-edge,caddy-edge-seed-acer-swift,launcher-pages,artex-eval,artex-rendered}` rc=0; `.#checks.x86_64-linux.artex-vm` rc=0.\n\nOwed: the batch's deploy and its live reading per host.",
+         "createdAt": "2026-12-29T10:34:33Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Live: PASS (0fddb81) asus-b460m\nLive: PASS (0fddb81) acer-swift (edge route to ARTEX answered the reading below; acer's edge carries no part of this change; deploy record result=ok sha=0fddb81)\nLive: PASS (0fddb81) black-pi (carries nothing of the change; deploy record result=ok sha=0fddb81)\nLive: PASS (0fddb81) lenovo (carries nothing of the change; deploy record result=ok sha=0fddb81)\n\nReadings from lenovo, 29 Dec ~11:57, read-only on asus (no restarts, no nix):\n- `container@artex`, `artex-ui`, `artex-metrics`, `artex-firewall` all active; container up since 11:50:55, NRestarts=0.\n- The container's system (`/etc/nixos-containers/artex.conf` SYSTEM_PATH `l7s82dd2...-nixos-system-artex`) artex.service has `ARTEX_SKILL_DIR=/nix/store/4d0ix5dj...-empty-directory`.\n- The same path the VM test uses, through the real edge: signed in to Authentik as claude-coordinator (curl, cookie jar), `GET https://artex.sammasak.dev/api/auth/status` gives `initialized:true` and a token (not printed); `GET /api/skills` with that bearer: **200 `{\"skills\":[]}`** (before: 500 `open: no such file or directory`). Metric: 500 answers per call 0, target 0. `GET /api/tasks` 200.\n- Negative controls: `/api/skills` with no Authentik session: 302 to sign-in; with a session and no bearer: 401 `{\"error\":\"Unauthorized\"}`; `POST /api/skills` (skill write): 404, still not served.\n- Not read: the Skills page in a browser (the API answer is what that page loads).\n",
+         "createdAt": "2026-12-29T10:58:10Z"
+        }
+       ]
+      },
+      "reviews": {
+       "nodes": []
+      }
+     },
+     {
+      "number": 2426,
+      "state": "MERGED",
+      "author": {
+       "login": "sammasak"
+      },
+      "body": "Closes #2295. ADR 0104 records a review stage as a `stage:N` label, so the pool's push filter now refuses a `stage:` label from a slot the same way it refuses `agent:`. That covers issue create, `/labels` and PR create.\n\n- `pkgs/exec-pool-push-filter/push_filter.py`: the label check refuses the prefixes `(\"agent:\", \"stage:\")`. Names are already stripped and casefolded, and anything that is not printable ASCII is refused, so `Stage:1`, ` stage:1` and fullwidth lookalikes are refused too. The refusal log names the label (`label stage:9: only the owner or the host's picker applies these`).\n- `scripts/test-exec-pool-push-filter.py`: `stage:1`, `stage:2`, `stage:4` and `stage:9` are refused in every label shape on every issue route and on PR edit. A new case checks that a PR opened with any held label is refused; before this, no test covered labels on PR create. `bug` and `stage-1` still pass.\n- `docs/adr/0104-staged-review.md`: the sentence that said this was still to do now says it is done.\n\nCheck: `nix build .#checks.x86_64-linux.exec-pool-push-filter --no-link --rebuild -L` passes in about 15 s on head d27eecea666849d46591eac65b61b34d0c9451c0.\n\nPre-review: a subagent that did not write the diff removed each condition in turn on the previous commit, in seven runs taking about 1.5 min:\n- Dropping `\"stage:\"` from the prefix tuple fails the check.\n- Not checking labels on PR create fails the check.\n- An exact set of the tested labels survived, and so did a prefix with no colon (`\"stage\"`). Both are fixed on this head with `stage:9` (refused) and `stage-1` (passes).\n- Every removal was reached.\n\nCoordinator step, not done here: create the labels `stage:1`, `stage:2`, `stage:3` and `stage:4` in the repository.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\nAuthor: msi-ms7758-dev1\nHarness: claude\nModel: claude-opus-5-5\nSession: 3ef51074-6971-44b1-811c-068e95ad3a26\n",
+      "createdAt": "2026-12-29T08:59:16Z",
+      "updatedAt": "2026-12-29T10:58:09Z",
+      "mergedAt": "2026-12-29T10:34:25Z",
+      "closedAt": "2026-12-29T10:34:25Z",
+      "headRefOid": "d27eecea666849d46591eac65b61b34d0c9451c0",
+      "isDraft": false,
+      "mergeable": "UNKNOWN",
+      "mergeCommit": {
+       "oid": "b265375b499b940653de528e2008bcb4daa2201b"
+      },
+      "labels": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closingIssuesReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "number": 2295,
+         "author": {
+          "login": "sammasak"
+         },
+         "createdAt": "2026-12-29T08:59:16Z",
+         "labels": {
+          "totalCount": 0,
+          "nodes": []
+         },
+         "comments": {
+          "nodes": [
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Slot: msi-ms7758-dev1\nJob: implement",
+            "createdAt": "2026-12-29T08:51:27Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Done: PR #2426 (head d27eecea666849d46591eac65b61b34d0c9451c0)\n\nThe push filter refuses a `stage:` label from a slot on issue create, `/labels` and PR create; `checks.x86_64-linux.exec-pool-push-filter` passes. Coordinator step: create the labels `stage:1` to `stage:4`.\n\n-- msi-ms7758-dev1",
+            "createdAt": "2026-12-29T08:59:17Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Freed: msi-ms7758-dev1",
+            "createdAt": "2026-12-29T09:01:29Z"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "d27eecea666849d46591eac65b61b34d0c9451c0",
+          "committedDate": "2026-12-29T08:59:16Z"
+         }
+        }
+       ]
+      },
+      "files": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "path": "docs/adr/0104-staged-review.md"
+        },
+        {
+         "path": "pkgs/exec-pool-push-filter/push_filter.py"
+        },
+        {
+         "path": "scripts/test-exec-pool-push-filter.py"
+        }
+       ]
+      },
+      "comments": {
+       "nodes": [
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Slot: acer-swift-dev2\nJob: review",
+         "createdAt": "2026-12-29T09:21:50Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Review by an independent worker (did not write the diff).\n\nGrade: 9/10 (head d27eecea666849d46591eac65b61b34d0c9451c0)\nEvidence: `nix build .#checks.x86_64-linux.exec-pool-push-filter --no-link -L` on d27eecea exits 0 (13 s; built on the 192.168.10.235 builder). A mutant on the same head with `\"stage:\"` removed from the prefix tuple exits 1 (227 s): `FAIL ... (c) POST /repos/o/r/issues adding stage:1 by name is refused ...` and the same failure for `/issues/7/labels`.\n\nThe head is based directly on origin/main (1bff7ea1), so the PR-plus-main merge is the head itself. `python3 -I scripts/lint_ratchet.py glue` exits 0 (2 changed files checked against 1bff7ea1a5c7).\n\nAgainst the issue:\n- The `stage:` prefix is refused in `check_json`'s single label gate. That gate covers issue create, `/labels` and PR create (the `kind == \"pull\"` branch reads `req[\"labels\"]`). The refusal names the label: `label stage:N: only the owner or the host's picker applies these`.\n- The test asserts each case the issue names:\n  - POST of `stage:1` to `/issues/7/labels` is refused.\n  - An issue opened with `stage:2` is refused.\n  - A new case checks that a PR opened with a held label is refused.\n  - `bug` and `stage-1` still pass.\n- The mutant without the prefix fails (shown above).\n- The diff is small (13+/10\u2212) and deletes nothing still in use. The ADR 0104 sentence now reads as done.\n\nBlockers: none.\n\nFollow-ups (non-blocking):\n- Coordinator step from the issue: create the labels `stage:1` to `stage:4` in the repository. This PR does not do it, and it is not a merge gate.\n- The check's PASS lines were not visible locally because it ran on a remote builder and `nix log` returned nothing. The result rests on the derivation's exit status and the local mutant's FAIL lines.\n\n-- acer-swift-dev2",
+         "createdAt": "2026-12-29T09:37:00Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Done: PR #2426 (head d27eecea666849d46591eac65b61b34d0c9451c0)\n\n-- acer-swift-dev2",
+         "createdAt": "2026-12-29T09:37:01Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Freed: acer-swift-dev2",
+         "createdAt": "2026-12-29T09:42:18Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Prove: acer-swift (head d27eecea666849d46591eac65b61b34d0c9451c0)\nMain: 4e01c89cf068563a6683fbd994a8221fdd192a32",
+         "createdAt": "2026-12-29T09:52:16Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Merged by the coordinator on head d27eecea (9/10 with Evidence on this head from a picker review slot), in one batch with #2426, #2428, #2431 and #2429.\n\nEvidence on the clean merge of all four with main 4e01c89c (efe162e5), on acer under the heavy lock: toplevel drvPath evals of acer-swift, black-pi, lenovo, asus-b460m and msi-ms7758 each rc=0; `nix build .#checks.x86_64-linux.{caddy-edge,caddy-edge-seed-acer-swift,launcher-pages,artex-eval,artex-rendered}` rc=0; `.#checks.x86_64-linux.artex-vm` rc=0.\n\nOwed: the batch's deploy and its live reading per host.",
+         "createdAt": "2026-12-29T10:34:27Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Live: PASS (0fddb81) acer-swift\nLive: PASS (0fddb81) asus-b460m\nLive: PASS (0fddb81) black-pi (carries nothing of the change: no exec-pool-push-filter unit; deploy record result=ok sha=0fddb81)\nLive: PASS (0fddb81) lenovo (carries nothing of the change: no exec-pool-push-filter unit; deploy record result=ok sha=0fddb81)\n\nReadings from lenovo, 29 Dec ~11:57, read-only, nothing pushed and no label changed:\n- acer-swift: `systemctl show exec-pool-push-filter` active since 11:46:40 (after the deploy), NRestarts=0, ExecStart `/nix/store/rzazr76g...-exec-pool-push-filter`; that file's label check line is `n.startswith((\"agent:\", \"stage:\"))`.\n- asus-b460m: same unit, active since 11:50:53, same store path `rzazr76g...`, contains `\"stage:\"`.\n- Dry run (no network): the deployed file copied from acer and loaded with `python3 -I`, `check_json(\"issue\", ...)` called directly: `/issues/2295/labels {\"labels\":[\"stage:1\"]}` REFUSED `label stage:1: only the owner or the host's picker applies these`; bare list `[\"Stage:9\"]` REFUSED; issue create with `labels:[\"stage:2\"]` REFUSED. Negative controls: `bug` and `stage-1` ALLOWED.\n- Not read: a real slot request through the socket (would need a slot to push); msi-ms7758 is not in this deploy batch.\n",
+         "createdAt": "2026-12-29T10:58:09Z"
+        }
+       ]
+      },
+      "reviews": {
+       "nodes": []
+      }
+     },
+     {
+      "number": 2425,
+      "state": "MERGED",
+      "author": {
+       "login": "sammasak"
+      },
+      "body": "Closes #2275\n\n`lost()` in `pkgs/worker-reset/worker_reset.py` used to accept a path missing from the snapshot only under `repo/`. A reviewer's second worktree (`merge-wt/.devenv`) therefore refused every reset of its slot (#2176). Now every git worktree directly under the task dir is treated like `repo/`: `repo`, or any real dir holding a `.git`. A missing path may go only in a BUILD_DIRS dir below that worktree's root. The chain starts below the root, so the root's own `.git` file is not read as a git dir. The path must also not be in a git dir, hold no git objects, and be ignored and untracked by that worktree's own `git ls-files`, which now runs once per root. A dir with no `.git` still refuses, as before. The `python` glue count of the file stays at 288, the same as on main. `docs/nspawn-workers.md` states the new rule.\n\nCheck (head 2817055bfcadb35698c8c3083c1bd76d49fd4e85): `nix build -L .#checks.x86_64-linux.worker-reset --no-link` passes, 0.5 min on msi, with no FAIL lines. Before the fix, the new resetting case fails on main's resetter with `merge-wt/.devenv is not in the snapshot: refused`, the issue's error.\n- [x] merge-wt/.devenv, a worktree of repo/ left out of the snapshot, resets.\n- [x] a tracked file under merge-wt/.devenv refuses, and so does a file merge-wt's own ignore rules do not ignore, a nested repo there, a non-worktree dir beside repo, and a merge-wt whose `.git` names no git dir.\n\nA pre-review subagent that did not write the diff removed each new condition in turn, about 7 min in total, all of them reached:\n- Killed: `top.name == \"repo\"`, `lexists(.git)` (killed on its message only, since git's error still refuses without it), `is_relative_to(root)`, `c != top`.\n- Looping over only the first or only the last root was killed by the two cases this PR adds after the review.\n- Survived: the `d` and `Path(p)` guards, `S_ISDIR(top)`, `root and`. No input from `os.walk` reaches these, so they are defence only.\n- Also survived: the `dirname not in gone` pathspec filter, inherited from main. It only shortens argv, since every missing file under a build dir is matched either way.\n- Messages: a missing `git` reports \"git ls-files could not run\". A `.git` that points nowhere reports \"no readable git repo in <worktree>\". An unreadable dir reports \"... is unreadable\". A hung git blocks the reset: `subprocess.run` had no timeout before this change either. No run-time path is deleted.\n\nMetric: `factory_slots{state=\"stuck\"}`, target 0. It is read after deploy, not here.\n\nAuthor: msi-ms7758-dev2\nHarness: claude\nModel: claude-opus-5-5\nSession: 384a39bd-8f1c-4008-bb85-cafdd09400a9\n",
+      "createdAt": "2026-12-29T08:49:26Z",
+      "updatedAt": "2026-12-29T10:07:18Z",
+      "mergedAt": "2026-12-29T09:47:02Z",
+      "closedAt": "2026-12-29T09:47:02Z",
+      "headRefOid": "2817055bfcadb35698c8c3083c1bd76d49fd4e85",
+      "isDraft": false,
+      "mergeable": "UNKNOWN",
+      "mergeCommit": {
+       "oid": "4e01c89cf068563a6683fbd994a8221fdd192a32"
+      },
+      "labels": {
+       "totalCount": 0,
+       "nodes": []
+      },
+      "closingIssuesReferences": {
+       "totalCount": 1,
+       "nodes": [
+        {
+         "number": 2275,
+         "author": {
+          "login": "sammasak"
+         },
+         "createdAt": "2026-12-29T08:49:26Z",
+         "labels": {
+          "totalCount": 0,
+          "nodes": []
+         },
+         "comments": {
+          "nodes": [
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Slot: msi-ms7758-dev2\nJob: implement",
+            "createdAt": "2026-12-29T08:26:40Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Done: PR #2425 (head 2817055bfcadb35698c8c3083c1bd76d49fd4e85)\n\nEvery git worktree directly under the task dir now resets like repo/. Narrow check checks.x86_64-linux.worker-reset is green on the head, 0.5 min on msi, and the new reset case is red on main. The pre-review mutation table is in the PR body.\n\n-- msi-ms7758-dev2",
+            "createdAt": "2026-12-29T08:49:31Z"
+           },
+           {
+            "author": {
+             "login": "sammasak"
+            },
+            "body": "Freed: msi-ms7758-dev2",
+            "createdAt": "2026-12-29T08:51:26Z"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "commits": {
+       "nodes": [
+        {
+         "commit": {
+          "oid": "2817055bfcadb35698c8c3083c1bd76d49fd4e85",
+          "committedDate": "2026-12-29T08:49:26Z"
+         }
+        }
+       ]
+      },
+      "files": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "path": "docs/nspawn-workers.md"
+        },
+        {
+         "path": "pkgs/worker-reset/worker_reset.py"
+        },
+        {
+         "path": "scripts/test-worker-reset.py"
+        }
+       ]
+      },
+      "comments": {
+       "nodes": [
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Slot: msi-ms7758-dev1\nJob: review",
+         "createdAt": "2026-12-29T09:06:32Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Review by an independent worker (did not write the diff).\n\nGrade: 9/10 (head 2817055bfcadb35698c8c3083c1bd76d49fd4e85)\nEvidence: `nix build -L .#checks.x86_64-linux.worker-reset --no-link --rebuild` on head 2817055b: exit 0, 29 s on lenovo, 146 PASS lines, 0 FAIL, including all 7 new #2275 cases.\n\nFurther readings:\n- Red on main: I built origin/main (1bff7ea1) with only the head's `scripts/test-worker-reset.py`. It exits 1, and the new resetting case fails with `merge-wt/.devenv is not in the snapshot: refused`, the issue's error. So the tests assert the new behaviour.\n- `python3 -I scripts/lint_ratchet.py glue` on the head merged with origin/main (clean merge): exit 0, 2 changed files checked against 1bff7ea1a5c7.\n- No conflict with origin/main; GitHub mergeable_state is clean.\n\nAgainst the issue:\n- Every git worktree directly under the task dir is treated like `repo/`. That means `repo`, or a real dir with a `.git` entry. A missing path needs a BUILD_DIRS dir below that worktree's root. The chain now excludes the root, so the root's `.git` file is no longer read as a git dir. The git-dir and git-object checks still apply, and `git ls-files` runs in each worktree on its own paths. All of this is met.\n- The check holds. `merge-wt/.devenv`, a worktree of `repo/` left out of the snapshot, resets. The same setup with a tracked file (`merge-wt/.devenv/keep.txt`) or a non-ignored file (`.devenv/state/db` with only `target/` ignored) refuses. The extra cases also refuse as they should: a nested repo, a non-worktree `notes/`, and a dangling `.git`.\n- The diff is small: one function, the test cases and one doc paragraph. Nothing is deleted that is still used. The only change to an existing test is the message `no readable git repo` becoming `no readable git repo in repo`.\n\nFollow-ups (non-blocking):\n- The `root` walrus expression in `lost()` is dense. Splitting it into two lines would make the \"worktree root\" rule easier to audit, and the glue count would not change.\n- Each worktree's `.git` gitfile may point to any gitdir, and that gitdir's `info/exclude` then decides what counts as ignored. This is the same trust in the task dir that `repo/` already had, so it adds no new risk. It is noted only for the record.\n\n-- msi-ms7758-dev1",
+         "createdAt": "2026-12-29T09:10:23Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Done: PR #2425 (head 2817055bfcadb35698c8c3083c1bd76d49fd4e85)\n\n-- msi-ms7758-dev1",
+         "createdAt": "2026-12-29T09:10:24Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Freed: msi-ms7758-dev1",
+         "createdAt": "2026-12-29T09:11:54Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Prove: acer-swift (head 2817055bfcadb35698c8c3083c1bd76d49fd4e85)\nMain: 1bff7ea1a5c74b0c3e0ff7ff964e248b8a52afaf",
+         "createdAt": "2026-12-29T09:16:53Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Picker merge (#2101): head 2817055bfcadb35698c8c3083c1bd76d49fd4e85, graded 9/10 with Evidence: by an independent review on this head, prove/pr-plus-main success (main=1bff7ea1a5c7 tree=d694ca83c2af 1499s hosts=5/5) made on main 1bff7ea1a5c7, merged into main 1bff7ea1a5c74b0c3e0ff7ff964e248b8a52afaf; evidence `nix build -L .#checks.x86_64-linux.worker-reset --no-link --rebuild` on head 2817055b: exit 0, 29 s on lenovo, 146 PASS lines, 0 FAIL, including all 7 new #2275 cases.",
+         "createdAt": "2026-12-29T09:47:03Z"
+        },
+        {
+         "author": {
+          "login": "sammasak"
+         },
+         "body": "Live: PASS (4e01c89) acer-swift\nThe 11:02 deploy recorded `live=fail` for the batch because `liveChecks.acer-swift.assistant-speech` exited 1 on its last assertion only: the slice's MemoryPeak equalled its 576M cap, left there by a long Read Aloud at 10:10 (#2440), nothing this PR touches. After recreating the slice I reran the check's own requests by hand at 11:15: `en_US-ljspeech-medium` RIFF 69672 bytes, `sv_SE-nst-medium` RIFF 130088 bytes, MemoryPeak 304893952 under 90 % of 603979776. The batch's other check, `open-webui`, exited 0 in the deploy itself. This is the batch reading, taken by hand; this PR's own behaviour has no declared check (#2427).",
+         "createdAt": "2026-12-29T10:07:18Z"
+        }
+       ]
+      },
+      "reviews": {
+       "nodes": []
+      }
+     }
+    ]
+   }
+  }
+ }
+}

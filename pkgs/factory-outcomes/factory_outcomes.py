@@ -200,7 +200,18 @@ METRICS = {
     "factory_wip_batches_total": "factory_wip_batches summed over the hosts, the rule 7 WIP count.",
     "factory_review_head_wait_seconds": "Seconds from the commit time of the head the newest verdict names to that "
     "verdict: how long a ready head waited for its grade.",
-    "factory_pr_merged_by": "1 per merged PR, by picker when a Picker merge comment is on it, else coordinator.",
+    "factory_pr_merged_by": "Legacy (#2320): 1 per merged PR, by picker when a Picker merge comment is on it, else "
+    "coordinator; a copied comment counts. Who merged: factory_pr_merge_actor.",
+    "factory_pr_merge_actor": "1 per merged PR: picker only on the picker unit's own journal merge of the PR's head "
+    "and its matching Picker merge receipt, coordinator when the journal covers the merge and holds neither, else "
+    "unknown.",
+    "factory_merges": "PRs merged in the --days window, by merge actor.",
+    "factory_deliveries": "Deploy-repository PRs merged in the --days window, one per PR and landed sha: unattended "
+    "(picker merge, no intervention, every source read, each target's own Live-check passed on a revision holding the "
+    "merge), assisted (an intervention seen), unverified, unknown (a source missing) or excluded (before "
+    "--live-since).",
+    "factory_delivery_interventions": "factory_deliveries PRs with an intervention of the kind before their delivery.",
+    "factory_delivery_gaps": "factory_deliveries PRs whose hands-off claim lacks the source.",
     "factory_pr_hand_live_markers": "Live: PASS|FAIL lines on a deploy-repository PR merged since --live-since: each "
     "a reading posted by hand.",
     "factory_pr_merge_to_live_seconds": "Seconds from the merge to the host's verified live reading.",
@@ -238,7 +249,8 @@ METRICS = {
     "factory_pool_recent_branch_without_pr_oldest_seconds": "Age of the oldest such branch whose head commit is "
     "younger than 14 days, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
-    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
+    "factory_unattended_merges_total": "Legacy (#2285), not who merged nor a delivery (factory_deliveries): merged PRs "
+    "whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
     "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
     "from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own comments "
     "and reviews to the merge are such comments too.",
@@ -280,6 +292,29 @@ PICKED = "Picker merge (#2101)"
 SIGNED = re.compile(r"-- [a-z0-9]+(?:-[a-z0-9]+)*-(?:dev|pi)[0-9]+[ \t]*")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
 REVIEWING = re.compile(r"Slot: (\S+)\nJob: review\s*")
+PICKER_UNIT = "factory-pick.service"
+PICKER_GREP = r'^factory-transition machine=work-item .* event=merge |"do": "(?:merge|comment)"'
+MERGED = re.compile(r"factory-transition machine=work-item from=\S+ to=\S+ event=merge item=(\S+#[0-9]+) by=picker "
+                    r"result=transition")
+RECEIPT = re.compile(rf"{re.escape(PICKED)}: head ([0-9a-f]{{40}}),")
+HAND_MERGE = re.compile(r"(?:Coordinator merge|Merged by the coordinator)\b")
+PROVED = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)")
+SUDO_QUERY = '{job="host-journal"} |= "COMMAND="'
+SUDO = re.compile(r"\s*(\S+) : .*?\bCOMMAND=(.*)")
+SUDO_LIMIT = 5000
+AUTOMATED = frozenset({"deploy"})
+ACTIONS = (("slot_reset", re.compile(r".*(?:worker-reset|\bsystemctl\b.*\b"
+                                     r"(?:worker-|dev-env|container@|systemd-nspawn@)).*")),
+           ("recovery", re.compile(r".*(?:nixos-rebuild|switch-to-configuration|--rollback"
+                                   r"|\bsystemctl\b.*\b(?:start|restart)\b.*\bdeploy-).*")),
+           ("gate_stop", re.compile(r".*\bsystemctl\b.*\b(?:stop|kill|restart|disable|mask)\b"
+                                    r".*(?:flake-check|prove|factory-pick|check-commit|gate).*")))
+KINDS = ("hand_merge", "hand_proof", "hand_reading", "steering", "gate_stop", "slot_reset", "recovery")
+GAPS = ("actor", "picker_journal", "sudo_journal", "deploy_journal", "thread", "claim")
+VERDICTS = ("unattended", "assisted", "unverified", "unknown", "excluded")
+ACTORS = ("picker", "coordinator", UNKNOWN)
+MERGE_GAP = 900.0
+SUDO_STEP, SUDO_LAG = 6 * 3600.0, 120.0
 
 
 @dataclass(frozen=True)
@@ -867,6 +902,9 @@ class State:
     counters: dict[str, float] = field(default_factory=dict)
     unattended: dict[str, float] = field(default_factory=dict)
     same: set[str] = field(default_factory=set)
+    sudo: list[tuple[float, str, str, str]] = field(default_factory=list)
+    sudo_from: float | None = None
+    sudo_through: float | None = None
 
 
 @dataclass(frozen=True)
@@ -917,7 +955,11 @@ def load_state(path: pathlib.Path) -> State:
                      {typed(m, str) for m in typed(data.get("breached") or [], list)},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("counters") or {}, dict).items()},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()},
-                     {typed(k, str) for k in typed(data.get("same") or [], list)})
+                     {typed(k, str) for k in typed(data.get("same") or [], list)},
+                     [(float(typed(t, NUM)), typed(h, str), typed(k, str), typed(c, str))
+                      for t, h, k, c in (typed(x, list) for x in typed(data.get("sudo") or [], list))],
+                     *(None if v is None else float(typed(v, NUM)) for v in (data.get("sudo_from"),
+                                                                              data.get("sudo_through"))))
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
@@ -926,7 +968,8 @@ def load_state(path: pathlib.Path) -> State:
 def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
-                       "unattended": state.unattended, "same": sorted(state.same)}, sort_keys=True)
+                       "unattended": state.unattended, "same": sorted(state.same), "sudo": state.sudo,
+                       "sudo_from": state.sudo_from, "sudo_through": state.sudo_through}, sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -1019,6 +1062,229 @@ def live_on(pr: dict[str, Any], markers: list[Live], host: str, loop: Loop) -> t
     return stamp, stamp is None and failed is not None
 
 
+@dataclass(frozen=True)
+class Picker:
+    first: float | None
+    merges: dict[str, list[tuple[float, str]]]
+    comments: dict[str, set[str]]
+
+
+def picker_journal(since: float) -> list[tuple[float, str]] | None:
+    """(time, MESSAGE) of the picker unit's merge and comment steps and merge transitions since `since`, kept only when
+    journald's trusted _SYSTEMD_USER_UNIT and _UID, which no client sets, are the picker unit's and this user's; None
+    when journalctl fails or prints what is not JSON."""
+    uid = str(os.getuid())
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "--output-fields=MESSAGE,_SYSTEMD_USER_UNIT,_UID",
+           f"_SYSTEMD_USER_UNIT={PICKER_UNIT}", f"_UID={uid}", "--case-sensitive=true", f"--grep={PICKER_GREP}",
+           f"--since=@{int(since)}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 30))
+        if r.returncode != 0 and (r.stdout.strip() or r.stderr.strip()):
+            raise OSError(f"rc {r.returncode}: {r.stderr.strip()[-300:]}")
+        entries = [typed(json.loads(line), dict) for line in r.stdout.splitlines() if line.strip()]
+        return [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries
+                if e.get("_SYSTEMD_USER_UNIT") == PICKER_UNIT and e.get("_UID") == uid
+                and isinstance(e.get("MESSAGE"), str)]
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
+        print(f"factory-outcomes: picker journal: {e}", file=sys.stderr)
+        return None
+
+
+def picker(lines: list[tuple[float, str]]) -> Picker:
+    """A merge is a merge step (do=merge, its item and sha) whose picker transition (event=merge, the same item)
+    follows within MERGE_GAP s, at the step's time; a comment is a comment step's body; first is the oldest line."""
+    merges: dict[str, list[tuple[float, str]]] = {}
+    comments: dict[str, set[str]] = {}
+    pending: dict[str, tuple[float, str]] = {}
+    for at, msg in sorted(lines):
+        if m := MERGED.fullmatch(msg.strip()):
+            step = pending.pop(m.group(1), None)
+            if step and 0 <= at - step[0] <= MERGE_GAP:
+                merges.setdefault(m.group(1), []).append(step)
+            continue
+        try:
+            s = json.loads(msg)
+        except ValueError:
+            continue
+        if not isinstance(s, dict) or not isinstance(s.get("item"), str):
+            continue
+        if s.get("do") == "merge" and isinstance(s.get("sha"), str):
+            pending[s["item"]] = (at, s["sha"].lower())
+        elif s.get("do") == "comment" and isinstance(s.get("body"), str):
+            comments.setdefault(s["item"], set()).add(s["body"].strip())
+    return Picker(min((at for at, _ in lines), default=None), merges, comments)
+
+
+def merge_actor(pr: dict[str, Any], key: str, pk: Picker | None) -> tuple[str, str]:
+    """picker when the picker journal reaches back to the merge, holds the picker's merge of the PR's head within
+    MERGE_GAP s of GitHub's merge time, and every Picker merge receipt on the PR is one the picker posted naming that
+    head; coordinator when the journal reaches back and the PR has neither; else unknown, with the reason."""
+    merged, head = epoch(pr["mergedAt"]), (pr.get("headRefOid") or "").lower()
+    if pk is None:
+        return UNKNOWN, "picker journal unread"
+    if pk.first is None or pk.first > merged:
+        return UNKNOWN, "picker journal does not reach back to the merge"
+    bodies = [(c.get("body") or "").strip() for c in thread(pr) if (c.get("body") or "").startswith(PICKED)]
+    events = pk.merges.get(key, [])
+    if not bodies and not events:
+        return "coordinator", "no picker merge in the journal and no receipt"
+    sent = pk.comments.get(key, set())
+    on_head = [at for at, sha in events if head and sha == head and abs(at - merged) <= MERGE_GAP]
+    posted = [b for b in bodies if b in sent and (m := RECEIPT.match(b)) and m.group(1) == head]
+    if on_head and bodies and len(posted) == len(bodies):
+        return "picker", f"picker journal merge of {head} at {on_head[0]:.0f}, its receipt posted by the picker"
+    return UNKNOWN, (f"conflicting: {len(on_head)} of {len(events)} journal merges on the head at the merge, "
+                     f"{len(posted)} of {len(bodies)} receipts posted by the picker")
+
+
+def sudo_actions(loki: str, start: float, end: float) -> list[tuple[float, str, str, str]] | None:
+    """(time, host, kind, command) of each sudo COMMAND= line in Loki's host journals from `start` to `end` by a user
+    not in AUTOMATED, of a kind in ACTIONS; None when Loki fails or answers SUDO_LIMIT lines (cut)."""
+    q = urllib.parse.urlencode({"query": SUDO_QUERY, "start": str(int(start * 1e9)), "end": str(int(end * 1e9)),
+                                "limit": str(SUDO_LIMIT), "direction": "forward"})
+    try:
+        with urllib.request.urlopen(f"{loki}/loki/api/v1/query_range?{q}", timeout=budget([loki, q], 20)) as r:
+            streams = json.loads(r.read())["data"]["result"]
+        rows = [(int(ts) / 1e9, str(s["stream"].get("host", "")), str(line))
+                for s in streams for ts, line in s["values"]]
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, subprocess.TimeoutExpired) as e:
+        print(f"factory-outcomes: sudo journal {loki}: {e}", file=sys.stderr)
+        return None
+    if len(rows) >= SUDO_LIMIT:
+        print(f"factory-outcomes: sudo journal {loki}: {len(rows)} lines, cut at {SUDO_LIMIT}", file=sys.stderr)
+        return None
+    found = []
+    for at, host, line in rows:
+        m = SUDO.match(line)
+        if m and m.group(1) not in AUTOMATED:
+            kind = next((k for k, rx in ACTIONS if rx.fullmatch(m.group(2))), None)
+            if kind:
+                found.append((at, host, kind, m.group(2).strip()))
+    return found
+
+
+def read_sudo(state: State, loki: str | None, now: float) -> bool:
+    """Read the next SUDO_STEP s of sudo lines after state.sudo_through (the first read starts SUDO_STEP s before now)
+    up to SUDO_LAG s before now into state.sudo, the covered span [sudo_from, sudo_through] moved on only by a whole
+    read; actions older than `sudo_from` are dropped. False when Loki is not given or the read failed."""
+    if not loki:
+        return False
+    stop = now - SUDO_LAG
+    start = state.sudo_through if state.sudo_through is not None else stop - SUDO_STEP
+    end = min(stop, start + SUDO_STEP)
+    if end <= start:
+        return True
+    got = sudo_actions(loki, start, end)
+    if got is None:
+        return False
+    state.sudo_from = start if state.sudo_from is None else state.sudo_from
+    state.sudo = sorted({*state.sudo, *got})
+    state.sudo_through = end
+    return True
+
+
+def reading(pr: dict[str, Any], host: str, loop: Loop, clone: pathlib.Path) -> dict[str, Any]:
+    """The host's own reading of the merge from its .live entry for the PR: pass only for an entry naming its own
+    Live-check (not the batch's), result pass, at or after the merge, on a sha holding the merge, with no live=fail of a
+    batch holding the merge in its span after it; with the first batch whose span holds the merge."""
+    merge, merged = ((pr.get("mergeCommit") or {}).get("oid") or "").lower(), epoch(pr["mergedAt"])
+    spans = [b for b in loop.batches.get(host, []) if merge in b.span]
+    row: dict[str, Any] = {"batch": spans[0].sha if spans else None}
+    entry = loop.checks.get(host, {}).get(str(pr["number"]))
+    if not isinstance(entry, dict):
+        return row | {"result": "missing"}
+    at, sha, check = entry.get("at"), str(entry.get("sha") or "").lower(), entry.get("check")
+    row |= {"sha": sha, "check": check, "at": at, "reading": entry.get("result")}
+    if not isinstance(at, NUM) or isinstance(at, bool) or entry.get("result") not in ("pass", "fail", "unknown"):
+        return row | {"result": "unknown"}
+    if entry["result"] != "pass":
+        return row | {"result": "fail" if entry["result"] == "fail" else "unverified"}
+    if not isinstance(check, str) or check in ("", "batch"):
+        return row | {"result": "no_check"}
+    held = contained(clone, merge, sha)
+    if held is None:
+        return row | {"result": "unknown"}
+    if not held or float(at) < merged:
+        return row | {"result": "stale"}
+    if any(b.live == "fail" and b.at > float(at) for b in spans):
+        return row | {"result": "fail"}
+    return row | {"result": "pass"}
+
+
+def interventions(pr: dict[str, Any], issue: list[dict[str, Any]], key: str, pk: Picker | None,
+                  actions: list[tuple[float, str, str, str]], start: float, end: float) -> dict[str, list[str]]:
+    """The interventions of KINDS up to `end`: on the PR and on the closing issue from its claim (`issue`), a Live: line
+    is a hand reading, a Prove: line the picker journal reaches and does not hold or a Prove-retry: without one for its
+    head a hand proof, a
+    coordinator merge comment a hand merge, and any other comment that is not one the picker posted, a Picker merge
+    receipt (merge_actor reads it), machine lines or slot-signed a steer; a sudo action from `start` its kind."""
+    found: dict[str, list[str]] = {}
+    sent = set() if pk is None else pk.comments.get(key, set())
+    proved: set[str] = set()
+    for c in sorted([*thread(pr), *issue], key=lambda c: c.get("createdAt") or ""):
+        body, at = (c.get("body") or "").strip(), c.get("createdAt") or ""
+        if not body or not at or epoch(at) > end:
+            continue
+        kind = None
+        if LIVE.search(body):
+            kind = "hand_reading"
+        elif m := PROVED.match(body):
+            if m.group(1) == "Prove" and body in sent or m.group(1) == "Prove-retry" and m.group(2) in proved:
+                proved.add(m.group(2))
+            elif pk is not None and pk.first is not None and pk.first <= epoch(at):
+                kind = "hand_proof"
+        elif HAND_MERGE.match(body):
+            kind = "hand_merge"
+        elif not (body in sent or body.startswith(PICKED) or SIGNED.fullmatch(body.split("\n")[-1])
+                  or all(MACHINE.fullmatch(line) for line in body.splitlines() if line.strip())):
+            kind = "steering"
+        if kind:
+            found.setdefault(kind, []).append(at)
+    for at_s, host, kind, cmd in actions:
+        if start <= at_s <= end:
+            found.setdefault(kind, []).append(f"{host} {at_s:.0f} {cmd[:160]}")
+    return found
+
+
+def delivery(repo: str, owner: str, pr: dict[str, Any], pk: Picker | None, state: State, loop: Loop,
+             clone: pathlib.Path, live_since: float, deploy_read: bool, now: float) -> dict[str, Any]:
+    """One evidence row of a merged deploy-repository PR and its verdict: excluded when merged before --live-since,
+    assisted on any intervention, unknown when a source of GAPS is missing, unattended when the picker merged it and
+    every target its files reach (but one whose deploy kept the toplevel drvPath) has its own passing reading, else
+    unverified."""
+    number, merged = str(pr["number"]), epoch(pr["mergedAt"])
+    key = f"{owner}/{repo}#{number}"
+    who, why = merge_actor(pr, key, pk)
+    refs = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
+    said = sorted(((refs[0].get("comments") or {}).get("nodes") or []) if refs else [],
+                  key=lambda c: c.get("createdAt") or "")
+    claim = next((i for i, c in enumerate(said) if CLAIMED.search(c.get("body") or "") and c.get("createdAt")), None)
+    start = epoch(said[claim]["createdAt"]) if claim is not None else epoch(pr["createdAt"])
+    owed = sorted(h for h in reached(pr, loop.targets) if f"{repo}#{number}@{h}" not in state.same)
+    hosts = {h: reading(pr, h, loop, clone) for h in owed}
+    passed = [float(r["at"]) for r in hosts.values() if r["result"] == "pass"]
+    done = max(passed, default=merged) if len(passed) == len(hosts) else None
+    kinds = interventions(pr, said[claim:] if claim is not None else [], key, pk, state.sudo, start,
+                          now if done is None else done)
+    if who == "coordinator":
+        kinds.setdefault("hand_merge", []).insert(0, why)
+    gaps = [g for g, missing in (
+        ("actor", who == UNKNOWN), ("picker_journal", pk is None or pk.first is None or pk.first > start),
+        ("sudo_journal", state.sudo_from is None or state.sudo_through is None or start < state.sudo_from
+         or (start if done is None else done) > state.sudo_through),
+        ("deploy_journal", not deploy_read),
+        ("thread", any(len(n) >= 100 for n in ((pr.get("comments") or {}).get("nodes") or [],
+                                                (pr.get("reviews") or {}).get("nodes") or [], said))),
+        ("claim", claim is None)) if missing]
+    verdict = ("excluded" if merged < live_since else "assisted" if kinds else "unknown" if gaps
+               else "unattended" if done is not None and who == "picker" else "unverified")
+    was = state.items.get(item_key(repo, pr))
+    return {"repo": repo, "pr": int(number), "sha": ((pr.get("mergeCommit") or {}).get("oid") or "").lower(),
+            "merged": merged, "item": item_key(repo, pr), "item_state": was[1] if was else None, "actor": who,
+            "actor_evidence": why, "claimed": start, "hosts": hosts, "delivered": done, "interventions": kinds,
+            "gaps": gaps, "verdict": verdict}
+
+
 def write_atomic(path: pathlib.Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -1090,7 +1356,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
          clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
          kept: dict[str, str] | None = None, now: float | None = None,
-         staged: frozenset[str] = frozenset()) -> tuple[str, float, str] | None:
+         staged: frozenset[str] = frozenset(), actor: str | None = None) -> tuple[str, float, str] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
@@ -1127,6 +1393,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     picked = any((c.get("body") or "").startswith("Picker merge (") for c in comments)
     out.add("factory_pr_merged_by", 1, **lab, by="picker" if picked else "coordinator")
+    if actor is not None:
+        out.add("factory_pr_merge_actor", 1, **lab, actor=actor)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
         if key not in state.deployed and host not in staged and contained(clone, merge.lower(), sha):
@@ -1179,6 +1447,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--now")
     p.add_argument("--transitions", type=pathlib.Path)
+    p.add_argument("--evidence", type=pathlib.Path)
     p.add_argument("--max-pages", type=int, default=20)
     p.add_argument("--deadline-seconds", type=float, default=220)
     a = p.parse_args(argv)
@@ -1203,6 +1472,15 @@ def main(argv: list[str] | None = None) -> int:
     out.add("factory_outcomes_source_failed", 0 if lines is not None else 1, source="deploy-journal")
     loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)), epoch(a.await_since),
                 batches(clone, lines or []))
+    told = picker_journal(since)
+    pk = None if told is None else picker(told)
+    out.add("factory_outcomes_source_failed", 0 if pk is not None else 1, source="picker-journal")
+    if a.loki:
+        out.add("factory_outcomes_source_failed", 0 if read_sudo(state, a.loki, now.timestamp()) else 1,
+                source="sudo-journal")
+    state.sudo = [x for x in state.sudo if x[0] >= since]
+    rows: dict[tuple[str, int, str], dict[str, Any]] = {}
+    actors: dict[str, dict[str, int]] = {}
     merged: list[tuple[str, str, float, list[str]]] = []
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
@@ -1242,9 +1520,19 @@ def main(argv: list[str] | None = None) -> int:
             unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
                               for n in nodes if n.get("mergedAt")]
         prs = []
+        actors[repo] = dict.fromkeys(ACTORS, 0)
         for pr in nodes:
+            landed = pr.get("mergedAt") and (pr.get("mergeCommit") or {}).get("oid") and epoch(pr["mergedAt"]) >= since
+            who = merge_actor(pr, f"{a.owner}/{repo}#{pr['number']}", pk)[0] if landed else None
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
-                                 epoch(a.live_since), loop, held, kept=kept, now=now.timestamp(), staged=staged)))
+                                 epoch(a.live_since), loop, held, kept=kept, now=now.timestamp(), staged=staged,
+                                 actor=who)))
+            if who is not None:
+                actors[repo][who] += 1
+            if landed and repo == a.deploy_repo:
+                row = delivery(repo, a.owner, pr, pk, state, loop, clone, epoch(a.live_since),
+                               lines is not None and git_ok, now.timestamp())
+                rows[repo, row["pr"], row["sha"]] = row
             k = f"{repo}#{pr['number']}"
             if unattended(pr) and epoch(pr["mergedAt"]) >= since and k not in state.unattended:
                 state.unattended[k] = epoch(pr["mergedAt"])
@@ -1310,6 +1598,18 @@ def main(argv: list[str] | None = None) -> int:
         whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
                                  pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
+    for repo, by in sorted(actors.items()):
+        for who in ACTORS:
+            out.add("factory_merges", by[who], repo=repo, actor=who)
+    if a.deploy_repo in pulled:
+        counted = [r for r in rows.values() if r["verdict"] != "excluded"]
+        for v in VERDICTS:
+            out.add("factory_deliveries", sum(r["verdict"] == v for r in rows.values()), repo=a.deploy_repo, verdict=v)
+        for k in KINDS:
+            out.add("factory_delivery_interventions", sum(k in r["interventions"] for r in counted),
+                    repo=a.deploy_repo, kind=k)
+        for g in GAPS:
+            out.add("factory_delivery_gaps", sum(g in r["gaps"] for r in counted), repo=a.deploy_repo, gap=g)
     day = now.timestamp() - 86400
     for repo in sorted(pulled):
         out.add("factory_prs_merged_24h", sum(1 for r, _, t, _ in merged if r == repo and t >= day), repo=repo)
@@ -1322,6 +1622,8 @@ def main(argv: list[str] | None = None) -> int:
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, dump(state))
+        if a.evidence and a.deploy_repo in pulled:
+            write_atomic(a.evidence, json.dumps([rows[k] for k in sorted(rows)], indent=1, sort_keys=True) + "\n")
         emit_fired(fired, a.transitions)
         write_atomic(pathlib.Path(a.out), out.text())
     except OSError as e:
