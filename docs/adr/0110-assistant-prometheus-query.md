@@ -19,7 +19,12 @@ port rule: `prometheus-query?query=` and `prometheus-range?query=&range=&step=`,
 `curl` to `/api/v1/query` on black-pi. The request reaches curl only as environment variables that curl's
 `--variable %NAME` reads and `--expand-url-query` URL-encodes into the one `query` parameter, so no part of it becomes
 a path, a method or an argument. A range is the subquery `(<query>)[<range>:<step>]`, evaluated now, with range one of
-15m, 1h, 6h, 24h and step one of 1m, 5m, 15m, 1h (webhook trigger rules, 400 otherwise): at most 1440 points a series.
+15m, 1h, 6h, 24h and step one of 1m, 5m, 15m, 1h (webhook trigger rules, 400 otherwise): at most 1440 steps. The
+query itself may hold only range selectors of at most `[1h]` and no subquery or other bracket (a trigger rule), so it
+cannot widen the subquery's range or step, and a series contributes at most an hour of raw samples to each step
+(`offset` still moves that hour back); a label matcher whose regex has a bracket
+is refused with it. The samples one query loads are bounded only by Prometheus's own `--query.max-samples` (the
+default) and `timeout=15s`, under black-pi's MemoryMax.
 Prometheus's own `limit=100` bounds the series, `timeout=15s` the evaluation, curl's `--max-filesize 65536` and
 `--max-time 20` the answer; a cut or failed answer returns 500 with what curl got. The webhook unit may reach black-pi's
 address and nothing else off-host.
@@ -27,5 +32,7 @@ address and nothing else off-host.
 ## Consequences
 
 The model cannot reach Prometheus's write, OTLP or admin paths through the tool, and the assistant host stays the only
-caller (`tests/assistant-prometheus-vm.nix`). A query needing an absolute time range or a step outside the list is not
-expressible; Grafana stays the place for that.
+caller (`tests/assistant-prometheus-vm.nix`). A query needing an absolute time range, a step outside the list or a
+range selector over 1h is not expressible; Grafana stays the place for that. An expensive query over every series is
+still possible within 15 s; webhook caps no concurrency, so lowering `--query.max-samples` on black-pi is the next
+step if a reading shows Prometheus near its MemoryMax.

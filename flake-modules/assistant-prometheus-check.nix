@@ -28,7 +28,7 @@ in
         );
         assistant-prometheus-vm-method-seed = pkgs.testers.testBuildFailure' (
           seeded "assistant-prometheus-vm-method-seed" {
-            services.webhook.hooks.prometheus-query.http-methods = lib.mkForce [ ];
+            services.webhook.hooks.prometheus-range.http-methods = lib.mkForce [ ];
           } "assistant-prometheus-vm: POST answered"
         );
       };

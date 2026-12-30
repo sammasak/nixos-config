@@ -12,7 +12,7 @@ let
     lib.attrValues cfg.toolServers
   );
   loopback = m: lib.head m == "127.0.0.1";
-  ports = lib.unique (map lib.last (lib.filter loopback servers) ++ map toString cfg.backendPorts);
+  ports = map lib.last (lib.filter loopback servers) ++ map toString cfg.backendPorts;
   remote = lib.unique (lib.filter (m: !loopback m) servers);
   table = pkgs.writeText "assistant-port.nft" ''
     table inet assistant-port

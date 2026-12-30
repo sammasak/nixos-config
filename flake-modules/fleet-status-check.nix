@@ -76,7 +76,7 @@ let
           boot.serviceConfig.ExecStart or ""
         );
     in
-    windowed c != { } && lib.all lib.id (lib.mapAttrsToList held (windowed c));
+    lib.all lib.id (lib.mapAttrsToList held (windowed c));
   entries =
     c:
     map (e: e // { spec = builtins.fromJSON (e.spec or "null"); }) (

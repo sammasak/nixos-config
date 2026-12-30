@@ -117,6 +117,11 @@ acerPkgs.testers.runNixOSTest {
               f"assistant-prometheus-vm: the tool's answer differs from Prometheus: {got} {want}")
           print(f"PASS: prometheus_query answered {got['data']['result'][0]['metric']['version']}, as Prometheus does")
 
+      with subtest("a rate over a range selector up to 1h answers"):
+          code, out = tool("prometheus-query?" + q(query="rate(prometheus_http_requests_total[1h])"))
+          assert code == "200" and json.loads(out)["status"] == "success", f"assistant-prometheus-vm: a 1h rate was refused: {code} {out[:200]}"
+          print("PASS: rate(...[1h]) answers")
+
       with subtest("a range query answers a matrix ending now"):
           code, out = tool("prometheus-range?" + q(query="up", range="15m", step="1m"))
           got = json.loads(out)
@@ -140,18 +145,18 @@ acerPkgs.testers.runNixOSTest {
           print(f"PASS: a large answer stopped at {len(out)} bytes with {code}")
 
       with subtest("a range, step or query outside the bounds is refused"):
-          for params in (dict(query="up", range="48h", step="1m"), dict(query="up", range="1h", step="1s"),
+          for params in (dict(query="up)[15d:1s] or (up", range="1h", step="1m"), dict(query="up", range="48h", step="1m"), dict(query="up", range="1h", step="1s"),
                          dict(query="up", range="1h"), dict(range="1h", step="1m")):
               code, out = tool("prometheus-range?" + q(**params))
               assert code == "400" and "status" not in out, f"assistant-prometheus-vm: a range over the bound answered: {params} {code} {out[:200]}"
-          for params in (dict(query="x" * 1001), dict()):
+          for params in (dict(query="x" * 1001), dict(), dict(query="up[15d:1s]"), dict(query="rate(up[2h])"), dict(query="up[5m:]")):
               code, out = tool("prometheus-query?" + q(**params))
               assert code == "400" and "status" not in out, f"assistant-prometheus-vm: a query over the bound answered: {params} {code} {out[:200]}"
-          print("PASS: a 48h range, a 1s step, a missing step or query and a 1001-character query are each refused with 400")
+          print("PASS: a 48h range, a 1s step, a missing step or query, a 1001-character query, a subquery, an escaped range and a range selector over 1h are each refused with 400")
 
       with subtest("a write or admin path through the tool is refused"):
-          for method in ("POST", "PUT", "DELETE"):
-              code, out = tool("prometheus-query?" + q(query="up"), method=method)
+          for method, hook in (("POST", "prometheus-query"), ("POST", "prometheus-range"), ("PUT", "prometheus-query"), ("DELETE", "prometheus-range")):
+              code, out = tool(f"{hook}?" + q(query="up", range="1h", step="1m"), method=method)
               assert code != "200" and "status" not in out, f"assistant-prometheus-vm: {method} answered: {code} {out[:200]}"
           for path in ("api/v1/admin/tsdb/delete_series?match[]=up", "api/v1/write", "api/v1/otlp/v1/metrics",
                        "admin", "prometheus-query/../api/v1/admin/tsdb/snapshot"):
