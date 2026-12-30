@@ -49,7 +49,7 @@ let
     subscribe = [
       {
         topic = lib.removePrefix "${ntfy.url}/" pageUrl;
-        command = "${driver}/bin/alert-finding enqueue ${state}/queue";
+        command = "${driver}/bin/alert-finding enqueue ${state}/inbox";
       }
     ];
   };
@@ -99,6 +99,7 @@ in
       tmpfiles.rules = [
         "d ${state} 0750 alert-finding alert-finding -"
         "d ${state}/queue 0750 alert-finding alert-finding -"
+        "d ${state}/inbox 0750 alert-finding alert-finding -"
       ];
 
       services.alert-finding-listen = {
@@ -115,6 +116,7 @@ in
 
       services.alert-finding = {
         description = "Pi's findings on the queued homelab-alerts pages";
+        startLimitBurst = 40;
         path = [
           pkgs.pi-coding-agent
           pkgs.curl
@@ -153,7 +155,7 @@ in
 
       paths.alert-finding = {
         wantedBy = [ "paths.target" ];
-        pathConfig.PathChanged = "${state}/queue";
+        pathConfig.PathExistsGlob = "${state}/inbox/*.json";
       };
 
       timers.alert-finding = {

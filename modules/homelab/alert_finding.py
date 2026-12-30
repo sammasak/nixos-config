@@ -326,6 +326,14 @@ def drain(cfg: Config, io: Io, now: float) -> None:
         ready: bool | None = None
         waiting: list[str] = []
         items: list[tuple[Path, Queued]] = []
+        held = len(list(queue.glob("*.json")))
+        for path in sorted((cfg.state / "inbox").glob("*.json"), key=lambda p: p.stat().st_mtime):
+            if held >= QUEUE_CAP:
+                log(f"{path.stem}: the queue holds {QUEUE_CAP} alerts, dropped")
+                path.unlink(missing_ok=True)
+                continue
+            path.replace(queue / path.name)
+            held += 1
         for path in sorted(queue.glob("*.json"), key=lambda p: p.stat().st_mtime):
             try:
                 items.append((path, Queued.load(path.read_text())))

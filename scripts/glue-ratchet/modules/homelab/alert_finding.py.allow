@@ -1,0 +1,1 @@
+python	315	#2560	the drain moves the inbox into the queue under QUEUE_CAP, so a page landing during a drain fires the path unit again (PathExistsGlob) instead of waiting for the timer; retire when alert-finding is dropped
