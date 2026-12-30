@@ -899,6 +899,10 @@ def main():
               f"capitalised, empty, indented, lowercase, bold) is unknown, never the batch's pass; a squash subject read like a merge, a PR branch's own "
               f"commit not (#2037); a name not in "
               f"liveChecks.lenovo unknown (#1972) ({rc}, {got}, {err!r})")
+        lined = {pr for pr, e in got.items() if e.get("cause") == "line"}
+        check(lined == {"15", "16", "17", *map(str, range(23, 32))},
+              f"--live: an unknown from the PR's own line (a name declared nowhere, a line that does not parse) has "
+              f"cause line, an unbuildable check's unknown none (#2404) ({sorted(lined)})")
         check(f"#30 names Live-check {('live-check: ' + 'a' * 100)[:80]!r}, not in" in err
               and "#25 names Live-check ' Live-check: good', not in" in err,
               f"--live prints a near-miss line raw with !r, cut to 80 characters (#2400) ({err!r})")
@@ -1025,6 +1029,47 @@ def main():
         check(rc == 0 and asked and asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{third}...{HEAD}"],
               f"--live reads the range from HOST.verified, not HOST.sha, so a batch that read fail or unknown is read "
               f"again with the next ({asked[:1]})")
+        prose = compare("Merge pull request #15 from sammasak/pool/x-15", "Merge pull request #32 from sammasak/pool/x-32")
+        for bodies_now, want, settled, why in (
+                ({"15": "Live-check: speech", "32": "Live-check: a hand reading the coordinator will take"},
+                 "unknown", True, "a prose Live-check line beside a PR naming another host's check"),
+                ({"15": "Live-check: speech", "32": "Live-check: gone"}, "unknown", True,
+                 "a name declared on no host beside a PR naming another host's check"),
+                ({"15": "Live-check: speech", "32": "no line"}, "pass", True,
+                 "a PR naming another host's check beside one naming none")):
+            rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=prose, FAKE_GH_BODIES=json.dumps(bodies_now),
+                                                 FAKE_LIVE=json.dumps({"good": good}), FAKE_LIVE_ELSEWHERE='["speech"]')
+            journal.unlink(missing_ok=True)
+            run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+            check(rc == 0 and got["15"] == {**got["15"], "check": "batch", "result": "pass"}
+                  and journal.read_text().strip().endswith(f"live={want}")
+                  and (lstate / "lenovo.verified").exists() == settled
+                  and (want == "pass" or f"1 unknown from their Live-check line" in err),
+                  f"--live then --record, {why}: live={want}, and HOST.verified moves to the rev, so the next range "
+                  f"does not read that line again (#2404) ({got}, {journal.read_text()!r}, {err!r})")
+        for held, why in (({"sha": HEAD, "check": "", "result": "unknown", "at": 2}, "an unread body"),
+                          ({"sha": HEAD, "check": "broken", "result": "unknown", "at": 2, "cause": "build"},
+                           "an unbuildable check"),
+                          ({"sha": HEAD, "check": "bad", "result": "fail", "at": 2, "cause": "line"}, "a fail"),
+                          ({"sha": HEAD, "check": "", "result": "unknown", "at": 2}, "a live step that did not end")):
+            checked(FAKE_GH_SUBJECTS=compare("no merge subject"))
+            (lstate / "lenovo.live").write_text(json.dumps({
+                "11": {"sha": HEAD, "check": "good", "result": "pass", "at": 2},
+                "32": {"sha": HEAD, "check": "", "result": "unknown", "at": 2, "cause": "line"}, "13": held}))
+            journal.unlink(missing_ok=True)
+            run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+            check(not (lstate / "lenovo.verified").exists() and journal.read_text().strip().endswith(
+                      f"live={held['result']}"),
+                  f"--record: {why} beside a line's unknown writes no HOST.verified, so the range stays owed (#2404) "
+                  f"({journal.read_text()!r})")
+        checked(FAKE_GH_SUBJECTS=compare("no merge subject"))
+        (lstate / "lenovo.live").write_text(json.dumps({"32": {"sha": OTHER, "check": "", "result": "unknown",
+                                                              "at": 2, "cause": "line"}}))
+        journal.unlink(missing_ok=True)
+        run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+        check(not (lstate / "lenovo.verified").exists() and journal.read_text().strip().endswith("live=none"),
+              f"--record: no entry for the rev, only another rev's, writes no HOST.verified (#2404) "
+              f"({journal.read_text()!r})")
         checked(boot=True)
         (lstate / "lenovo.live").write_text(json.dumps({"11": {"sha": HEAD, "check": "good", "result": "pass", "at": 2}}))
         journal.unlink(missing_ok=True)
@@ -1051,7 +1096,7 @@ def main():
                   f"--live: {why} reads no PR, leaves an unknown run entry, exit 0 (#2037) ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_FAIL="pulls/12")
         check(rc == 0 and got["12"] == {**got["12"], "sha": HEAD, "check": "", "result": "unknown"}
-              and got["11"]["result"] == "pass" and "run" not in got and "body of #12" in err,
+              and "cause" not in got["12"] and got["11"]["result"] == "pass" and "run" not in got and "body of #12" in err,
               f"--live: a failed body read is unknown for that PR alone ({rc}, {got}, {err!r})")
         rc, err, got, nixed, asked = checked(FAKE_LIVE=None)
         check(rc == 0 and set(got) == {"9", "12", "run"} and got["12"]["sha"] == OTHER
