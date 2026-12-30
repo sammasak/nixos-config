@@ -48,6 +48,7 @@ import math
 import os
 import pathlib
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -207,6 +208,10 @@ def run(argv: list[str], timeout: int = 20) -> str:
     return done.stdout
 
 
+def herdr_on(host: str) -> list[str]:
+    return ["herdr"] if host == socket.gethostname() else ["herdr", "--machine", host]
+
+
 def parse(argv: list[str]) -> Any:
     try:
         return json.loads(run(argv))
@@ -355,13 +360,13 @@ def read_ended(repo: str, sids: set[str]) -> list[Item]:
 def read_host(host: str, slots: list[str]) -> Host:
     out = Host()
     try:
-        panes = parse(["herdr", "--machine", host, "pane", "list"])["result"]["panes"]
-        spaces = parse(["herdr", "--machine", host, "workspace", "list"])["result"]["workspaces"]
+        panes = parse([*herdr_on(host), "pane", "list"])["result"]["panes"]
+        spaces = parse([*herdr_on(host), "workspace", "list"])["result"]["workspaces"]
         labels = {str(w["workspace_id"]): str(w["label"]) for w in spaces}
         for p in panes:
             pane = str(p["pane_id"])
             out.roots.setdefault(labels.get(str(p["workspace_id"]), ""), pane)
-            procs = parse(["herdr", "--machine", host, "pane", "process-info", "--pane", pane])
+            procs = parse([*herdr_on(host), "pane", "process-info", "--pane", pane])
             procs = procs["result"]["process_info"]["foreground_processes"]
             if all(proc["name"] in SHELLS for proc in procs):
                 out.idle.add(pane)
@@ -1029,7 +1034,7 @@ def session(machine: list[str], pane: str) -> bool:
 def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
     repo, _, number = step["item"].rpartition("#")
     issue = f"repos/{repo}/issues/{number}"
-    machine = ["herdr", "--machine", step.get("host", "")]
+    machine = herdr_on(step.get("host", ""))
     if step["do"] == "reap":
         try:
             run([*machine, "pane", "run", step["pane"], "/exit"])
