@@ -552,9 +552,33 @@ with tempfile.TemporaryDirectory() as t:
     store_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [35], [], ("--eval-lock", str(tmp / "light.lock")))
     runs = store_runs.read_text().splitlines() if store_runs.exists() else []
-    check("with --eval-lock the selection eval holds that lock and the build still holds --lock (#2469)",
+    check("with --eval-lock the outputs eval runs with --lock free and the build still holds it (#2469)",
           (p.returncode, [r.split()[:2] for r in runs]),
           (0, [["eval", "free"], ["store", "free"], ["build", "locked"], ["store", "free"]]))
+    held = tmp / "held-runs"
+
+    def held_by(run: object) -> tuple[int, list[tuple[str, str]]]:
+        nix, real = tmp / "bin" / "nix", tmp / "nix-real"
+        shutil.copy2(nix, real)
+        nix.write_text(f"#!/bin/sh\nflock -n {tmp / 'heavy.lock'} true && h=free || h=locked\necho \"$h $*\" >> {held}\n"
+                       "case \"$*\" in *git+file*\"toplevel.drvPath; in\"*) echo '{\"a\": \"/nix/store/old.drv\"}'; exit 0;; "
+                       f"esac\nexec {real} \"$@\"\n")
+        held.unlink(missing_ok=True)
+        try:
+            q = run()
+        finally:
+            shutil.copy2(real, nix)
+        kinds = (("--impure", "selection"), ("deepSeq", "outputs"), ("liveChecks", "live"), ("toplevel", "toplevels"),
+                 ("attrNames", "toplevels"), ("", "build"))
+        return q.returncode, sorted({(ln.split()[0], next(k for w, k in kinds if w in ln))
+                                     for ln in (held.read_text().splitlines() if held.exists() else [])})
+
+    for extra, what in (((), "a proof"), (("--batch",), "a --batch proof")):
+        check(f"with --eval-lock {what} runs its selection, outputs, toplevels and live evals with --lock free and its "
+              "build holding it (#2469)",
+              held_by(lambda: prove(tmp, "nixos-config", bare, [35], [], (*extra, "--eval-lock", str(tmp / "light.lock")))),
+              (0, [("free", "live"), ("free", "outputs"), ("free", "selection"), ("free", "toplevels"),
+                   ("locked", "build")]))
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [36], [])
     check("a PR that edits no test gets no extra check and no eval",
@@ -586,7 +610,8 @@ with tempfile.TemporaryDirectory() as t:
 
     def carried(name: str, pr: dict[str, str | None], main: dict[str, str | None], old: str = "",
                 before: dict[str, str | None] | None = None,
-                more: dict[str, str] | None = None, head: str = "") -> tuple[subprocess.CompletedProcess[str], str, str]:
+                more: dict[str, str] | None = None, head: str = "",
+                extra: tuple[str, ...] = ()) -> tuple[subprocess.CompletedProcess[str], str, str]:
         base = {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/x-check.nix": module,
                 "scripts/test-foo.py": "1\na\nb\nc\nd\n", "u": "1\na\nb\nc\nd\n", "flake.lock": "{}\n", **(more or {})}
         bare, heads = remote(tmp, name, base, {101: pr})
@@ -599,7 +624,7 @@ with tempfile.TemporaryDirectory() as t:
         nix_runs.unlink(missing_ok=True)
         (tmp / "devenv-runs").unlink(missing_ok=True)
         return prove(tmp, "nixos-config", bare, [101], [], ("--carry", old or m1[:12], *(
-            () if head == "none" else ("--head", head or heads[101])))), m1, m2
+            () if head == "none" else ("--head", head or heads[101])), *extra)), m1, m2
 
     p, m1, m2 = carried("carry-apart", {"scripts/test-foo.py": "2\n"}, {"u": "2\n"})
     check("main moved on files apart from the PR's and its checks' inputs: the proof carries, no selected check "
@@ -609,6 +634,10 @@ with tempfile.TemporaryDirectory() as t:
            "ratchet rc=0" in p.stdout, re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(main=\w+ "
                                                   r"from=\w+) ", gh_runs.read_text() if gh_runs.exists() else "")),
           (0, True, False, False, True, True, [("success", f"main={m2[:12]} from={m1[:12]}")]))
+    check("with --eval-lock a carried proof runs its owners, toplevels and live evals with --lock free",
+          held_by(lambda: carried("carry-held", {"scripts/test-foo.py": "2\n"}, {"u": "2\n"},
+                                  extra=("--eval-lock", str(tmp / "light.lock")))[0]),
+          (0, [("free", "live"), ("free", "selection"), ("free", "toplevels")]))
     for name, pr, main, what, before in (
             ("carry-same", {"scripts/test-foo.py": "2\na\nb\nc\nd\n"}, {"scripts/test-foo.py": "1\na\nb\nc\ne\n"},
              "a file the PR changes", None),
