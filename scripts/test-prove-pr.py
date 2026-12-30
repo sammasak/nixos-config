@@ -438,8 +438,9 @@ with tempfile.TemporaryDirectory() as t:
         p = prove(tmp, "nixos-config", reached, [n], [])
         evaluated = re.findall(r"nixosConfigurations\.([\w-]+)\.", top_runs.read_text()) if top_runs.exists() else []
         check(what, (p.returncode, evaluated, re.findall(r" (hosts=\d+/\d+ live=\w+)", gh_runs.read_text())
-                     if gh_runs.exists() else None, len(re.findall(r"^hosts chosen: .+: (.*)$", p.stdout, re.M))),
-              (0, want, [f"hosts={len(want)}/{len(want)} live=ok"], 1))
+                     if gh_runs.exists() else None, len(re.findall(r"^hosts chosen: .+: (.*)$", p.stdout, re.M)),
+                     "single: push-eval skipped, no PR changes flake.nix or flake.lock" in p.stdout),
+              (0, want, [f"hosts={len(want)}/{len(want)} live=ok"], 1, True))
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
