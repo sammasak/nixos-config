@@ -42,7 +42,9 @@ successful start.
     instance" point above holds for the rest).
   - The host binds the addresses before their veths exist: `net.ipv4.ip_nonlocal_bind = 1` on hosts with an
     egressed instance (host-wide; any service may then bind an absent address), so Caddy starts once, independent of
-    the guests' order. nixos-fw opens the four ports on `ve-+` (`sam.fleet.public`); this table narrows them per
+    the guests' order. The proxy wants and is ordered after `systemd-sysctl.service` (asserted), because the switch
+    that adds the first egressed instance may restart it before the start phase applies the sysctl (#2537;
+    `checks.x86_64-linux.worker-first-switch-vm`). nixos-fw opens the four ports on `ve-+` (`sam.fleet.public`); this table narrows them per
     guest. Each IP site's first route answers 403 to any source but its guest's `10.233.<i>.2` (a
     `handle` ahead of the site's own, so the github sites' catch-all `handle` cannot answer first; checked on the
     adapted Caddyfile by `scripts/test-workers-eval.py`), defence in depth: the listener, not the source address, picks
