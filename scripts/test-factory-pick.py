@@ -1222,6 +1222,17 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
               f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": {**night, "days": [1, 2, 3, 4, 5]}}]
+    for what, now, last, want in [
+            ("Saturday 02:00, in Friday's night", "2026-12-26T02:00:00+00:00", NOW_TS + 86 * 3600,
+             [("lenovo-21CB001PMX-dev1", "o/r#7", "implement")]),
+            ("Monday 02:00, in Sunday's night", "2026-12-28T02:00:00+00:00", NOW_TS + 134 * 3600, None)]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "lenovo-21CB001PMX" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a weekday night slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
 
 
 def check_failures(tmp):
