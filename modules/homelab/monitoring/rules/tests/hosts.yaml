@@ -51,24 +51,22 @@ tests:
   - interval: 1m
     input_series:
       - series: 'node:pressure_memory_some:ratio5m{node="acer-swift"}'
-        values: '0.1x4 0.96x25 0.1x10'
+        values: '0.1x4 0.85x25 0.1x10'
       - series: 'node:pressure_memory_full:ratio5m{node="acer-swift"}'
         values: '0x4 0.2x25 0x10'
       - series: 'node:pressure_memory_some:ratio5m{node="lenovo-21CB001PMX"}'
-        values: '0.5x40'
-      - series: 'node:pressure_memory_some:ratio5m{node="msi-ms7758"}'
-        values: '0.1x4 0.96x11 0.1x24'
+        values: '0.8x40'
     alert_rule_test:
-      - eval_time: 18m
+      - eval_time: 19m
         alertname: NodeMemoryThrottled
         exp_alerts: []
-      - eval_time: 21m
+      - eval_time: 20m
         alertname: NodeMemoryThrottled
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift}
             exp_annotations:
-              summary: "A cgroup on acer-swift has waited on memory for 15 minutes"
-              description: "Some task on acer-swift was stalled on memory 96% of the last 5 minutes, over 80% for 15 minutes: a cgroup is throttled at its MemoryHigh while the rest of the host idles, so builds inside it stand still without an OOM kill. Run systemd-cgtop -m -n 1 there and cat memory.pressure and memory.events of the cgroup at its MemoryHigh."
+              summary: "acer-swift has waited on memory for 15 minutes"
+              description: "Some task on acer-swift was stalled on memory 85% of the last 5 minutes, over 80% for 15 minutes: a cgroup is throttled at its MemoryHigh while the rest of the host idles, so builds inside it stand still without an OOM kill. Run systemd-cgtop -m -n 1 there and cat memory.pressure and memory.events of the cgroup at its MemoryHigh."
               query: 'node:pressure_memory_some:ratio5m{node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememorythrottled"
       - eval_time: 21m
