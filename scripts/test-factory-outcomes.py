@@ -2162,22 +2162,30 @@ def check_epic(fo, src, shas):
     check(got == want and sorted(loop.delivered) == [merged, merged + 3600],
           f"the #2320 table series per PR, and deliveries at the last reading or the merge, none for #3, still owed "
           f"on black-pi ({diff}, {loop.delivered})")
-    window = fo.Loop({**targets, "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["b"], "scheduled": True}}, {},
+    window = fo.Loop({**targets, "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["b"], "scheduled": True},
+                      "msi-ms7758": {"node": "msi-ms7758", "probes": ["d"], "scheduled": False}}, {},
                      fo.epoch("2026-12-25T18:52:31Z"))
     day = fo.epoch("2026-12-30T09:10:00Z") - 86400
     for n, at, path, said in ((2441, "2026-12-29T12:40:11Z", "hosts/lenovo-21CB001PMX/configuration.nix",
                                (("Live: PASS (51bdb7b) lenovo", "2026-12-29T13:00:01Z"),
                                 ("Live: PASS (37a3878) acer-swift", "2026-12-29T20:42:06Z"))),
                               (2290, "2026-12-25T10:00:00Z", "modules/core/fleet.nix",
-                               (("Live: PASS (51bdb7b) lenovo", "2026-12-29T13:00:01Z"),))):
+                               (("Live: PASS (51bdb7b) lenovo", "2026-12-29T13:00:01Z"),)),
+                              (2464, "2026-12-29T14:35:23Z", "modules/core/fleet.nix",
+                               (("Live: PASS (b2c2c8e) acer-swift", "2026-12-29T14:40:28Z"),
+                                ("Live: PASS (b2c2c8e) lenovo", "2026-12-29T14:46:04Z"),
+                                ("Live: PASS (b2c2c8e) black-pi", "2026-12-29T14:46:04Z"),
+                                ("Live: PASS (b2c2c8e) msi-ms7758", "2026-12-30T08:40:00Z")))):
         pr = {**base, "number": n, "mergedAt": at, "mergeCommit": {"oid": c3}, "files": files(path),
               "comments": {"nodes": [{"body": b, "createdAt": t} for b, t in said]}}
         fo.emit(fo.Out(), "nixos-config", pr, {}, src, fo.State({}, set()), 0.0, window)
-    check(window.delivered == [fo.epoch("2026-12-29T13:00:01Z"), fo.epoch("2026-12-25T10:00:00Z")]
-          and sum(t >= day for t in window.delivered) == 1,
+    check(window.delivered == [fo.epoch("2026-12-29T13:00:01Z"), fo.epoch("2026-12-25T10:00:00Z"),
+                               fo.epoch("2026-12-29T14:46:04Z")]
+          and sum(t >= day for t in window.delivered) == 2,
           f"#2540, the 30 Dec window: #2441 reaches lenovo alone and is delivered at lenovo's pass 20 min after its "
           f"merge, not at acer's 8 h on; a merge before --await-since awaited no host and is delivered at its merge, "
-          f"not at a pass read four days on, so the 24 h count is 1, not 2 ({window.delivered})")
+          f"not at a pass read four days on; #2464 reaches every host and is delivered at its last scheduled host's pass, "
+          f"not at a reading of msi, which is not scheduled and so never awaited ({window.delivered})")
 
 
 def check_closure(fo, tmp, shas):
