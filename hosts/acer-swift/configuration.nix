@@ -208,6 +208,17 @@ in
             serviceConfig.OOMScoreAdjust = 500;
           });
     }
+    {
+      services =
+        lib.genAttrs
+          (map (n: "shunt-metrics-guest-dev${toString n}") (lib.range 1 config.sam.workers.slots))
+          (_: {
+            serviceConfig = {
+              Slice = "environments.slice";
+              OOMScoreAdjust = 500;
+            };
+          });
+    }
     { slices.environments.sliceConfig.MemoryLow = lib.mkForce 0; }
   ];
 
