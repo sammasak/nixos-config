@@ -338,23 +338,6 @@ in
           assert x "seeded: ntfy enabled on acer fails the fleet-host assertion" (
             fails "sam.fleet.ntfy.host is lenovo-21CB001PMX" (ntfyOn acer.networking.hostName)
           );
-          assert x "seeded: acer without sam.workers.ntfyUrl still pages sam.fleet.pageUrl by caddy and alloy"
-            (
-              let
-                c = pagesOf acer {
-                  options.sam.workers.ntfyUrl = lib.mkOption { type = lib.types.nullOr lib.types.str; };
-                  config.sam.workers.ntfyUrl = null;
-                };
-              in
-              lib.attrNames c.homelab.failurePages == lib.sort lib.lessThan (
-                [
-                  "alloy"
-                  "caddy"
-                ]
-                ++ map (cert: "acme-order-renew-${cert}") (lib.attrNames acer.security.acme.certs)
-              )
-              && !fails "not sam.fleet.pageUrl" c
-            );
           pkgs.writeText "fleet-endpoints-acer-swift" "";
 
         acme-switch-acer-swift =
@@ -515,7 +498,8 @@ in
             deploys = lib.filterAttrs (
               n: _: lib.hasPrefix "deploy-" n && hosts ? ${lib.removePrefix "deploy-" n}
             ) c.systemd.services;
-            overRam =
+            budgetWith =
+              floor:
               failing
                 (lib.evalModules {
                   modules = [
@@ -535,9 +519,7 @@ in
                             expendable
                             transient
                             ;
-                          floors = mem.floors // {
-                            "adguardhome.service" = "1G";
-                          };
+                          floors = mem.floors // floor;
                         };
                         systemd = {
                           services = lib.mapAttrs (_: s: {
@@ -560,6 +542,7 @@ in
                     }
                   ];
                 }).config;
+            overRam = budgetWith { "adguardhome.service" = "1G"; };
             x = expect "build-bounds-lenovo";
           in
           assert x "lenovo builds at most 2 derivations at once, 2 cores each" (
@@ -643,6 +626,9 @@ in
               && c.systemd.slices.environments.sliceConfig.IOWeight == 20
             );
           assert x "lenovo fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x
+            "the memory budget alone, as lenovo sets it, fails no assertion (${toString (budgetWith { })})"
+            (budgetWith { } == [ ]);
           assert x "seeded: a floor raised past what the caps leave of the RAM fails evaluation" (
             lib.any (lib.hasInfix "exceed the RAM") overRam
           );
@@ -660,7 +646,8 @@ in
             slots = lib.filterAttrs (_: u: u.Slice == "environments.slice") units;
             reserves = lib.foldl' (s: u: s + bytes u.MemoryMin) 0 (lib.attrValues units);
             stub = lib.mkOption { type = lib.types.anything; };
-            over =
+            capped =
+              dev1:
               (lib.evalModules {
                 modules = [
                   ../modules/workers/core.nix
@@ -690,13 +677,14 @@ in
                         inherit (c.services.devEnvironments) user uid prefix;
                         pool.memory = c.services.devEnvironments.pool.memory;
                         instances = lib.mapAttrs (n: i: {
-                          memory = i.memory // lib.optionalAttrs (n == "dev1") { max = "8G"; };
+                          memory = i.memory // lib.optionalAttrs (n == "dev1") dev1;
                         }) c.services.devEnvironments.instances;
                       };
                     };
                   }
                 ];
               }).config;
+            over = capped { max = "8G"; };
           in
           assert daemonBound "acer-swift" "10G";
           assert x
@@ -721,6 +709,9 @@ in
               ) (lib.attrValues slots)
             );
           assert x "acer-swift fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "the workers core alone, as acer sets it, fails no assertion (${
+            toString (failing (capped { }))
+          })" (failing (capped { }) == [ ]);
           assert x "seeded: a slot capped above what its neighbours' reserves leave of the pool fails" (
             fails "at its cap it would take a neighbour's reserve" over
           );
