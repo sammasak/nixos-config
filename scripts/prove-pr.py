@@ -8,8 +8,8 @@ that fails or times out leaving its checks UNKNOWN, never failed (#2532), after 
 under the same bound, each selected check the tree lacks printed `absent: <name>` and dropped (#2562), each outPath whose
 `nix-store --check-validity` (no eval, no lock) finds it in the store reused (#2501: the same derivation gives the
 same result), the rest in one `nix build --no-link --keep-going <drvPath>^*` bounded by --timeout per check, a check
-passing when its outPath is valid afterwards; then what a test file selects as a devenv task, nixos:push-eval and the
---check commands, then the other changed files' devenv tasks and liveChecks build; flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
+passing when its outPath is valid afterwards; then what a test file selects as a devenv task, nixos:push-eval (only when a PR
+changes flake.nix or flake.lock) and the --check commands, then the other changed files' devenv tasks and liveChecks build; flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
 when either side's eval fails or is killed (main's first; the tree's is then skipped), flake.nix and flake.lock are
 unmapped, the verdict UNKNOWN, never every check: one eval of every check ran out of memory at 8.4 GB on acer-dev1;
 each eval bounded by --timeout). A file selects every check the
@@ -44,8 +44,8 @@ running the selected checks when the fetched head is H, M is an ancestor of orig
 since merge-base(head, M), or from M to origin/main, is one the PR changes or, while the PR selects a check,
 flake.nix, flake.lock, a pkgsDir file while a package is selected, a devenv file while a devenv task is selected, a
 file whose own selection (the same rules) meets the PR's, or a .py file under scripts/ or pkgs/<name>/ that sits in
-the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval and the
-glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
+the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval (on the
+same rule) and the glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
 With --batch (#2470) the PRs are taken in parts of at most 4, each with its own --total deadline capped at 1800 s
 (#2532); a PR that conflicts with the part's stack before it is set aside and proved alone after the parts, the
@@ -773,11 +773,15 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
             survives(clone, f"sammasak/{a.repo}", n, head, desc)
 
 
+def flake_prs(clone: Path, prs: list[int]) -> list[int]:
+    return [n for n in prs if any(f in FLAKE for f in git(
+        clone, "diff", "--no-renames", "--name-only", f"origin/main...refs/prove/{n}").stdout.split())]
+
+
 def push_eval(clone: Path, a: argparse.Namespace) -> tuple[set[int], str]:
     global DEADLINE
     git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in a.prs))
-    picked = [n for n in a.prs if any(f in FLAKE for f in git(
-        clone, "diff", "--no-renames", "--name-only", f"origin/main...refs/prove/{n}").stdout.split())]
+    picked = flake_prs(clone, a.prs)
     if not picked:
         print("batch: push-eval skipped, no PR changes flake.nix or flake.lock")
         return set(), ""
@@ -937,6 +941,9 @@ def main() -> int:
             rc, unknown = batch(clone, a, cmds), list[str]()
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
+            if not rc and PUSH_EVAL in cmds and not flake_prs(clone, a.prs):
+                print("single: push-eval skipped, no PR changes flake.nix or flake.lock")
+                cmds = [c for c in cmds if c != PUSH_EVAL]
             if not rc:
                 rc, unknown, carried, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going,
                                                              a.carry, a.head)
