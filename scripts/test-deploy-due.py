@@ -982,6 +982,25 @@ def main():
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
               and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), *range(23, 32))),
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
+        for body, live, want, cause, built in [
+                ("Live-check: good\nSummary\nLive-check: bad\n", None, ("fail", "good,bad"), None, ["bad", "good"]),
+                ("Live-check: good\r\nLive-check: fine\r\nLive-check: good", {**fixture, "fine": fixture["good"]},
+                 ("pass", "good,fine"), None, ["fine", "good"]),
+                ("Live-check: good\nLive-check: broken", None, ("unknown", "good,broken"), None, ["broken", "good"]),
+                ("Live-check: good\n**Live-check:** bad", None, ("unknown", "good"), "line", ["good"])]:
+            rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("two lines (#33)"),
+                                                 FAKE_GH_BODIES=json.dumps({"33": body}),
+                                                 FAKE_LIVE=json.dumps(live or fixture))
+            journal.unlink(missing_ok=True)
+            run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+            entry = got.get("33", {})
+            check(rc == 0 and (entry.get("result"), entry.get("check")) == want and entry.get("cause") == cause
+                  and sorted(a[-1] for a in nixed if a[0] == "build")
+                  == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in built]
+                  and journal.read_text().strip().endswith(f"live={want[0]}"),
+                  f"--live runs every Live-check line of a PR, each name once, and its entry is their worst, so "
+                  f"--record says live=pass only when all pass (#2619) ({body!r}: {entry}, {nixed}, "
+                  f"{journal.read_text()!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
         journal.unlink(missing_ok=True)
         run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
