@@ -29,19 +29,42 @@ let
       peel v.content
     else
       [ v ];
-  at =
-    name: v: lib.concatMap (x: lib.optionals (lib.isAttrs x && x ? ${name}) (peel x.${name})) (peel v);
-  others = lib.filter (
-    d: d.file != toString ./assistant-settings.nix
-  ) options.systemd.services.definitionsWithLocations;
-  raw = lib.unique (
+  unit = options.systemd.services.valueMeta.attrs.assistant.configuration.options or { };
+  others =
+    opt:
+    lib.filter (d: d.file != toString ./assistant-settings.nix) (
+      unit.${opt}.definitionsWithLocations or [ ]
+    );
+  assigned =
+    s:
     lib.concatMap (
-      d:
-      lib.concatMap (e: lib.filter (n: peel e.${n} != [ ]) (lib.attrNames e)) (
-        lib.concatMap (at "environment") (at "assistant" d.value)
-      )
-    ) others
-  );
+      t:
+      let
+        q = lib.elem (lib.substring 0 1 t) [
+          "\""
+          "'"
+        ];
+        m = builtins.match "([A-Za-z_][A-Za-z0-9_]*)=.*" (
+          if q then lib.substring 1 (lib.stringLength t - 2) t else t
+        );
+      in
+      lib.optional (m != null) (lib.head m)
+    ) (lib.concatMap lib.toList (lib.filter lib.isList (builtins.split ''("[^"]*"|'[^']*'|[^ ]+)'' s)));
+  raw =
+    if out.environment == { } then
+      [ ]
+    else
+      lib.unique (
+        lib.concatMap (
+          d: lib.concatMap (e: lib.filter (n: peel e.${n} != [ ]) (lib.attrNames e)) (peel d.value)
+        ) (others "environment")
+        ++ lib.concatMap (
+          d:
+          lib.concatMap assigned (
+            lib.concatMap lib.toList (lib.concatMap (x: peel (x.Environment or [ ])) (peel d.value))
+          )
+        ) (others "serviceConfig")
+      );
   clash = lib.intersectLists (lib.attrNames out.environment) raw;
   declared = lib.filter (
     k:
