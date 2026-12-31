@@ -718,7 +718,57 @@ in
           pkgs.writeText "build-bounds-acer-swift" "";
 
         build-bounds-msi-ms7758 =
-          assert daemonBound "msi-ms7758" "11G";
+          let
+            c = hosts.msi-ms7758.config;
+            x = expect "build-bounds-msi-ms7758";
+            caps = "the memory caps that can all be full at once";
+            threads = "take more than 6 of its 8 threads";
+            bounds =
+              daemon: heavy: pool:
+              failing
+                (lib.evalModules {
+                  modules = [
+                    ../hosts/msi-ms7758/build-bounds.nix
+                    {
+                      options = {
+                        assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                        systemd = lib.mkOption { type = lib.types.anything; };
+                      };
+                      config.systemd = {
+                        services.nix-daemon.serviceConfig = c.systemd.services.nix-daemon.serviceConfig // daemon;
+                        slices = {
+                          heavy.sliceConfig = c.systemd.slices.heavy.sliceConfig // heavy;
+                          environments.sliceConfig = c.systemd.slices.environments.sliceConfig // pool;
+                        };
+                      };
+                    }
+                  ];
+                }).config;
+          in
+          assert daemonBound "msi-ms7758" "5G";
+          assert x "msi-ms7758 fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "msi-ms7758 holds the build-bounds assertions" (
+            lib.any (a: lib.hasInfix caps a.message) c.assertions
+            && lib.any (a: lib.hasInfix threads a.message) c.assertions
+          );
+          assert x "the bounds alone, as msi sets them, fail no assertion" (bounds { } { } { } == [ ]);
+          assert x "seeded: heavy.slice at the morning gate's 9G fails" (
+            lib.any (lib.hasInfix caps) (bounds { } { MemoryMax = "9G"; } { })
+          );
+          assert x "seeded: nix-daemon outside heavy.slice fails" (
+            lib.any (lib.hasInfix caps) (bounds { Slice = "system.slice"; } { } { })
+          );
+          assert x "seeded: the pool back at 6G with its 1.5G swap fails" (
+            lib.any (lib.hasInfix caps) (
+              bounds { } { } {
+                MemoryMax = "6G";
+                MemorySwapMax = "1536M";
+              }
+            )
+          );
+          assert x "seeded: 2 jobs x 4 cores (all 8 threads to nix-daemon) fails" (
+            lib.any (lib.hasInfix threads) (bounds { CPUQuota = "800%"; } { } { })
+          );
           pkgs.writeText "build-bounds-msi-ms7758" "";
 
         login-shell =
