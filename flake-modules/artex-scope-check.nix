@@ -149,16 +149,18 @@ let
   dials =
     text:
     let
-      proxied = dialing [ "reverse_proxy" ] text;
+      proxied = dialing [
+        "reverse_proxy"
+        "forward_auth"
+      ] text;
       authed = lib.count (line: line == "import authentik") (linesOf text);
     in
     if
-      times "reverse_proxy" text != lib.length proxied
+      times "reverse_proxy" text + times "forward_auth" text != lib.length proxied
       || !lib.all (upstreams: lib.length upstreams == 1) proxied
       || times "import" text != authed
       || stray text
       || lib.any (word: lib.hasInfix word text) [
-        "forward_auth"
         "php_fastcgi"
         "invoke"
         "copy_response"
@@ -417,9 +419,11 @@ in
               dials "route {\n  import authentik\n  reverse_proxy ${at listeners.paddock-asus}\n}"
               != listed "grafana"
             && dials "reverse_proxy ${upstream.grafana}" != listed "grafana"
+            &&
+              dials "route {\n  import authentik\n  forward_auth ${at listeners.paddock-asus} {\n    uri /\n  }\n  reverse_proxy ${upstream.grafana}\n}"
+              != listed "grafana"
             && lib.all (text: dials text == null) [
               "file_server\nphp_fastcgi ${at listeners.paddock-asus}"
-              "file_server\nforward_auth ${at listeners.paddock-asus} {\n  uri /\n}"
               "import other\nfile_server"
               "handle { reverse_proxy ${upstream.grafana} }"
               "invoke other"
