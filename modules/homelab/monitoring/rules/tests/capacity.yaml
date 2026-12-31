@@ -321,3 +321,24 @@ tests:
         exp_samples:
           - labels: 'node:heavy_lock_wait_seconds:max1h{node="msi-ms7758"}'
             value: 1500
+
+  - interval: 1m
+    input_series:
+      - series: 'worker_heavy_lock_held{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work-2"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work",waiter="host"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work",waiter="dev1"}'
+        values: '2x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work-2",waiter="host"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work-2",waiter="dev1"}'
+        values: '2x10'
+    promql_expr_test:
+      - expr: node:heavy_lock_waiters
+        eval_time: 5m
+        exp_samples:
+          - labels: 'node:heavy_lock_waiters{node="msi-ms7758"}'
+            value: 3

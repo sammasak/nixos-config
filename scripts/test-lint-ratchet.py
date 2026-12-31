@@ -530,7 +530,7 @@ if wrappers:
             expect(bool(ready) and holder.stdout.readline() == "held\n", "heavy lock: the holder took it within 30 s")
             plain = subprocess.run(["nix-instantiate", "--parse", "w.nix"], cwd=repo, capture_output=True, text=True,
                                    env=held, timeout=60)
-            expect(plain.returncode == 75, f"heavy lock: a plain parse waits on the held lock: {plain.returncode}")
+            expect(plain.returncode == 0, f"heavy lock: a plain parse is no heavy job and runs while the lock is held (#2226): {plain.returncode}")
             r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "glue", "w.nix"], cwd=repo,
                                capture_output=True, text=True, env=held, timeout=60)
             expect(r.returncode == 0 and "1 changed file(s) checked" in r.stdout, f"heavy lock: the ratchet's parse runs while another process holds the lock: "
