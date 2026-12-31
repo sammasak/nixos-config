@@ -130,16 +130,16 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read journalctl -u factory-outcomes on lenovo for the gh error on that source, and raise --max-pages if it stopped at the page cap."
       - alert: FactoryReadyUnclaimed
-        expr: sum(factory_slots{job="node-exporter",state="free"}) > 0 and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"}) > 0
+        expr: sum(factory_free_slots{job="node-exporter",kind="implement"}) > 0 and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"}) > 0
         for: 15m
         labels:
           severity: warning
           team: shipping
           notify: improvements
         annotations:
-          summary: "{{ $value }} picker slots are free while an issue is labelled ready"
-          description: 'For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: {{ with query "count(count by (repo, pr) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"}))" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} merged PR(s) awaiting a live reading{{ range query "count by (host) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"})" | sortByLabel "host" }}, {{ .Labels.host }} {{ .Value }}{{ end }}; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo.'
-          query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+          summary: "{{ $value }} picker slots that take an implement job are free while an issue is labelled ready"
+          description: 'For 15 min a picker slot that takes an implement job (not asus''s light-review dev1, #2624) has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: {{ with query "count(count by (repo, pr) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"}))" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} merged PR(s) awaiting a live reading{{ range query "count by (host) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"})" | sortByLabel "host" }}, {{ .Labels.host }} {{ .Value }}{{ end }}; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo.'
+          query: 'sum(factory_free_slots{job="node-exporter",kind="implement"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."

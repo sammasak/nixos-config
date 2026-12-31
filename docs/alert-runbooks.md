@@ -303,7 +303,8 @@ and reopen events; it is left out of the series.
 
 ## FactoryReadyUnclaimed
 
-Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
+Fires: for 15 min, a picker slot that takes an implement job is free (`factory_free_slots{kind="implement"}`, so not
+asus's light-review dev1, #2624) while an issue in a repository the picker
 reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
 factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
 (rule 7): its description names that count, the merged PRs with a host's `factory_pr_awaiting_live_timestamp_seconds`

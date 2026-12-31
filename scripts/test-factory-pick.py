@@ -6,11 +6,13 @@ own PR; a fix claim closed by a Done: on its linked issue; parking after three r
 per-write failures; the merge of a PR graded and proved on the current main, each refusal and the re-read before
 it, the carry of a proof when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
+A light-review slot reviews only skills PRs and nixos-config PRs whose files, read only for it, are all prose.
 The decision cases run the picker's main() in this process with an in-process fake subprocess.run; check_modes,
 check_deadline and check_unit run the real binary as a CLI.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
+import ast
 import contextlib
 import hashlib
 import importlib.util
@@ -3050,6 +3052,76 @@ def check_transitions(tmp):
           f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
 
 
+LIGHT_SLOT = slot("dev1", ["light-review"])
+
+
+def light_world(repo, files=("docs/x.md",), issues=()):
+    name = repo.split("/")[1]
+    return {"issues": {repo: [issue(20, 1, "agent:pool-running"), *issues]},
+            "pulls": {repo: [pull(21, 2, ref=f"pool/{name}-20")]},
+            "files": {f"{repo}#21": [f if isinstance(f, dict) else {"filename": f} for f in files]}}
+
+
+def check_light_review(tmp):
+    repo, skills = MERGE_REPO, "sammasak/skills"
+    review = [("acer-swift-dev1", f"{repo}#21", "review")]
+    r = run(tmp, light_world(repo, files=("docs/x.md", "README.md")), slots=[LIGHT_SLOT], args=("--repo", repo, "--apply"))
+    check(r.rc == 0 and r.claims() == review
+          and r.ghwrites()[:1] == [("POST", f"repos/{repo}/issues/21/comments", "body=Slot: acer-swift-dev1\nJob: review\nTask: nixos-config-20")]
+          and [c[-1] for c in r.herdrwrites()] == [launch("dev1", repo, 20, 21, review=True)],
+          f"a light-review slot claims the review of a prose-only nixos-config PR as Job: review "
+          f"({r.claims()}, {r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
+    for files, what in [(("docs/x.md", "modules/homelab/x.nix"), "a .nix file beside the prose"),
+                        (("docs/factory-states.md",), "docs/factory-states.md"),
+                        (("docs/CLAUDE.md",), "a CLAUDE.md under docs/"),
+                        (tuple(f"docs/{n}.md" for n in range(3000)), "3000 files, the most GitHub lists"),
+                        (({"filename": "docs/x.md", "previous_filename": "modules/x.nix"},), "a .nix file renamed to prose"),
+                        ((), "no file at all")]:
+        r = run(tmp, light_world(repo, files=files), slots=[LIGHT_SLOT], args=("--repo", repo))
+        check(r.rc == 0 and r.claims() == [],
+              f"a light-review slot does not review a nixos-config PR with {what} ({r.claims()}, {r.err[-300:]})")
+        r = run(tmp, light_world(repo, files=files), slots=[LIGHT_SLOT, slot("dev2")], args=("--repo", repo))
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev2", f"{repo}#21", "review")],
+              f"a full slot beside it still reviews the PR with {what} ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(skills, files=("skills/x/run.sh",)), slots=[LIGHT_SLOT], args=("--repo", skills))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", f"{skills}#21", "review")]
+          and not [c for c in r.calls if "/files" in " ".join(c)],
+          f"a light-review slot reviews a skills PR whatever its files, without reading them ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(repo), slots=[slot("dev1", ["implement"])], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [],
+          f"a slot without light-review or review takes no review of a prose-only PR ({r.claims()}, {r.err[-300:]})")
+    pattern = {name: next(n.value.args[0].value for n in ast.walk(ast.parse(pathlib.Path(path).read_text()))
+                          if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == name)
+               for name, path in (("NO_EVAL", EXE), ("PROSE", pathlib.Path(__file__).resolve().parent / "prove-pr.py"))}
+    check(pattern["NO_EVAL"] == pattern["PROSE"],
+          f"the picker's NO_EVAL is prove-pr's PROSE, the files whose proof evaluates no host ({pattern})")
+    r = run(tmp, light_world("o/r"), slots=[LIGHT_SLOT])
+    check(r.rc == 0 and r.claims() == [],
+          f"nor a PR of another repo, prose or not ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {repo: [issue(7, 1, "agent:pool-ready", "size:s", "risk:low"), issue(8, 1)]},
+             "pulls": {repo: [pull(31, 2, ref="pool/nixos-config-30", body="Closes #30")]},
+             "comments": {f"{repo}#31": reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})"))},
+             "files": {f"{repo}#31": [{"filename": "docs/x.md"}]}}
+    world["issues"][repo].append(issue(30, 1, "agent:pool-running"))
+    r = run(tmp, world, slots=[LIGHT_SLOT], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [],
+          f"a light-review slot takes no implement, triage or fix job, a prose PR's fix included ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, world, slots=[LIGHT_SLOT, slot("dev2")], args=("--repo", repo))
+    check(r.rc == 0 and [j for _, _, j in r.claims()] in (["fix"], ["implement"], ["triage"]),
+          f"which a full slot beside it does ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**light_world(repo), "fail": {"gh": [f"repos/{repo}/pulls/21/files"]}}, slots=[LIGHT_SLOT],
+            args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [] and f"{repo}#21" in r.err
+          and [c for c in r.calls if f"repos/{repo}/pulls/21/files" in " ".join(c)],
+          f"a nixos-config PR whose files read fails is not reviewed by a light-review slot, and the pass goes on "
+          f"({r.rc}, {r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(repo), slots=[slot("dev2")], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", f"{repo}#21", "review")]
+          and not [c for c in r.calls if "/files" in " ".join(c)],
+          f"with no light-review slot an ungraded PR's files are never read ({r.claims()}, "
+          f"{[c for c in r.calls if '/files' in ' '.join(c)]})")
+
+
 def check_records(tmp):
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
              "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]},
@@ -3093,14 +3165,15 @@ def check_unit(tmp, path, github_hosts):
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
     win = {"days": [1, 2, 3, 4, 5], "wake": "11:00", "off": "21:00"}
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
-    want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
+    want = [{**slot(d, ["light-review"] if h == "asus-b460m" else ["implement", "review", "fix"], host=h), "window": w}
             for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
                              ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
                              ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
           f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
-          f"in the fleet's night, asus's dev1 alone inside its window, implement, review and fix, no Pi slot ({slots})")
+          f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
+          f"alone (#2624), no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -3201,7 +3274,7 @@ def main():
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
-                     check_transitions, check_records):
+                     check_transitions, check_records, check_light_review):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

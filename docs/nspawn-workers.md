@@ -85,8 +85,11 @@ An evaluation runs in the guest: on acer one grew to 9 GB, the slice reached its
 processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are capped at 4G and its `pi<n>` at 2560M
 (`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. lenovo's
 `dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services; its guests resolve through 1.1.1.1, as lenovo's
-firewall admits AdGuard from the LAN and tailscale0 alone. msi
-and asus set none yet.
+firewall admits AdGuard from the LAN and tailscale0 alone. asus's `dev<n>` are capped at 2G with Paddock on: its 4G
+pool less the other slot's 2G reserve, as Paddock's 23G, ARTEX, user.slice and the host leave no more, under the
+6G #2522 measured one evaluation to need. So the picker gives asus's dev1 `light-review` alone, a review of a skills PR
+or of a nixos-config PR whose every file is prose by prove-pr's own rule (`PROSE` in `scripts/prove-pr.py`), whose proof evaluates no host (6 nix
+OOM kills in one review, 31 Dec, #2624). msi sets none yet.
 A capped guest also bounds each nix evaluator's heap at 5/8 of its `memory.max` (`GC_MAXIMUM_HEAP_SIZE`, set in its
 environment and forced by its nix wrappers, `modules/workers/heavy-lock-wrappers.nix`): an evaluation that cannot fit
 ends in about 30 s with `error: out of memory` instead of a kernel OOM kill (18 in 3 h on acer, 30 Dec, #2579). Under
@@ -212,7 +215,7 @@ A failed write skips that claim and the pass exits 1; past a 150 s deadline the 
 pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
 `sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of acer, msi and lenovo and on asus's dev1 alone, msi and asus inside their power window and lenovo, the picker's own host, in the fleet's night (21:00 to 08:30) alone, for
-`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's dev1 has no GPU device and its 4 GiB `environments.slice`
+`implement`, `review` and `fix` (asus's dev1 `light-review` alone, above), filling every host's dev1 before any dev2; asus's dev1 has no GPU device and its 2G cap in a 4 GiB `environments.slice`
 kills a job's build that outgrows it before Paddock feels it. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
 repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
 (#2176): the first comments `Unmatched: <host>-<slot>` and `Pane: <repo>#<N>` on the claimed item, the next exits the
@@ -288,7 +291,7 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 |------|------|--------|----------------|----------------------|-------------|
 | acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
 | msi-ms7758 | 5G, 2 of its 8 threads (`CPUQuota` 200%) | `msi` | about 2.5G; the fleet's builds in nix-daemon and the heavy lanes share heavy.slice's 5G at 2 jobs x 2 cores (400%), so with both swaps 1.5G of its 15.5G stays free and 2 threads idle (asserted in its configuration, #2469) | 2 | 2 |
-| asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
+| asus-b460m | 4G with Paddock on (20G off), each slot 2G (16G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 | lenovo-21CB001PMX | 6G, each slot 3G and 400% CPU, at night only | `lenovo` | DNS, ntfy, the picker and the deploys; about 9.4G available at night (29 Dec) | 3 | 2 |
 
 The reserve sum is what eval enforces; the recommendation is lower because a
