@@ -190,7 +190,8 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
                 "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_unattended_merges_total",
                 "factory_repo_paused", "factory_slot_host_deployed_info", "factory_pr_stage"}
-BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"}
+BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
+                  "factory_pool_recent_branch_without_pr_oldest_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -280,7 +281,7 @@ def check_table(fo, exe):
 
 PICK = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-pick" / "factory_pick.py"
 WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade",
-        ("fix", "review"): "head_pushed", ("mergeable", "fix"): "grade", ("mergeable", "review"): "head_pushed",
+        ("fix", "review"): "head_pushed", ("mergeable", "review"): "head_pushed",
         ("hold", "ready"): "released"}
 RUNS = []
 
@@ -289,7 +290,8 @@ def observe(fo, kept, current, prom, read=("r",)):
     st = fo.State({}, set(), items={k: ("r", s, t) for k, (s, t) in kept.items()})
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        fo.emit_fired(fo.settle(st, {k: fo.Item("r", s, t, None) for k, (s, t) in current.items()}, set(read), 2e9), prom)
+        fo.emit_fired(fo.settle(st, {k: fo.Item("r", *v[:2], None, *v[2:]) for k, v in current.items()}, set(read), 2e9),
+                      prom)
     lines = [x for x in err.getvalue().splitlines() if x.startswith("factory-transition ")]
     return lines, series(prom.read_text()) if prom.exists() else {}
 
@@ -307,6 +309,31 @@ def kinds_problems(fo, tmp):
         if lines != [line] or rows.get(moved(was, new, event)) != 1:
             bad.append(f"{was}->{new}: {lines} {rows}")
     return bad
+
+
+def cause_problems(fo, tmp):
+    """#2292: two mergeable items on a 9 move to fix, one because GitHub calls it CONFLICTING and one by a 7 on the
+    same head; the first fires conflict, the second grade, each once."""
+    head, now = "c" * 40, 2e9
+    at = datetime.fromtimestamp(now - 600, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = datetime.fromtimestamp(now - 60, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def pr(n, mergeable):
+        return {"number": n, "state": "OPEN", "createdAt": at, "isDraft": False, "mergedAt": None, "headRefOid": head,
+                "mergeable": mergeable, "commits": {"nodes": [{"commit": {"oid": head}}]}}
+
+    nine, seven = [fo.Grade(9, head, at)], [fo.Grade(9, head, at), fo.Grade(7, head, later)]
+    prs = [(pr(1, "CONFLICTING"), fo.pr_state(pr(1, "CONFLICTING"), nine, False, ("mergeable", now - 600), now)),
+           (pr(2, "MERGEABLE"), fo.pr_state(pr(2, "MERGEABLE"), seven, False, ("mergeable", now - 600), now))]
+    current = fo.items("r", {}, prs)
+    prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / "cause.prom"
+    lines, rows = observe(fo, {"r!1": ("mergeable", now - 600), "r!2": ("mergeable", now - 600)},
+                          {k: (it.state, it.since, it.cause) for k, it in current.items()}, prom)
+    want = [f"factory-transition machine=work-item from=mergeable to=fix event={e} item=r!{n} by=exporter "
+            f"result=transition" for n, e in ((1, "conflict"), (2, "grade"))]
+    got = {k: v for k, v in rows.items() if v}
+    return [] if lines == want and got == {moved("mergeable", "fix", "conflict"): 1,
+                                           moved("mergeable", "fix", "grade"): 1} else [f"{lines} {got}"]
 
 
 def quiet_problems(fo, tmp):
@@ -345,6 +372,7 @@ def count_problems(fo, tmp):
     observe(fo, {"r#1": ("review", 1e9)}, {"r#1": ("fix", 1.5e9)}, prom)
     _, rows = observe(fo, {"r#2": ("review", 1e9)}, {"r#2": ("fix", 1.5e9)}, prom)
     want = {moved(was, new, e): 2 if (was, new) == ("review", "fix") else 0 for (was, new), e in WANT.items()}
+    want |= {moved("mergeable", "fix", e): 0 for e in ("conflict", "grade")}
     got = {k: v for k, v in rows.items() if k.startswith("factory_transition_total")}
     return [] if got == want else [f"{got}"]
 
@@ -369,7 +397,7 @@ def picker_edges(src):
 
 
 def overlap(fo, src):
-    mine = {("work-item", r.state, r.event) for r in fo.OBSERVED.values()}
+    mine = {("work-item", r.state, r.event) for r in (*fo.OBSERVED.values(), *fo.CAUSED.values())}
     return sorted(p for p in picker_edges(src) for x in mine
                   if all(a == b or "*" in (a, b) for a, b in zip(p, x)))
 
@@ -387,9 +415,12 @@ def check_transitions(fo, exe, tmp):
              "new is not None and (new.state, new.since) != (was, since)"),
             ("picker's pair", quiet_problems, "not in SILENT", "not in set()"),
             ("running review", quiet_problems, "SILENT = set(PAIRS) -", 'SILENT = {("running", "review")} ^ set(PAIRS) -'),
-            ("unseen", kinds_problems, '(("mergeable", "conflict"), ("review", "merge"))', '(("review", "merge"),)'),
-            ("unseen merge", unmatched_problems, '(("mergeable", "conflict"), ("review", "merge"))',
-             '(("mergeable", "conflict"),)'),
+            ("unseen", cause_problems, 'UNSEEN = (("review", "merge"),)',
+             'UNSEEN = (("mergeable", "conflict"), ("review", "merge"))'),
+            ("unseen merge", unmatched_problems, 'UNSEEN = (("review", "merge"),)', 'UNSEEN = ()'),
+            ("caused row", cause_problems, "CAUSED.get((was, new.cause, new.state)) or ", ""),
+            ("conflict cause", cause_problems, 'max(start, now), "conflict")', 'max(start, now), "grade")'),
+            ("item cause", cause_problems, "limit(st[0], frozenset()), st[2])", "limit(st[0], frozenset()))"),
             ("unmatched", unmatched_problems, "PAIRS.count((r.state, r.next)) == 1", "PAIRS.count((r.state, r.next)) >= 1"),
             ("no row", unmatched_problems, "if r or (was, new.state) not in SILENT", "if r"),
             ("seed", count_problems, 'r._replace(owner="exporter") if', "r if")):
@@ -405,9 +436,10 @@ def check_transitions(fo, exe, tmp):
           f"no entry or exit row names a state the exporter keeps, so a first-seen or vanished item has none to fire, "
           f"and a mutant table with one fails ({rim(fo, fo.TABLE)}, {rim(fo, extra)})")
     fields = {f.name for f in dataclasses.fields(fo.Item)}
-    check(fields == {"repo", "state", "since", "limit"} and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
-          f"UNSEEN holds mergeable conflict and review merge while an Item carries no cause to tell a conflict from "
-          f"a grade under 9, or a prose_or_pin merge from a graded one ({sorted(fields)})")
+    check(fields == {"repo", "state", "since", "limit", "cause"} and fo.UNSEEN == (("review", "merge"),)
+          and sorted(fo.CAUSED) == [("mergeable", "conflict", "fix"), ("mergeable", "grade", "fix")],
+          f"an Item's cause tells a conflict from a grade under 9, so UNSEEN holds only review merge, a prose_or_pin "
+          f"merge no read tells from a graded one ({sorted(fields)}, {fo.UNSEEN}, {sorted(fo.CAUSED)})")
     src = PICK.read_text()
     edges = picker_edges(src)
     swapped = src.replace('["work-item", "fix", "park"]', '["work-item", "fix", "head_pushed"]')
@@ -548,16 +580,16 @@ def check_states(fo, exe):
     prs = [(pr(20, issue=6), []), (pr(21), [fo.Grade(5, head[:7], ago(10))]), (pr(22), [fo.Grade(9, head, ago(5))]),
            (pr(23, merged=60), []), (pr(24, merged=60), []), (pr(25, draft=True), [])]
     got = [fo.pr_state(p, v, p["number"] == 23) for p, v in prs]
-    want = [("review", now - 1800), ("fix", now - 600), ("mergeable", now - 300), ("merged_not_live", now - 3600),
-            None, None]
+    want = [("review", now - 1800, ""), ("fix", now - 600, "grade"), ("mergeable", now - 300, "grade"),
+            ("merged_not_live", now - 3600, ""), None, None]
     check(got == want, f"a PR's state: review, fix, mergeable, merged_not_live while awaiting live, none merged and "
           f"live or a draft ({got})")
     twice = [fo.Grade(9, head, ago(40)), fo.Grade(9, head, ago(5))]
     again = fo.State({}, set())
     for v in (twice[:1], twice):
         fo.settle(again, fo.items("r", {}, [(pr(26), fo.pr_state(pr(26), v, False))]), {"r"}, now)
-    check(fo.pr_state(pr(26), twice, False) == ("mergeable", now - 2400)
-          and fo.pr_state(pr(26), [fo.Grade(5, head, ago(40)), twice[1]], False) == ("mergeable", now - 300)
+    check(fo.pr_state(pr(26), twice, False) == ("mergeable", now - 2400, "grade")
+          and fo.pr_state(pr(26), [fo.Grade(5, head, ago(40)), twice[1]], False) == ("mergeable", now - 300, "grade")
           and again.counters == {"breaches\tr\tmergeable": 1},
           f"a second verdict on the same side of 9 on the head keeps the state's start at the first, so no second "
           f"breach and no dwell; crossing 9 starts it anew ({again.counters})")
@@ -671,10 +703,12 @@ def check_states(fo, exe):
             for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
     stale = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 900), now) for m in ("CONFLICTING", "UNKNOWN")}
     low = fo.pr_state(nine | {"mergeable": "CONFLICTING"}, [fo.Grade(5, head, ago(5))], False, None, now)
-    check(got == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)}
-          and kept == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now - 120),
-                       "UNKNOWN": ("fix", now - 120)}
-          and stale == {"CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)} and low == ("fix", now - 300),
+    check(got == {"MERGEABLE": ("mergeable", now - 300, "grade"), "CONFLICTING": ("fix", now, "conflict"),
+                  "UNKNOWN": ("mergeable", now - 300, "grade")}
+          and kept == {"MERGEABLE": ("mergeable", now - 300, "grade"), "CONFLICTING": ("fix", now - 120, "conflict"),
+                       "UNKNOWN": ("fix", now - 120, "conflict")}
+          and stale == {"CONFLICTING": ("fix", now, "conflict"), "UNKNOWN": ("mergeable", now - 300, "grade")}
+          and low == ("fix", now - 300, "grade"),
           f"a 9 on the head is mergeable when GitHub says MERGEABLE and fix when CONFLICTING, since first read so; UNKNOWN "
           f"keeps the kept state, a fix of the same run of grades staying fix and anything else mergeable; a fix kept "
           f"from before the run of 9s is not kept; under 9 stays fix since its grade ({got}, {kept}, {stale}, {low})")
@@ -708,9 +742,9 @@ def check_states(fo, exe):
                                 ("conflicting-none", "CONFLICTING", {})):
         through[name] = fo.emit(fo.Out(), "r", graded | {"mergeable": m}, None, path.parent, fo.State({}, set(), dict(kept_items)),
                                 0.0, fo.Loop({}, {}), False, now=now)
-    check(through == {"unknown-fix": ("fix", now - 120), "conflicting-fix": ("fix", now - 120),
-                      "conflicting-mergeable": ("fix", now), "unknown-other-key": ("mergeable", now - 300),
-                      "conflicting-none": ("fix", now)},
+    check(through == {"unknown-fix": ("fix", now - 120, "conflict"), "conflicting-fix": ("fix", now - 120, "conflict"),
+                      "conflicting-mergeable": ("fix", now, "conflict"),
+                      "unknown-other-key": ("mergeable", now - 300, "grade"), "conflicting-none": ("fix", now, "conflict")},
           f"through emit, the kept state of the PR's own item (its closing issue r#9, not r!28) decides: UNKNOWN and "
           f"CONFLICTING keep a kept fix, a kept mergeable or none makes a CONFLICTING 9 fix since now ({through})")
 
@@ -878,17 +912,33 @@ def check_assignment(fo):
               {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"]}]
     states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
               ("asus-b460m", "dev1"): "free"}
-    got = fo.free_by_kind(states, picked)
+    noon = datetime(2026, 12, 21, 12, 0).astimezone()
+    got = fo.free_by_kind(states, picked, noon)
     check(got == {"implement": 1, "review": 1, "fix": 0}, f"free slots by the kinds they take: a busy, stuck or "
           f"unlisted slot is not free, and a kind no free slot takes is 0 ({got})")
-    check(fo.free_by_kind({}, picked) == {"implement": 0, "review": 0, "fix": 0},
-          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked)})")
+    check(fo.free_by_kind({}, picked, noon) == {"implement": 0, "review": 0, "fix": 0},
+          f"no slot read: every kind 0 ({fo.free_by_kind({}, picked, noon)})")
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
+    picked = [{"host": "acer-swift", "slot": "dev1", "kinds": ["implement", "review"]},
+              {"host": "msi-ms7758", "slot": "dev1", "kinds": ["implement", "review", "fix"], "window": win}]
+    states = {("acer-swift", "dev1"): "free", ("msi-ms7758", "dev1"): "free"}
+    for what, at, implement, fix in [("inside its window", (21, 12, 0), 2, 1),
+                                     ("91 min before its off", (21, 19, 29), 2, 1),
+                                     ("60 min before its off, read but given no new job", (21, 20, 0), 1, 0),
+                                     ("after its off", (21, 22, 0), 1, 0),
+                                     ("10 min after its wake", (21, 8, 40), 1, 0),
+                                     ("on a Saturday", (26, 12, 0), 1, 0)]:
+        got = fo.free_by_kind(states, picked, datetime(2026, 12, at[0], at[1], at[2]).astimezone())
+        check(got == {"implement": implement, "review": implement, "fix": fix},
+              f"#2389: a free windowed msi slot {what} counts for the kinds the picker would give it, a kind only it "
+              f"takes stays 0, not absent ({got})")
 
 
 def check_branches(exe, tmp):
     """#2091 and #2250, through the CLI on a fake gh: of skills' refs/heads/pool/ branches, one ahead of main with no PR
     whose head is its tip counts with its head commit's age (the oldest of three), one a PR in any state heads at its
-    tip and one not ahead do not; a repository with none writes 0 and 0; one whose refs or compare query fails writes
+    tip and one not ahead do not; the recent oldest counts only heads younger than 14 days (#2319); a repository with
+    none writes 0 and 0; one whose refs or compare query fails writes
     neither and marks <repo>-branches failed; refs are read under refs/heads/ with query pool/ (under refs/heads/pool/
     the fake, like GitHub, finds no PR) and kept only when named pool/, page by page to the last, so branches on later pages count,
     the oldest may sit on the last page, compare is asked at most 100 refs a query and a failed later batch marks the
@@ -915,6 +965,8 @@ def check_branches(exe, tmp):
                      ref("skills-4", "2026-12-19T12:00:00Z", [], 0),
                      ref("skills-6", "2026-12-21T10:00:00Z", ["old"], 1),
                      ref("skills-8", "2026-12-01T10:00:00Z", [], None, top="fix/spool/")])
+    write("aged", [ref("aged-1", "2026-12-07T12:00:01Z", [], 1), ref("aged-2", "2026-12-07T12:00:00Z", [], 1),
+                   ref("aged-3", "2026-11-01T12:00:00Z", [], 1)])
     write("herman", [ref("herman-5", "2026-12-19T12:00:00Z", ["herman-5-tip"], 1)])
     write("paddock", [ref("paddock-7", "2026-12-21T09:00:00Z", [], None)])
     write("wide", many("wide", 249) + [ref("wide-last", "2026-12-20T12:00:00Z", [], 1)])
@@ -924,24 +976,27 @@ def check_branches(exe, tmp):
     state, out = tmp / "branches-state", tmp / "out" / "branches.prom"
     state.mkdir()
     r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out,
-            "skills,herman,nixos-config,paddock,wide,exact,capped,split", "--max-pages", "3",
+            "skills,herman,nixos-config,paddock,wide,exact,capped,split,aged", "--max-pages", "3",
             more={"FIXTURE_DIR": str(fx)})
     rows = series(out.read_text() if out.exists() else "")
     got = {k: v for k, v in rows.items() if k.startswith("factory_pool_") or "-branches" in k}
     failed, truncated = "factory_outcomes_source_failed", "factory_outcomes_source_truncated"
     count, oldest = "factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds"
-    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600,
-            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0,
-            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600,
-            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600,
-            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600,
-            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped")},
-            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact")},
+    recent = "factory_pool_recent_branch_without_pr_oldest_seconds"
+    want = {key(count, repo="skills"): 3, key(oldest, repo="skills"): 5 * 3600, key(recent, repo="skills"): 5 * 3600,
+            key(count, repo="herman"): 0, key(oldest, repo="herman"): 0, key(recent, repo="herman"): 0,
+            key(count, repo="wide"): 250, key(oldest, repo="wide"): 24 * 3600, key(recent, repo="wide"): 24 * 3600,
+            key(count, repo="exact"): 101, key(oldest, repo="exact"): 10 * 3600, key(recent, repo="exact"): 10 * 3600,
+            key(count, repo="capped"): 300, key(oldest, repo="capped"): 3600, key(recent, repo="capped"): 3600,
+            key(count, repo="aged"): 3, key(oldest, repo="aged"): 50 * 86400, key(recent, repo="aged"): 14 * 86400 - 1,
+            **{key(failed, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "capped", "aged")},
+            **{key(truncated, source=f"{repo}-branches"): 0 for repo in ("skills", "herman", "wide", "exact", "aged")},
             key(truncated, source="capped-branches"): 1,
             **{key(failed, source=f"{repo}-branches"): 1 for repo in ("nixos-config", "paddock", "split")}}
     check(r.returncode == 0 and got == want,
           f"pool branches without a PR, read under refs/heads/ where GitHub finds their PRs: two ahead of main with none and one whose PR heads an older commit counted, the oldest 5 h old, one with a PR, one "
-          f"not ahead and a fix/spool/ ref the query also matches left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
+          f"not ahead and a fix/spool/ ref the query also matches left out; aged's three all count, the oldest 50 d, "
+          f"but its recent oldest is the one 1 s under 14 d, the one at 14 d and the one at 50 d left out; herman's only branch has a PR (0, 0); wide's 250 refs over three pages all count with the "
           f"oldest from the last page and are not truncated; exact's two full pages and an empty third read whole; capped's "
           f"fourth page past --max-pages 3 is left out and truncated; nixos-config's failed refs query, paddock's failed "
           f"compare query and split's failed second compare batch write no series and mark it failed "

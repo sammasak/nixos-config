@@ -3,8 +3,10 @@
   nix,
   flock,
   logger,
+  heap ? null,
 }:
 let
+  bound = if heap == null then "" else "export GC_MAXIMUM_HEAP_SIZE=${heap}\n";
   locked = cmd: ''
     lock=''${HEAVY_LOCK:-/run/work-locks/heavy-work.lock}
     if [ -n "''${HEAVY_LOCK_HELD:-}" ] || [ -n "''${NIXOS_QA_LOCKED:-}" ] || [ ! -e "$lock" ]; then
@@ -38,7 +40,7 @@ let
 in
 [
   (writeShellScriptBin "nix" ''
-    words=()
+    ${bound}words=()
     skip=0
     for a in "$@"; do
       if ((skip > 0)); then
@@ -62,10 +64,10 @@ in
     fi
     ${locked "nix"}
   '')
-  (writeShellScriptBin "nix-build" (locked "nix-build"))
-  (writeShellScriptBin "nix-instantiate" (locked "nix-instantiate"))
+  (writeShellScriptBin "nix-build" (bound + locked "nix-build"))
+  (writeShellScriptBin "nix-instantiate" (bound + locked "nix-instantiate"))
   (writeShellScriptBin "nix-store" ''
-    heavy=
+    ${bound}heavy=
     for a in "$@"; do [[ $a != --realise && $a != -r ]] || heavy=1; done
     if [ -z "$heavy" ]; then
       exec ${nix}/bin/nix-store "$@"
