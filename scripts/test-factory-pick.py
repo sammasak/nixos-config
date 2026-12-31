@@ -2367,6 +2367,11 @@ def check_merge(tmp):
                         f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {HEAD})", user="stranger")]}}),
                     ("an Evidence: line with a command and an arrow result", ready(
                         grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS")),
+                    ("an Evidence: line with a backticked command and rc=0 (#2617)", ready(
+                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: on 126c6975 merged with origin/main 37779f06 "
+                        "(local merge 545b4365), `nix build --no-link -L .#checks.x86_64-linux.{grafana-dashboards,"
+                        "monitoring-rules-tests,grafana-workers,grafana-dashboard-removal}` rc=0 in 587 s on acer-dev1; "
+                        "`python3 -I scripts/lint_ratchet.py glue` rc=0 (1 changed file checked against 37779f06).")),
                     ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")])),
                     ("a proof naming built and reused checks", ready(
                         statuses=[status(live=LIVE_OK + " built=2 reused=5 batch=3")]))]:
@@ -2476,6 +2481,9 @@ def check_merge(tmp):
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: diff read:\n- a finding"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: line is followed by an arrow line",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: none\n-> ok"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names a backticked command and no result",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: ran `nix build .#checks.x86_64-linux.x`"), None,
+             "no Evidence: line"),
             ("a 9/10 whose Evidence: names a URL and no result",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: https://example.org/run"), None, "no Evidence: line"),
             *[(f"a 4/10 on its head in PR {kind}", {**ready(), kind: {f"{MERGE_REPO}#21": [
