@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from factory_machine import CLAIM
+
 SESSION = re.compile(r"^Session:[ \t]*([0-9a-f][0-9a-f-]{7,63})[ \t\r]*$", re.MULTILINE)
 FIELDS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
           "cache_creation": "cache_creation_tokens", "cost": "cost_usd"}
@@ -137,7 +139,6 @@ def put(add: Callable[..., None], repo: str, pr: str, kind: str, value: float) -
         add("factory_pr_tokens", value, repo=repo, pr=pr, type=kind)
 
 
-CLAIM = re.compile(r"Slot: ([a-z0-9][a-z0-9-]*)-([a-z][a-z0-9]*)\nJob: (triage|implement|review|fix)")
 HARNESS = {"claude-code": "claude"}
 ROLES_EVERY = 900
 
