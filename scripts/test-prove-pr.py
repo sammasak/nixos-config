@@ -385,7 +385,7 @@ with tempfile.TemporaryDirectory() as t:
     for what, checks, want in [
             ("a Live-check one changed host declares falls back to host-healthy on the other changed host",
              '{"a": ["svc", "host-healthy"], "b": ["host-healthy"]}',
-             (0, [f"{svc} fallback=b"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a b", "live: a: svc",
+             (0, [f"{svc} fallback=1"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a b", "live: a: svc",
                                        "live: b: host-healthy (fallback: the Live-check names another changed "
                                        "host's check)"])),
             ("a changed host declaring no host-healthy gets no fallback", '{"a": ["svc"], "b": ["other"]}',
@@ -397,6 +397,15 @@ with tempfile.TemporaryDirectory() as t:
                                              "live: b: no Live-check: line names a check liveChecks.b declares"]))]:
         check(what, described("Live-check: svc\n", checks), want)
     (tmp / "main-b-fails").unlink()
+    spec = importlib.util.spec_from_file_location("prove_pr", SCRIPT)
+    prove_pr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(prove_pr)
+    prove_pr.DEADLINE = time.monotonic() + 600
+    replies = iter(["Live-check: svc\n", '{"a": ["svc"], "b": ["host-healthy"], "c": ["other"]}'])
+    prove_pr.subprocess = type("S", (), {"run": staticmethod(lambda *_, **__: subprocess.CompletedProcess(
+        [], 0, next(replies), "")), "SubprocessError": subprocess.SubprocessError})
+    check("a third changed host with neither the Live-check nor host-healthy keeps live=no beside a fallback",
+          prove_pr.live(tmp, "nixos-config", 31, 60, ["a", "b", "c"]), svc[5:].replace("ok", "no") + " fallback=1")
     Path(f"{gh_body}-fail").touch()
     check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
           ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])

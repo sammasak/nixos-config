@@ -2279,9 +2279,9 @@ def check_merge(tmp):
           f"a host-changing PR graded 9/10 naming a check its proof found declared on each changed host is merged "
           f"({r.merges()}, {r.err[-300:]})")
     r = go(ready(pr={"body": f"x\n{named}"}, statuses=[status(live=" live=ok:" + hashlib.sha256(
-        b"open-webui").hexdigest()[:8] + " fallback=lenovo")]))
+        b"open-webui").hexdigest()[:8] + " fallback=1")]))
     check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
-          f"a proof whose other changed host falls back to host-healthy (fallback=lenovo) is merged "
+          f"a proof whose other changed host falls back to host-healthy (fallback=1) is merged "
           f"({r.merges()}, {r.err[-300:]})")
     edited = ready(pr={"body": named})
     r = go(edited, a=args[:-1])
