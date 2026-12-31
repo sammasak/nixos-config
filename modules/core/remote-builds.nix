@@ -5,11 +5,30 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts builder;
+  inherit (config.sam.fleet) hosts builder builderHelper;
   host = config.networking.hostName;
-  address = hosts.${builder}.address;
-  window = hosts.${builder}.power;
-  onDuty = hosts.${builder}.alwaysOnUntilOwnerSays != null;
+  clients = lib.attrNames (
+    lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
+  );
+  helping = host == builder && builderHelper != null;
+  target = if helping then builderHelper else builder;
+  offloads = helping || lib.elem host clients;
+  callers =
+    lib.optionals (host == builder) clients ++ lib.optionals (host == builderHelper) [ builder ];
+  laneMemory = 5 * 1073741824;
+  daemonMax = toString (config.systemd.services.nix-daemon.serviceConfig.MemoryMax or "");
+  daemonBytes =
+    let
+      m = builtins.match "([0-9]+)([MG])" daemonMax;
+    in
+    if m == null then
+      0
+    else
+      lib.toInt (builtins.elemAt m 0) * (if builtins.elemAt m 1 == "G" then 1073741824 else 1048576);
+  helperJobs = 1;
+  address = hosts.${target}.address;
+  window = if offloads then hosts.${target}.power else null;
+  onDuty = hosts.${target}.alwaysOnUntilOwnerSays != null;
   machines = "/run/nix-builders/machines";
   edge = when: builtins.match "(.+) ([0-9]{2}):([0-9]{2})" when;
   wake = edge window.wake;
@@ -23,9 +42,6 @@ let
       at = hour wake * 60 + lib.toInt (lib.removePrefix "0" (lib.elemAt wake 2)) + 10;
     in
     "${lib.head wake} ${lib.fixedWidthNumber 2 (at / 60)}:${lib.fixedWidthNumber 2 (lib.mod at 60)}";
-  clients = lib.attrNames (
-    lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
-  );
 in
 {
   config = lib.mkMerge [
@@ -36,6 +52,16 @@ in
           message = "modules/core/remote-builds.nix: ${host} is sam.fleet.builder and takes aarch64-linux builds, so it must emulate aarch64-linux (boot.binfmt.emulatedSystems).";
         }
       ];
+    })
+    (lib.mkIf (host == builderHelper) {
+      assertions = [
+        {
+          assertion = daemonBytes >= helperJobs * laneMemory;
+          message = "modules/core/remote-builds.nix: ${host} is sam.fleet.builderHelper and takes ${toString helperJobs} of ${builder}'s builds at a time, 5G each, so nix-daemon's MemoryMax (${daemonMax}) must be at least ${toString (helperJobs * 5)}G.";
+        }
+      ];
+    })
+    (lib.mkIf (callers != [ ]) {
       users.groups.nix-builder = { };
       users.users.nix-builder = {
         isSystemUser = true;
@@ -48,7 +74,7 @@ in
           }",command="${config.nix.package}/bin/nix-daemon --stdio" ${
             config.programs.ssh.knownHosts.${n}.publicKey
           }''
-        ) clients;
+        ) callers;
       };
       nix.settings.trusted-users = [
         "root"
@@ -56,11 +82,11 @@ in
       ];
       services.openssh.settings.AllowUsers = [ "nix-builder" ];
     })
-    (lib.mkIf (lib.elem host clients) {
+    (lib.mkIf offloads {
       assertions = [
         {
           assertion = config.nix.settings.max-jobs != 0;
-          message = "modules/core/remote-builds.nix: ${host} offloads its builds to ${builder}, which sleeps; max-jobs 0 would leave no local fallback while it is off.";
+          message = "modules/core/remote-builds.nix: ${host} offloads its builds to ${target}, which sleeps; max-jobs 0 would leave no local fallback while it is off.";
         }
       ];
       nix = {
@@ -71,12 +97,9 @@ in
             sshUser = "nix-builder";
             sshKey = "/etc/ssh/ssh_host_ed25519_key";
             protocol = "ssh-ng";
-            systems = [
-              "x86_64-linux"
-              "aarch64-linux"
-            ];
-            maxJobs = 2;
-            speedFactor = 2;
+            systems = [ "x86_64-linux" ] ++ lib.optional (!helping) "aarch64-linux";
+            maxJobs = if helping then helperJobs else 2;
+            speedFactor = if helping then 1 else 2;
             supportedFeatures = [
               "benchmark"
               "big-parallel"
@@ -94,17 +117,24 @@ in
           ServerAliveCountMax 4
       '';
     })
-    (lib.mkIf (lib.elem host clients && window != null) {
+    (lib.mkIf (offloads && window != null) {
       assertions = [
         {
-          assertion = wake != null && off != null && lib.head wake == lib.head off && first <= last;
-          message = "modules/core/remote-builds.nix: ${builder}'s power window (${window.wake} to ${window.off}) must be `<days> HH:MM` with the same days at both ends and a whole hour between them, for the builder's hourly re-open.";
+          assertion =
+            wake != null
+            && off != null
+            && lib.elem (lib.head off) [
+              (lib.head wake)
+              "*-*-*"
+            ]
+            && first <= last;
+          message = "modules/core/remote-builds.nix: ${target}'s power window (${window.wake} to ${window.off}) must be `<days> HH:MM`, off on the wake's days or every day, with a whole hour between them, for the builder's hourly re-open.";
         }
       ];
       nix.settings.builders = lib.mkForce "@${machines}";
       systemd = {
         services.nix-builder-window = {
-          description = "Offer ${builder} as a remote builder ${
+          description = "Offer ${target} as a remote builder ${
             if onDuty then "around the clock while it answers" else "inside its power window"
           }";
           serviceConfig = {
@@ -119,7 +149,7 @@ in
                       ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
                   }
                   base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
-                  [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
+                  [[ $(next ${lib.escapeShellArg "${lib.head wake} ${lib.elemAt off 1}:${lib.elemAt off 2}"}) < $(next ${lib.escapeShellArg window.wake}) ]]
                 ''
               )
               ++ [ "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22" ];
@@ -127,7 +157,7 @@ in
           };
         };
         services.nix-builder-window-close = lib.mkIf (!onDuty) {
-          description = "Withdraw ${builder} as a remote builder at its power-off time, every day, so a window opened on another day (on duty, a switch) shuts that night too";
+          description = "Withdraw ${target} as a remote builder at its power-off time, every day, so a window opened on another day (on duty, a switch) shuts that night too";
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${config.systemd.package}/bin/systemctl stop nix-builder-window.service";
