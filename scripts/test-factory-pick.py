@@ -400,7 +400,7 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
 
 def launch(sid, repo, n, m, agent="claude", start=True, review=False):
     cmd = "claude --dangerously-skip-permissions" if agent == "claude" else "pi --model homelab/local"
-    head = f"bash -c 'exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
+    head = f"bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
     if start:
         return head + f"\"exec worker-start {'--review ' if review else ''}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
     return head + f"\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
@@ -1261,6 +1261,22 @@ def check_local_herdr(tmp):
           and any(c[:2] == ["pane", "list"] for c in herdrs) and any(c[:2] == ["workspace", "list"] for c in herdrs),
           f"the picker's own host is read and launched on by plain herdr, a remote one with --machine "
           f"({r.rc}, {r.claims()}, {r.herdrwrites()}, {r.err[-300:]})")
+
+
+def check_herdr_agent(tmp):
+    stub = tmp / "herdr-agent-bin"
+    stub.mkdir()
+    seen = tmp / "herdr-agent-seen"
+    (stub / "machinectl").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$HERDR_AGENT\" \"$1\" >> {seen}\n")
+    (stub / "machinectl").chmod(0o755)
+    for agent, start in [("claude", True), ("claude", False), ("pi", False)]:
+        seen.write_text("")
+        cmd = launch("dev1", "o/r", 5, 5, agent=agent, start=start)
+        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"})
+        check(r.returncode == 0 and seen.read_text() == f"{agent} shell\n",
+              f"the {agent} {'worker-start' if start else 'triage'} launch execs machinectl with HERDR_AGENT={agent}, "
+              f"the hint Herdr 0.9.5 lists a wrapped agent by (#2612) ({r.returncode}, {seen.read_text()!r}, {r.stderr[-200:]})")
 
 
 def check_failures(tmp):
@@ -3155,7 +3171,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
                      check_transitions, check_records):
             test(tmp)
