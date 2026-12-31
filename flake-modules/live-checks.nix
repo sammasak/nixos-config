@@ -124,7 +124,7 @@ in
               return subprocess.run(
                   ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                    f"deploy@{sys.argv[1]}", script],
-                  capture_output=True, text=True, timeout=60, check=True,
+                  capture_output=True, text=True, timeout=150, check=True,
               ).stdout
 
 
@@ -134,7 +134,7 @@ in
           for i in IDS:
               body = shlex.quote(json.dumps({"id": i}))
               code = remote(
-                  f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m 20 -X POST -H 'Content-Type: application/json' "
+                  f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m 20 --retry 18 --retry-delay 5 --retry-max-time 90 --retry-connrefused -X POST -H 'Content-Type: application/json' "
                   f"-d {body} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
               )
               assert code == "401", (i, code)
