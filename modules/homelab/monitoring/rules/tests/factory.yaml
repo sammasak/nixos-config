@@ -323,7 +323,7 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '1x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '1x20'
@@ -336,16 +336,16 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements}
             exp_annotations:
-              summary: "1 picker slots are free while an issue is labelled ready"
-              description: "For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 0 merged PR(s) awaiting a live reading; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
-              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+              summary: "1 picker slots that take an implement job are free while an issue is labelled ready"
+              description: "For 15 min a picker slot that takes an implement job (not asus's light-review dev1, #2624) has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 0 merged PR(s) awaiting a live reading; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
+              query: 'sum(factory_free_slots{job="node-exporter",kind="implement"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
               next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '2x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '1x20'
@@ -363,16 +363,16 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements}
             exp_annotations:
-              summary: "2 picker slots are free while an issue is labelled ready"
-              description: "For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 2 merged PR(s) awaiting a live reading, black-pi 2, lenovo 1; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
-              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+              summary: "2 picker slots that take an implement job are free while an issue is labelled ready"
+              description: "For 15 min a picker slot that takes an implement job (not asus's light-review dev1, #2624) has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 2 merged PR(s) awaiting a live reading, black-pi 2, lenovo 1; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
+              query: 'sum(factory_free_slots{job="node-exporter",kind="implement"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
               next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '0x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '1x20'
@@ -383,7 +383,22 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="asus-b460m",state="free"}'
+        values: '1x20'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="light-review"}'
+        values: '1x20'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
+        values: '0x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '1x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '0x20'

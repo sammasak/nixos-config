@@ -451,6 +451,7 @@ in
                 || units ? ${s.slot} && bytes units.${s.slot}.MemoryMax >= 6 * GiB
                 || s.kinds == [ "light-review" ]
               ) picked;
+            covered = picked: lib.any (s: s.host == "asus-b460m") picked && routed picked units;
           in
           assert x "asus's RAM assertion holds" (!fails msg c);
           assert x
@@ -472,7 +473,10 @@ in
             "an asus slot the picker serves (${
               builtins.toJSON (lib.filter (s: s.host == "asus-b460m") picked)
             }) capped under the 6G one host evaluation needs (#2522) takes light-review alone, a review whose proof evaluates no host (#2624)"
-            (lib.any (s: s.host == "asus-b460m") picked && routed picked units);
+            (covered picked);
+          assert x "seeded: a slots file with no asus slot is caught" (
+            !covered (lib.filter (s: s.host != "asus-b460m") picked)
+          );
           assert x "seeded: a review kind on asus's 2G dev1 is caught" (
             !routed (map (s: s // { kinds = [ "review" ]; }) picked) units
           );

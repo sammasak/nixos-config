@@ -88,7 +88,7 @@ processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are ca
 firewall admits AdGuard from the LAN and tailscale0 alone. asus's `dev<n>` are capped at 2G with Paddock on: its 4G
 pool less the other slot's 2G reserve, as Paddock's 23G, ARTEX, user.slice and the host leave no more, under the
 6G #2522 measured one evaluation to need. So the picker gives asus's dev1 `light-review` alone, a review of a skills PR
-or of a nixos-config PR whose every file is prose but `docs/factory-states.md`, whose proof evaluates no host (6 nix
+or of a nixos-config PR whose every file is prose by prove-pr's own rule (`PROSE` in `scripts/prove-pr.py`), whose proof evaluates no host (6 nix
 OOM kills in one review, 31 Dec, #2624). msi sets none yet.
 A capped guest also bounds each nix evaluator's heap at 5/8 of its `memory.max` (`GC_MAXIMUM_HEAP_SIZE`, set in its
 environment and forced by its nix wrappers, `modules/workers/heavy-lock-wrappers.nix`): an evaluation that cannot fit

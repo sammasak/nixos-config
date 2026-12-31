@@ -40,7 +40,7 @@ more and a commit on main is proved first and then credited with that grade when
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
 so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
 (asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
-each PROSE but docs/factory-states.md, so its proof evaluates no host; unread files give it none. Dry run unless
+each prove-pr's PROSE (NO_EVAL), so its proof evaluates no host; unread files give it none. Dry run unless
 --apply."""
 
 from __future__ import annotations
@@ -115,6 +115,8 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
 LIGHT, SKILLS = "light-review", f"{AUTHOR}/skills"
+NO_EVAL = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
+                     r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)(?:\nTask: (" + TASK.pattern + r"))?\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
@@ -662,7 +664,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
 
     def light(it: Item) -> bool:
         return it.repo == SKILLS or it.repo == DEPLOY and bool(it.files) and all(
-            PROSE.fullmatch(f) and f != "docs/factory-states.md" for f in it.files or [])
+            NO_EVAL.fullmatch(f) for f in it.files or [])
 
     def unmerged(it: Item) -> str:
         return next((w for w, bad in [("files unread", it.files is None),

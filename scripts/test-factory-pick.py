@@ -12,6 +12,7 @@ check_deadline and check_unit run the real binary as a CLI.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
+import ast
 import contextlib
 import hashlib
 import importlib.util
@@ -3047,6 +3048,8 @@ def check_light_review(tmp):
           f"({r.claims()}, {r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
     for files, what in [(("docs/x.md", "modules/homelab/x.nix"), "a .nix file beside the prose"),
                         (("docs/factory-states.md",), "docs/factory-states.md"),
+                        (("docs/CLAUDE.md",), "a CLAUDE.md under docs/"),
+                        (tuple(f"docs/{n}.md" for n in range(3000)), "3000 files, the most GitHub lists"),
                         (({"filename": "docs/x.md", "previous_filename": "modules/x.nix"},), "a .nix file renamed to prose"),
                         ((), "no file at all")]:
         r = run(tmp, light_world(repo, files=files), slots=[LIGHT_SLOT], args=("--repo", repo))
@@ -3059,6 +3062,14 @@ def check_light_review(tmp):
     check(r.rc == 0 and r.claims() == [("acer-swift-dev1", f"{skills}#21", "review")]
           and not [c for c in r.calls if "/files" in " ".join(c)],
           f"a light-review slot reviews a skills PR whatever its files, without reading them ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(repo), slots=[slot("dev1", ["implement"])], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [],
+          f"a slot without light-review or review takes no review of a prose-only PR ({r.claims()}, {r.err[-300:]})")
+    pattern = {name: next(n.value.args[0].value for n in ast.walk(ast.parse(pathlib.Path(path).read_text()))
+                          if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == name)
+               for name, path in (("NO_EVAL", EXE), ("PROSE", pathlib.Path(__file__).resolve().parent / "prove-pr.py"))}
+    check(pattern["NO_EVAL"] == pattern["PROSE"],
+          f"the picker's NO_EVAL is prove-pr's PROSE, the files whose proof evaluates no host ({pattern})")
     r = run(tmp, light_world("o/r"), slots=[LIGHT_SLOT])
     check(r.rc == 0 and r.claims() == [],
           f"nor a PR of another repo, prose or not ({r.claims()}, {r.err[-300:]})")
