@@ -169,8 +169,11 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
   skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
   `InactiveExitTimestampMonotonic` not older than its `ConditionTimestampMonotonic`), its `~/work` condition passed, so
-  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, for up to 90 min
-  after the claim's last comment, then Stuck:, #2176), then
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job, the pass comments `Lingering: <host>-<slot>`
+  and the next pass retries, for up to 90 min after the claim's last comment, then Stuck:, #2176; a skip after that
+  `Lingering:` runs `sudo -n systemctl --machine=<slot> stop user.slice`, which ends a Claude session left in the
+  background with every other login session in the guest, and starts the idle-restart once more, then Stuck: if it
+  still skips, #2595), then
   comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
   `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
   reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,

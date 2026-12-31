@@ -495,12 +495,14 @@ def skipped(got: dict[str, str]) -> bool:
         and began.isdigit() and checked.isdigit() and int(began) >= int(checked) > 0
 
 
-def free(ctx: Step, slot: str, task: str, full: bool, waits: bool = False) -> list[Step]:
+def free(ctx: Step, slot: str, task: str, full: bool, waits: bool = False, end: bool = False) -> list[Step]:
     idle = f"container-idle-restart-{slot}.service"
     units = ((f"worker-snapshot-{slot}@{task}.service", 360), (f"worker-reset@{slot}.service", 660),
              (f"worker-reset-keep@{slot}.service", 60), (idle, 90))[0 if full else 3:]
     steps: list[Step] = [*({**ctx, "do": "unit", "unit": u, "wait": start + STOP_SEC + SSH_SEC} for u, start in units),
-                         {**ctx, "do": "emptied", "unit": idle, "waits": waits}]
+                         {**ctx, "do": "emptied", "unit": idle, "waits": waits, "machine": slot}]
+    if end and not full:
+        steps[-1] |= {"end": True, "wait": steps[0]["wait"]}
     if full:
         steps[0]["edge"] = ["slot", "exiting", "pane_exited"]
         steps[1:] = [{**st, "stuck": True} for st in steps[1:]]
@@ -753,7 +755,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             since = max([it.times.get(i, -math.inf) for i, _ in it.comments if i > c.id]
                         + [it.times.get(c.id, -math.inf)])
             return free({**ctx, "job": "free", "host": s["host"]}, s["slot"], f"{name}-{n}", entries > 0,
-                        now - since <= TIMEOUT)
+                        now - since <= TIMEOUT, marked(it, c, ("Lingering",)) > 0)
         log(f"{c.slot}: {it.key}'s host, slot or task {name}-{n} is no plain name, not freed")
         return []
 
@@ -1031,6 +1033,10 @@ def session(machine: list[str], pane: str) -> bool:
         raise Failed(f"herdr process-info {pane}: output without its fields ({e!r})") from e
 
 
+def shown(ssh: list[str], unit: str) -> dict[str, str]:
+    return dict(f.partition("=")[::2] for f in run([*ssh, "systemctl", "show", "-p", SHOWN, unit]).split())
+
+
 def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
     repo, _, number = step["item"].rpartition("#")
     issue = f"repos/{repo}/issues/{number}"
@@ -1057,18 +1063,28 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             log(f"pane {step['pane']} is gone, counted as exited")
     elif step["do"] in ("unit", "emptied"):
         ssh = ["ssh", f"deploy@{step['host']}"]
+        lingers = False
         try:
             if step["do"] == "unit":
                 run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
             else:
-                shown = run([*ssh, "systemctl", "show", "-p", SHOWN, step["unit"]])
-                got = dict(f.partition("=")[::2] for f in shown.split())
-                if step.get("waits") and skipped(got):
+                got = shown(ssh, step["unit"])
+                if skipped(got) and step.get("end"):
+                    run([*ssh, "sudo", "-n", "systemctl", f"--machine={step['machine']}", "stop", "user.slice"],
+                        STOP_SEC + SSH_SEC)
+                    log(f"{step['unit']}: ~/work is empty and the session left in the guest outlived a pass, "
+                        f"stopped user.slice in {step['machine']} (#2595)")
+                    run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
+                    got = shown(ssh, step["unit"])
+                elif step.get("waits") and skipped(got):
+                    lingers = True
                     raise Waits(f"{step['unit']}: ~/work is empty, but a session or unit still runs in the guest, "
                                 "freed on a later tick")
                 if [got.get("ConditionResult"), got.get("Result")] != ["yes", "success"]:
                     raise Failed(f"{step['unit']}: {got}, so the work dir stayed full or the home was not emptied")
         except Waits:
+            if lingers:
+                run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", f"body=Lingering: {step['slot']}"])
             raise
         except Failed as e:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
