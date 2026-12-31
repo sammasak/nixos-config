@@ -1,0 +1,1 @@
+python	16	#2437	the one Prometheus textfile label escape and atomic 0644 write the exporters import instead of their own (fork, herdr and worker metrics so far); retire when the exporters write through a standard client library

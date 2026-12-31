@@ -43,6 +43,8 @@ import sys
 import time
 from typing import Literal
 
+from prom_textfile import label, write
+
 Metric = Literal["worker_up", "worker_frozen", "worker_memory_bytes", "worker_cpu_usage_nanoseconds", "worker_started_timestamp_seconds",
                  "worker_work_entries", "worker_work_entry_info", "worker_task_info", "worker_kept_bytes", "worker_kept_archives",
                  "worker_heavy_lock_held", "worker_heavy_lock_waiters", "worker_heavy_lock_wait_seconds",
@@ -84,8 +86,7 @@ Ident = tuple[int, int]
 
 
 def escape(value: str) -> str:
-    value = value.encode("utf-8", "replace").decode("utf-8")[:MAX_LABEL]
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return label(value.encode("utf-8", "replace").decode("utf-8")[:MAX_LABEL])
 
 
 def series(metric: Metric, value: int, **kv: str) -> str:
@@ -378,16 +379,6 @@ def render(slots: list[str], state_dir: pathlib.Path, read: dict[str, dict[str, 
     for metric, help_text in METRICS.items():
         out += [f"# HELP {metric} {help_text}", f"# TYPE {metric} gauge", *rows[metric]]
     return "\n".join(out) + "\n"
-
-
-def write(path: str, text: str) -> None:
-    tmp = f"{path}.tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    finally:
-        pathlib.Path(tmp).unlink(missing_ok=True)
 
 
 def main() -> int:

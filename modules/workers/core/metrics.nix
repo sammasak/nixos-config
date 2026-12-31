@@ -9,7 +9,7 @@ let
   dir = "/var/lib/worker-metrics";
   out = "${dir}/worker.prom";
   collector = [
-    (lib.getExe pkgs.python3)
+    (lib.getExe (pkgs.callPackage ../../../pkgs/prom-textfile/package.nix { }))
     "-I"
     "${../../../scripts/worker-metrics.py}"
   ];
