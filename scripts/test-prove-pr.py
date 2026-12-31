@@ -400,8 +400,48 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", prose, [32], [])
     check("a prose-only tree evaluates no host and posts hosts=0/0",
-          (p.returncode, "toplevel drvPaths" in p.stdout, gh_runs.read_text().rstrip().endswith(" hosts=0/0")
+          (p.returncode, "toplevel drvPaths" in p.stdout, gh_runs.read_text().rstrip().endswith(" hosts=0/0 live=ok:e3b0c442")
            if gh_runs.exists() else None), (0, False, True))
+    top_runs = tmp / "top-runs"
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"lenovo\", \"acer-swift\", \"black-pi\"]';;\n*definitionsWithLocations*) echo '[]';;\n"
+        f"*git+file*toplevel.drvPath*) echo /nix/store/a.drv;;\n*toplevel.drvPath*) echo \"$*\" >> {top_runs}; "
+        "echo /nix/store/a.drv;;\nesac\nexit 0\n")
+    table = ("{\n  configurations.nixos = {\n    lenovo = { hostDir = \"lenovo-21CB001PMX\"; roles = [ ]; };\n"
+             "    acer-swift = { roles = [ ]; };\n    black-pi = { roles = [ ]; };\n  };\n}\n")
+    lenovo, every = "hosts/lenovo-21CB001PMX/configuration.nix", ["lenovo", "acer-swift", "black-pi"]
+    for n, (what, files, want) in enumerate([
+            ("tests, check modules, test scripts, the glue ratchet and .github reach no host: hosts=0/0, live=ok",
+             ["tests/x.nix", "flake-modules/x-check.nix", "scripts/test-x.py", "scripts/glue-ratchet/x.allow",
+              ".github/x.yml"], []),
+            ("a file under one host's own directory evaluates that host's configuration name alone", [lenovo],
+             ["lenovo"]),
+            ("a module file evaluates every host", ["modules/x.nix"], every),
+            ("docs Markdown the tree's notes read evaluates every host", ["docs/factory-states.md"], every),
+            ("a mix of docs and a module evaluates every host", ["docs/factory-states.md", "modules/x.nix"], every),
+            ("a mix of a test file and a module evaluates every host", ["tests/x.nix", "modules/x.nix"], every),
+            ("a host-directory file and a shared file evaluate every host", [lenovo, "modules/x.nix"], every),
+            ("a host whose directory is its name evaluates alone", ["hosts/acer-swift/configuration.nix"],
+             ["acer-swift"]),
+            ("files under two host directories evaluate every host", [lenovo, "hosts/acer-swift/configuration.nix"],
+             every),
+            ("a host's ssh_known_hosts, which every host reads, evaluates every host",
+             ["hosts/lenovo-21CB001PMX/ssh_known_hosts"], every),
+            ("a host directory another host's module names evaluates every host", ["hosts/black-pi/x.pub"], every)],
+            start=81):
+        reached, _ = remote(tmp, f"reach{n}", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/hosts.nix": table,
+                                           "modules/pin.nix": "{ pinned = ../hosts/black-pi/x.pub; }\n"},
+                         {n: {f: "1\n" for f in files}})
+        gh_runs.unlink(missing_ok=True)
+        top_runs.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", reached, [n], [])
+        evaluated = re.findall(r"nixosConfigurations\.([\w-]+)\.", top_runs.read_text()) if top_runs.exists() else []
+        check(what, (p.returncode, evaluated, re.findall(r" (hosts=\d+/\d+ live=\w+)", gh_runs.read_text())
+                     if gh_runs.exists() else None, len(re.findall(r"^hosts chosen: .+: (.*)$", p.stdout, re.M)),
+                     "single: push-eval skipped, no PR changes flake.nix or flake.lock" in p.stdout),
+              (0, want, [f"hosts={len(want)}/{len(want)} live=ok"], 1, True))
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
     gh_fail.unlink()
