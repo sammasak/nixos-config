@@ -4,6 +4,7 @@
     ./hardware-configuration.nix
     ../../modules/hardware/video/intel.nix
     ../../modules/hardware/windows-dual-boot.nix
+    ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/morning-gate.nix
     ../../modules/homelab/monitoring/node-exporter.nix
