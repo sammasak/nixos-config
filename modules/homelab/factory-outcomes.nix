@@ -92,7 +92,7 @@ in
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
       TimeoutStartSec = 240;
-      MemoryMax = "128M";
+      MemoryMax = "256M";
       MemorySwapMax = 0;
       Nice = 10;
       CPUWeight = 800;
