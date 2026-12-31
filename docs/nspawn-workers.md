@@ -496,8 +496,14 @@ Work leaves an environment only by `git push` from inside it.
 - `~/.cache/nix` is the instance's own directory, `<stateDir>/<name>/nix-cache` on the host.
 - `/run/work-locks` (`modules/core/work-locks.nix`) is the host's directory,
   bound read-only into every environment: `flock -o /run/work-locks/<lane>.lock`
-  in a guest and on the host take the same lock, so one heavy job runs per
-  physical host.
+  in a guest and on the host take the same lock. The heavy lane is
+  `sam.workLocks.heavyLanes` files (`heavy-work.lock`, then `heavy-work-2.lock`
+  and up; msi 2, every other host 1, #2226), so that many heavy jobs run per
+  physical host. A guest's nix wrapper takes a lane itself through `heavy-lane`
+  (`modules/workers/heavy-lock-wrappers.nix`), waiting on every lane at once and
+  holding the first one let go, so a session never takes a lane file by hand;
+  `nix-instantiate --parse` (the lints) takes none. worker-metrics labels each
+  lane's series `lane="heavy-work"`, `lane="heavy-work-2"`.
 - The guest's nix sends the host's `max-jobs`, `cores`, substituters and keys:
   the daemon takes a client's values over its own, so a guest left on defaults
   lifts the host's build bounds and skips the fleet's store caches.

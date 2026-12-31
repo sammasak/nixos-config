@@ -117,7 +117,7 @@ let
   claimed =
     state: base: kind:
     code state "${toString base} + 2 * (${unassigned state} == bool 0) + (${freeSlots kind} > bool 0) * (${unassigned state} > bool 0)";
-  lockWaiters = "(sum(worker_heavy_lock_waiters{${job}}) or sum(worker_heavy_lock_held{${job}}) * 0)";
+  lockWaiters = "(sum(max by (node) (sum by (node, lane) (worker_heavy_lock_waiters{${job}}))) or sum(worker_heavy_lock_held{${job}}) * 0)";
   awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
   deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
   notLive = ''sum(factory_state_items{${mine},state="merged_not_live"})'';

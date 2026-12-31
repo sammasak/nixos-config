@@ -61,9 +61,17 @@ in
               cfg.stateDir
               "--systemctl"
               "${config.systemd.package}/bin/systemctl"
-              "--heavy-lock"
-              "${cfg.sharedLocks}/heavy-work.lock"
             ]
+            ++
+              lib.concatMap
+                (lane: [
+                  "--heavy-lock"
+                  "${cfg.sharedLocks}/${lane}.lock"
+                ])
+                (
+                  [ "heavy-work" ]
+                  ++ map (i: "heavy-work-${toString i}") (lib.range 2 config.sam.workLocks.heavyLanes)
+                )
             ++ lib.attrNames cfg.instances
           );
         };

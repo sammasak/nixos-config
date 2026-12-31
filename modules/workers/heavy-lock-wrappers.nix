@@ -5,38 +5,71 @@
   logger,
 }:
 let
-  locked = cmd: ''
+  heavyLane = writeShellScriptBin "heavy-lane" ''
     lock=''${HEAVY_LOCK:-/run/work-locks/heavy-work.lock}
     if [ -n "''${HEAVY_LOCK_HELD:-}" ] || [ -n "''${NIXOS_QA_LOCKED:-}" ] || [ ! -e "$lock" ]; then
-      exec ${nix}/bin/${cmd} "$@"
+      exec "$@"
     fi
+    lanes=("$lock")
+    for f in "''${lock%.lock}"-[0-9]*.lock; do
+      [ ! -e "$f" ] || lanes+=("$f")
+    done
     gate=''${lock%/*}/scheduled-gate.lock
     pid=$$
     while [ "$pid" -gt 1 ]; do
       for fd in /proc/"$pid"/fd/*; do
-        if [[ ($fd -ef $lock || $fd -ef $gate) && $(<"/proc/$pid/fdinfo/''${fd##*/}") == *$'\n'lock:* ]]; then
-          HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
-        fi
+        for l in "''${lanes[@]}" "$gate"; do
+          if [[ $fd -ef $l && $(<"/proc/$pid/fdinfo/''${fd##*/}") == *$'\n'lock:* ]]; then
+            HEAVY_LOCK_HELD=1 exec "$@"
+          fi
+        done
       done
       read -r line 2>/dev/null </proc/"$pid"/stat || break
       read -r _ pid _ <<<"''${line##*) }"
     done
+    name=''${1##*/}
     wait=''${HEAVY_LOCK_WAIT_MAX:-7200}
-    exec 9<"$lock"
+    limit=()
+    [ "$wait" = 0 ] || limit=(-w "$wait")
     began=''${EPOCHREALTIME/./}
-    if [ "$wait" = 0 ]; then
-      ${flock} 9
-    elif ! ${flock} -w "$wait" 9; then
-      ${logger} -t heavy-lock "gave up after $wait s waiting for $lock: ${cmd}"
-      echo "${cmd}: gave up after $wait s waiting for $lock (HEAVY_LOCK_WAIT_MAX), held by the host or another guest's heavy work; not running" >&2
+    fds=()
+    declare -A waiting
+    for i in "''${!lanes[@]}"; do
+      exec {fd}<"''${lanes[i]}"
+      fds+=("$fd")
+      ${flock} "''${limit[@]}" "$fd" &
+      waiting[$!]=$i
+    done
+    got=
+    while [ -z "$got" ] && ((''${#waiting[@]} > 0)); do
+      rc=0
+      done=
+      wait -n -p done "''${!waiting[@]}" || rc=$?
+      [ -n "''${done:-}" ] || break
+      [ "$rc" != 0 ] || got=''${waiting[$done]}
+      unset "waiting[$done]"
+    done
+    for p in "''${!waiting[@]}"; do
+      kill "$p" 2>/dev/null
+      wait "$p" 2>/dev/null
+    done
+    [ -z "$got" ] || exec 9<&"''${fds[got]}"
+    for fd in "''${fds[@]}"; do
+      exec {fd}<&-
+    done
+    if [ -z "$got" ]; then
+      ${logger} -t heavy-lock "gave up after $wait s waiting for $lock (''${#lanes[@]} lanes): $name"
+      echo "$name: gave up after $wait s waiting for $lock (''${#lanes[@]} lanes, HEAVY_LOCK_WAIT_MAX), held by the host or another guest's heavy work; not running" >&2
       exit 75
     fi
     waited=$(((''${EPOCHREALTIME/./} - began) / 1000000))
-    [ "$waited" = 0 ] || ${logger} -t heavy-lock "waited $waited s for $lock: ${cmd}"
-    HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
+    [ "$waited" = 0 ] || ${logger} -t heavy-lock "waited $waited s for ''${lanes[got]}: $name"
+    HEAVY_LOCK_HELD=1 exec "$@"
   '';
+  locked = cmd: ''exec ${heavyLane}/bin/heavy-lane ${nix}/bin/${cmd} "$@"'';
 in
 [
+  heavyLane
   (writeShellScriptBin "nix" ''
     words=()
     skip=0
@@ -63,7 +96,14 @@ in
     ${locked "nix"}
   '')
   (writeShellScriptBin "nix-build" (locked "nix-build"))
-  (writeShellScriptBin "nix-instantiate" (locked "nix-instantiate"))
+  (writeShellScriptBin "nix-instantiate" ''
+    for a in "$@"; do
+      if [[ $a == --parse ]]; then
+        exec ${nix}/bin/nix-instantiate "$@"
+      fi
+    done
+    ${locked "nix-instantiate"}
+  '')
   (writeShellScriptBin "nix-store" ''
     heavy=
     for a in "$@"; do [[ $a != --realise && $a != -r ]] || heavy=1; done

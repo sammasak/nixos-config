@@ -591,7 +591,7 @@ let
   heavyLane = name: ''
     if [ -z "''${NIXOS_QA_LOCKED:-}" ]; then
       if [ -e /run/work-locks/heavy-work.lock ]; then
-        NIXOS_QA_LOCKED=1 NIXOS_QA_LANE_FROM=$EPOCHSECONDS exec ${pkgs.util-linux}/bin/flock -w 21600 -o /run/work-locks/heavy-work.lock "$0" "$@"
+        NIXOS_QA_LANE_FROM=$EPOCHSECONDS HEAVY_LOCK=/run/work-locks/heavy-work.lock HEAVY_LOCK_WAIT_MAX=21600 exec ${heavyLockWrappers}/bin/heavy-lane ${pkgs.coreutils}/bin/env NIXOS_QA_LOCKED=1 "$0" "$@"
       fi
       echo "${name}: no /run/work-locks/heavy-work.lock here, so no heavy-work lane: running unlocked" >&2
     fi

@@ -53,6 +53,7 @@
     };
     hardware.windowsDualBoot.enable = true;
     workers.slots = 2;
+    workLocks.heavyLanes = 2;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"

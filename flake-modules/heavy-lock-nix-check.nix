@@ -37,6 +37,7 @@
         "nix path-info --derivation .#x" = "ran held=1";
         "nix-build x.nix" = "ran held=1";
         "nix-instantiate x.nix" = "ran held=1";
+        "nix-instantiate --parse x.nix" = "ran held=unset";
         "nix-store --realise /nix/store/x" = "ran held=1";
       };
     in
@@ -98,7 +99,30 @@
               ok "$(grep -c '^-t heavy-lock waited [1-9][0-9]* s for .*: nix$' "$HEAVY_LOCK.logged")" 1 "a wait is logged once to the journal (logger -t heavy-lock)"
               ok "$(grep -c '^-t heavy-lock gave up after 1 s' "$HEAVY_LOCK.logged")" 3 "each give-up is logged to the journal"
               ok "$(grep -c 'waited 0 s' "$HEAVY_LOCK.logged")" 0 "no wait, no line"
-              ok "$(grep -c 'HEAVY_LOCK_WAIT_MAX:-7200}' ${wrappers}/bin/nix)" 1 "unset, the wait is 7200 s: a slot build outlasts a gate that holds the lock for its whole run (#2073)"
+              ok "$(grep -c 'HEAVY_LOCK_WAIT_MAX:-7200}' ${wrappers}/bin/heavy-lane)" 1 "unset, the wait is 7200 s: a slot build outlasts a gate that holds the lock for its whole run (#2073)"
+              lane2=$TMPDIR/heavy-work-2.lock
+              touch "$lane2"
+              flock "$HEAVY_LOCK" sleep 5 &
+              sleep 0.5
+              ok "$(HEAVY_LOCK_WAIT_MAX=1 nix eval --expr 1)" "ran held=1" "two lanes, the first held elsewhere: runs at once on the second (#2226)"
+              ok "$(flock -n "$lane2" echo free)" free "the second lane is let go when the job ends"
+              flock "$lane2" sleep 2.5 &
+              sleep 0.5
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=1 nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc" 75 "two lanes, both held elsewhere: waits, exit 75"
+              start=$(date +%s)
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=5 nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc $msg $((($(date +%s) - start) < 2))" "0 ran held=1 1" "two lanes, both held: runs as soon as either is let go, before the other"
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=1 flock -o "$lane2" nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc $msg" "0 ran held=1" "an ancestor holds the second lane: runs at once"
+              wait
+              heavy-lane sleep 2 &
+              sleep 0.5
+              n=0
+              ! flock -n "$HEAVY_LOCK" true || n=$((n + 1))
+              ! flock -n "$lane2" true || n=$((n + 1))
+              ok "$n" 1 "both lanes free: a job takes one, never two"
+              wait
               [ "$failed" = 0 ]
               touch $out
             '';

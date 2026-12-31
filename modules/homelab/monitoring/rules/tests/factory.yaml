@@ -1412,7 +1412,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: acer-swift}
             exp_annotations:
               summary: "A heavy-lock waiter on acer-swift has waited 21m 40s"
-              description: "For 5 min a process on acer-swift has waited over 20 min for /run/work-locks/heavy-work.lock, dev1 21m 40s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
+              description: "For 5 min a process on acer-swift has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock), dev1 21m 40s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
               query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="acer-swift"} or worker_heavy_lock_held{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
@@ -1423,7 +1423,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: acer-swift}
             exp_annotations:
               summary: "A heavy-lock waiter on acer-swift has waited 25m 0s"
-              description: "For 5 min a process on acer-swift has waited over 20 min for /run/work-locks/heavy-work.lock, dev1 21m 40s, host 25m 0s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
+              description: "For 5 min a process on acer-swift has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock), dev1 21m 40s, host 25m 0s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
               query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="acer-swift"} or worker_heavy_lock_held{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
