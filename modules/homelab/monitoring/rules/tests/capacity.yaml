@@ -372,6 +372,12 @@ tests:
         values: '0x10'
       - series: 'worker_heavy_lock_open{job="node-exporter",node="g",slot="dev9"}'
         values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="h",lane="heavy-work"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="h",slot="dev10"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="h",lane="heavy-work",waiter="dev10"}'
+        values: '1x10'
     promql_expr_test:
       - expr: node:heavy_lock_holder
         eval_time: 5m
@@ -393,6 +399,8 @@ tests:
           - labels: 'node:heavy_lock_holder{node="f",slot="not known"}'
             value: 1
           - labels: 'node:heavy_lock_holder{node="g",slot="dev9"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="h",slot="not known"}'
             value: 1
 
   - interval: 1m

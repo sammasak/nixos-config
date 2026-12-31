@@ -608,7 +608,7 @@ in
         ]
       )
       (sheet "Heavy lock and slots per host"
-        "The heavy lock lets one heavy build run per lane, and a host has one lane or more (msi has two). Held now (on any lane) and by which worker slots, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do."
+        "The heavy lock lets one heavy build run per lane, and a host has one lane or more (sam.workLocks.heavyLanes, 1 on every host today). Held now (on any lane) and by which worker slots, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do."
         (grid 0 30 16 6)
         [
           (table "A" "max by (node) (node:heavy_lock_held)")
@@ -641,7 +641,7 @@ in
           (byName "Value #H" [ (prop "custom.hidden" true) ])
           (byName "slot" [
             (prop "displayName" "Held by")
-            (prop "description" "The worker slot that holds a lane: each slot with a lane's lock file open and no request waiting for one, a row per slot when two lanes are held. \"not known\" for each held lane no slot can be named for: a build started on the host outside every slot, a holding slot that also has a request waiting, or a slot whose lock data is missing. \"free\" when the lock is free; \"no data\" when the host's lock is not exported.")
+            (prop "description" "The worker slot that holds a lane: each slot with a lane's lock file open and no request waiting for one, a row per slot when two lanes are held. \"not known\" (one row) when more lanes are held than slots can be named: a build started on the host outside every slot, a holding slot that also has a request waiting, one slot holding two lanes, or a slot whose lock data is missing. \"free\" when the lock is free; \"no data\" when the host's lock is not exported.")
           ])
           (measure "Value #A" "Lock" "Whether a heavy build holds one of the host's lanes now." "none" [
             coloured

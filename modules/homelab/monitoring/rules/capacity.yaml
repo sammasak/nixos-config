@@ -89,10 +89,10 @@ groups:
           and on (node) node:heavy_lock_held == 1)
           or label_replace(sum by (node) (worker_heavy_lock_held{job="node-exporter"})
           - on (node) (count by (node) (worker_heavy_lock_open{job="node-exporter"} == 1
-          unless on (node, slot) label_replace(worker_heavy_lock_waiters{job="node-exporter"} > 0, "slot", "$1", "waiter", "(.+)")
-          and on (node) node:heavy_lock_held == 1) or sum by (node) (worker_heavy_lock_held{job="node-exporter"}) * 0)
+          unless on (node, slot) label_replace(worker_heavy_lock_waiters{job="node-exporter"} > 0, "slot", "$1", "waiter", "(.+)"))
+          or sum by (node) (worker_heavy_lock_held{job="node-exporter"}) * 0)
           > 0, "slot", "not known", "", "")
-          or on (node) label_replace(node:heavy_lock_held == 0, "slot", "free", "", "")
+          or label_replace(node:heavy_lock_held == 0, "slot", "free", "", "")
       - record: node:heavy_lock_waiters
         expr: max by (node) (sum by (node, lane) (worker_heavy_lock_waiters{job="node-exporter"}))
       - record: node:heavy_lock_wait_seconds
