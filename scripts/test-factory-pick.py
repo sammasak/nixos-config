@@ -1269,14 +1269,17 @@ def check_herdr_agent(tmp):
     seen = tmp / "herdr-agent-seen"
     (stub / "machinectl").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$HERDR_AGENT\" \"$1\" >> {seen}\n")
     (stub / "machinectl").chmod(0o755)
-    for agent, start in [("claude", True), ("claude", False), ("pi", False)]:
+    triage = {"issues": {"o/r": [issue(5, 3)]}}
+    implement = {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", "size:s", "risk:low")]}}
+    for what, world, sl, agent in [("triage", triage, "dev1", "claude"), ("implement", implement, "dev1", "claude"),
+                                   ("triage", triage, "pi1", "pi")]:
+        cmds = [c[-1] for c in run(tmp, world, slots=[slot(sl)], args=APPLY).herdrwrites() if c[-3:-2] == ["run"]]
         seen.write_text("")
-        cmd = launch("dev1", "o/r", 5, 5, agent=agent, start=start)
-        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=30,
-                           env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"})
-        check(r.returncode == 0 and seen.read_text() == f"{agent} shell\n",
-              f"the {agent} {'worker-start' if start else 'triage'} launch execs machinectl with HERDR_AGENT={agent}, "
-              f"the hint Herdr 0.9.5 lists a wrapped agent by (#2612) ({r.returncode}, {seen.read_text()!r}, {r.stderr[-200:]})")
+        r = [subprocess.run(["bash", "-c", c], capture_output=True, text=True, timeout=30,
+                            env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) for c in cmds]
+        check(len(cmds) == 1 and r[0].returncode == 0 and seen.read_text() == f"{agent} shell\n",
+              f"the picker's {sl} {what} launch execs machinectl with HERDR_AGENT={agent}, the hint Herdr 0.9.5 lists "
+              f"a wrapped agent by (#2612) ({cmds}, {[x.returncode for x in r]}, {seen.read_text()!r})")
 
 
 def check_failures(tmp):
