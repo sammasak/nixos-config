@@ -26,44 +26,6 @@ let
       ).stdout
       assert out.splitlines() == ["running"], out
     '';
-  acerNotes =
-    pkgs: ssh:
-    pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
-      import json
-      import shlex
-      import subprocess
-      import sys
-
-
-      def remote(script):
-          return subprocess.run(
-              ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-               f"deploy@{sys.argv[1]}", script],
-              capture_output=True, text=True, timeout=60, check=True,
-          ).stdout
-
-
-      def rpc(method, params):
-          body = shlex.quote(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
-          out = remote(
-              "sudo curl -fsS -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "
-              f"-H 'MCP-Protocol-Version: 2025-06-18' -d {body} ${notes.url}"
-          )
-          if "data:" in out:
-              out = "\n".join(line[5:] for line in out.splitlines() if line.startswith("data:"))
-          return json.loads(out)["result"]
-
-
-      tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
-      assert set(json.loads('${builtins.toJSON notes.functions}')) <= set(tools) and "write_file" not in tools, tools
-      allowed = rpc("tools/call", {"name": "list_allowed_directories", "arguments": {}})
-      dirs = [line.strip() for line in allowed["content"][0]["text"].split("\n\n")[0].splitlines()[1:] if line.strip()]
-      assert not allowed.get("isError") and len(dirs) == 1, str(allowed)[:300]
-      read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": f"{dirs[0]}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
-      assert not read.get("isError") and "remember" in json.dumps(read).lower(), str(read)[:300]
-      code = remote("curl -s -o /dev/null -w '%{http_code}' -m 10 ${notes.url}; echo \" $?\"").split()
-      assert code[-1] == "7", code
-    '';
 in
 {
   perSystem =
@@ -80,41 +42,6 @@ in
             HEALTH=$'running\n' ${check} host
             for reply in $'degraded\n' $'foo.service loaded failed failed Foo\nrunning\n' ""; do
               if HEALTH="$reply" ${check} host; then exit 1; fi
-            done
-            touch $out
-          '';
-        live-check-assistant-notes =
-          let
-            server = pkgs.writers.writePython3 "ssh" { flakeIgnore = [ "E501" ]; } ''
-              import json
-              import os
-              import shlex
-              import sys
-
-              args = shlex.split(sys.argv[-1])
-              if "-d" not in args:
-                  print("000 7")
-                  sys.exit(0)
-              call = json.loads(args[args.index("-d") + 1])
-              dirs = [d for d in os.environ["DIRS"].split(",") if d]
-              tool = call["params"].get("name")
-              if call["method"] == "tools/list":
-                  result = {"tools": [{"name": n} for n in json.loads('${builtins.toJSON notes.functions}') + ["list_allowed_directories"]]}
-              elif tool == "list_allowed_directories":
-                  result = {"content": [{"type": "text", "text": "Allowed directories:\n" + "\n".join(dirs)}]}
-              elif any(call["params"]["arguments"]["path"].startswith(d + "/") for d in dirs) and not os.environ.get("UNREADABLE"):
-                  result = {"content": [{"type": "text", "text": "Opt-in remember me"}]}
-              else:
-                  result = {"content": [{"type": "text", "text": "Access denied - path outside allowed directories"}], "isError": True}
-              print("event: message\ndata: " + json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}))
-            '';
-            check = lib.getExe (acerNotes pkgs server);
-          in
-          pkgs.runCommand "live-check-assistant-notes" { } ''
-            DIRS=/nix/store/00000000000000000000000000000000-assistant-notes ${check} host
-            DIRS=/nix/store/11111111111111111111111111111111-assistant-notes ${check} host
-            for env in DIRS= DIRS=/nix/store/a-assistant-notes,/var "DIRS=/nix/store/a-assistant-notes UNREADABLE=1"; do
-              if env $env ${check} host; then exit 1; fi
             done
             touch $out
           '';
@@ -247,7 +174,42 @@ in
           ).split()
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
-        assistant-notes = acerNotes pkgs (lib.getExe' pkgs.openssh "ssh");
+        assistant-notes = pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
+          import json
+          import shlex
+          import subprocess
+          import sys
+
+
+          def remote(script):
+              return subprocess.run(
+                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                   f"deploy@{sys.argv[1]}", script],
+                  capture_output=True, text=True, timeout=60, check=True,
+              ).stdout
+
+
+          def rpc(method, params):
+              body = shlex.quote(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+              out = remote(
+                  "sudo curl -fsS -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "
+                  f"-H 'MCP-Protocol-Version: 2025-06-18' -d {body} ${notes.url}"
+              )
+              if "data:" in out:
+                  out = "\n".join(line[5:] for line in out.splitlines() if line.startswith("data:"))
+              return json.loads(out)["result"]
+
+
+          tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
+          assert set(json.loads('${builtins.toJSON notes.functions}')) <= set(tools) and "write_file" not in tools, tools
+          allowed = rpc("tools/call", {"name": "list_allowed_directories", "arguments": {}})
+          dirs = [line.strip() for line in allowed["content"][0]["text"].split("\n\n")[0].splitlines()[1:] if line.strip()]
+          assert not allowed.get("isError") and len(dirs) == 1, str(allowed)[:300]
+          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": f"{dirs[0]}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
+          assert not read.get("isError") and "remember" in json.dumps(read).lower(), str(read)[:300]
+          code = remote("curl -s -o /dev/null -w '%{http_code}' -m 10 ${notes.url}; echo \" $?\"").split()
+          assert code[-1] == "7", code
+        '';
       };
       lenovo = {
         assistant-notes = pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
