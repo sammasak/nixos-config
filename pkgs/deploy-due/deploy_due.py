@@ -64,8 +64,9 @@ deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [
     while msi is off). Else, an unreadable store or evaluation included, exit 1 unless UNIT here is active and then each
     NODE answers ssh, in that order, so a closed builder window never contacts its builder; with UNIT inactive and
     --build-on local, exit 0 without asking a NODE when the --run walk from the profile's derivation (from the same
-    evaluation) counts at most 12 derivations to build here and none heavy, each count logged. PREFIX is the lane's
-    flock and nix, as with --run, so the query never shares the deploy slice with a running deploy.
+    evaluation) counts at most 12 derivations to build here and none heavy, each count logged, leaving
+    STATE/HOST.emulate ("SHA SYSTEM") so that only then --run passes deploy-rs `-- --option extra-platforms SYSTEM`.
+    PREFIX is the lane's flock and nix, as with --run, so the query never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -503,6 +504,7 @@ def healthy(a: argparse.Namespace) -> int:
 
 
 def needs(a: argparse.Namespace, prefix: list[str]) -> int:
+    (a.state / f"{a.run}.emulate").unlink(missing_ok=True)
     head = deployed(a.state, a.run)
     if head is None:
         return 1
@@ -510,7 +512,8 @@ def needs(a: argparse.Namespace, prefix: list[str]) -> int:
     profile: dict[str, str] = {}
     try:
         node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path"
-        profile = json.loads(nix(prefix, "eval", "--json", node, "--apply", "p: { out = p.outPath; drv = p.drvPath; }"))
+        view = "p: { out = p.outPath; drv = p.drvPath; inherit (p) system; }"
+        profile = json.loads(nix(prefix, "eval", "--json", node, "--apply", view))
         built = profile["out"] in present(prefix, store, [profile["out"]])
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
@@ -531,6 +534,7 @@ def needs(a: argparse.Namespace, prefix: list[str]) -> int:
         if heavy == "0" and int(total) <= LOCAL_BUILDS:
             say(f"{a.run} at {head[:12]} would build {total} derivations, 0 heavy, at most {LOCAL_BUILDS}, and "
                 f"{a.unit} is not active: building here, its builder not asked")
+            write(a.state, f"{a.run}.emulate", f"{head} {profile['system']}")
             return 0
         say(f"{a.run} at {head[:12]} would build {total} derivations, {heavy} heavy, and {a.unit} is not active: "
             f"skipped, its builder not asked")
@@ -546,6 +550,10 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
+    emulate = a.state / f"{a.run}.emulate"
+    rev, _, system = (emulate.read_text().strip() if emulate.exists() else "").partition(" ")
+    emulate.unlink(missing_ok=True)
+    extra = ["--", "--option", "extra-platforms", system] if rev == head and system else []
     flake = f"{a.flake}?rev={head}"
     heavy = count(a, prefix, flake, head)
     say(f"{heavy} heavy builds for {a.run} on {a.target}")
@@ -565,7 +573,7 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     staged = f" as its next boot, reboot pending: {change}" if boot else ""
     say(f"deploying {head[:12]} to {a.run}{staged}")
     rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
-                         "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
+                         "--skip-checks", *(["--boot"] if boot else []), *extra], check=False).returncode
     if rc == 0 and boot:
         write(a.state, f"{a.run}.boot", f"{preboot(bootf) or owed or rev_in(shaf)} -> {head[:12]}: {change}")
         (a.state / f"{a.run}.booted").unlink(missing_ok=True)

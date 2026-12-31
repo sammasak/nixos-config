@@ -84,7 +84,8 @@ the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-ac
 so nothing builds, light derivations included, #2320; else, unknown included, it needs nix-builder-window active, then
 msi answering, so a closed window never contacts msi, except that with the window closed lenovo builds it itself,
 aarch64 under binfmt, when the `--run` walk from the same evaluation counts at most 12 derivations to build and none
-heavy, #2600; each skip logs the counts); the sha it would deploy (main's head, or acer's) is already its recorded sha or not ahead of it, or the scheduled gate
+heavy, #2600, and only then does `--run` give deploy-rs `--option extra-platforms aarch64-linux`, as lenovo's
+nix.settings omit it, so msi's busy slots never spill an aarch64 build onto lenovo; each skip logs the counts); the sha it would deploy (main's head, or acer's) is already its recorded sha or not ahead of it, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
 `/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
@@ -123,5 +124,6 @@ The Pis need more than the other hosts.
 
 - black-pi: `deploy.remoteBuild = false` (#1514 step 18): deploy-rs builds on lenovo, whose nix-daemon sends the
   aarch64 build to msi (`sam.fleet.builder`, binfmt) over ssh-ng, only inside msi's window
-  (modules/core/remote-builds.nix); outside it black-pi's deploy cannot build. The Pi substitutes from acer's and
+  (modules/core/remote-builds.nix); outside it lenovo builds black-pi's deploy itself, under binfmt, only when
+  `deploy-due --needs` counts at most 12 derivations and none heavy (#2600), else it skips. The Pi substitutes from acer's and
   lenovo's caches (sam.fleet `storeCacheCaller`).
