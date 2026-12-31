@@ -1046,19 +1046,24 @@ def check_containment(fo, d, shas):
     check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
-FAKE_JOURNAL = """import os, sys
+FAKE_JOURNAL = """import json, os, re, sys
 args = sys.argv[1:]
 log = os.environ.get("JOURNAL_ARGS")
 if log:
     open(log, "a").write(" ".join(args) + "\\n")
 src = os.environ.get("JOURNAL")
 if src == "fail":
-    sys.exit(1)
+    sys.exit("journalctl: fake failure")
 lines = open(src).read().splitlines(keepends=True) if src else []
 after = [a.split("=", 1)[1] for a in args if a.startswith("--after-cursor=")]
 if after:
     marks = [i for i, line in enumerate(lines) if '"__CURSOR": "' + after[0] + '"' in line]
     lines = lines[marks[0] + 1:] if marks else lines
+grep = [a.split("=", 1)[1] for a in args if a.startswith("--grep=")]
+if grep:
+    lines = [line for line in lines if line.strip() and re.search(grep[0], json.loads(line).get("MESSAGE", ""))]
+    if not lines:
+        sys.exit(1)
 sys.stdout.write("".join(lines))
 """
 
@@ -1578,7 +1583,8 @@ def check_slot_cycles(exe, fo, tmp):
     r, got = once(FIXTURES / "slot-cycles.jsonl")
     calls = args.read_text().splitlines() if args.exists() else []
     check(r.returncode == 0 and got == want() and any("_SYSTEMD_USER_UNIT=factory-pick.service" in c
-                                                       and "--since=@1797811200" in c for c in calls),
+                                                       and "--since=@1797811200" in c and "--grep=result=transition" in c
+                                                       and "--output-fields=MESSAGE" in c for c in calls),
           f"a cycle with one item gives 0 and one with two gives 1, with both items and its start on the info series, "
           f"read from the picker's user unit since --await-since ({got}, {calls}, {r.stderr[-300:]})")
     args.unlink(missing_ok=True)
@@ -1586,6 +1592,10 @@ def check_slot_cycles(exe, fo, tmp):
     calls = args.read_text().splitlines() if args.exists() else []
     check(r.returncode == 0 and got == want() and any("--after-cursor=c14" in c for c in calls),
           f"a rerun reads after the stored cursor and counts nothing again ({got}, {calls}, {r.stderr[-300:]})")
+    r, got = once(FIXTURES / "slot-cycles.jsonl")
+    check(r.returncode == 0 and got == want() and "picker journal" not in r.stderr,
+          f"a rerun with nothing new after the cursor, where journalctl --grep exits 1 with no output, leaves "
+          f"picker-journal source_failed at 0 ({got}, {r.stderr[-300:]})")
     r, got = once("fail")
     check(r.returncode == 0 and got == want(bad=1) and "picker journal" in r.stderr,
           f"a failed journalctl marks picker-journal failed and keeps the counts and info ({got}, {r.stderr[-300:]})")

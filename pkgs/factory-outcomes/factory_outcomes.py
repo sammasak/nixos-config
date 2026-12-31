@@ -1002,7 +1002,7 @@ def transitions(cursor: str, since: float) -> tuple[list[tuple[float, str]], str
            f"--after-cursor={cursor}" if cursor else f"--since=@{int(since)}"]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 30))
-        if r.returncode != 0:
+        if r.returncode != 0 and (r.returncode, r.stdout.strip(), r.stderr.strip()) != (1, "", ""):
             raise OSError(f"rc {r.returncode}: {r.stderr.strip()[-300:]}")
         entries = [typed(json.loads(line), dict) for line in r.stdout.splitlines() if line.strip()]
         found = [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries
