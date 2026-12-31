@@ -34,6 +34,8 @@ CASES = [
     ("trailing junk", "modules/a.nix", "Live-check: x; junk\n", 1),
     ("a name, a period and prose", "modules/a.nix", "Live-check: dns-resolves. Nothing moves at run time.\n", 0),
     ("a period glued to junk", "modules/a.nix", "Live-check: x.y\n", 1),
+    ("a name and a bare period", "modules/a.nix", "Live-check: dns-resolves.\n", 0),
+    ("prose with no period", "modules/a.nix", "Live-check: dns-resolves nothing moves\n", 1),
 ]
 
 with tempfile.TemporaryDirectory() as d:

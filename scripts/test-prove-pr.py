@@ -364,6 +364,10 @@ with tempfile.TemporaryDirectory() as t:
             ("a Live-check name followed by a period and prose is live=ok",
              "x\nLive-check: svc. Nothing moves at run time.\n", '{"a": ["svc"], "b": []}',
              (0, [svc], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a", "live: a: svc"])),
+            ("a Live-check name with junk glued to its period is live=no", "x\nLive-check: svc.x\n",
+             '{"a": ["svc"], "b": []}', (0, ["live=no:e3b0c442"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
+                                                                  "live: a: no Live-check: line names a check "
+                                                                  "liveChecks.a declares"])),
             ("a changed host with no Live-check line is live=no", "x\n", '{"a": ["svc"]}',
              (0, ["live=no:e3b0c442"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a",
                                          "live: a: no Live-check: line names a check liveChecks.a declares"])),
