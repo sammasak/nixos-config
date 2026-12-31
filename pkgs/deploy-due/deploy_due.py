@@ -62,8 +62,11 @@ deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [
     deploy.nodes.HOST.profiles.system.path at STATE/HOST.rev, deploy-rs's activatable wrapper of the toplevel: then
     nothing builds, light derivations included, and no builder is needed (#2320: black-pi deploys a built closure
     while msi is off). Else, an unreadable store or evaluation included, exit 1 unless UNIT here is active and then each
-    NODE answers ssh, in that order, so a closed builder window never contacts its builder. PREFIX is the lane's flock
-    and nix, as with --run, so the query never shares the deploy slice with a running deploy.
+    NODE answers ssh, in that order, so a closed builder window never contacts its builder; with UNIT inactive and
+    --build-on local, exit 0 without asking a NODE when the --run walk from the profile's derivation (from the same
+    evaluation) counts at most 12 derivations to build here and none heavy, each count logged, leaving
+    STATE/HOST.emulate ("SHA SYSTEM") so that only then --run passes deploy-rs `-- --option extra-platforms SYSTEM`.
+    PREFIX is the lane's flock and nix, as with --run, so the query never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -149,6 +152,7 @@ from typing import Any
 import factory_machine
 
 LOCK = "/run/work-locks/heavy-work.lock"
+LOCAL_BUILDS = 12
 AGENTS = {"claude", "pi", ".claude-wrapped", ".pi-wrapped"}
 IDLE_READ = (f"machinectl list --no-legend || echo @@failed; echo @@; cat /proc/[0-9]*/comm 2>/dev/null; echo @@; "
              f"stat -L -c '%Hd %Ld %i' {LOCK} || echo @@failed; echo @@; cat /proc/locks || echo @@failed; echo @@end")
@@ -391,7 +395,7 @@ HOST_VIEW = ("c: { drv = c.system.build.toplevel.drvPath; caches = c.nix.setting
              "(c.nix.settings.extra-trusted-public-keys or [ ]); }")
 
 
-def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bool) -> int:
+def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bool) -> tuple[int, int]:
     top: str = view["drv"]
     if local:
         caches = nix(prefix, "config", "show", "substituters").split()
@@ -427,7 +431,7 @@ def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bo
                 if new and i not in built:
                     asked[i] |= new
                     frontier[i] = (frontier.get(i) or set()) | new
-    return heavy
+    return heavy, len(built)
 
 
 def count(a: argparse.Namespace, prefix: list[str], flake: str, head: str) -> str:
@@ -436,7 +440,7 @@ def count(a: argparse.Namespace, prefix: list[str], flake: str, head: str) -> st
         view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply",
                               HOST_VIEW))
         write(a.state, f"{a.run}.drv", f"{head} {view['drv']}")
-        n = str(heavy_builds(prefix, view, a.target, a.build_on == "local"))
+        n = str(heavy_builds(prefix, view, a.target, a.build_on == "local")[0])
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
         say(f"could not count the heavy builds of {a.run} on {a.target}: {detail}")
@@ -500,23 +504,40 @@ def healthy(a: argparse.Namespace) -> int:
 
 
 def needs(a: argparse.Namespace, prefix: list[str]) -> int:
+    (a.state / f"{a.run}.emulate").unlink(missing_ok=True)
     head = deployed(a.state, a.run)
     if head is None:
         return 1
     store = [] if a.build_on == "local" else ["--store", f"ssh-ng://deploy@{a.target}"]
+    profile: dict[str, str] = {}
     try:
-        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path.outPath"
-        path = nix(prefix, "eval", "--raw", node).strip()
-        built = path in present(prefix, store, [path])
-    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path"
+        view = "p: { out = p.outPath; drv = p.drvPath; inherit (p) system; }"
+        profile = json.loads(nix(prefix, "eval", "--json", node, "--apply", view))
+        built = profile["out"] in present(prefix, store, [profile["out"]])
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
         say(f"could not tell whether {a.run} at {head[:12]} is built: {detail}")
-        built = False
+        built, profile = False, {}
     if built:
         say(f"{a.run} at {head[:12]} is built: no builder needed")
         return 0
     if a.unit and subprocess.run(["systemctl", "is-active", "--quiet", a.unit], check=False).returncode != 0:
-        say(f"{a.run} at {head[:12]} would build and {a.unit} is not active: skipped, its builder not asked")
+        heavy, total = "unknown", "unknown"
+        if a.build_on == "local" and "drv" in profile:
+            try:
+                h, n = heavy_builds(prefix, profile, a.target, True)
+                heavy, total = str(h), str(n)
+            except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
+                detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
+                say(f"could not count the builds of {a.run} at {head[:12]}: {detail}")
+        if heavy == "0" and int(total) <= LOCAL_BUILDS:
+            say(f"{a.run} at {head[:12]} would build {total} derivations, 0 heavy, at most {LOCAL_BUILDS}, and "
+                f"{a.unit} is not active: building here, its builder not asked")
+            write(a.state, f"{a.run}.emulate", f"{head} {profile['system']}")
+            return 0
+        say(f"{a.run} at {head[:12]} would build {total} derivations, {heavy} heavy, and {a.unit} is not active: "
+            f"skipped, its builder not asked")
         return 1
     for node in a.node:
         if subprocess.run([*SSH, f"deploy@{node}", "true"], check=False).returncode != 0:
@@ -529,6 +550,10 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
+    emulate = a.state / f"{a.run}.emulate"
+    rev, _, system = (emulate.read_text().strip() if emulate.exists() else "").partition(" ")
+    emulate.unlink(missing_ok=True)
+    extra = ["--", "--option", "extra-platforms", system] if rev == head and system else []
     flake = f"{a.flake}?rev={head}"
     heavy = count(a, prefix, flake, head)
     say(f"{heavy} heavy builds for {a.run} on {a.target}")
@@ -548,7 +573,7 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     staged = f" as its next boot, reboot pending: {change}" if boot else ""
     say(f"deploying {head[:12]} to {a.run}{staged}")
     rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
-                         "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
+                         "--skip-checks", *(["--boot"] if boot else []), *extra], check=False).returncode
     if rc == 0 and boot:
         write(a.state, f"{a.run}.boot", f"{preboot(bootf) or owed or rev_in(shaf)} -> {head[:12]}: {change}")
         (a.state / f"{a.run}.booted").unlink(missing_ok=True)

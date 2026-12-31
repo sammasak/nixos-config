@@ -144,6 +144,10 @@ in
     owner = "root";
     mode = "0400";
   };
+  boot.binfmt = {
+    emulatedSystems = [ "aarch64-linux" ];
+    addEmulatedSystemsToNixSandbox = false;
+  };
 
   # Signs deploy-rs closures pushed to acer, whose trusted-users = [ "root" ]
   # would otherwise reject anything copied in over SSH as lukas.
@@ -156,6 +160,10 @@ in
   nix.settings = {
     max-jobs = 2;
     cores = 2;
+    extra-sandbox-paths = [
+      "/run/binfmt"
+      config.boot.binfmt.registrations.aarch64-linux.interpreterSandboxPath
+    ];
   };
   # The whole memory budget (modules/core/memory-budget.nix): 15.3 GiB of MemTotal; every MemoryMax on the host
   # (these two, and alloy 256M, node-exporter 64M, backup-metrics 64M, journal-metrics 16M, shipping-metrics 96M, fork-metrics 48M,
