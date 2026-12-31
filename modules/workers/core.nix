@@ -70,6 +70,7 @@ let
     "/run/agents-lane/"
   ];
   hostGuard = lib.optional (hostSites != [ ]) "dev-environments-firewall.service";
+  sysctlGuard = lib.optional (egressed != [ ]) "systemd-sysctl.service";
   egressUsed = lib.filter (s: lib.any s.for instances || lib.elem s.name cfg.hostEgress) egressAll;
   egressSecrets = lib.concatMap (
     s:
@@ -669,6 +670,21 @@ in
             assertion = lib.all (n: lib.hasAttr n cfg.egress) cfg.hostEgress;
           }
           {
+            message = "services.devEnvironments: dev-env-egress binds the guests' host addresses before their veths exist, so it wants and is ordered after systemd-sysctl.service, which applies net.ipv4.ip_nonlocal_bind on the switch that adds the first egressed instance (#2537).";
+            assertion =
+              egressed == [ ]
+              || !lib.all (x: x.path != null) egressSecrets
+              || (
+                config.boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" or null == 1
+                &&
+                  lib.all (f: lib.elem "systemd-sysctl.service" (config.systemd.services.dev-env-egress.${f} or [ ]))
+                    [
+                      "wants"
+                      "after"
+                    ]
+              );
+          }
+          {
             message = "services.devEnvironments.egress: two services share a port or a secret name.";
             assertion =
               lib.allUnique (map (s: s.port) egressAll)
@@ -683,7 +699,8 @@ in
           description = "Signs the environments' calls to the services of services.devEnvironments.egress";
           wantedBy = [ "multi-user.target" ];
           requires = hostGuard;
-          after = hostGuard;
+          wants = sysctlGuard;
+          after = hostGuard ++ sysctlGuard;
           onFailure = alertOn;
           environment.HOME = cfg.paths.egress.private;
           serviceConfig = {
