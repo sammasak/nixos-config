@@ -945,7 +945,7 @@ in
     "nixos:lint-nix" =
       task "statix check over the tree (statix.toml's ignores) and deadnix --fail over every tracked .nix file" nixLint;
     "nixos:lint-glue-ratchet" =
-      task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
+      task "the glue ratchet categories (scripts/lint_ratchet.py) of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
       task "lint_ratchet.py glue: the glue ratchet in a scratch repo" lintRatchetTest;
     "nixos:lint-removed-names" =
