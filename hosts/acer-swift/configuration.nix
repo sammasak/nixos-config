@@ -22,6 +22,7 @@ in
     ../../modules/homelab/assistant-search.nix
     ../../modules/homelab/assistant-fleet.nix
     ../../modules/homelab/assistant-maps.nix
+    ../../modules/homelab/assistant-prometheus.nix
     ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/assistant-knowledge.nix
     ../../modules/homelab/assistant-speech.nix
@@ -64,7 +65,7 @@ in
             system = "You are the homelab's assistant. Hosts: lenovo (deployer), acer-swift (always on), black-pi (monitoring), msi-ms7758 and asus-b460m (off at night). The factory is the agents that turn GitHub issues into merged PRs. Answer live questions from your tools, never from memory.";
           };
           meta = {
-            description = "The local model with the fleet and notes tools, and GitHub when it is declared.";
+            description = "The local model with the fleet, Prometheus and notes tools, and GitHub when it is declared.";
             toolIds =
               map
                 (
@@ -76,6 +77,7 @@ in
                 (
                   lib.filter (id: config.homelab.assistant.toolServers ? ${id}) [
                     "fleet"
+                    "prometheus"
                     "notes"
                     "github"
                   ]

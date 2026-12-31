@@ -30,6 +30,7 @@ let
             "fleet"
             "github"
             "notes"
+            "prometheus"
           ]
         ) (builtins.fromJSON (unit.environment.TOOL_SERVER_CONNECTIONS or "[]"))
       );
@@ -57,7 +58,7 @@ in
           }
           ''
             fail() {
-              echo "assistant-models-assertion: acer's assistant.service does not declare exactly the presets ${toString ids} through the managed_models pre-start step on its own package, a system prompt is over 300 characters, homelab-ops does not attach exactly the fleet, notes and declared GitHub servers under native function calling while the others attach none, or the cap moved: $1 $facts"
+              echo "assistant-models-assertion: acer's assistant.service does not declare exactly the presets ${toString ids} through the managed_models pre-start step on its own package, a system prompt is over 300 characters, homelab-ops does not attach exactly the fleet, Prometheus, notes and declared GitHub servers under native function calling while the others attach none, or the cap moved: $1 $facts"
               exit 1
             }
             jq -en --argjson f "$facts" '$f.pre | endswith(" -m open_webui.utils.managed_models apply")' || fail "no pre-start step"
@@ -66,7 +67,7 @@ in
             jq -en --argjson f "$facts" '$f.file | startswith("/nix/store/")' || fail "no OPEN_WEBUI_MANAGED_MODELS"
             file=$(jq -rn --argjson f "$facts" '$f.file')
             jq -e --argjson w "$want" 'keys == $w and all(.[]; (.params.system | length) <= 300 and .adopt == false and .access_grants == [])' "$file" || fail "declared IDs"
-            jq -e --argjson f "$facts" '(.["homelab-ops"].meta.toolIds | sort) == ($f.tools | sort) and ($f.tools | index("server:fleet") and index("server:mcp:notes")) and .["homelab-ops"].params.function_calling == "native" and all(to_entries[] | select(.key != "homelab-ops"); .value.meta | has("toolIds") | not)' "$file" || fail "toolIds"
+            jq -e --argjson f "$facts" '(.["homelab-ops"].meta.toolIds | sort) == ($f.tools | sort) and ($f.tools | index("server:fleet") and index("server:prometheus") and index("server:mcp:notes")) and .["homelab-ops"].params.function_calling == "native" and all(to_entries[] | select(.key != "homelab-ops"); .value.meta | has("toolIds") | not)' "$file" || fail "toolIds"
             touch $out
           '';
     in
@@ -121,6 +122,15 @@ in
           drv = modelsCheck "assistant-models-assertion-notes" (extend {
             homelab.assistant.toolServers = lib.mkForce (
               removeAttrs acer.config.homelab.assistant.toolServers [ "notes" ]
+            );
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-prometheus-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-prometheus-seed";
+          drv = modelsCheck "assistant-models-assertion-prometheus" (extend {
+            homelab.assistant.toolServers = lib.mkForce (
+              removeAttrs acer.config.homelab.assistant.toolServers [ "prometheus" ]
             );
           });
           expectedBuilderLogEntries = [ "toolIds" ];
