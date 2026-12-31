@@ -117,7 +117,7 @@ let
   claimed =
     state: base: kind:
     code state "${toString base} + 2 * (${unassigned state} == bool 0) + (${freeSlots kind} > bool 0) * (${unassigned state} > bool 0)";
-  lockWaiters = "(sum(worker_heavy_lock_waiters{${job}}) or sum(worker_heavy_lock_held{${job}}) * 0)";
+  lockWaiters = "(sum(max by (node) (sum by (node, lane) (worker_heavy_lock_waiters{${job}}))) or sum(worker_heavy_lock_held{${job}}) * 0)";
   awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
   deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
   notLive = ''sum(factory_state_items{${mine},state="merged_not_live"})'';
@@ -608,7 +608,7 @@ in
         ]
       )
       (sheet "Heavy lock and slots per host"
-        "The heavy lock lets one heavy build run per host. Held now and by which worker slot, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do."
+        "The heavy lock lets one heavy build run per lane, and a host has one lane or more (msi has two). Held now (on any lane) and by which worker slots, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do."
         (grid 0 30 16 6)
         [
           (table "A" "max by (node) (node:heavy_lock_held)")
@@ -641,9 +641,9 @@ in
           (byName "Value #H" [ (prop "custom.hidden" true) ])
           (byName "slot" [
             (prop "displayName" "Held by")
-            (prop "description" "The worker slot that holds the lock: the one slot with the lock file open and no request waiting for it. \"not known\" when the lock is held and no slot can be named: a build started on the host outside every slot, a holding slot that also has a request waiting, or a slot whose lock data is missing. \"free\" when the lock is free; \"no data\" when the host's lock is not exported.")
+            (prop "description" "The worker slot that holds a lane: each slot with a lane's lock file open and no request waiting for one, a row per slot when two lanes are held. \"not known\" for each held lane no slot can be named for: a build started on the host outside every slot, a holding slot that also has a request waiting, or a slot whose lock data is missing. \"free\" when the lock is free; \"no data\" when the host's lock is not exported.")
           ])
-          (measure "Value #A" "Lock" "Whether a heavy build holds the host's lock now." "none" [
+          (measure "Value #A" "Lock" "Whether a heavy build holds one of the host's lanes now." "none" [
             coloured
             (prop "mappings" [
               {

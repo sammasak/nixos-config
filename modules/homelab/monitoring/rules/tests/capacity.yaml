@@ -324,34 +324,54 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'worker_heavy_lock_held{job="node-exporter",node="a"}'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="a",lane="heavy-work"}'
         values: '1x10'
       - series: 'worker_heavy_lock_open{job="node-exporter",node="a",slot="dev1"}'
         values: '1x10'
       - series: 'worker_heavy_lock_open{job="node-exporter",node="a",slot="dev2"}'
         values: '1x10'
-      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",waiter="host"}'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",lane="heavy-work",waiter="host"}'
         values: '0x10'
-      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",waiter="dev1"}'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",lane="heavy-work",waiter="dev1"}'
         values: '0x10'
-      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",waiter="dev2"}'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",lane="heavy-work",waiter="dev2"}'
         values: '1x10'
-      - series: 'worker_heavy_lock_held{job="node-exporter",node="b"}'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="b",lane="heavy-work"}'
         values: '1x10'
       - series: 'worker_heavy_lock_open{job="node-exporter",node="b",slot="dev3"}'
         values: '0x10'
-      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="b",waiter="dev3"}'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="b",lane="heavy-work",waiter="dev3"}'
         values: '0x10'
-      - series: 'worker_heavy_lock_held{job="node-exporter",node="c"}'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="c",lane="heavy-work"}'
         values: '0x10'
       - series: 'worker_heavy_lock_open{job="node-exporter",node="c",slot="dev4"}'
         values: '0x10'
-      - series: 'worker_heavy_lock_held{job="node-exporter",node="d"}'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="d",lane="heavy-work"}'
         values: '0x10'
       - series: 'worker_heavy_lock_open{job="node-exporter",node="d",slot="dev5"}'
         values: '1x10'
-      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="d",waiter="dev5"}'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="d",lane="heavy-work",waiter="dev5"}'
         values: '0x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="e",lane="heavy-work"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="e",lane="heavy-work-2"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="e",slot="dev6"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="e",slot="dev7"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="f",lane="heavy-work"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="f",lane="heavy-work-2"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="f",slot="dev8"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="g",lane="heavy-work"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="g",lane="heavy-work-2"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="g",slot="dev9"}'
+        values: '1x10'
     promql_expr_test:
       - expr: node:heavy_lock_holder
         eval_time: 5m
@@ -364,3 +384,34 @@ tests:
             value: 0
           - labels: 'node:heavy_lock_holder{node="d",slot="free"}'
             value: 0
+          - labels: 'node:heavy_lock_holder{node="e",slot="dev6"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="e",slot="dev7"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="f",slot="dev8"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="f",slot="not known"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="g",slot="dev9"}'
+            value: 1
+
+  - interval: 1m
+    input_series:
+      - series: 'worker_heavy_lock_held{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work-2"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work",waiter="host"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work",waiter="dev1"}'
+        values: '2x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work-2",waiter="host"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",instance="192.168.10.235:9100",node="msi-ms7758",lane="heavy-work-2",waiter="dev1"}'
+        values: '2x10'
+    promql_expr_test:
+      - expr: node:heavy_lock_waiters
+        eval_time: 5m
+        exp_samples:
+          - labels: 'node:heavy_lock_waiters{node="msi-ms7758"}'
+            value: 3

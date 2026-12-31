@@ -352,6 +352,11 @@ in
           type = hostName fleet.config;
           description = "networking.hostName of the host the always-on store caches (no sleeps, a storeCacheKey) send their x86_64-linux and aarch64-linux builds to over ssh-ng as nix-builder (modules/core/remote-builds.nix); while it is off they build locally.";
         };
+        builderHelper = mkOption {
+          type = types.nullOr (hostName fleet.config);
+          default = null;
+          description = "networking.hostName of the host sam.fleet.builder itself sends its x86_64-linux builds to over ssh-ng as nix-builder, as many at once as the helper's nix-daemon MemoryMax holds at 5G a job (modules/core/remote-builds.nix), inside the helper's power window while it answers; otherwise the builder builds them itself. null: none.";
+        };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
           description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (modules/homelab/monitoring/blackbox.nix probes that). The outside names are sites.";
@@ -564,6 +569,7 @@ in
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
     builder = "msi-ms7758";
+    builderHelper = "asus-b460m";
     inherit ntfy;
     listeners = {
       inherit loki;

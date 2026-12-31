@@ -34,10 +34,18 @@ let
   '';
 in
 {
-  options.homelab.assistant.backendPorts = lib.mkOption {
-    type = lib.types.listOf lib.types.port;
-    default = [ ];
-    description = "Loopback ports of the assistant's own backend units that are not tool servers; like a tool server's port, only root and the assistant user open them.";
+  options.homelab.assistant = {
+    backendPorts = lib.mkOption {
+      type = lib.types.listOf lib.types.port;
+      default = [ ];
+      description = "Loopback ports of the assistant's own backend units that are not tool servers; like a tool server's port, only root and the assistant user open them.";
+    };
+    portTable = lib.mkOption {
+      type = lib.types.package;
+      default = table;
+      internal = true;
+      description = "The nft table assistant-port-firewall.service loads, whose text the assistant eval checks read.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -49,8 +57,8 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = "${nft} -f ${table}";
-        ExecReload = "${nft} -f ${table}";
+        ExecStart = "${nft} -f ${cfg.portTable}";
+        ExecReload = "${nft} -f ${cfg.portTable}";
         ExecStop = "${nft} destroy table inet assistant-port";
       };
     };

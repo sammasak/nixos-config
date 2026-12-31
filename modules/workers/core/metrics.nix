@@ -9,7 +9,7 @@ let
   dir = "/var/lib/worker-metrics";
   out = "${dir}/worker.prom";
   collector = [
-    (lib.getExe pkgs.python3)
+    (lib.getExe (pkgs.callPackage ../../../pkgs/prom-textfile/package.nix { }))
     "-I"
     "${../../../scripts/worker-metrics.py}"
   ];
@@ -61,9 +61,17 @@ in
               cfg.stateDir
               "--systemctl"
               "${config.systemd.package}/bin/systemctl"
-              "--heavy-lock"
-              "${cfg.sharedLocks}/heavy-work.lock"
             ]
+            ++
+              lib.concatMap
+                (lane: [
+                  "--heavy-lock"
+                  "${cfg.sharedLocks}/${lane}.lock"
+                ])
+                (
+                  [ "heavy-work" ]
+                  ++ map (i: "heavy-work-${toString i}") (lib.range 2 config.sam.workLocks.heavyLanes)
+                )
             ++ lib.attrNames cfg.instances
           );
         };

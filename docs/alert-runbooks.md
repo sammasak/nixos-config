@@ -556,7 +556,8 @@ Fires: for 5 min, a process on a host has waited over 20 min for `/run/work-lock
 (`worker_heavy_lock_wait_seconds{waiter}` from `scripts/worker-metrics.py`; `host` is the host's own processes, a slot
 name a guest's). FactoryOverCommitted reads the same wait but is info and pages no one; this one goes to
 homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The holding slot
-is `node:heavy_lock_holder{slot}` ("not known" when no slot can be named), the limits page's "Held by" column.
+is `node:heavy_lock_holder{slot}`, one series per holding slot ("not known" for each held lane no slot can be named for),
+the limits page's "Held by" column.
 First: `lslocks | grep heavy-work` on that host for the holder's pid, `ps -o pid,etime,args -p <pid>`; then run a
 waiting review's check on another host, or stop a build that can wait.
 
