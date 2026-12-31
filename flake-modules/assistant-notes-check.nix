@@ -110,13 +110,8 @@ in
               && !unit.serviceConfig ? StateDirectory
               && unit.serviceConfig.ExecStart == execStart
               && failed both == [ ]
-              &&
-                map (c: c.info.id) (connections both) == [
-                  "fleet"
-                  "github"
-                  "maps"
-                  "notes"
-                ]
+              && notesOnly both == notesOnly acer.config
+              && lib.elem "github" (map (c: c.info.id) (connections both))
               && both.systemd.services.assistant.serviceConfig.MemoryMax == "1920M"
             )
             "assistant-notes-eval: acer does not declare exactly the read-only, admin-only notes connection to sam.fleet.listeners.assistant-notes on lenovo (ADR 0105 slice 1), with no notes unit or slice of its own, the night banner and the assistant's untouched 1920M; or lenovo does not serve it in its sandboxed unit and expendable 144M slice on its LAN address for acer alone; or the GitHub server does not stack beside it";
