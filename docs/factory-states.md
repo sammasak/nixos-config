@@ -279,8 +279,8 @@ stateDiagram-v2
 | closing | stuck |  | stuck | picker | 2x |
 | stuck | reset |  | free | coordinator |  |
 
-**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>` and
-`Job: implement`, then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
+**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>`,
+`Job: implement` and `Task: <repo>-<N>` (no `Task:` for triage), then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
 `fix`: the same with `Job: fix`. `triage`: the same with `Job: triage`. `host_off`: the host is off or the machine is
 not `running`. `host_read`: the host is read again. `close`: the claim's closing line. `timeout`: `Timeout: <slot>`
 at 90 min, implement and fix claims, and any claim whose pane is gone. `pane_gone`: the pane is gone with no closing line. `pane_exited`: the

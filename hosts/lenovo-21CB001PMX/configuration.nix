@@ -34,6 +34,7 @@ in
     ../../modules/homelab/deploy-units.nix
     ../../modules/homelab/nixpkgs-weekly-lane.nix
     ../../modules/homelab/alert-finding.nix
+    ../../modules/homelab/assistant-notes-server.nix
     ./switch-safety-check.nix
   ];
 
@@ -143,6 +144,10 @@ in
     owner = "root";
     mode = "0400";
   };
+  boot.binfmt = {
+    emulatedSystems = [ "aarch64-linux" ];
+    addEmulatedSystemsToNixSandbox = false;
+  };
 
   # Signs deploy-rs closures pushed to acer, whose trusted-users = [ "root" ]
   # would otherwise reject anything copied in over SSH as lukas.
@@ -155,6 +160,10 @@ in
   nix.settings = {
     max-jobs = 2;
     cores = 2;
+    extra-sandbox-paths = [
+      "/run/binfmt"
+      config.boot.binfmt.registrations.aarch64-linux.interpreterSandboxPath
+    ];
   };
   # The whole memory budget (modules/core/memory-budget.nix): 15.3 GiB of MemTotal; every MemoryMax on the host
   # (these two, and alloy 256M, node-exporter 64M, backup-metrics 64M, journal-metrics 16M, shipping-metrics 96M, fork-metrics 48M,
@@ -205,13 +214,14 @@ in
   };
 
   homelab = {
+    assistant.notes.serve = true;
     deployUnits = {
       enable = true;
       deployerCalendar = "*-*-* 09..19:07/15";
       hosts = {
         acer-swift.calendar = "*-*-* 09..19:00/15";
-        msi-ms7758.calendar = "Mon-Fri 09..16:10/15";
-        asus-b460m.calendar = "Mon-Fri 09..16:05/15";
+        msi-ms7758.calendar = "Mon-Fri 11..16:10/15";
+        asus-b460m.calendar = "Mon-Fri 11..16:05/15";
         black-pi = {
           calendar = "*-*-* 09..19:02/15";
           needs = [ "msi-ms7758" ];

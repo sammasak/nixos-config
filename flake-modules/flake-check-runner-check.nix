@@ -26,10 +26,27 @@ in
             "flake-check-runner: acer's scheduled gate fires every 8 h, so a red main is seen within 8 h plus the run (#1928), and at 05:20 and 13:20 so a result lands before the morning deploys and the last weekday ones";
           assert lib.assertMsg
             (
-              msi.timers.morning-gate.timerConfig.OnCalendar == "Mon-Fri 08:35:00"
-              && lib.hasInfix " --max-jobs 2 --light-lock /run/work-locks/light-work.lock --lock /run/work-locks/heavy-work.lock" msi.services.morning-gate.serviceConfig.ExecStart
+              msi.timers.morning-gate.timerConfig.OnCalendar == "Mon-Fri 11:05:00"
+              && lib.hasInfix " --max-jobs 1 --light-lock /run/work-locks/light-work.lock --lock /run/work-locks/heavy-work.lock" msi.services.morning-gate.serviceConfig.ExecStart
             )
-            "flake-check-runner: msi's morning lane runs at 08:35, five minutes into its power window, under its light and heavy work locks with --max-jobs 2 (#2514)";
+            "flake-check-runner: msi's morning lane runs at 11:05, five minutes into its power window, under its light and heavy work locks with --max-jobs 1 (#2514, #2546)";
+          assert lib.assertMsg
+            (
+              lib.getAttrs [
+                "Slice"
+                "OOMScoreAdjust"
+                "Nice"
+                "MemoryHigh"
+                "MemoryMax"
+              ] msi.services.morning-gate.serviceConfig == {
+                Slice = "heavy.slice";
+                OOMScoreAdjust = 600;
+                Nice = 10;
+                MemoryHigh = "8G";
+                MemoryMax = "9G";
+              }
+            )
+            "flake-check-runner: msi's morning-gate runs in heavy.slice at the gate's OOM score and Nice, capped at 9G, though msi's heavy.slice (5G, shared with nix-daemon) binds first (#2546, #2469)";
           assert lib.assertMsg
             (
               lib.elem sw acer.systemd.services.flake-check.path
