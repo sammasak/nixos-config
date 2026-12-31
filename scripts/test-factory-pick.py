@@ -2051,10 +2051,73 @@ def check_prove(tmp):
           f"--apply runs one single proof and posts Prove: on its PR only ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
                      {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#21",
-                                      PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')),
-                                     pair[1]],
-          f"the first of two due PRs keeps its carry and the other waits ({steps(r)}, {r.err[-300:]})")
+    carried = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
+    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#21", carried), pair[1]],
+          f"of two due PRs that each passed on an older main the oldest is carried alone, the other waits "
+          f"({steps(r)}, {r.err[-300:]})")
+    heads = [f"{n:02d}" * 20 for n in range(31, 36)]
+
+    def five(order, carry=None):
+        w = world([], pulls=[pull(21 + k, 2 + k, ref="pool/nixos-config-20", sha=sha) for k, sha in enumerate(heads)])
+        for k, sha in enumerate(heads):
+            w["comments"][f"{repo}#{21 + k}"] = [*reviewed(comment(order[k], f"Grade: 9/10 (head {sha[:7]})")),
+                                                 *([comment(900, f"Prove: acer-swift (head {sha})\nMain: {OLD_MAIN}")]
+                                                   if k == carry else [])]
+        w["issues"][repo] = [issue(20, 1)]
+        w["comments"][f"{repo}#20"] = [*IMPLEMENTED, *(c for k, sha in enumerate(heads) for c in (
+            claim(10 + 3 * k, "dev1", "implement"), comment(11 + 3 * k, f"Done: PR #{21 + k} (head {sha})\n\n-- acer-swift-dev1"),
+            comment(12 + 3 * k, "Freed: acer-swift-dev1")))]
+        return w | ({"statuses": {heads[carry]: [status(main=OLD_MAIN)]}} if carry is not None else {})
+
+    def alone(n, carry=""):
+        sha = heads[n - 21]
+        return [("launch", f"{repo}#{n}", PROVE_CMD.replace("nixos-config 21", f"nixos-config {n}").replace(HEAD, sha)
+                 .replace('prove-pr.py" ', f'prove-pr.py" {carry}' if carry else 'prove-pr.py" ')),
+                ("comment", f"{repo}#{n}", f"Prove: acer-swift (head {sha})\nMain: {MAIN}")]
+
+    r = run(tmp, five((5, 1, 4, 2, 3)), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(22) and "left out" not in r.err,
+          f"of five due PRs the one graded first is proved alone, the others wait unlogged ({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(24, f"--carry {OLD_MAIN[:12]} --head {heads[3]} "),
+          f"a head that passed on an older main is carried before older graded PRs, which wait "
+          f"({steps(r)}, {r.err[-300:]})")
+    held = five((2, 1, 3, 4, 5))
+    held["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, held, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(21) and r.err.count("left out") == 1 and f"{repo}#22: left out" in r.err,
+          f"a protected PR graded first is left out and logged, the next mergeable is proved ({steps(r)}, {r.err[-300:]})")
+    hot = five((1, 2, 3, 4, 5), carry=3)
+    hot["pulls"][repo][4]["labels"] = [{"name": "hotfix"}]
+    r = run(tmp, hot, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(25),
+          f"a hotfix PR is proved before an ordinary head's carry ({steps(r)}, {r.err[-300:]})")
+    hot = five((1, 2, 3, 4, 5))
+    for k in (3, 4):
+        hot["pulls"][repo][k]["labels"] = [{"name": "hotfix"}]
+    r = run(tmp, hot, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(24),
+          f"the hotfix PR graded first is proved before older graded PRs ({steps(r)}, {r.err[-300:]})")
+    herd = five((1, 2, 3, 4, 5), carry=3)
+    herd["issues"] = {"sammasak/herman": [issue(20, 1, "agent:pool-running")]}
+    herd["pulls"] = {"sammasak/herman": [{**x, "head": {**x["head"], "ref": "pool/herman-20"}} for x in herd["pulls"][repo]]}
+    herd["comments"] = {k.replace(repo, "sammasak/herman"): v for k, v in herd["comments"].items()}
+    r = run(tmp, herd, slots=[slot("dev1")], args=("--repo", "sammasak/herman", *prove[2:]))
+    check(r.rc == 0 and "--carry" not in json.dumps(steps(r)) and [x[1] for x in steps(r)] == ["sammasak/herman#21"] * 2,
+          f"a herman head that passed on an older main is not carried ahead of the first graded ({steps(r)}, {r.err[-300:]})")
+    side = five((1, 2, 3, 4, 5), carry=3)
+    side["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, side, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and [x[1] for x in steps(r)] == [f"{repo}#24", f"{repo}#24"] and "left out" not in r.err,
+          f"a carry tick logs no PR as left out ({steps(r)}, {r.err[-300:]})")
+    held = five((1, 2, 3, 4, 5), carry=3)
+    held["files"] = {f"{repo}#24": [{"filename": "secrets/x.yaml"}]}
+    r = run(tmp, held, slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#24: left out" in r.err,
+          f"a carried head the picker may not merge does not go before the mergeable PRs ({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
+    check(r.rc == 0 and steps(r) == alone(21),
+          f"without --merge nothing is carried and the first graded is proved alone ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
         "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
     check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
@@ -2065,6 +2128,9 @@ def check_prove(tmp):
     mixed["pulls"][herman] = [pull(31, 2, ref="pool/herman-30", sha=OLD_HEAD)]
     mixed["pulls"][repo][1]["created_at"] = "2026-12-04T00:00:00Z"
     mixed["comments"][f"{herman}#31"] = reviewed(comment(7, f"Grade: 9/10 (head {OLD_HEAD[:7]})"))
+    mixed["comments"][f"{herman}#30"] = [claim(6, "dev1", "implement"),
+                                          comment(7, f"Done: PR #31 (head {OLD_HEAD})\n\n-- acer-swift-dev1"),
+                                          comment(8, "Freed: acer-swift-dev1")]
     both = (*prove, "--repo", herman)
     r = run(tmp, mixed, slots=[slot("dev1")], args=both)
     check(r.rc == 0 and steps(r) == pair[:2],
@@ -2104,7 +2170,7 @@ def check_prove(tmp):
         if "undispatched" in change:
             w["comments"][f"{repo}#20"] = IMPLEMENTED
         r = run(tmp, w, slots=[slot("dev1")], args=prove)
-        said = f"{repo}#{n}: left out of the --batch proof on acer-swift, the picker may not merge it: {why}"
+        said = f"{repo}#{n}: left out of the proof on acer-swift, the picker may not merge it: {why}"
         check(r.rc == 0 and steps(r) == alone[43 - n] and (why is None or r.err.count(f"{repo}#{n}: left out") == 1 == r.err.count("left out") and said in r.err),
               f"a PR the picker may not merge ({change}) stays out of the batch, the other is proved alone and the "
               f"left-out PR is logged ({steps(r)}, {r.err[-300:]})")
@@ -2289,9 +2355,10 @@ def check_merge(tmp):
                                                 comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")])
     again = go(twice, a=args[:-1])
     check([p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"] and not r.merges()
+          and [p["command"] for p in r.plan if p["do"] == "launch"] == [PROVE_CMD]
           and not [p for p in again.plan if p.get("job") == "prove"],
-          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it, "
-          f"not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
+          f"a body whose Live-check names moved since its passing proof on the current main is proved once more on it "
+          f"in full, with no carry, not a second time ({r.plan}, {again.plan}, {r.err[-300:]})")
     window = ready()
     window["comments"][f"{MERGE_REPO}#20"] = [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]
     window["comments"][f"{MERGE_REPO}#21"] = [claim(10, "pi2", "review"),
@@ -2614,6 +2681,16 @@ def check_merge(tmp):
                              statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
           f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
+    older = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
+    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
+    for what, st, want in [("a passing", status(main=OLD_MAIN), carry),
+                           ("a failed", status("failure", main=OLD_MAIN), PROVE_CMD),
+                           ("an UNKNOWN", status(main=OLD_MAIN, unknown=True), PROVE_CMD)]:
+        r = run(tmp, merged_main([*graded_old, older], statuses=[st]), slots=[REVIEWER, slot("pi1", ["review"])],
+                args=args[:-1])
+        check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [want],
+              f"an ungraded merge head with {what} proof on an older main is proved "
+              f"{'by its carry' if want == carry else 'in full, never carried'} ({r.plan}, {r.err[-300:]})")
     r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
             args=args[:-1])
     check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
