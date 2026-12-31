@@ -279,7 +279,24 @@ def later_drain() -> None:
           "the kept post then lands once and the queue empties")
 
 
-for test in (parsing, queueing, rates, findings, scrubbing, prompting, draining, resolving, failing, argv, dry_run, later_drain):
+def inbox() -> None:
+    fake = Fake(ready=False, active=True, pi="FINDING: noise x")
+    d = pathlib.Path(tempfile.mkdtemp(dir=ROOT.name))
+    (d / "inbox").mkdir()
+    with contextlib.redirect_stdout(io.StringIO()):
+        for i in range(af.QUEUE_CAP - 1):
+            af.enqueue(page("[WARNING] DiskFull", ident=f"old{i}"), d / "inbox")
+    drained(fake, [], into=d)
+    with contextlib.redirect_stdout(io.StringIO()):
+        for i in range(3):
+            af.enqueue(page("[WARNING] DiskFull", ident=f"new{i}"), d / "inbox")
+    drained(fake, [], into=d)
+    check(not list((d / "inbox").iterdir()), "a drain empties the inbox, so the path unit does not retrigger")
+    check(len(list((d / "queue").glob("*.json"))) == af.QUEUE_CAP and (d / "queue" / "new0.json").exists(),
+          "the inbox moves into the queue up to QUEUE_CAP, the rest dropped")
+
+
+for test in (parsing, queueing, rates, findings, scrubbing, prompting, draining, resolving, failing, argv, dry_run, later_drain, inbox):
     test()
 ROOT.cleanup()
 print(f"alert_finding: {counts['pass']} checks passed")

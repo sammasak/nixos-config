@@ -50,7 +50,7 @@ let
   telemetry = osConfig.sam.claude.telemetry;
   otel = telemetry.enable;
   hostPosture =
-    osConfig.sam.profile.nativeOtel && !lib.elem "runtime-host" osConfig.sam.profile.roles;
+    osConfig.sam.profile.nativeOtel && lib.elem "homelab-server" osConfig.sam.profile.roles;
   relay = telemetry.endpoint;
   resourceAttributes = lib.concatStringsSep "," (
     lib.mapAttrsToList (k: v: "${k}=${v}") telemetry.resourceAttributes

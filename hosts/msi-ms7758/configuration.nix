@@ -2,9 +2,12 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./build-bounds.nix
     ../../modules/hardware/video/intel.nix
     ../../modules/hardware/windows-dual-boot.nix
+    ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/journal-collector.nix
+    ../../modules/homelab/morning-gate.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
@@ -12,8 +15,11 @@
     ../../modules/homelab/shunt-metrics.nix
   ];
 
-  homelab.journalCollector.enable = true;
-  homelab.nixpkgsWeekly.build.enable = true;
+  homelab = {
+    journalCollector.enable = true;
+    morningGate.enable = true;
+    nixpkgsWeekly.build.enable = true;
+  };
 
   boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
@@ -25,18 +31,28 @@
 
   nix.settings = {
     max-jobs = 2;
-    cores = 4;
+    cores = 2;
   };
-  systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "9G";
-    MemoryMax = "11G";
+  systemd = {
+    services.nix-daemon.serviceConfig = {
+      Slice = "heavy.slice";
+      MemoryHigh = "4608M";
+      MemoryMax = "5G";
+      MemorySwapMax = "256M";
+    };
+    slices = {
+      heavy.sliceConfig = {
+        MemoryHigh = "4608M";
+        MemoryMax = "5G";
+        MemorySwapMax = "256M";
+      };
+      environments.sliceConfig.CPUQuota = "200%";
+    };
   };
 
-  # ~2.8G of the RAM is the host's own: a 6G pool reserves 2G each for at most 3, 2 recommended
-  # (docs/nspawn-workers.md, Sizing).
   services.devEnvironments = {
     prefix = "msi";
-    pool.memory = "6G";
+    pool.memory = "5G";
     hostEgress = [ "anthropic" ];
   };
 
