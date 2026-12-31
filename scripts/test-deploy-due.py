@@ -26,7 +26,8 @@ its own substituters and keys, never the target's; a failing cache makes the cou
 Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs passes when the store (this host's
 with --build-on local, else the target's over ssh-ng) already holds deploy.nodes.HOST.profiles.system.path at the due
-rev, and otherwise, or when that path does not evaluate, asks the builder window and its nodes (#2354).
+rev, and otherwise, or when that path does not evaluate, asks the builder window and its nodes (#2354); with the window
+closed and --build-on local, the walk from that evaluation passes at most 12 builds and none heavy (#2600).
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
@@ -168,8 +169,8 @@ elif name == "nix":
     if args[0] == "eval" and os.environ.get("FAKE_VIEW_FAIL"):
         print("error: attribute 'toplevel' missing", file=sys.stderr)
         sys.exit(1)
-    if args[0] == "eval" and args[-1].endswith("profiles.system.path.outPath"):
-        print("/nix/store/" + graph.get("profile", "0p-profile"))
+    if args[0] == "eval" and args[2].endswith("profiles.system.path"):
+        print(json.dumps({"out": "/nix/store/" + graph.get("profile", "0p-profile"), "drv": "/nix/store/" + graph["top"]}))
     elif args[0] == "eval":
         print(json.dumps({"drv": "/nix/store/" + graph["top"], "caches": graph["caches"], "keys": graph["keys"]}))
     elif args[:2] == ["config", "show"]:
@@ -431,15 +432,45 @@ def main():
         rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=built)
         check(rc == 0 and reach == [] and "is built: no builder needed" in err
               and [c[0] for c in calls] == ["eval", "path-info"]
-              and calls[0][-1] == f"{flake}?rev={HEAD}#deploy.nodes.lenovo.profiles.system.path.outPath"
+              and calls[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#deploy.nodes.lenovo.profiles.system.path"]
               and not any(a.startswith("ssh-ng://") for a in calls[1]),
               f"--needs with the deploy profile at the due rev in this store: exit 0, neither the window nor msi asked, "
               f"so black-pi deploys a built closure while msi is off (#2320) ({rc}, {reach}, {calls}, {err!r})")
         light = graph("needs-light.json", target=["0a-a", "0b-b", "0c-c"])
         rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light)
-        check(rc == 1 and reach == [] and "would build and nix-builder-window.service is not active" in err,
-              f"--needs with every heavy build cached but the profile not built here: the toplevel and the light "
-              f"derivations still build, so a closed window skips and msi is never contacted ({rc}, {reach}, {err!r})")
+        check(rc == 0 and reach == [] and "would build 1 derivations, 0 heavy, at most 12" in err
+              and "building here" in err and [c[0] for c in calls].count("eval") == 1,
+              f"--needs, window closed, every heavy build cached: the walk from the one evaluation counts 1 light "
+              f"build, at most 12, so it builds here and msi is never contacted ({rc}, {reach}, {calls}, {err!r})")
+        heavy_graph = graph("needs-heavy.json", local_store=[])
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=heavy_graph)
+        check(rc == 1 and reach == [] and "would build 7 derivations, 5 heavy" in err and "skipped" in err,
+              f"--needs, window closed, a heavy build: skipped and msi never contacted ({rc}, {reach}, {err!r})")
+
+        def chain(name, k, **over):
+            drvs = {f"l{i:02}-l.drv": drv({"out": f"0l{i:02}-l"}, [(f"l{i + 1:02}-l.drv", ["out"])] if i + 1 < k else [],
+                                          {"preferLocalBuild": "1"}) for i in range(k)}
+            return graph(name, top="l00-l.drv", drvs=drvs, local_store=[], **over)
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=chain("needs-12.json", 12))
+        check(rc == 0 and reach == [] and "would build 12 derivations, 0 heavy, at most 12" in err,
+              f"--needs, window closed, 12 light builds: builds here ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=chain("needs-13.json", 13))
+        check(rc == 1 and reach == [] and "would build 13 derivations, 0 heavy" in err and "skipped" in err,
+              f"--needs, window closed, 13 light builds, above 12: skipped ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local",
+                                       FAKE_GRAPH=chain("needs-broken.json", 2, local_substituters=[f"{url}/broken"]))
+        check(rc == 1 and reach == [] and "could not count the builds of lenovo" in err
+              and "would build unknown derivations, unknown heavy" in err and "skipped" in err,
+              f"--needs, window closed, a walk that fails: skipped ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed(FAKE_GRAPH=light)
+        check(rc == 1 and reach == [] and "would build unknown derivations" in err and "skipped" in err
+              and not any(c[:2] == ["derivation", "show"] for c in calls),
+              f"--needs, window closed, built on the target: no walk, skipped, so the target builds nothing "
+              f"({rc}, {calls}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=heavy_graph,
+                                       FAKE_ACTIVE_UNITS="nix-builder-window.service")
+        check(rc == 0 and reach == ["deploy@msi-ms7758"] and not any(c[:2] == ["derivation", "show"] for c in calls),
+              f"--needs, window open: no walk, msi asked as before ({rc}, {reach}, {calls}, {err!r})")
         rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light,
                                        FAKE_ACTIVE_UNITS="nix-builder-window.service")
         check(rc == 0 and reach == ["deploy@msi-ms7758"],

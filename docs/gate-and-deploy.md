@@ -82,7 +82,9 @@ the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-ac
 `needs` does not answer ssh; black-pi asks its builder msi only when its deploy would build (`needsOnlyToBuild`:
 `deploy-due --needs` deploys with msi off when lenovo's store already holds black-pi's deploy profile at the due rev,
 so nothing builds, light derivations included, #2320; else, unknown included, it needs nix-builder-window active, then
-msi answering, so a closed window never contacts msi); the sha it would deploy (main's head, or acer's) is already its recorded sha or not ahead of it, or the scheduled gate
+msi answering, so a closed window never contacts msi, except that with the window closed lenovo builds it itself,
+aarch64 under binfmt, when the `--run` walk from the same evaluation counts at most 12 derivations to build and none
+heavy, #2600; each skip logs the counts); the sha it would deploy (main's head, or acer's) is already its recorded sha or not ahead of it, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
 `/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of

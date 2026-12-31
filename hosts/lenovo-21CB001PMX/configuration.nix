@@ -144,6 +144,7 @@ in
     owner = "root";
     mode = "0400";
   };
+  boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
   # Signs deploy-rs closures pushed to acer, whose trusted-users = [ "root" ]
   # would otherwise reject anything copied in over SSH as lukas.
