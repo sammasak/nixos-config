@@ -82,3 +82,30 @@ tests:
               description: "Every fan sensor on lenovo has read 0 rpm for 5 minutes while its hottest sensor is above 80 °C. Run grep . /sys/class/hwmon/hwmon*/fan*_input there (on lenovo cat /proc/acpi/ibm/fan), then check the fan before more work lands on it."
               query: 'node_hwmon_fan_rpm{job="node-exporter",node="lenovo"} < 65535'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodefanstuck"
+  - interval: 1m
+    input_series:
+      - series: 'node_hwmon_temp_celsius{job="node-exporter",node="msi-ms7758",chip="platform_coretemp_0",sensor="temp1"}'
+        values: '90x5 99x10'
+      - series: 'node_hwmon_temp_crit_celsius{job="node-exporter",node="msi-ms7758",chip="platform_coretemp_0",sensor="temp1"}'
+        values: '105x15'
+      - series: 'node_hwmon_temp_celsius{job="node-exporter",node="msi-ms7758",chip="nvme_nvme0",sensor="temp1"}'
+        values: '99x15'
+      - series: 'node_hwmon_temp_celsius{job="node-exporter",node="asus-b460m",chip="platform_coretemp_0",sensor="temp1"}'
+        values: '90x5 96x2 90x8'
+      - series: 'node_hwmon_temp_celsius{job="node-exporter",node="acer-swift",chip="platform_coretemp_0",sensor="temp1"}'
+        values: '97x15'
+      - series: 'node_hwmon_temp_crit_celsius{job="node-exporter",node="acer-swift",chip="platform_coretemp_0",sensor="temp1"}'
+        values: '100x15'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NodeCoreTemperatureNearTrip
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: NodeCoreTemperatureNearTrip
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: msi-ms7758}
+            exp_annotations:
+              summary: "msi-ms7758's cores have run above 95 °C for 3 minutes"
+              description: "msi-ms7758's hottest core sensor has read 99 °C for 3 minutes: msi reached 99 °C before its unclean restart of 29 Dec (#2469). Run systemd-cgtop -n 1 and machinectl list there and pause the build or slot driving it."
+              query: 'max by (node) (node_hwmon_temp_celsius{job="node-exporter",node="msi-ms7758",chip=~"platform_coretemp_.+"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodecoretemperatureneartrip"
