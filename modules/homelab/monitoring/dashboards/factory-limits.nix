@@ -159,10 +159,10 @@ let
 
   merged = "max by (repo, pr) (factory_pr_merged_timestamp_seconds{${mine}})";
   opened = "max by (repo, pr) (factory_pr_opened_timestamp_seconds{${mine}})";
-  verified = "max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{${mine}})";
   recent = expr: "(${expr} > time() - ${week})";
   toMerge = q: "quantile(${q}, ${recent merged} - on (repo, pr) ${opened})";
-  toLive = q: "quantile(${q}, ${recent verified} - on (repo, pr) ${merged})";
+  firstLive = "min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{${mine}})";
+  toLive = q: "quantile(${q}, ${firstLive} - on (repo, pr) ${recent merged})";
 
   harness = name: expr: ''label_replace(${expr}, "harness", "${name}", "", "")'';
   tokens =
