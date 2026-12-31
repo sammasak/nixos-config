@@ -48,7 +48,7 @@ let
       homelab.assistant.toolServers.notes.url = lib.mkForce "http://${address "msi-ms7758"}:8098/mcp";
     }
   );
-  acerCaps = budget.caps acer.config;
+  acerCaps = budget.caps (with' acer { homelab.assistant.github.configFile = lib.mkForce null; });
   githubCaps = budget.caps both;
   test =
     seed:
