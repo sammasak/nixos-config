@@ -479,11 +479,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798562677,
-        "narHash": "sha256-ig/Lz3QEGrTyKCjWutFKnm2dosi19FJfUIxqwY6j1Oo=",
+        "lastModified": 1798568017,
+        "narHash": "sha256-M5qFw8/W1zxEGPTx9AklwnAZj+lIea4vky3Qq+PvbeQ=",
         "owner": "sammasak",
         "repo": "open-webui",
-        "rev": "3a24a5d38e14e0eac8dd5ee164aaed4eaea57986",
+        "rev": "4675f98798b96456be4b4e3b0115f341d97fcfbd",
         "type": "github"
       },
       "original": {
