@@ -192,10 +192,11 @@ def reviewed(c, sid="pi2"):
 LIVE_OK = " live=ok:e3b0c442"
 
 
-def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8", live=LIVE_OK):
+def status(state="success", main=MAIN, user="sammasak", unknown=False, src="", hosts=" hosts=8/8", live=LIVE_OK,
+           failed=""):
     return {"context": "prove/pr-plus-main", "state": state, "creator": {"login": user},
             "description": f"{'UNKNOWN ' if unknown else ''}main={main[:12]} {f'from={src[:12]} ' if src else ''}"
-                           f"tree=0123456789ab 612s{hosts}{live}"}
+                           f"tree=0123456789ab 612s{hosts}{live}{f' failed={failed}' if failed else ''}"}
 
 
 MERGE_REPO = "sammasak/nixos-config"
@@ -2561,6 +2562,13 @@ def check_merge(tmp):
              [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
             ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
+            ("a failed= proof on the current main", [status("failure", failed="fleet-contract-source")], old),
+            ("an error status with failed= on the older main", [status("error", main=OLD_MAIN,
+                                                                         failed="fleet-contract-source")], old),
+            ("a failed= proof on the older main after two proofs on the current main", [status(
+                "failure", main=OLD_MAIN, failed="fleet-contract-source")], [*retried, *(comment(
+                    93 + i, f"{w}: acer-swift (head {HEAD})\nMain: {MAIN}") for i, w in enumerate(
+                        ("Prove", "Prove-retry")))]),
             ("an UNKNOWN proof on the older main after two proofs on the current main", [status(
                 "failure", main=OLD_MAIN, unknown=True)], [*retried, *(comment(93 + i, f"{w}: acer-swift (head {HEAD})"
                                                                      f"\nMain: {MAIN}") for i, w in enumerate(
@@ -2570,11 +2578,13 @@ def check_merge(tmp):
         r = run(tmp, ready(statuses=statuses, comments=comments), slots=[slot("dev1")], args=args[:-1])
         check(r.plan == [], f"{what}: no second prove job on the same main, and no review, fix or proof on a failed "
                             f"one ({r.plan}, {r.err[-200:]})")
-    for what, comments in [("", old), (" once more after its proof found another running", retried)]:
-        r = run(tmp, ready(statuses=[status("failure", main=OLD_MAIN, unknown=True)], comments=comments),
-                slots=[slot("dev1")], args=args[:-1])
-        check(r.rc == 0 and not r.merges() and [p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"],
-              f"an UNKNOWN proof on the older main is proved on the current main{what} ({r.plan}, {r.err[-200:]})")
+    for kind, proof in [("an UNKNOWN", {"unknown": True}), ("a failed=", {"failed": "fleet-contract-source"})]:
+        for what, comments in [("", old), (" once more after its proof found another running", retried)]:
+            r = run(tmp, ready(statuses=[status("failure", main=OLD_MAIN, **proof)], comments=comments),
+                    slots=[slot("dev1")], args=args[:-1])
+            check(r.rc == 0 and not r.merges()
+                  and [p["do"] for p in r.plan if p.get("job") == "prove"] == ["launch", "comment"],
+                  f"{kind} proof on the older main is proved on the current main{what} ({r.plan}, {r.err[-200:]})")
     r = go(ready(statuses=[status(src=OLD_MAIN)], pr={"mergeable_state": "behind"}))
     check(r.rc == 0 and r.merges() == [merge] and f"main={MAIN[:12]} from={OLD_MAIN[:12]} tree=" in r.ghwrites()[0][2]
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
