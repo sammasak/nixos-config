@@ -206,7 +206,10 @@ let
     xdg.sounds.enable = false;
 
     environment = {
-      variables = lib.mkMerge (map (s: s.guest.env) (egressOf w));
+      variables = lib.mkMerge (
+        map (s: s.guest.env) (egressOf w)
+        ++ lib.optional (w.memory.max != null) { GC_MAXIMUM_HEAP_SIZE = toString (w.memory.max * 5 / 8); }
+      );
       etc."dev-environment".text =
         let
           unit = config.systemd.services."container@${w.name}".serviceConfig;

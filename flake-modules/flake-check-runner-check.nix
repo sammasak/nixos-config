@@ -46,7 +46,7 @@ in
                 MemoryMax = "9G";
               }
             )
-            "flake-check-runner: msi's morning-gate runs in heavy.slice at the gate's OOM score and Nice, capped at 9G of msi's 15.5G so 6G stay for the host and its slots (#2546)";
+            "flake-check-runner: msi's morning-gate runs in heavy.slice at the gate's OOM score and Nice, capped at 9G, though msi's heavy.slice (5G, shared with nix-daemon) binds first (#2546, #2469)";
           assert lib.assertMsg
             (
               lib.elem sw acer.systemd.services.flake-check.path
