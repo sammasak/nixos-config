@@ -112,6 +112,7 @@ in
           in
           pkgs.runCommand "live-check-assistant-notes" { } ''
             DIRS=/nix/store/00000000000000000000000000000000-assistant-notes ${check} host
+            DIRS=/nix/store/11111111111111111111111111111111-assistant-notes ${check} host
             for env in DIRS= DIRS=/nix/store/a-assistant-notes,/var "DIRS=/nix/store/a-assistant-notes UNREADABLE=1"; do
               if env $env ${check} host; then exit 1; fi
             done
