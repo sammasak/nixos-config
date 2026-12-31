@@ -87,23 +87,23 @@ for host, us in units.items():
     if host in windowed and host not in on_duty:
         timer = us.get(f"{prefix(host)}-scheduled-shutdown.timer", "")
         check(mine == [f"{prefix(host)}-scheduled-shutdown.service", f"{prefix(host)}-scheduled-shutdown.timer"]
-              and f"OnCalendar={windowed[host]['off']}" in timer and "Persistent=false" in timer
+              and re.findall(r"^OnCalendar=(.*)$", timer, re.M) == windowed[host]["offCalendar"] and "Persistent=false" in timer
               and "systemctl poweroff" in us[f"{prefix(host)}-scheduled-shutdown.service"],
-              f"{host} powers itself off at {windowed[host]['off']} ({mine})")
+              f"{host} powers itself off at {windowed[host]['offCalendar']} ({mine})")
     else:
         check(mine == [], f"{host} has no scheduled poweroff ({mine})")
 
-def next_occurrences(calendar, iterations=2):
+def next_occurrences(calendars, iterations=2, base="2026-11-21 10:00:00"):
     result = subprocess.run(
-        ["systemd-analyze", "calendar", "--base-time=2026-11-21 10:00:00 UTC",
-         f"--iterations={iterations}", calendar],
+        ["systemd-analyze", "calendar", f"--base-time={base} UTC",
+         f"--iterations={iterations}", *([calendars] if isinstance(calendars, str) else calendars)],
         capture_output=True, text=True, check=True, timeout=10,
         env={**os.environ, "TZ": "UTC0", "LC_ALL": "C"},
     )
-    return re.findall(
+    return sorted(set(re.findall(
         r"(?:Next elapse|Iteration #\d+): \w{3} (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC",
         result.stdout,
-    )
+    )))[:iterations]
 
 
 night_start = P["night"]["start"] + ":00"
@@ -115,8 +115,18 @@ check(next_occurrences("Mon-Fri " + P["night"]["start"]) == weekdays,
       "seeded: weekday-only shutdown misses both weekend nights")
 check(next_occurrences(windowed["msi-ms7758"]["off"]) == weekdays,
       "MSI retains its weekday-only shutdown policy")
+check(next_occurrences(windowed["asus-b460m"]["offCalendar"], base="2027-01-09 10:00:00")
+      == [("2027-01-09", night_start), ("2027-01-10", night_start)],
+      "the ASUS poweroff timer still shuts down Saturday and Sunday nights")
+check(next_occurrences(windowed["msi-ms7758"]["offCalendar"], base="2027-01-09 10:00:00")
+      == [("2027-01-11", night_start), ("2027-01-12", night_start)],
+      "the MSI poweroff timer keeps its weekday-only shutdown policy")
+for name, after in [("msi-ms7758", "2027-01-04"), ("asus-b460m", "2027-01-02")]:
+    check(next_occurrences(windowed[name]["offCalendar"], 3, "2026-12-31 19:00:00")
+          == [("2027-01-01", "01:00:00"), ("2027-01-01", night_start), (after, night_start)],
+          f"{name} skips the 31 Dec night start, powers off at 01:00 on 1 Jan 2027, then as before")
 for name, window in windowed.items():
-    wake_time = P["night"]["end"] + ":00"
+    wake_time = window["wake"].split()[-1] + ":00"
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
           f"{name} still has no automatic weekend wake")
 
@@ -170,8 +180,8 @@ check(power == [], f"lenovo, msi and asus fail no power-window assertion ({power
 
 # the night: one fact, two behaviours
 night = P["night"]
-check(all(w["off"].endswith(" " + night["start"]) and w["wake"].endswith(" " + night["end"]) for w in windowed.values()),
-      f"every power window switches at the fleet's night ({night['start']}-{night['end']}): {windowed}")
+check(all(w["off"].endswith(" " + night["start"]) and w["wake"].split()[-1] >= night["end"] for w in windowed.values()),
+      f"every power window powers off at the fleet's night start and wakes after its end ({night['start']}-{night['end']}): {windowed}")
 quiet = {n: h["quiet"] for n, h in fleet.items() if h["quiet"]}
 check(set(quiet) == {"lenovo-21CB001PMX", "acer-swift"} and all(q["driver"] == "intel_pstate" for q in quiet.values()),
       f"lenovo and acer-swift are quiet at night, by intel_pstate ({quiet})")

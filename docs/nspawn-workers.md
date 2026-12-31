@@ -91,6 +91,13 @@ lock lets one evaluation run on the host at a time. The pool, its quarter of zra
 `dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services; its guests resolve through 1.1.1.1, as lenovo's
 firewall admits AdGuard from the LAN and tailscale0 alone. msi and asus set none yet. worker-metrics' `worker_oom_kills{slot}`
 is the `oom_kill` count of a running slot's `memory.events`, since it started.
+A capped guest also bounds each nix evaluator's heap at 5/8 of its `memory.max` (`GC_MAXIMUM_HEAP_SIZE`, set in its
+environment and forced by its nix wrappers, `modules/workers/heavy-lock-wrappers.nix`): an evaluation that cannot fit
+ends in about 30 s with `error: out of memory` instead of a kernel OOM kill (18 in 3 h on acer, 30 Dec, #2579). Under
+2.5G (acer's bound at its old 4G cap), every toplevel but acer's own evaluates (asus's peaks at 3.1 GB RSS); acer's fails
+(5.2 GB RSS unbounded, out of memory under 3G); acer's 6G cap bounds it at 3.75G, where acer's own is not measured yet;
+under lenovo's 1.9G, msi's, lenovo's and black-pi's do. A slot leaves the rest to the prove
+step (`prove/pr-plus-main`), which evaluates every touched host on the host.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
 ## Picking the next job (factory-pick)
@@ -135,7 +142,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `no closing comment` or a quote of its closing comment, such as a worker's `Done: none` and what blocks it: the
   first two non-empty lines as one line, cut at 300 characters, with `Grade:` written `Grade ` so that no reader of
   the PR's comments counts a quoted grade. Removing the hold restarts the count after that comment.
-- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item, with `Task: <repo>-<N>` (worker-start's
+  `~/work` entry) for every job but triage; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
   `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start`,
@@ -167,14 +175,18 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   in the grammar, then remove the hold.
 - **Free.** In the same pass once that pane has exited (so the issue closing by the PR's merge right after
   cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (any job) is still the slot's latest, the slot's
-  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
-  `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
+  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`
+  (the reaped pane's task, else the one entry in `~/work`, else the claim's `Task:`; only a claim posted before
+  `Task:` falls back to the linked or first closing issue, #2395), `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
   skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
   `InactiveExitTimestampMonotonic` not older than its `ConditionTimestampMonotonic`), its `~/work` condition passed, so
-  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, for up to 90 min
-  after the claim's last comment, then Stuck:, #2176), then
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job, the pass comments `Lingering: <host>-<slot>`
+  and the next pass retries, for up to 90 min after the claim's last comment, then Stuck:, #2176; a skip after that
+  `Lingering:` runs `sudo -n systemctl --machine=<slot> stop user.slice`, which ends a Claude session left in the
+  background with every other login session in the guest, and starts the idle-restart once more, then Stuck: if it
+  still skips or the stop fails (`Unit: user.slice@<slot>`); a `container-shell@` unit left in the guest is not stopped, #2595), then
   comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
   `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
   reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,
@@ -280,7 +292,7 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
 | acer-swift | 10G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host and the pool's quarter of swap | 2 (a 6G dev cap with every other reserve fills the pool) | 2 |
-| msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
+| msi-ms7758 | 5G, 2 of its 8 threads (`CPUQuota` 200%) | `msi` | about 2.5G; the fleet's builds in nix-daemon and the heavy lanes share heavy.slice's 5G at 2 jobs x 2 cores (400%), so with both swaps 1.5G of its 15.5G stays free and 2 threads idle (asserted in its configuration, #2469) | 2 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 | lenovo-21CB001PMX | 6G, each slot 3G and 400% CPU, at night only | `lenovo` | DNS, ntfy, the picker and the deploys; about 9.4G available at night (29 Dec) | 3 | 2 |
 

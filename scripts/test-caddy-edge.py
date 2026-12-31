@@ -1,6 +1,7 @@
 """acer's Caddy edge (modules/homelab/edge.nix), as `caddy adapt` reads the deployed Caddyfile: the admin API is a
 socket only caddy may write to, every name has its route and backend, grafana passes forward auth before its
-backend with the five X-Authentik-* fields copied, chat is native OIDC (the LAN alone, client-sent X-Authentik-*
+backend with the five X-Authentik-* fields copied and answers /signed-in.svg itself only when its backend's /api/user
+passes (the apex map loads its second panel on that), chat is native OIDC (the LAN alone, client-sent X-Authentik-*
 deleted, no forward auth), otlp admits the fleet alone, llm-gateway serves /v1 only, the apex is the map behind the LAN and forward auth, any other name under the wildcard is 404, herman is
 its Nix build with the Cache-Control matrix and SPA fallback of its deploy/nginx.conf, and the metrics server is
 plain HTTP on its own port, serving Caddy's /metrics and, at /authentik/server/metrics and /authentik/worker/metrics,
@@ -58,6 +59,10 @@ def dials(h):
 
 def is_forward_auth(h):
     return h.get("handler") == "reverse_proxy" and h.get("rewrite", {}).get("uri") == "/outpost.goauthentik.io/auth/caddy"
+
+
+def is_probe(h):
+    return h.get("handler") == "reverse_proxy" and h.get("rewrite", {}).get("uri") == "/api/user"
 
 
 check(config.get("admin") == {"listen": "unix//run/caddy/admin.sock|0200"},
@@ -146,7 +151,7 @@ for name, backend in backends.items():
     if route is None:
         continue
     steps = list(flatten(route["handle"]))
-    proxied = [i for i, (h, _) in enumerate(steps) if backend in dials(h) and not is_forward_auth(h)]
+    proxied = [i for i, (h, _) in enumerate(steps) if backend in dials(h) and not is_forward_auth(h) and not is_probe(h)]
     check(len(proxied) == 1, f"{name} proxies to {backend}")
     if name in ("grafana", "artex"):
         auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
@@ -166,6 +171,15 @@ for name, backend in backends.items():
         outpost = [m for h, m in steps if authentik in dials(h) and not is_forward_auth(h)]
         check(outpost == [({"path": ["/outpost.goauthentik.io/*"]},)],
               f"{name} sends only /outpost.goauthentik.io/* to Authentik besides forward_auth {outpost}")
+
+steps = list(flatten(routes.get("grafana.sammasak.dev", {}).get("handle", [])))
+auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
+probe = [(i, m, dials(h)) for i, (h, m) in enumerate(steps) if is_probe(h)]
+check(len(auth) == 1 and len(probe) == 1 and auth[0] < probe[0][0]
+      and probe[0][1:] == (({"path": ["/signed-in.svg"]},), [backends["grafana"]]),
+      f"grafana's /signed-in.svg asks its backend's /api/user, after forward_auth {probe}")
+check([n for n, r in routes.items() if n != "grafana.sammasak.dev" and any(is_probe(h) for h, _ in flatten(r["handle"]))]
+      == [], "no other name asks a backend's /api/user")
 
 steps = list(flatten(routes.get("chat.sammasak.dev", {}).get("handle", [])))
 denied = [i for i, (h, m) in enumerate(steps) if h.get("handler") == "static_response" and h.get("status_code") == 403
@@ -249,7 +263,8 @@ def stray_run(run):
     """`run`, the deployed config or a changed copy, on loopback ports with a throwaway certificate for the same names
     and Authentik replaced by a listener that records each request's Host and X-Forwarded-Host. Four TLS requests:
     an unserved name under the wildcard, and grafana, grafana's outpost ping and auth, each with a port in the Host.
-    Returns Caddy's caddy_http_ lines and the Host values Authentik saw."""
+    Grafana is a listener whose /api/user passes only with the cookie grafana_session=valid; /signed-in.svg is asked
+    with and without it. Returns Caddy's caddy_http_ lines, the Host values Authentik saw and the two answers."""
     run = copy.deepcopy(run)
     run["admin"] = {"disabled": True}
     for log in run.get("logging", {}).get("logs", {}).values():
@@ -274,10 +289,25 @@ def stray_run(run):
         def log_message(self, *_):
             pass
 
+    class Grafana(http_server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path == "/api/user" and "grafana_session=valid" in (self.headers["Cookie"] or "")
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_):
+            pass
+
     upstream = http_server.ThreadingHTTPServer(("127.0.0.1", 0), Authentik)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     redial(run, authentik, f"127.0.0.1:{upstream.server_port}")
-    redial(run, backends["grafana"], f"127.0.0.1:{free_port()}")
+    grafana = http_server.ThreadingHTTPServer(("127.0.0.1", 0), Grafana)
+    threading.Thread(target=grafana.serve_forever, daemon=True).start()
+    redial(run, backends["grafana"], f"127.0.0.1:{grafana.server_port}")
+    answers = {}
     with tempfile.TemporaryDirectory() as tmp:
         cert, key = f"{tmp}/cert.pem", f"{tmp}/key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -319,19 +349,33 @@ def stray_run(run):
                               f"Connection: close\r\n\r\n".encode())
                     while c.recv(65536):
                         pass
+            for cookie in ("valid", "stale"):
+                with socket.create_connection(("127.0.0.1", https), timeout=5) as raw, \
+                        tls.wrap_socket(raw, server_hostname="grafana.sammasak.dev") as c:
+                    c.sendall(f"GET /signed-in.svg HTTP/1.1\r\nHost: grafana.sammasak.dev\r\n"
+                              f"Cookie: grafana_session={cookie}\r\nConnection: close\r\n\r\n".encode())
+                    reply = b""
+                    while chunk := c.recv(65536):
+                        reply += chunk
+                head = reply.split(b"\r\n\r\n", 1)[0].decode().lower().splitlines()
+                answers[cookie] = (head[0].split()[1] if head else None,
+                                   next((x.split(":", 1)[1].strip() for x in head if x.startswith("content-type:")), None))
             body = urllib.request.urlopen(url, timeout=5).read().decode()
         finally:
             proc.terminate()
             proc.wait(timeout=10)
             upstream.shutdown()
-    return [line for line in body.splitlines() if line.startswith("caddy_http_")], seen, asked, forwarded
+            grafana.shutdown()
+    return [line for line in body.splitlines() if line.startswith("caddy_http_")], seen, asked, forwarded, answers
 
 
 def stray(lines):
     return [line for line in lines if "stray-x7k2" in line or ":4711" in line]
 
 
-lines, seen, asked, forwarded = stray_run(config)
+lines, seen, asked, forwarded, answers = stray_run(config)
+check(answers == {"valid": ("200", "image/svg+xml"), "stale": ("401", "application/json")},
+      f"/signed-in.svg is an image only when Grafana's /api/user passes, else Grafana's own 401 {answers}")
 check("/outpost.goauthentik.io/ping" in asked and "/outpost.goauthentik.io/auth/caddy" in asked
       and "/outpost.goauthentik.io/auth/nginx" not in asked,
       f"a client's /outpost.goauthentik.io/auth/* stops at Caddy, ping and Caddy's own forward auth reach Authentik "
@@ -352,7 +396,7 @@ for h, _ in flatten([h for srv in seeded["apps"]["http"]["servers"].values() for
     if authentik in dials(h):
         for k in ("Host", "X-Forwarded-Host"):
             h.get("headers", {}).get("request", {}).get("set", {}).pop(k, None)
-lines, seen, _, _ = stray_run(seeded)
+lines, seen, _, _, _ = stray_run(seeded)
 check(any("stray-x7k2" in line for line in lines) and any(":4711" in line for line in lines)
       and "auth.sammasak.dev:4711" in seen and "grafana.sammasak.dev:4711" in seen,
       f"seeded: with per_host and no Host rewrite the stray name and port show {len(stray(lines))} {sorted(seen)}")

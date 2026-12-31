@@ -2,7 +2,30 @@
 let
   hosts = config.flake.nixosConfigurations;
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
-  extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
+  pagesOf =
+    c: seed:
+    (lib.evalModules {
+      specialArgs = { inherit (hosts.black-pi) pkgs; };
+      modules = [
+        ../modules/homelab/failure-pages.nix
+        {
+          options = {
+            assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+            sam.fleet.pageUrl = lib.mkOption { type = lib.types.str; };
+            sops = lib.mkOption { type = lib.types.anything; };
+            systemd = lib.mkOption { type = lib.types.anything; };
+          };
+          config = {
+            sam.fleet.pageUrl = c.sam.fleet.pageUrl;
+            homelab.failurePages = lib.mapAttrs (_: p: { inherit (p) unit message; }) c.homelab.failurePages;
+            systemd.services = lib.mapAttrs' (
+              _: p: lib.nameValuePair p.unit { serviceConfig.ExecStart = "stub"; }
+            ) c.homelab.failurePages;
+          };
+        }
+        seed
+      ];
+    }).config;
   evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
   fails = msg: c: lib.any (lib.hasInfix msg) (failing c);
   expect =
@@ -189,6 +212,28 @@ in
             bare = lib.any (l: builtins.match ".*(^|[ (|])(getent|cut|usermod) .*" l != null) (
               lib.splitString "\n" lock
             );
+            sd =
+              seed:
+              (lib.evalModules {
+                specialArgs = { inherit (hosts.black-pi) pkgs; };
+                modules = [
+                  ../modules/hardware/pi-sd-image.nix
+                  {
+                    options = {
+                      assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                      networking.hostName = lib.mkOption { type = lib.types.str; };
+                    }
+                    // lib.genAttrs [ "boot" "fileSystems" "hardware" "nix" "services" "system" ] (
+                      _: lib.mkOption { type = lib.types.anything; }
+                    );
+                    config = {
+                      networking.hostName = pi.networking.hostName;
+                      sam.hardware.piSdImage.enable = pi.sam.hardware.piSdImage.enable;
+                    };
+                  }
+                  seed
+                ];
+              }).config;
           in
           assert x "black-pi as committed fails no sam.hardware.piSdImage assertion" (
             !fails "sam.hardware.piSdImage" pi
@@ -196,15 +241,18 @@ in
           assert x "root is locked while empty, every command a store path" (
             lib.hasInfix "/bin/usermod -p '!' root" lock && !bare
           );
+          assert x "the SD-image module alone, as black-pi sets it, fails no assertion" (
+            !fails "sam.hardware.piSdImage" (sd { })
+          );
           assert x "seeded: a module raising the Pi's max-jobs fails the limits assertion" (
-            fails "the SD card's limits" (
-              extend "black-pi" [ ({ lib, ... }: { nix.settings.max-jobs = lib.mkForce 4; }) ]
-            )
+            fails "the SD card's limits" (sd {
+              nix.settings.max-jobs = 4;
+            })
           );
           assert x "seeded: the aarch64 host without the SD-image boot fails" (
-            fails "the SD-image boot is the aarch64 hosts' and only theirs" (
-              extend "black-pi" [ ({ lib, ... }: { sam.hardware.piSdImage.enable = lib.mkForce false; }) ]
-            )
+            fails "the SD-image boot is the aarch64 hosts' and only theirs" (sd {
+              sam.hardware.piSdImage.enable = lib.mkForce false;
+            })
           );
           pkgs.writeText "pi-sd-image-black-pi" "";
 
@@ -212,29 +260,39 @@ in
           let
             x = expect "fleet-endpoints-black-pi";
             pi = hosts.black-pi.config;
+            fleet =
+              seed:
+              (lib.evalModules {
+                modules = [
+                  ../modules/core/fleet.nix
+                  { options.assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; }; }
+                  seed
+                ];
+              }).config;
           in
           assert fleetFacts pi;
           assert hostFacts "black-pi";
           assert x "black-pi as committed pages only sam.fleet.pageUrl" (!fails "not sam.fleet.pageUrl" pi);
+          assert x "black-pi's pages alone page only sam.fleet.pageUrl and evaluate" (
+            !fails "not sam.fleet.pageUrl" (pagesOf pi { })
+            && evaluates (pagesOf pi { }).systemd.services.alloy-failed.script
+          );
+          assert x "the fleet module alone evaluates sam.fleet.pageUrl" (
+            evaluates (fleet { }).sam.fleet.pageUrl
+          );
           assert x "seeded: a pager posting elsewhere fails" (
             fails "not sam.fleet.pageUrl" (
-              extend "black-pi" [
-                (
-                  { lib, ... }:
-                  {
-                    homelab.failurePages.alloy.url = lib.mkForce "${pi.sam.fleet.ntfy.url}/elsewhere";
-                  }
-                )
-              ]
+              pagesOf pi {
+                homelab.failurePages.alloy.url = "${pi.sam.fleet.ntfy.url}/elsewhere";
+              }
             )
           );
           assert x "seeded: an empty homelab.failurePages URL does not evaluate" (
             !evaluates
-              (extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ])
-              .systemd.services.alloy-failed.script
+              (pagesOf pi { homelab.failurePages.alloy.url = ""; }).systemd.services.alloy-failed.script
           );
           assert x "seeded: a host setting sam.fleet.ntfy.port does not evaluate (read-only)" (
-            !evaluates (extend "black-pi" [ { sam.fleet.ntfy.port = 2587; } ]).sam.fleet.pageUrl
+            !evaluates (fleet { sam.fleet.ntfy.port = 2587; }).sam.fleet.pageUrl
           );
           pkgs.writeText "fleet-endpoints-black-pi" "";
 
@@ -247,34 +305,39 @@ in
           let
             acer = hosts.acer-swift.config;
             x = expect "fleet-endpoints-acer-swift";
+            ntfyOn =
+              hostName:
+              (lib.evalModules {
+                modules = [
+                  ../modules/homelab/ntfy.nix
+                  {
+                    options = {
+                      assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                      networking.hostName = lib.mkOption { type = lib.types.str; };
+                    }
+                    // lib.genAttrs [ "sam" "services" "sops" "systemd" ] (
+                      _: lib.mkOption { type = lib.types.anything; }
+                    );
+                    config = {
+                      networking.hostName = hostName;
+                      sam.fleet = { inherit (acer.sam.fleet) ntfy domain; };
+                      homelab.ntfy.enable = true;
+                    };
+                  }
+                ];
+              }).config;
           in
           assert piTicket "acer-swift";
           assert hostFacts "acer-swift";
           assert x
             "the runtime-host role's sam.workers.ntfyUrl is sam.fleet.pageUrl (${toString acer.sam.workers.ntfyUrl})"
             (acer.sam.workers.ntfyUrl == acer.sam.fleet.pageUrl);
-          assert x "seeded: ntfy enabled on acer fails the fleet-host assertion" (
-            fails "sam.fleet.ntfy.host is lenovo-21CB001PMX" (
-              extend "acer-swift" [
-                ../modules/homelab/ntfy.nix
-                { homelab.ntfy.enable = true; }
-              ]
-            )
+          assert x "ntfy on sam.fleet.ntfy.host fails no fleet-host assertion" (
+            !fails "sam.fleet.ntfy.host is" (ntfyOn acer.sam.fleet.ntfy.host)
           );
-          assert x "seeded: acer without sam.workers.ntfyUrl still pages sam.fleet.pageUrl by caddy and alloy"
-            (
-              let
-                c = extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ];
-              in
-              lib.attrNames c.homelab.failurePages == lib.sort lib.lessThan (
-                [
-                  "alloy"
-                  "caddy"
-                ]
-                ++ map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)
-              )
-              && !fails "not sam.fleet.pageUrl" c
-            );
+          assert x "seeded: ntfy enabled on acer fails the fleet-host assertion" (
+            fails "sam.fleet.ntfy.host is lenovo-21CB001PMX" (ntfyOn acer.networking.hostName)
+          );
           pkgs.writeText "fleet-endpoints-acer-swift" "";
 
         acme-switch-acer-swift =
@@ -294,9 +357,20 @@ in
             (pinned acer);
           assert x "seeded: acme-sammasak.dev restarting on a switch is caught" (
             !pinned (
-              extend "acer-swift" [
-                ({ lib, ... }: { systemd.services."acme-sammasak.dev".restartIfChanged = lib.mkForce true; })
-              ]
+              lib.updateManyAttrsByPath [
+                {
+                  path = [
+                    "systemd"
+                    "units"
+                    "acme-sammasak.dev.service"
+                  ];
+                  update =
+                    _:
+                    hosts.acer-swift._module.args.utils.systemdUtils.lib.serviceToUnit (
+                      acer.systemd.services."acme-sammasak.dev" // { restartIfChanged = true; }
+                    );
+                }
+              ] acer
             )
           );
           assert x
@@ -367,9 +441,11 @@ in
           );
           assert x "seeded: a 3G user.slice exceeds the RAM assertion" (
             fails msg (
-              extend "asus-b460m" [
-                ({ lib, ... }: { systemd.slices.user.sliceConfig.MemoryMax = lib.mkForce (3 * GiB); })
-              ]
+              import ../hosts/asus-b460m/configuration.nix {
+                inherit lib;
+                inherit (hosts.asus-b460m._module.args) pkgs utils;
+                config = lib.recursiveUpdate c { systemd.slices.user.sliceConfig.MemoryMax = 3 * GiB; };
+              }
             )
           );
           assert x "the dev guests' pool is capped at 4G, with at most a quarter of it as swap" (
@@ -383,28 +459,25 @@ in
           assert x "no dev guest is allowed or bound an nvidia, dri or driver-library path" (gpuFree c);
           assert x "seeded: an nvidia node allowed to dev1 is caught" (
             !gpuFree (
-              extend "asus-b460m" [
-                {
-                  containers.dev1.allowedDevices = [
-                    {
-                      node = "/dev/nvidia0";
-                      modifier = "rw";
-                    }
-                  ];
-                }
-              ]
+              lib.recursiveUpdate c {
+                containers.dev1.allowedDevices = c.containers.dev1.allowedDevices ++ [
+                  {
+                    node = "/dev/nvidia0";
+                    modifier = "rw";
+                  }
+                ];
+              }
             )
           );
           assert x "seeded: /dev/dri bound into dev1 is caught" (
             !gpuFree (
-              extend "asus-b460m" [
-                {
-                  containers.dev1.bindMounts."/dev/dri" = {
-                    hostPath = "/dev/dri";
-                    isReadOnly = false;
-                  };
-                }
-              ]
+              lib.recursiveUpdate c {
+                containers.dev1.bindMounts."/dev/dri" = {
+                  hostPath = "/dev/dri";
+                  mountPoint = "/dev/dri";
+                  isReadOnly = false;
+                };
+              }
             )
           );
           assert x "the gaming boot leaves user.slice uncapped" (
@@ -425,9 +498,51 @@ in
             deploys = lib.filterAttrs (
               n: _: lib.hasPrefix "deploy-" n && hosts ? ${lib.removePrefix "deploy-" n}
             ) c.systemd.services;
-            overRam = failing (
-              extend "lenovo" [ ({ lib, ... }: { sam.memory.floors."adguardhome.service" = lib.mkForce "1G"; }) ]
-            );
+            budgetWith =
+              floor:
+              failing
+                (lib.evalModules {
+                  modules = [
+                    ../modules/core/memory-budget.nix
+                    {
+                      options = {
+                        assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                        networking.hostName = lib.mkOption { type = lib.types.str; };
+                        systemd = lib.mkOption { type = lib.types.anything; };
+                      };
+                      config = {
+                        networking.hostName = c.networking.hostName;
+                        sam.memory = {
+                          inherit (mem)
+                            ram
+                            caps
+                            expendable
+                            transient
+                            ;
+                          floors = mem.floors // floor;
+                        };
+                        systemd = {
+                          services = lib.mapAttrs (_: s: {
+                            serviceConfig = lib.filterAttrs (
+                              n: _:
+                              lib.elem n [
+                                "MemoryMax"
+                                "Slice"
+                                "Type"
+                                "OOMScoreAdjust"
+                              ]
+                            ) s.serviceConfig;
+                          }) c.systemd.services;
+                          slices = lib.mapAttrs (_: s: {
+                            sliceConfig = lib.filterAttrs (n: _: n == "MemoryMax") s.sliceConfig;
+                          }) c.systemd.slices;
+                          oomd.enable = c.systemd.oomd.enable;
+                        };
+                      };
+                    }
+                  ];
+                }).config;
+            overRam = budgetWith { "adguardhome.service" = "1G"; };
             x = expect "build-bounds-lenovo";
           in
           assert x "lenovo builds at most 2 derivations at once, 2 cores each" (
@@ -511,6 +626,9 @@ in
               && c.systemd.slices.environments.sliceConfig.IOWeight == 20
             );
           assert x "lenovo fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x
+            "the memory budget alone, as lenovo sets it, fails no assertion (${toString (budgetWith { })})"
+            (budgetWith { } == [ ]);
           assert x "seeded: a floor raised past what the caps leave of the RAM fails evaluation" (
             lib.any (lib.hasInfix "exceed the RAM") overRam
           );
@@ -527,9 +645,46 @@ in
             ) c.services.devEnvironments.instances;
             slots = lib.filterAttrs (_: u: u.Slice == "environments.slice") units;
             reserves = lib.foldl' (s: u: s + bytes u.MemoryMin) 0 (lib.attrValues units);
-            over = extend "acer-swift" [
-              ({ lib, ... }: { services.devEnvironments.instances.dev1.memory.max = lib.mkForce "8G"; })
-            ];
+            stub = lib.mkOption { type = lib.types.anything; };
+            capped =
+              dev1:
+              (lib.evalModules {
+                modules = [
+                  ../modules/workers/core.nix
+                  {
+                    disabledModules = [
+                      ../modules/workers/core/firewall.nix
+                      ../modules/workers/core/snapshot.nix
+                      ../modules/workers/core/metrics.nix
+                      ../modules/workers/core/cadvisor.nix
+                    ];
+                    options = {
+                      assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                      containers = stub;
+                      networking = lib.genAttrs [ "hostName" "hosts" "interfaces" ] (_: stub);
+                      users = lib.genAttrs [ "users" "groups" ] (_: stub);
+                      nix.settings.allowed-users = lib.mkOption { type = lib.types.listOf lib.types.str; };
+                    };
+                    config = {
+                      _module = {
+                        check = false;
+                        args = { inherit (hosts.acer-swift._module.args) pkgs; };
+                      };
+                      networking = { inherit (c.networking) hostName hosts interfaces; };
+                      users = { inherit (c.users) users groups; };
+                      nix.settings = { inherit (c.nix.settings) allowed-users; };
+                      services.devEnvironments = {
+                        inherit (c.services.devEnvironments) user uid prefix;
+                        pool.memory = c.services.devEnvironments.pool.memory;
+                        instances = lib.mapAttrs (n: i: {
+                          memory = i.memory // lib.optionalAttrs (n == "dev1") dev1;
+                        }) c.services.devEnvironments.instances;
+                      };
+                    };
+                  }
+                ];
+              }).config;
+            over = capped { max = "8G"; };
           in
           assert daemonBound "acer-swift" "10G";
           assert x
@@ -554,13 +709,67 @@ in
               ) (lib.attrValues slots)
             );
           assert x "acer-swift fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "the workers core alone, as acer sets it, fails no assertion (${
+            toString (failing (capped { }))
+          })" (failing (capped { }) == [ ]);
           assert x "seeded: a slot capped above what its neighbours' reserves leave of the pool fails" (
             fails "at its cap it would take a neighbour's reserve" over
           );
           pkgs.writeText "build-bounds-acer-swift" "";
 
         build-bounds-msi-ms7758 =
-          assert daemonBound "msi-ms7758" "11G";
+          let
+            c = hosts.msi-ms7758.config;
+            x = expect "build-bounds-msi-ms7758";
+            caps = "the memory caps that can all be full at once";
+            threads = "take more than 6 of its 8 threads";
+            bounds =
+              daemon: heavy: pool:
+              failing
+                (lib.evalModules {
+                  modules = [
+                    ../hosts/msi-ms7758/build-bounds.nix
+                    {
+                      options = {
+                        assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                        systemd = lib.mkOption { type = lib.types.anything; };
+                      };
+                      config.systemd = {
+                        services.nix-daemon.serviceConfig = c.systemd.services.nix-daemon.serviceConfig // daemon;
+                        slices = {
+                          heavy.sliceConfig = c.systemd.slices.heavy.sliceConfig // heavy;
+                          environments.sliceConfig = c.systemd.slices.environments.sliceConfig // pool;
+                        };
+                      };
+                    }
+                  ];
+                }).config;
+          in
+          assert daemonBound "msi-ms7758" "5G";
+          assert x "msi-ms7758 imports build-bounds.nix" (
+            lib.any (
+              f: lib.hasSuffix "hosts/msi-ms7758/build-bounds.nix" (toString f)
+            ) hosts.msi-ms7758.options.assertions.files
+          );
+          assert x "msi-ms7758 fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "the bounds alone, as msi sets them, fail no assertion" (bounds { } { } { } == [ ]);
+          assert x "seeded: heavy.slice at the morning gate's 9G fails" (
+            lib.any (lib.hasInfix caps) (bounds { } { MemoryMax = "9G"; } { })
+          );
+          assert x "seeded: nix-daemon outside heavy.slice fails" (
+            lib.any (lib.hasInfix caps) (bounds { Slice = "system.slice"; } { } { })
+          );
+          assert x "seeded: the pool back at 6G with its 1.5G swap fails" (
+            lib.any (lib.hasInfix caps) (
+              bounds { } { } {
+                MemoryMax = "6G";
+                MemorySwapMax = "1536M";
+              }
+            )
+          );
+          assert x "seeded: 2 jobs x 4 cores (all 8 threads to nix-daemon) fails" (
+            lib.any (lib.hasInfix threads) (bounds { CPUQuota = "800%"; } { } { })
+          );
           pkgs.writeText "build-bounds-msi-ms7758" "";
 
         login-shell =
@@ -572,6 +781,7 @@ in
               && lib.hasInfix "shopt -q login_shell" c.environment.etc.bashrc.text
               && lib.hasInfix "/bin/fish --login" c.environment.etc.bashrc.text;
             fishOnPath = c: lib.any (p: lib.getName p == "fish") c.environment.systemPackages;
+            acer = hosts.acer-swift.config;
           in
           assert lib.all (
             h:
@@ -586,26 +796,30 @@ in
           ) (lib.attrNames hosts);
           assert x "seeded: fish dropped from the system path is caught" (
             !fishOnPath (
-              extend "acer-swift" [
-                (
-                  { lib, ... }:
-                  {
-                    environment.systemPackages = lib.mkForce [ ];
-                  }
-                )
-              ]
+              lib.updateManyAttrsByPath [
+                {
+                  path = [
+                    "environment"
+                    "systemPackages"
+                  ];
+                  update = lib.filter (p: lib.getName p != "fish");
+                }
+              ] acer
             )
           );
           assert x "seeded: a fish login shell is caught" (
             !bashLogin (
-              extend "acer-swift" [
-                (
-                  { lib, pkgs, ... }:
-                  {
-                    users.users.lukas.shell = lib.mkForce pkgs.fish;
-                  }
-                )
-              ]
+              lib.updateManyAttrsByPath [
+                {
+                  path = [
+                    "users"
+                    "users"
+                    acer.sam.profile.username
+                    "shell"
+                  ];
+                  update = _: pkgs.fish;
+                }
+              ] acer
             )
           );
           pkgs.writeText "login-shell" "";

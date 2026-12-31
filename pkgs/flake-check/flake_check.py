@@ -32,11 +32,16 @@ flake-check present --attr ATTR
     once more in the same lock hold; its gate-step record carries retried=1 and the second run's result.
 flake-check host --tree DIR --host NAME --system S [--builders FILE]
     one host, inside its unit; with --builders, deferred (exit 3) when FILE is absent and its toplevel would build.
-flake-check morning --repo URL --state DIR [--system S] [--max-jobs N] [--light-lock FILE] [--lock FILE]
+flake-check morning --repo URL --state DIR [--system S] [--max-jobs N] [--light-lock FILE] [--lock FILE] [--seed]
     the changed-only gate on origin/main, in the calling unit: the worktree at main, the checks' drvPaths evaluated
     under the light lock, each check whose drvPath has a pass in STATE/passes.tsv (drvPath, check, result, sha,
     seconds) reused, the rest built one at a time with --max-jobs N under the heavy lock and appended to the table;
-    prints `gate=morning sha=SHA built=N reused=M result=pass|fail` and exits 0 on a red gate too."""
+    prints `gate=morning sha=SHA built=N reused=M result=pass|fail` and exits 0 on a red gate too;
+    a failed ls-remote, clone or fetch prints `gate=morning sha=unknown built=0 reused=0 result=unknown` and exits 1;
+    with no pass in the table it builds nothing, prints `gate=morning sha=SHA built=0 reused=0 result=unknown
+    reason=no-baseline` and exits 0 (nixos-config#2546). With --seed it builds nothing: each check without a pass whose
+    outputs are all valid in the local store (nix-store --check-validity, no build or substitution) gets a pass row,
+    and it prints `gate=morning sha=SHA built=0 reused=N result=unknown reason=seeded`."""
 
 from __future__ import annotations
 
@@ -416,11 +421,27 @@ def flocked(path: str | None) -> Iterator[None]:
         yield
 
 
+def valid(drv: str) -> bool:
+    outs = subprocess.run(["nix-store", "--query", "--outputs", drv], check=False, capture_output=True, text=True)
+    paths = outs.stdout.split()
+    return (outs.returncode == 0 and bool(paths)
+            and subprocess.run(["nix-store", "--check-validity", *paths], check=False,
+                               capture_output=True).returncode == 0)
+
+
 def morning(repo: str, state_dir: pathlib.Path, system: str, max_jobs: int, light: str | None,
-            heavy: str | None) -> int:
-    head = main_head(repo)
-    prepare(repo, state_dir, head)
+            heavy: str | None, seed: bool = False) -> int:
+    try:
+        head = main_head(repo)
+        prepare(repo, state_dir, head)
+    except (SystemExit, subprocess.CalledProcessError):
+        print("gate=morning sha=unknown built=0 reused=0 result=unknown", flush=True)
+        raise
     tree, table = state_dir / "tree", state_dir / "passes.tsv"
+    passed = passes(table)
+    if not passed and not seed:
+        print(f"gate=morning sha={head} built=0 reused=0 result=unknown reason=no-baseline", flush=True)
+        return 0
     with flocked(light):
         out = subprocess.run(["nix", "eval", "--json", f".#checks.{system}", "--apply",
                               "builtins.mapAttrs (_: c: c.drvPath)"], cwd=tree, check=False, capture_output=True,
@@ -433,7 +454,13 @@ def morning(repo: str, state_dir: pathlib.Path, system: str, max_jobs: int, ligh
         print(out.stderr, file=sys.stderr)
         print(f"gate=morning sha={head} built=0 reused=0 result=fail", flush=True)
         return 0
-    todo = changed(drvs, passes(table))
+    todo = changed(drvs, passed)
+    if seed:
+        seeded = [c for c in todo if valid(drvs[c])]
+        with table.open("a") as f:
+            f.writelines(f"{drvs[c]}\t{c}\tpass\t{head}\t0\n" for c in seeded)
+        print(f"gate=morning sha={head} built=0 reused={len(seeded)} result=unknown reason=seeded", flush=True)
+        return 0
     failed: list[str] = []
     with flocked(heavy if todo else None):
         for c in todo:
@@ -486,6 +513,7 @@ def main(argv: list[str]) -> int:
     m.add_argument("--max-jobs", type=int, default=2)
     m.add_argument("--light-lock")
     m.add_argument("--lock")
+    m.add_argument("--seed", action="store_true")
     a = p.parse_args(argv)
     if a.cmd == "due":
         return 0 if due(load(a.state / "state.json"), main_head(a.repo), window_open(a.builders)) else 1
@@ -497,7 +525,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "present":
         return present(a.attr)
     if a.cmd == "morning":
-        return morning(a.repo, a.state, a.system, a.max_jobs, a.light_lock, a.lock)
+        return morning(a.repo, a.state, a.system, a.max_jobs, a.light_lock, a.lock, a.seed)
     return host(a.tree, a.host, a.system, a.builders)
 
 
