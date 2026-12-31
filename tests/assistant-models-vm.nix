@@ -130,6 +130,7 @@ acerPkgs.testers.runNixOSTest {
     DB = "/var/lib/assistant/data/webui.db"
     ORIGIN = "https://chat.sammasak.dev"
     DECLARED = ${builtins.toJSON (builtins.mapAttrs (_: m: m.name) models)}
+    TOOLS = json.loads('${builtins.toJSON (builtins.mapAttrs (_: m: m.meta.toolIds or null) models)}')
     SCRATCH = "owner-scratch"
 
 
@@ -175,6 +176,8 @@ acerPkgs.testers.runNixOSTest {
             got = json.loads(row(id) or "[{}]")[0]
             assert got and json.loads(got["meta"]).get("managed_by") == "open-webui-declarative" and got["is_active"] == 1, (
                 f"assistant-models-vm: the picker lacks a declared preset: {id} {got}")
+            assert json.loads(got["meta"]).get("toolIds") == TOOLS[id], (
+                f"assistant-models-vm: a declared preset's stored toolIds differ: {id} {got}")
 
     with subtest("C1: a signed-in admin's model picker shows the declared presets"):
         owner = json.loads(machine.succeed(f"assistant-vm-signin owner {PORT}"))["token"]

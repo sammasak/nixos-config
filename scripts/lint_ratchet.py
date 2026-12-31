@@ -3,8 +3,9 @@
 held to its own text there (the blob of the same path, or of the path it was renamed from).
 
   lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers, extendModules names,
-                                    inline-shell Exec* values, failed-assertion filters outside CHECKS and hasInfix
-                                    names in flake-modules/
+                                    inline-shell Exec* values, failed-assertion filters outside CHECKS, hasInfix
+                                    names in flake-modules/ and os.replace calls in a Python file with a
+                                    `# HELP ` or `# TYPE ` str constant (a hand-rolled Prometheus textfile writer)
 
 The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
 also prints the repo's totals. Without a merge base the hook compares with HEAD and the gate exits 2. Exit 0 clean,
@@ -158,8 +159,8 @@ def allow_rows(name: str, text: str) -> dict[tuple[str, str], int]:
     for n, line in enumerate(text.splitlines(), 1):
         fields = line.split("\t")
         if len(fields) != 4 or not all(f.strip() for f in fields) or not re.fullmatch(r"\+?[0-9]+", fields[1]) or not (
-                re.fullmatch(r"(python|shell)(-test)?|writeShell(Script|Application)|extendModules|exec-inline-shell"
-                             r"|assertion-filter|hasInfix", fields[0])
+                re.fullmatch(r"(python|shell|textfile-writer)(-test)?|writeShell(Script|Application)|extendModules"
+                             r"|exec-inline-shell|assertion-filter|hasInfix", fields[0])
         ) or not (
                 re.fullmatch(r"#[0-9]+", fields[2]) or (ROOT / fields[2]).resolve().parent == (ROOT / "docs" / "adr")
                 .resolve() and (ROOT / fields[2]).is_file()):
@@ -249,7 +250,12 @@ def glue(path: str, text: str) -> Counter:
             tree = ast.parse(text, path)
         except SyntaxError as e:
             raise Unreadable(f"{path}: {e}") from e
-        return Counter({f"python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree))})
+        return Counter({f"python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree)),
+                        f"textfile-writer{test}": sum(
+                            isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "replace"
+                            and isinstance(n.func.value, ast.Name) and n.func.value.id == "os" for n in ast.walk(tree))
+                        if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                               and ("# HELP " in n.value or "# TYPE " in n.value) for n in ast.walk(tree)) else 0})
     return Counter({f"shell{test}": shell_commands(text)}) if lang == "shell" else Counter()
 
 

@@ -100,6 +100,10 @@ let
         interface = "enp3s0";
         wake = "Mon-Fri 11:00";
         off = "Mon-Fri ${night.start}";
+        offCalendar = [
+          "Mon-Fri 2027..2199-*-* ${night.start}"
+          "2027-01-01 01:00:00"
+        ];
       };
     };
     asus-b460m = {
@@ -114,6 +118,10 @@ let
         interface = "eno1";
         wake = "Mon-Fri 11:00";
         off = "*-*-* ${night.start}";
+        offCalendar = [
+          "2027..2199-*-* ${night.start}"
+          "2027-01-01 01:00:00"
+        ];
         manualOff = true;
       };
     };
@@ -192,7 +200,7 @@ in
                   default = null;
                   description = "A work-hours power window (modules/core/power-schedule.nix); null for an always-on host.";
                   type = types.nullOr (
-                    types.submodule {
+                    types.submodule (power: {
                       options = {
                         mac = mkOption {
                           type = types.strMatching "[0-9a-f]{2}(:[0-9a-f]{2}){5}";
@@ -210,13 +218,18 @@ in
                           type = types.str;
                           description = "When the host powers itself off, as a systemd OnCalendar expression.";
                         };
+                        offCalendar = mkOption {
+                          type = types.listOf types.str;
+                          default = [ power.config.off ];
+                          description = "The OnCalendar expressions of the host's poweroff timer (modules/core/power-schedule.nix): off, unless a one-off moves a poweroff. Only the timer reads it; the alerts, deploys and picker read off.";
+                        };
                         manualOff = mkOption {
                           type = types.bool;
                           description = "The owner also powers the host off by hand, so the alerts expect it off at any time, not only outside this window (modules/homelab/monitoring/rules/homelab.nix).";
                           default = false;
                         };
                       };
-                    }
+                    })
                   );
                 };
                 quiet = mkOption {
@@ -597,6 +610,11 @@ in
         host = "acer-swift";
         port = 12346;
         from = [ "black-pi" ];
+      };
+      assistant-notes = {
+        host = "lenovo-21CB001PMX";
+        port = 8098;
+        from = [ "acer-swift" ];
       };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {

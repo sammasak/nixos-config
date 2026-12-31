@@ -281,7 +281,7 @@ def check_table(fo, exe):
 
 PICK = pathlib.Path(__file__).resolve().parent.parent / "pkgs" / "factory-pick" / "factory_pick.py"
 WANT = {("review", "mergeable"): "grade", ("review", "fix"): "grade",
-        ("fix", "review"): "head_pushed", ("mergeable", "fix"): "grade", ("mergeable", "review"): "head_pushed",
+        ("fix", "review"): "head_pushed", ("mergeable", "review"): "head_pushed",
         ("hold", "ready"): "released"}
 RUNS = []
 
@@ -290,7 +290,8 @@ def observe(fo, kept, current, prom, read=("r",)):
     st = fo.State({}, set(), items={k: ("r", s, t) for k, (s, t) in kept.items()})
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        fo.emit_fired(fo.settle(st, {k: fo.Item("r", s, t, None) for k, (s, t) in current.items()}, set(read), 2e9), prom)
+        fo.emit_fired(fo.settle(st, {k: fo.Item("r", *v[:2], None, *v[2:]) for k, v in current.items()}, set(read), 2e9),
+                      prom)
     lines = [x for x in err.getvalue().splitlines() if x.startswith("factory-transition ")]
     return lines, series(prom.read_text()) if prom.exists() else {}
 
@@ -308,6 +309,31 @@ def kinds_problems(fo, tmp):
         if lines != [line] or rows.get(moved(was, new, event)) != 1:
             bad.append(f"{was}->{new}: {lines} {rows}")
     return bad
+
+
+def cause_problems(fo, tmp):
+    """#2292: two mergeable items on a 9 move to fix, one because GitHub calls it CONFLICTING and one by a 7 on the
+    same head; the first fires conflict, the second grade, each once."""
+    head, now = "c" * 40, 2e9
+    at = datetime.fromtimestamp(now - 600, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = datetime.fromtimestamp(now - 60, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def pr(n, mergeable):
+        return {"number": n, "state": "OPEN", "createdAt": at, "isDraft": False, "mergedAt": None, "headRefOid": head,
+                "mergeable": mergeable, "commits": {"nodes": [{"commit": {"oid": head}}]}}
+
+    nine, seven = [fo.Grade(9, head, at)], [fo.Grade(9, head, at), fo.Grade(7, head, later)]
+    prs = [(pr(1, "CONFLICTING"), fo.pr_state(pr(1, "CONFLICTING"), nine, False, ("mergeable", now - 600), now)),
+           (pr(2, "MERGEABLE"), fo.pr_state(pr(2, "MERGEABLE"), seven, False, ("mergeable", now - 600), now))]
+    current = fo.items("r", {}, prs)
+    prom = pathlib.Path(tempfile.mkdtemp(dir=tmp)) / "cause.prom"
+    lines, rows = observe(fo, {"r!1": ("mergeable", now - 600), "r!2": ("mergeable", now - 600)},
+                          {k: (it.state, it.since, it.cause) for k, it in current.items()}, prom)
+    want = [f"factory-transition machine=work-item from=mergeable to=fix event={e} item=r!{n} by=exporter "
+            f"result=transition" for n, e in ((1, "conflict"), (2, "grade"))]
+    got = {k: v for k, v in rows.items() if v}
+    return [] if lines == want and got == {moved("mergeable", "fix", "conflict"): 1,
+                                           moved("mergeable", "fix", "grade"): 1} else [f"{lines} {got}"]
 
 
 def quiet_problems(fo, tmp):
@@ -346,6 +372,7 @@ def count_problems(fo, tmp):
     observe(fo, {"r#1": ("review", 1e9)}, {"r#1": ("fix", 1.5e9)}, prom)
     _, rows = observe(fo, {"r#2": ("review", 1e9)}, {"r#2": ("fix", 1.5e9)}, prom)
     want = {moved(was, new, e): 2 if (was, new) == ("review", "fix") else 0 for (was, new), e in WANT.items()}
+    want |= {moved("mergeable", "fix", e): 0 for e in ("conflict", "grade")}
     got = {k: v for k, v in rows.items() if k.startswith("factory_transition_total")}
     return [] if got == want else [f"{got}"]
 
@@ -370,7 +397,7 @@ def picker_edges(src):
 
 
 def overlap(fo, src):
-    mine = {("work-item", r.state, r.event) for r in fo.OBSERVED.values()}
+    mine = {("work-item", r.state, r.event) for r in (*fo.OBSERVED.values(), *fo.CAUSED.values())}
     return sorted(p for p in picker_edges(src) for x in mine
                   if all(a == b or "*" in (a, b) for a, b in zip(p, x)))
 
@@ -388,9 +415,12 @@ def check_transitions(fo, exe, tmp):
              "new is not None and (new.state, new.since) != (was, since)"),
             ("picker's pair", quiet_problems, "not in SILENT", "not in set()"),
             ("running review", quiet_problems, "SILENT = set(PAIRS) -", 'SILENT = {("running", "review")} ^ set(PAIRS) -'),
-            ("unseen", kinds_problems, '(("mergeable", "conflict"), ("review", "merge"))', '(("review", "merge"),)'),
-            ("unseen merge", unmatched_problems, '(("mergeable", "conflict"), ("review", "merge"))',
-             '(("mergeable", "conflict"),)'),
+            ("unseen", cause_problems, 'UNSEEN = (("review", "merge"),)',
+             'UNSEEN = (("mergeable", "conflict"), ("review", "merge"))'),
+            ("unseen merge", unmatched_problems, 'UNSEEN = (("review", "merge"),)', 'UNSEEN = ()'),
+            ("caused row", cause_problems, "CAUSED.get((was, new.cause, new.state)) or ", ""),
+            ("conflict cause", cause_problems, 'max(start, now), "conflict")', 'max(start, now), "grade")'),
+            ("item cause", cause_problems, "limit(st[0], frozenset()), st[2])", "limit(st[0], frozenset()))"),
             ("unmatched", unmatched_problems, "PAIRS.count((r.state, r.next)) == 1", "PAIRS.count((r.state, r.next)) >= 1"),
             ("no row", unmatched_problems, "if r or (was, new.state) not in SILENT", "if r"),
             ("seed", count_problems, 'r._replace(owner="exporter") if', "r if")):
@@ -406,9 +436,10 @@ def check_transitions(fo, exe, tmp):
           f"no entry or exit row names a state the exporter keeps, so a first-seen or vanished item has none to fire, "
           f"and a mutant table with one fails ({rim(fo, fo.TABLE)}, {rim(fo, extra)})")
     fields = {f.name for f in dataclasses.fields(fo.Item)}
-    check(fields == {"repo", "state", "since", "limit"} and fo.UNSEEN == (("mergeable", "conflict"), ("review", "merge")),
-          f"UNSEEN holds mergeable conflict and review merge while an Item carries no cause to tell a conflict from "
-          f"a grade under 9, or a prose_or_pin merge from a graded one ({sorted(fields)})")
+    check(fields == {"repo", "state", "since", "limit", "cause"} and fo.UNSEEN == (("review", "merge"),)
+          and sorted(fo.CAUSED) == [("mergeable", "conflict", "fix"), ("mergeable", "grade", "fix")],
+          f"an Item's cause tells a conflict from a grade under 9, so UNSEEN holds only review merge, a prose_or_pin "
+          f"merge no read tells from a graded one ({sorted(fields)}, {fo.UNSEEN}, {sorted(fo.CAUSED)})")
     src = PICK.read_text()
     edges = picker_edges(src)
     swapped = src.replace('["work-item", "fix", "park"]', '["work-item", "fix", "head_pushed"]')
@@ -549,16 +580,16 @@ def check_states(fo, exe):
     prs = [(pr(20, issue=6), []), (pr(21), [fo.Grade(5, head[:7], ago(10))]), (pr(22), [fo.Grade(9, head, ago(5))]),
            (pr(23, merged=60), []), (pr(24, merged=60), []), (pr(25, draft=True), [])]
     got = [fo.pr_state(p, v, p["number"] == 23) for p, v in prs]
-    want = [("review", now - 1800), ("fix", now - 600), ("mergeable", now - 300), ("merged_not_live", now - 3600),
-            None, None]
+    want = [("review", now - 1800, ""), ("fix", now - 600, "grade"), ("mergeable", now - 300, "grade"),
+            ("merged_not_live", now - 3600, ""), None, None]
     check(got == want, f"a PR's state: review, fix, mergeable, merged_not_live while awaiting live, none merged and "
           f"live or a draft ({got})")
     twice = [fo.Grade(9, head, ago(40)), fo.Grade(9, head, ago(5))]
     again = fo.State({}, set())
     for v in (twice[:1], twice):
         fo.settle(again, fo.items("r", {}, [(pr(26), fo.pr_state(pr(26), v, False))]), {"r"}, now)
-    check(fo.pr_state(pr(26), twice, False) == ("mergeable", now - 2400)
-          and fo.pr_state(pr(26), [fo.Grade(5, head, ago(40)), twice[1]], False) == ("mergeable", now - 300)
+    check(fo.pr_state(pr(26), twice, False) == ("mergeable", now - 2400, "grade")
+          and fo.pr_state(pr(26), [fo.Grade(5, head, ago(40)), twice[1]], False) == ("mergeable", now - 300, "grade")
           and again.counters == {"breaches\tr\tmergeable": 1},
           f"a second verdict on the same side of 9 on the head keeps the state's start at the first, so no second "
           f"breach and no dwell; crossing 9 starts it anew ({again.counters})")
@@ -659,10 +690,11 @@ def check_states(fo, exe):
              "done": [*claimed, (4, "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1")],
              "timeout": [*claimed, (4, "Timeout: acer-swift-pi1")],
              "other-timeout": [*claimed, (5, "Slot: acer-swift-dev2\nJob: review"), (4, "Timeout: acer-swift-dev2")],
-             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")]}
+             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")],
+             "tasked": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-pi1\nJob: review\nTask: r-9")]}
     got = {k: fo.ready(pr(27, comments=c) | {"mergeable": "MERGEABLE"}, good, False) for k, c in cases.items()}
     check(got == {"open": None, "own-open": None, "done": now - 300, "timeout": now - 300, "other-timeout": None,
-                  "implement": now - 300},
+                  "implement": now - 300, "tasked": None},
           f"a 9 on the head is not ready while a review claim (Slot:/Job: review) on the PR has no Done: or Timeout: of "
           f"its slot after it, its own reviewer's included; the same PR after Done: or the picker's Timeout: is ready, "
           f"another slot's Timeout: closes no claim and a claim of another job blocks nothing ({got})")
@@ -672,10 +704,12 @@ def check_states(fo, exe):
             for m in ("MERGEABLE", "CONFLICTING", "UNKNOWN")}
     stale = {m: fo.pr_state(nine | {"mergeable": m}, good, False, ("fix", now - 900), now) for m in ("CONFLICTING", "UNKNOWN")}
     low = fo.pr_state(nine | {"mergeable": "CONFLICTING"}, [fo.Grade(5, head, ago(5))], False, None, now)
-    check(got == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)}
-          and kept == {"MERGEABLE": ("mergeable", now - 300), "CONFLICTING": ("fix", now - 120),
-                       "UNKNOWN": ("fix", now - 120)}
-          and stale == {"CONFLICTING": ("fix", now), "UNKNOWN": ("mergeable", now - 300)} and low == ("fix", now - 300),
+    check(got == {"MERGEABLE": ("mergeable", now - 300, "grade"), "CONFLICTING": ("fix", now, "conflict"),
+                  "UNKNOWN": ("mergeable", now - 300, "grade")}
+          and kept == {"MERGEABLE": ("mergeable", now - 300, "grade"), "CONFLICTING": ("fix", now - 120, "conflict"),
+                       "UNKNOWN": ("fix", now - 120, "conflict")}
+          and stale == {"CONFLICTING": ("fix", now, "conflict"), "UNKNOWN": ("mergeable", now - 300, "grade")}
+          and low == ("fix", now - 300, "grade"),
           f"a 9 on the head is mergeable when GitHub says MERGEABLE and fix when CONFLICTING, since first read so; UNKNOWN "
           f"keeps the kept state, a fix of the same run of grades staying fix and anything else mergeable; a fix kept "
           f"from before the run of 9s is not kept; under 9 stays fix since its grade ({got}, {kept}, {stale}, {low})")
@@ -709,9 +743,9 @@ def check_states(fo, exe):
                                 ("conflicting-none", "CONFLICTING", {})):
         through[name] = fo.emit(fo.Out(), "r", graded | {"mergeable": m}, None, path.parent, fo.State({}, set(), dict(kept_items)),
                                 0.0, fo.Loop({}, {}), False, now=now)
-    check(through == {"unknown-fix": ("fix", now - 120), "conflicting-fix": ("fix", now - 120),
-                      "conflicting-mergeable": ("fix", now), "unknown-other-key": ("mergeable", now - 300),
-                      "conflicting-none": ("fix", now)},
+    check(through == {"unknown-fix": ("fix", now - 120, "conflict"), "conflicting-fix": ("fix", now - 120, "conflict"),
+                      "conflicting-mergeable": ("fix", now, "conflict"),
+                      "unknown-other-key": ("mergeable", now - 300, "grade"), "conflicting-none": ("fix", now, "conflict")},
           f"through emit, the kept state of the PR's own item (its closing issue r#9, not r!28) decides: UNKNOWN and "
           f"CONFLICTING keep a kept fix, a kept mergeable or none makes a CONFLICTING 9 fix since now ({through})")
 
@@ -724,9 +758,10 @@ def check_states(fo, exe):
              pr(33, merged=4, comments=machine), pr(34, issue=9, on_issue=machine),
              pr(35, issue=9, merged=4, on_issue=[*machine, (10, "Grade: 9/10 (head " + head + ")\nAlso fix x.")]),
              pr(36, issue=9, merged=4, on_issue=[*machine, (10, "> Slot: acer-swift-dev1")]),
-             pr(37, issue=9, merged=4, on_issue=machine[2:])]
+             pr(37, issue=9, merged=4, on_issue=machine[2:]),
+             pr(38, issue=9, merged=4, on_issue=[machine[0], (50, machine[1][1] + "\nTask: r-9"), *machine[2:]])]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
+    check(got == [True, False, True, False, False, False, False, False, True], f"unattended: merged with a closing issue "
           f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
           f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
     sha = "c" * 40
