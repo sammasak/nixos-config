@@ -400,7 +400,7 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
 
 def launch(sid, repo, n, m, agent="claude", start=True, review=False):
     cmd = "claude --dangerously-skip-permissions" if agent == "claude" else "pi --model homelab/local"
-    head = f"bash -c 'exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
+    head = f"bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
     if start:
         return head + f"\"exec worker-start {'--review ' if review else ''}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
     return head + f"\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
@@ -1261,6 +1261,25 @@ def check_local_herdr(tmp):
           and any(c[:2] == ["pane", "list"] for c in herdrs) and any(c[:2] == ["workspace", "list"] for c in herdrs),
           f"the picker's own host is read and launched on by plain herdr, a remote one with --machine "
           f"({r.rc}, {r.claims()}, {r.herdrwrites()}, {r.err[-300:]})")
+
+
+def check_herdr_agent(tmp):
+    stub = tmp / "herdr-agent-bin"
+    stub.mkdir()
+    seen = tmp / "herdr-agent-seen"
+    (stub / "machinectl").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$HERDR_AGENT\" \"$1\" >> {seen}\n")
+    (stub / "machinectl").chmod(0o755)
+    triage = {"issues": {"o/r": [issue(5, 3)]}}
+    implement = {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", "size:s", "risk:low")]}}
+    for what, world, sl, agent in [("triage", triage, "dev1", "claude"), ("implement", implement, "dev1", "claude"),
+                                   ("triage", triage, "pi1", "pi")]:
+        cmds = [c[-1] for c in run(tmp, world, slots=[slot(sl)], args=APPLY).herdrwrites() if c[-3:-2] == ["run"]]
+        seen.write_text("")
+        r = [subprocess.run(["bash", "-c", c], capture_output=True, text=True, timeout=30,
+                            env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) for c in cmds]
+        check(len(cmds) == 1 and r[0].returncode == 0 and seen.read_text() == f"{agent} shell\n",
+              f"the picker's {sl} {what} launch execs machinectl with HERDR_AGENT={agent}, the hint Herdr 0.9.5 lists "
+              f"a wrapped agent by (#2612) ({cmds}, {[x.returncode for x in r]}, {seen.read_text()!r})")
 
 
 def check_failures(tmp):
@@ -3155,7 +3174,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
                      check_transitions, check_records):
             test(tmp)
