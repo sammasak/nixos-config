@@ -64,8 +64,8 @@ deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [
     while msi is off). Else, an unreadable store or evaluation included, exit 1 unless UNIT here is active and then each
     NODE answers ssh, in that order, so a closed builder window never contacts its builder; with UNIT inactive and
     --build-on local, exit 0 without asking a NODE when the --run walk from the profile's derivation (from the same
-    evaluation) counts at most 12 derivations to build here and none heavy, each count logged. PREFIX is the lane's flock
-    and nix, as with --run, so the query never shares the deploy slice with a running deploy.
+    evaluation) counts at most 12 derivations to build here and none heavy, each count logged. PREFIX is the lane's
+    flock and nix, as with --run, so the query never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -529,8 +529,8 @@ def needs(a: argparse.Namespace, prefix: list[str]) -> int:
                 detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
                 say(f"could not count the builds of {a.run} at {head[:12]}: {detail}")
         if heavy == "0" and int(total) <= LOCAL_BUILDS:
-            say(f"{a.run} at {head[:12]} would build {total} derivations, 0 heavy, at most {LOCAL_BUILDS}, and {a.unit} "
-                f"is not active: building here, its builder not asked")
+            say(f"{a.run} at {head[:12]} would build {total} derivations, 0 heavy, at most {LOCAL_BUILDS}, and "
+                f"{a.unit} is not active: building here, its builder not asked")
             return 0
         say(f"{a.run} at {head[:12]} would build {total} derivations, {heavy} heavy, and {a.unit} is not active: "
             f"skipped, its builder not asked")
