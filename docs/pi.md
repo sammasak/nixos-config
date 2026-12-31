@@ -127,7 +127,7 @@ restart; a save that leaves them unchanged, and changes to unmanaged fields, sti
 "overrides a pinned Open WebUI setting" guard over its raw pins plus its rendered settings, so a `mkForce` on a
 declared key fails acer's evaluation; `assistant-settings-managed` holds the list to the union of the features'
 lists. Still raw: process-level variables, keys with two environment names or a secret type, every
-`USER_PERMISSIONS_*` (managing one leaf of `user.permissions` locks the whole object) and `TOOL_SANDBOX_ENGINE`.
+`USER_PERMISSIONS_*`, since managing one leaf of `user.permissions` locks the whole object.
 
 | Admin section | State, and what pins it |
 |---------------|-------------------------|
