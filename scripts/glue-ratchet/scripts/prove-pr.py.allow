@@ -5,3 +5,9 @@ python	+27	#2352	the toplevel drvPath eval of each nixosConfigurations host on t
 python	+2	#2412	the grade read keeps only AUTHOR's PRs and comments (#2412); retire with the base row
 python	+32	#2396	the Grade survives: comment posted after a passing proof of a clean main merge into a head graded 9 or more, its gh read and post bounded (rule 2, #2396)
 python	+27	#2427	the hosts whose toplevel drvPath the PR changes against main, and live=ok|no:<digest> in the status: each such host has a Live-check: its liveChecks declares on the tree (#2427); retire with the base row
+python	+49	#2470	the batch proof: a conflicting PR dropped, one stack proved for every waiting graded PR, each member's status posted, a stack that does not pass bisected (#2470); retire with the base row
+python	+25	#2501	a check already built on the tree counts as run, built=/reused= in the status, and the --total time limit that posts a TIMEOUT failure (#2501); retire with the base row
+python	+37	#2525	one nix eval of every selected check and package to drvPath and outPath, a store validity query with no eval or lock, one nix build --keep-going of the unbuilt drvPaths, failed= in the status, and the hosts' toplevels in one eval per side with a per-host fallback (#2525); retire with the base row
+python	+23	#2552	push-eval once per batch, before the parts and under its own deadline, on main and the PRs that change flake, flake-modules, lib or pkgsDir paths, its failure or timeout UNKNOWN on those PRs only (#2552); retire with the base row
+python	+21	#2562	push-eval only on the PRs that change flake.nix or flake.lock with its reason in the UNKNOWN status, and one eval of the tree check names so a selected check the tree lacks is printed absent and dropped (#2562); retire with the base row
+python	+5	#2590	a single proof runs push-eval only when a PR in it changes flake.nix or flake.lock, the file test push_eval() uses, and prints the skip (#2590); retire with the base row

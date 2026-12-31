@@ -1,25 +1,13 @@
 { config, lib, ... }:
 let
-  acer = config.flake.nixosConfigurations.acer-swift.config;
-  line = 1536;
-  mib =
-    name: v:
-    let
-      m = builtins.match "([0-9]+)([MG])" (toString v);
-    in
-    if m == null then
-      throw "assistant-expendable-budget: ${name} has MemoryMax ${toString v}, not a whole number of M or G"
-    else
-      lib.toInt (lib.head m) * (if lib.last m == "G" then 1024 else 1);
-  slices = lib.filter (lib.hasPrefix "assistant-") (lib.attrNames acer.sam.memory.expendable);
-  caps = map (n: {
-    inherit n;
-    cap = acer.systemd.slices.${lib.removeSuffix ".slice" n}.sliceConfig.MemoryMax or null;
-  }) slices;
-  sum = l: lib.foldl' (s: c: s + mib c.n c.cap) 0 l;
-  report =
-    l: "${lib.concatMapStringsSep ", " (c: "${c.n} ${toString c.cap}") l}; sum ${toString (sum l)}M";
-  fits = l: sum l <= line;
+  budget = import ../lib/assistant-budget.nix lib;
+  inherit (budget)
+    line
+    sum
+    report
+    fits
+    ;
+  caps = budget.caps config.flake.nixosConfigurations.acer-swift.config;
   over = caps ++ [
     {
       n = "assistant-seed.slice";

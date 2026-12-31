@@ -6,14 +6,14 @@ groups:
       # marks sleeps (modules/core/fleet.nix, the sleeps label on its
       # node-exporter target), at any time, except a host with a fleet power
       # window (power, minus power.manualOff): msi powers off Mon-Fri 21:00
-      # and is woken Mon-Fri 08:30 Europe/Stockholm (modules/core/power-schedule.nix),
+      # and is woken Mon-Fri 11:00 Europe/Stockholm (modules/core/power-schedule.nix),
       # so off outside that window is an outage. asus-b460m has the same window
       # but sets power.manualOff: the owner also powers it off by hand, so it
       # stays planned-off at any time here.
       # PromQL time is UTC and has no time zone, so the window is the union of
       # both seasons, rendered by ./homelab.nix from the fleet facts (the
       # placeholder below): from the off hour minus 2 (19:00 UTC) to the wake
-      # time read as UTC (08:30), plus Saturday and Sunday. That is one hour
+      # time read as UTC (11:00), plus Saturday and Sunday. That is one hour
       # early in winter evenings, and the wake time as UTC leaves the wake an
       # hour (winter) or two (summer) to bring the exporter up.
       # Recorded before the alerts below, which this group evaluates after it.
@@ -128,6 +128,18 @@ groups:
           description: "{{ $labels.node }}'s MemAvailable reads {{ $value | humanize1024 }}B, under 1.5 GB: msi read 0.8 GB a minute before its unclean restart of 29 Dec (#2469). Run systemd-cgtop -m -n 1 there for the cgroup holding it and pause its work before the host resets."
           query: 'node_memory_MemAvailable_bytes{job="node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememoryavailablelow"
+
+      - alert: NodeMemoryThrottled
+        expr: node:pressure_memory_some:ratio5m > 0.8
+        for: 15m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "{{ $labels.node }} has waited on memory for 15 minutes"
+          description: "Some task on {{ $labels.node }} was stalled on memory {{ $value | humanizePercentage }} of the last 5 minutes, over 80% for 15 minutes: a cgroup is throttled at its MemoryHigh while the rest of the host idles, so builds inside it stand still without an OOM kill. Run systemd-cgtop -m -n 1 there and cat memory.pressure and memory.events of the cgroup at its MemoryHigh."
+          query: 'node:pressure_memory_some:ratio5m{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodememorythrottled"
 
       # The systemd collector reports services, sockets, timers, targets and paths; mounts and devices it leaves out.
       - alert: NodeSystemdUnitFailed
