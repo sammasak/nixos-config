@@ -16,7 +16,9 @@ let
   secondDir = with' lenovo {
     systemd.services.assistant-notes.serviceConfig.ExecStart = lib.mkForce "${execStart} /var";
   };
-  both = with' acer { homelab.assistant.github.configFile = "/run/assistant-github-check.json"; };
+  both = with' acer {
+    homelab.assistant.github.configFile = lib.mkForce "/run/assistant-github-check.json";
+  };
   granted = builtins.tryEval (
     builtins.deepSeq
       (env (
