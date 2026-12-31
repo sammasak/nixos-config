@@ -321,3 +321,46 @@ tests:
         exp_samples:
           - labels: 'node:heavy_lock_wait_seconds:max1h{node="msi-ms7758"}'
             value: 1500
+
+  - interval: 1m
+    input_series:
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="a"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="a",slot="dev1"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="a",slot="dev2"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",waiter="host"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",waiter="dev1"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="a",waiter="dev2"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="b"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="b",slot="dev3"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="b",waiter="dev3"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="c"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="c",slot="dev4"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_held{job="node-exporter",node="d"}'
+        values: '0x10'
+      - series: 'worker_heavy_lock_open{job="node-exporter",node="d",slot="dev5"}'
+        values: '1x10'
+      - series: 'worker_heavy_lock_waiters{job="node-exporter",node="d",waiter="dev5"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: node:heavy_lock_holder
+        eval_time: 5m
+        exp_samples:
+          - labels: 'node:heavy_lock_holder{node="a",slot="dev1"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="b",slot="not known"}'
+            value: 1
+          - labels: 'node:heavy_lock_holder{node="c",slot="free"}'
+            value: 0
+          - labels: 'node:heavy_lock_holder{node="d",slot="free"}'
+            value: 0

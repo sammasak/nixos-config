@@ -117,12 +117,6 @@ let
   claimed =
     state: base: kind:
     code state "${toString base} + 2 * (${unassigned state} == bool 0) + (${freeSlots kind} > bool 0) * (${unassigned state} > bool 0)";
-  holder = lib.concatStringsSep " " [
-    "max by (node, slot) (worker_heavy_lock_open{${job}} == 1"
-    ''unless on (node, slot) label_replace(worker_heavy_lock_waiters{${job}} > 0, "slot", "$1", "waiter", "(.+)")''
-    "and on (node) node:heavy_lock_held == 1)"
-    ''or on (node) label_replace(node:heavy_lock_held == 1, "slot", "not a slot", "", "")''
-  ];
   lockWaiters = "(sum(worker_heavy_lock_waiters{${job}}) or sum(worker_heavy_lock_held{${job}}) * 0)";
   awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
   deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
@@ -566,9 +560,6 @@ in
           [ "node" ]
           ++ map (r: "Value #${r}") [
             "A"
-          ]
-          ++ [ "slot" ]
-          ++ map (r: "Value #${r}") [
             "B"
             "C"
             "D"
@@ -624,7 +615,7 @@ in
           (table "B" "max by (node) (node:heavy_lock_held:ratio1h)")
           (table "C" "max by (node) (node:heavy_lock_waiters)")
           (table "D" "max by (node) (node:heavy_lock_wait_seconds)")
-          (table "H" holder)
+          (table "H" "max by (node, slot) (node:heavy_lock_holder)")
           (table "E" ''label_replace(sum by (host) (factory_slots{${job},state="busy"}), "node", "$1", "host", "(.*)")'')
           (table "F" ''label_replace(sum by (host) (factory_slots{${job},state="stuck"}), "node", "$1", "host", "(.*)")'')
           (table "G" ''label_replace(sum by (host) (factory_slots{${job}}), "node", "$1", "host", "(.*)")'')
@@ -650,7 +641,7 @@ in
           (byName "Value #H" [ (prop "custom.hidden" true) ])
           (byName "slot" [
             (prop "displayName" "Held by")
-            (prop "description" "The worker slot that holds the lock: one with the lock file open and no request waiting for it. \"not a slot\" is a build started on the host itself, outside every slot; empty when the lock is free.")
+            (prop "description" "The worker slot that holds the lock: the one slot with the lock file open and no request waiting for it. \"not known\" when the lock is held and no slot can be named: a build started on the host outside every slot, a holding slot that also has a request waiting, or a slot whose lock data is missing. \"free\" when the lock is free; \"no data\" when the host's lock is not exported.")
           ])
           (measure "Value #A" "Lock" "Whether a heavy build holds the host's lock now." "none" [
             coloured
