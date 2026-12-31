@@ -2429,6 +2429,11 @@ def check_merge(tmp):
     check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
           f"a proof whose other changed host falls back to host-healthy (fallback=1) is merged "
           f"({r.merges()}, {r.err[-300:]})")
+    r = go(ready(pr={"body": "x\nLive-check: open-webui. Nothing moves at run time.\n"}, statuses=[status(
+        live=" live=ok:" + hashlib.sha256(b"open-webui").hexdigest()[:8])]))
+    check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
+          f"a Live-check name followed by a period and prose is digested as that name and merged "
+          f"({r.merges()}, {r.err[-300:]})")
     edited = ready(pr={"body": named})
     r = go(edited, a=args[:-1])
     twice = ready(pr={"body": named}, comments=[*edited["comments"][f"{MERGE_REPO}#21"],
@@ -2517,6 +2522,10 @@ def check_merge(tmp):
              "no live check"),
             ("a host-changing PR whose body's Live-check lines changed since its proof",
              ready(pr={"body": "Live-check: open-webui\n"}), None, "no live check"),
+            *[(f"a Live-check line {what} is no name its proof found", ready(pr={"body": body}, statuses=[status(
+                live=" live=ok:" + hashlib.sha256(b"open-webui").hexdigest()[:8])]), None, "no live check")
+              for what, body in (("with junk glued to its period", "Live-check: open-webui.x\n"),
+                                 ("with prose and no period", "Live-check: open-webui junk\n"))],
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),

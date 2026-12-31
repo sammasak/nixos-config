@@ -107,8 +107,8 @@ counted from merged too. A record the journal refuses, or no platform-record on 
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
     before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` first-parent subjects
     from the deployed rev in `gh api` compare from the range start below to STATE/HOST.rev (nothing without an earlier
-    sha or with the same; a compare without the rev is unknown), each with a whole `Live-check: NAME` line in its body,
-    NAME
+    sha or with the same; a compare without the rev is unknown), each with whole `Live-check: NAME` lines (or
+    `NAME. prose`) in its body, every one run and the PR's entry the worst of them (#2619), NAME
     [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of BASE?rev=REV#liveChecks.HOST names the checks there,
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
@@ -162,7 +162,7 @@ LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STORE = "/nix/store/"
 MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
-LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
+LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LIVE_ANY = re.compile(r"^[ \t]*[*_]*[ \t]*live-check[*_ \t]*:.*$", re.MULTILINE | re.IGNORECASE)
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))
@@ -590,7 +590,7 @@ def failure(e: Exception) -> str:
     return e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) and e.stderr else repr(e)
 
 
-def named(github: str, old: str, new: str) -> dict[str, str | None]:
+def named(github: str, old: str, new: str) -> dict[str, list[str] | None]:
     listed = gh("--paginate", f"repos/{github}/compare/{old}...{new}", "--jq",
                 '.commits[] | [.sha, (.parents[0].sha // ""), (.commit.message | split("\\n")[0])] | tojson')
     commits = {sha: (parent, subject) for sha, parent, subject in map(json.loads, listed.splitlines())}
@@ -601,7 +601,7 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
     while at in commits and len(subjects) < len(commits):
         at, subject = commits[at]
         subjects.append(subject)
-    checks: dict[str, str | None] = {}
+    checks: dict[str, list[str] | None] = {}
     for pr in dict.fromkeys(m[1] or m[2] for m in map(MERGE.match, subjects) if m):
         try:
             body = gh(f"repos/{github}/pulls/{pr}", "--jq", ".body")
@@ -609,8 +609,8 @@ def named(github: str, old: str, new: str) -> dict[str, str | None]:
             say(f"could not read the body of #{pr}: {failure(e)}: unknown")
             checks[pr] = None
             continue
-        line, bad = LIVE_LINE.search(body), LIVE_ANY.search(body)
-        checks[pr] = line[1] if line else bad[0] if bad else ""
+        checks[pr] = list(dict.fromkeys(m[1] if (m := LIVE_LINE.fullmatch(line[0])) else line[0]
+                                        for line in LIVE_ANY.finditer(body)))
     return checks
 
 
@@ -673,20 +673,26 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     except (subprocess.CalledProcessError, OSError, ValueError, TypeError) as e:
         say(f"could not evaluate liveChecks.{host} at {new[:12]}: {failure(e)}: no live checks recorded")
         return 0
-    bare, other = ([pr for pr, name in checks.items() if name == ""],
-                   [pr for pr, name in checks.items() if name in anywhere and name not in programs])
-    checks = {pr: name for pr, name in checks.items() if name != "" and pr not in other}
+    bare = [pr for pr, names in checks.items() if names == []]
+    other = [pr for pr, names in checks.items()
+             if names and all(name in anywhere and name not in programs for name in names)]
+    lines = {pr: names if names is None else [n for n in names if n not in anywhere or n in programs]
+             for pr, names in checks.items() if names != [] and pr not in other}
     results: dict[str, object] = {}
-    for pr, name in checks.items():
-        known = name is not None and LIVE_NAME.fullmatch(name) and isinstance(programs, dict) and name in programs
-        if name is not None and not known:
-            say(f"#{pr} names Live-check {name[:80]!r}, not in liveChecks.{host} at {new[:12]}: unknown")
-        if known and staged:
-            say(f"{host} runs {new[:12]} only after its next boot: #{pr} unknown")
-        results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),
-                       "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
-                       if known and not staged else "unknown", **({"cause": "line"} if name is not None and not known
-                                                                  else {})}
+    for pr, names in lines.items():
+        read: list[tuple[str, bool]] = []
+        for name in [None] if names is None else names:
+            known = name is not None and LIVE_NAME.fullmatch(name) and isinstance(programs, dict) and name in programs
+            if name is not None and not known:
+                say(f"#{pr} names Live-check {name[:80]!r}, not in liveChecks.{host} at {new[:12]}: unknown")
+            if known and staged:
+                say(f"{host} runs {new[:12]} only after its next boot: #{pr} {name} unknown")
+            read.append((verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
+                        if known and not staged else "unknown", name is not None and not known))
+        result = next(r for r in ("fail", "unknown", "pass") if r in {r for r, _ in read})
+        results[pr] = {"sha": new, "check": ",".join(n for n in names or [] if n in programs), "at": int(time.time()),
+                       "result": result, **({"cause": "line"} if result == "unknown"
+                                            and all(line for r, line in read if r == "unknown") else {})}
     if (bare := bare + other) and isinstance(programs, dict) and programs:
         ran = {"unknown"} if staged else {verdict(prefix, f"{flake}#liveChecks.{host}.{name}", program, a.target)
                                           if LIVE_NAME.fullmatch(name) else "unknown"
@@ -694,7 +700,7 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         batch = next((r for r in ("fail", "unknown", "pass") if r in ran), "unknown")
         say(f"the batch's {len(programs)} checks of liveChecks.{host} at {new[:12]}: {batch} for #{', #'.join(bare)}")
         results |= {pr: {"sha": new, "check": "batch", "at": int(time.time()), "result": batch} for pr in bare}
-    say(f"{len(results)} live entries for {host} at {new[:12]}: {len(checks)} PRs naming a check, {len(bare)} "
+    say(f"{len(results)} live entries for {host} at {new[:12]}: {len(lines)} PRs naming a check, {len(bare)} "
         f"read by the batch, {len(other)} of them naming a check another host declares, not liveChecks.{host}, "
         f"{sum(e.get('cause') == 'line' for e in results.values() if isinstance(e, dict))} unknown from their "
         f"Live-check line, which does not hold the next range")
