@@ -13,14 +13,14 @@ Usage: fork-metrics.py --forks FILE --owner OWNER --out FILE [--gh BIN] [--timeo
        fork-metrics.py --list   (the metric names it can emit, one per line)"""
 import argparse
 import json
-import os
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime
+
+from prom_textfile import label, write
 
 METRICS = {
     "fork_behind_commits": "Commits on the parent's default branch that the fork's patch branch does not contain.",
@@ -41,10 +41,6 @@ class Drift:
     behind: int
     ahead: int
     synced: int
-
-
-def label(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def field(data: object, path: str) -> object:
@@ -131,18 +127,6 @@ def render(drifts: list[Drift]) -> str:
             out.append(f'{metric}{{fork="{label(d.fork)}",parent="{label(d.parent)}",'
                        f'branch="{label(d.branch)}"}} {value}')
     return "\n".join(out) + "\n"
-
-
-def write(path: str, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".fork-metrics.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
 
 
 def load(path: str) -> dict[str, tuple[str, str]]:

@@ -40,7 +40,8 @@ that would build on acer is recorded `result=deferred` (not red; `green_deferred
 FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just
 check-commit` (above).
 
-- nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`flock -w 21600`, `heavyLane` in devenv.nix), once: a
+- nixos:qa takes a heavy lane itself (`heavy-lane` with a 21600 s wait, `heavyLane` in devenv.nix: the first free of
+  `/run/work-locks/heavy-work.lock` and its `heavy-work-<n>.lock` siblings), once: a
   caller that already holds it (a launcher across systemd-run, or `flock` around the task) sets `NIXOS_QA_LOCKED=1`,
   else the task waits on its own lane. Without the lock file it runs unlocked and says so. "Is a heavy job running on this
   host?" is `just heavy-busy` (the lock and its holder; exit 0 busy, 1 free), not pgrep: the gate's process is

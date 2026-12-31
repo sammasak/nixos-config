@@ -53,7 +53,6 @@ let
   };
   pinned = {
     AUDIO_TTS_OPENAI_API_KEY = "";
-    USER_PERMISSIONS_CHAT_TTS = "False";
   };
   expected =
     pinned

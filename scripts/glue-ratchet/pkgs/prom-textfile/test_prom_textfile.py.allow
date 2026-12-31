@@ -1,0 +1,1 @@
+python-test	45	#2437	new cases for the shared writer (escape order, 0644 under any umask, the temp file beside the target, replace, failure leaves the old file and no temp), not a move of the exporters' own write tests, which stay; retire with prom_textfile.py

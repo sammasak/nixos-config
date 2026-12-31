@@ -6,17 +6,14 @@
 }:
 let
   env = config.systemd.services.assistant.environment;
-  settings.tools.sandbox.enable = true;
+  settings.tools.sandbox = {
+    enable = true;
+    engine = "monty";
+  };
   pinned = {
     ENABLE_TOOLS = "True";
-    TOOL_SANDBOX_ENGINE = "monty";
     ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS = "False";
     ENABLE_LOCAL_WEB_FETCH = "False";
-    USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS = "False";
-    USER_PERMISSIONS_WORKSPACE_TOOLS_IMPORT = "False";
-    USER_PERMISSIONS_WORKSPACE_TOOLS_EXPORT = "False";
-    USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_SHARING = "False";
-    USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_PUBLIC_SHARING = "False";
   };
   expected =
     pinned
