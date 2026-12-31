@@ -87,9 +87,9 @@ for host, us in units.items():
     if host in windowed and host not in on_duty:
         timer = us.get(f"{prefix(host)}-scheduled-shutdown.timer", "")
         check(mine == [f"{prefix(host)}-scheduled-shutdown.service", f"{prefix(host)}-scheduled-shutdown.timer"]
-              and f"OnCalendar={windowed[host]['off']}" in timer and "Persistent=false" in timer
+              and re.findall(r"^OnCalendar=(.*)$", timer, re.M) == windowed[host]["offCalendar"] and "Persistent=false" in timer
               and "systemctl poweroff" in us[f"{prefix(host)}-scheduled-shutdown.service"],
-              f"{host} powers itself off at {windowed[host]['off']} ({mine})")
+              f"{host} powers itself off at {windowed[host]['offCalendar']} ({mine})")
     else:
         check(mine == [], f"{host} has no scheduled poweroff ({mine})")
 
