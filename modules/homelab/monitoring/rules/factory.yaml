@@ -184,7 +184,7 @@ groups:
           notify: improvements
         annotations:
           summary: "A heavy-lock waiter on {{ $labels.node }} has waited {{ $value | humanizeDuration }}"
-          description: 'For 5 min a process on {{ $labels.node }} has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock){{ range printf "worker_heavy_lock_wait_seconds{job=\"node-exporter\",node=%q} > 1200" $labels.node | query | sortByLabel "waiter" }}, {{ .Labels.waiter }} {{ .Value | humanizeDuration }}{{ end }}: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder.'
+          description: 'For 5 min a process on {{ $labels.node }} has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock){{ range printf "max by (waiter) (worker_heavy_lock_wait_seconds{job=\"node-exporter\",node=%q}) > 1200" $labels.node | query | sortByLabel "waiter" }}, {{ .Labels.waiter }} {{ .Value | humanizeDuration }}{{ end }}: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder.'
           query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="{{ $labels.node }}"} or worker_heavy_lock_held{job="node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"

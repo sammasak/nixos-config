@@ -123,6 +123,18 @@
               ! flock -n "$lane2" true || n=$((n + 1))
               ok "$n" 1 "both lanes free: a job takes one, never two"
               wait
+              for sig in TERM KILL; do
+                flock "$HEAVY_LOCK" sleep 1 &
+                flock "$lane2" sleep 4 &
+                sleep 0.3
+                heavy-lane sleep 30 &
+                job=$!
+                sleep 0.3
+                kill -"$sig" "$job"
+                sleep 1.5
+                ok "$(flock -n "$HEAVY_LOCK" echo free)" free "a waiting job killed (SIG$sig) leaves no lane held once its holder lets go"
+                wait
+              done
               [ "$failed" = 0 ]
               touch $out
             '';

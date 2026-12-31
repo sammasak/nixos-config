@@ -34,10 +34,16 @@ let
     began=''${EPOCHREALTIME/./}
     fds=()
     declare -A waiting
+    trap 'kill "''${!waiting[@]}" 2>/dev/null; exit 130' INT TERM HUP QUIT
     for i in "''${!lanes[@]}"; do
       exec {fd}<"''${lanes[i]}"
+      (
+        for o in "''${fds[@]}"; do
+          exec {o}<&-
+        done
+        exec ${flock} "''${limit[@]}" "$fd"
+      ) &
       fds+=("$fd")
-      ${flock} "''${limit[@]}" "$fd" &
       waiting[$!]=$i
     done
     got=
@@ -53,6 +59,7 @@ let
       kill "$p" 2>/dev/null
       wait "$p" 2>/dev/null
     done
+    trap - INT TERM HUP QUIT
     [ -z "$got" ] || exec 9<&"''${fds[got]}"
     for fd in "''${fds[@]}"; do
       exec {fd}<&-

@@ -409,6 +409,14 @@ with tempfile.TemporaryDirectory() as tmp:
           " cannot be read (nesting) and a stopping or stopped one (dev4, pi1) have no series",
           (locked.returncode, {s: got.get(f'worker_heavy_lock_open{{slot="{s}"}}') for s in slots}),
           (0, {"dev1": "0", "thaw": "1", "nest": "1", "nesting": None, "dev4": None, "pi1": None}))
+    spare = host / "spare.lock"
+    spare.touch()
+    second = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", spare, "--heavy-lock", lock, *slots])
+    got = dict(line.rpartition(" ")[::2] for line in (host / "lock.prom").read_text().splitlines()
+               if line.startswith("worker_heavy_lock_open"))
+    check("a slot holding or waiting on only the second lane has the lock open (#2226)",
+          (second.returncode, {s: got.get(f'worker_heavy_lock_open{{slot="{s}"}}') for s in slots}),
+          (0, {"dev1": "0", "thaw": "1", "nest": "1", "nesting": None, "dev4": None, "pi1": None}))
     missing = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", host / "no.lock", "dev1"])
     check("a --heavy-lock file that cannot be read gives no worker_heavy_lock_open series, one stderr line, and the"
           " other series as before",

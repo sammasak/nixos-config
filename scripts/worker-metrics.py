@@ -309,7 +309,7 @@ def heavy_lock(paths: list[str], proc: str, read: dict[str, dict[str, str]], roo
     groups = {s: p["ControlGroup"] for s, p in read.items() if p["ActiveState"] == "active"
               and p.get("ControlGroup", "").startswith("/")}
     matches = [m for m in filter(None, map(LOCK.match, lines)) if m[3] in lanes]
-    found = {k: {g: [] for g in ["host", *groups]} for k in lanes}
+    found: dict[str, dict[str, list[float | None]]] = {k: {g: [] for g in ["host", *groups]} for k in lanes}
     for m in matches:
         if m[1]:
             found[m[3]][waiter(proc, int(m[2]), groups)].append(started(proc, int(m[2]), btime))
