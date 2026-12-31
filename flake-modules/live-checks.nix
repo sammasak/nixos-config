@@ -202,7 +202,10 @@ in
 
           tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
           assert set(json.loads('${builtins.toJSON notes.functions}')) <= set(tools) and "write_file" not in tools, tools
-          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": "${lenovo.config.homelab.assistant.notes.directory}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
+          allowed = rpc("tools/call", {"name": "list_allowed_directories", "arguments": {}})
+          dirs = [line.strip() for line in allowed["content"][0]["text"].split("\n\n")[0].splitlines()[1:] if line.strip()]
+          assert not allowed.get("isError") and len(dirs) == 1, str(allowed)[:300]
+          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": f"{dirs[0]}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
           assert not read.get("isError") and "remember" in json.dumps(read).lower(), str(read)[:300]
           code = remote("curl -s -o /dev/null -w '%{http_code}' -m 10 ${notes.url}; echo \" $?\"").split()
           assert code[-1] == "7", code
