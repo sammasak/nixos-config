@@ -748,8 +748,8 @@ in
           assert daemonBound "msi-ms7758" "5G";
           assert x "msi-ms7758 fails no assertion (${toString (failing c)})" (failing c == [ ]);
           assert x "msi-ms7758 holds the build-bounds assertions" (
-            lib.any (a: lib.hasInfix caps a.message) c.assertions
-            && lib.any (a: lib.hasInfix threads a.message) c.assertions
+            lib.any (a: lib.hasInfix caps (toString a.message)) c.assertions
+            && lib.any (a: lib.hasInfix threads (toString a.message)) c.assertions
           );
           assert x "the bounds alone, as msi sets them, fail no assertion" (bounds { } { } { } == [ ]);
           assert x "seeded: heavy.slice at the morning gate's 9G fails" (
