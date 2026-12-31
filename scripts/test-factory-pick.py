@@ -114,8 +114,9 @@ elif TOOL == "gh":
     else:
         sys.exit(2)
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
+    ended = any('"user.slice"' in line for line in open(os.environ["FP_LOG"]))
     if "show" in args:
-        print(world.get("emptied", "ConditionResult=yes\nResult=success"))
+        print(world.get("ended" if ended and "ended" in world else "emptied", "ConditionResult=yes\nResult=success"))
 elif TOOL == "ssh":
     host, slot = args[0], args[3]
     machines = world.get("machines")
@@ -1336,6 +1337,7 @@ FREE = [start("worker-snapshot-dev1@r-20.service"), start("worker-reset@dev1.ser
          "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic",
          "container-idle-restart-dev1.service"]]
 IDLE = FREE[3:]
+END = ["deploy@acer-swift", "sudo", "-n", "systemctl", "--machine=dev1", "stop", "user.slice"]
 
 
 def freed_on(n=20):
@@ -1432,15 +1434,43 @@ def check_free(tmp):
           f"a failed idle-restart refuses the retry too: a second Stuck:, no Freed:, no job (#2008) "
           f"({r.rc}, {r.mutations()}, {r.err[-300:]})")
     skipped = "ConditionResult=no\nResult=exec-condition\nConditionTimestampMonotonic=10\nInactiveExitTimestampMonotonic=11"
+    stale = "ConditionResult=no\nResult=exec-condition\nConditionTimestampMonotonic=12\nInactiveExitTimestampMonotonic=11"
+    lingering = ("POST", "repos/o/r/issues/20/comments", "body=Lingering: acer-swift-dev1")
     for what, w in [("an empty work dir", empty), ("an empty work dir, stuck once", once),
                     ("an empty work dir and the heavy-work lock open", {**once, "locked": {"acer-swift/dev1": 1}})]:
         r = run(tmp, {**w, "emptied": skipped}, slots=[slot("dev1")], args=APPLY)
-        check(r.rc == 0 and r.units() == IDLE and not r.ghwrites() and not r.claims()
+        check(r.rc == 0 and r.units() == IDLE and r.ghwrites() == [lingering] and not r.claims()
               and "freed on a later tick" in r.err,
               f"{what}, the idle-restart skipped by its ExecCondition (a session or unit left in the guest, ~/work "
-              f"empty): no Stuck:, no Freed:, no job, retried next tick (#2176) ({r.rc}, {r.mutations()}, "
+              f"empty): Lingering: once, no Stuck:, no Freed:, no job, retried next tick (#2176, #2595) ({r.rc}, "
+              f"{r.mutations()}, {r.err[-300:]})")
+    lingered = {**empty, "comments": {"o/r#20": [*done, comment(8, lingering[2][5:])]}}
+    ok = "ConditionResult=yes\nResult=success"
+    for what, w in [("a Done:", lingered), ("a Timeout:", {**empty, "comments": {"o/r#20": [
+            claim(5, "dev1", "implement", at=ago(120)), comment(6, "Timeout: acer-swift-dev1", at=ago(30)),
+            comment(8, lingering[2][5:], at=ago(25))]}})]:
+        r = run(tmp, {**w, "emptied": skipped, "ended": ok}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.units() == [*IDLE, END, *IDLE] and freed_on() in r.ghwrites()
+              and lingering not in r.ghwrites() and stuck not in r.ghwrites() and not r.claims(),
+              f"the pass after Lingering: on {what} with ~/work empty and the guest session still left: its sessions "
+              f"ended, the idle-restart again, then Freed: (#2595) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    r = run(tmp, {**lingered, "emptied": skipped, "ended": skipped}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and r.units() == [*IDLE, END, *IDLE] and r.ghwrites() == [stuck] and not r.claims(),
+          f"sessions ended but the idle-restart still skipped: Stuck:, no Freed: (#2595) ({r.rc}, {r.mutations()}, "
+          f"{r.err[-300:]})")
+    r = run(tmp, {**lingered, "emptied": skipped, "fail": {"ssh": ["stop user.slice"]}}, slots=[slot("dev1")],
+            args=APPLY)
+    check(r.rc == 0 and r.units() == [*IDLE, END] and r.ghwrites() == [
+              ("POST", "repos/o/r/issues/20/comments", "body=Stuck: acer-swift-dev1\nUnit: user.slice@dev1")],
+          f"a refused stop of the guest's user.slice: Stuck: naming it, no restart, no Freed: (#2595) ({r.rc}, "
+          f"{r.mutations()}, {r.err[-300:]})")
+    for what, w, e in [("a full work dir", {**lingered, "work": {"acer-swift/dev1": 3}},
+                        "ConditionResult=no\nResult=success"),
+                       ("a stale skip", lingered, stale)]:
+        r = run(tmp, {**w, "emptied": e, "ended": ok}, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and END not in r.units() and freed_on() not in r.ghwrites(),
+              f"{what} after Lingering: no session is ended, no Freed: (#2595) ({r.rc}, {r.mutations()}, "
               f"{r.err[-300:]})")
-    stale = "ConditionResult=no\nResult=exec-condition\nConditionTimestampMonotonic=12\nInactiveExitTimestampMonotonic=11"
     late = {**empty, "comments": {"o/r#20": [claim(5, "dev1", "implement", at=ago(200)),
                                              comment(6, "Done: acer-swift-dev1\nNext: review", at=ago(91))]}}
     for what, w, e in [("a stale exec-condition pair, the last start older than the last condition check (a later skip "
