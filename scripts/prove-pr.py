@@ -68,7 +68,8 @@ On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit statu
 failure, described `main=<sha12> tree=<sha12> <seconds>s hosts=<evaluated>/<hosts>` (`hosts=0/0` for a prose-only
 tree, none for herman), then for nixos-config with a host ` live=ok:<digest>` or ` live=no:<digest>` (#2427): ok when
 each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line in the PR
-body, read with gh, whose NAME the tree's liveChecks.<host> declares, no when one has none or the body or liveChecks
+body, read with gh, whose NAME the tree's liveChecks.<host> declares, or, when another such host has one, declares
+host-healthy, counted after the digest as ` fallback=<n>`, the hosts named in the log (#2605), no when one has none or the body or liveChecks
 is unread; the digest is the first 8 hex of sha256 over the body's sorted distinct names joined by newlines, so the
 picker can tell the body it judged; then ` built=<n> reused=<n>` when a check was selected, and ` failed=<names>` naming
 the checks that failed, cut to the 140 characters a status holds with `+<n>` for the rest; an UNKNOWN verdict posts failure, described `UNKNOWN main=...`, never success;
@@ -383,11 +384,13 @@ def live(clone: Path, repo: str, pr: int, timeout: int, changed: list[str]) -> s
     if not isinstance(declared, dict):
         print(f"live: [{DECLARED}] rc={p.returncode} read no liveChecks: live=no")
         return f"no:{digest}"
-    missing = [h for h in changed if not set(names) & set(declared.get(h) or [])]
-    for h in changed:
-        print(f"live: {h}: " + (f"no Live-check: line names a check liveChecks.{h} declares" if h in missing else
-                                ", ".join(n for n in names if n in (declared.get(h) or []))))
-    return f"{'no' if missing else 'ok'}:{digest}"
+    own = {h: [n for n in names if n in (declared.get(h) or [])] for h in changed}
+    fallback = [h for h in changed if not own[h] and any(own.values()) and "host-healthy" in (declared.get(h) or [])]
+    print("\n".join(f"live: {h}: " + (", ".join(own[h]) if own[h] else "host-healthy (fallback: the Live-check names "
+                                       "another changed host's check)" if h in fallback else
+                                       f"no Live-check: line names a check liveChecks.{h} declares") for h in changed))
+    return (f"{'no' if len(fallback) < sum(not v for v in own.values()) else 'ok'}:{digest}"
+            + (f" fallback={len(fallback)}" if fallback else ""))
 
 
 def inside(lines: list[str], start: int, at: int) -> bool:
