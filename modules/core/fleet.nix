@@ -74,6 +74,7 @@ let
   hosts = {
     lenovo-21CB001PMX = {
       address = "192.168.10.154";
+      slots = true;
       storeCacheKey = "lenovo-21CB001PMX-store-1:Ifjt/zTBnDw6GFhAw6w6L0JGWHblrWr4V7L/BfphwPU=";
       quiet = {
         driver = "intel_pstate";
@@ -97,7 +98,7 @@ let
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
         interface = "enp3s0";
-        wake = "Mon-Fri ${night.end}";
+        wake = "Mon-Fri 11:00";
         off = "Mon-Fri ${night.start}";
       };
     };
@@ -111,7 +112,7 @@ let
       power = {
         mac = "f0:2f:74:32:6b:7f";
         interface = "eno1";
-        wake = "Mon-Fri ${night.end}";
+        wake = "Mon-Fri 11:00";
         off = "*-*-* ${night.start}";
         manualOff = true;
       };
@@ -596,6 +597,11 @@ in
         host = "acer-swift";
         port = 12346;
         from = [ "black-pi" ];
+      };
+      assistant-notes = {
+        host = "lenovo-21CB001PMX";
+        port = 8098;
+        from = [ "acer-swift" ];
       };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {

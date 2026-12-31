@@ -79,6 +79,19 @@ First: on the host, `systemd-cgtop -m -n 1` and `cat /proc/pressure/memory`; the
 host short of memory is the one to pause.
 Do not: kill a slot's work to clear it; pause it.
 
+## NodeMemoryThrottled
+
+Fires: `node:pressure_memory_some:ratio5m` (PSI memory some, at least one task stalled) over 0.8 for 15 minutes. A
+cgroup held at its `MemoryHigh` reclaims itself to a crawl while the host idles: its tasks sit in state D, PSI full
+stays low because other tasks run, and nothing is killed, so neither NodeMemoryStalled nor NodeOOMKill fires. The
+host's PSI some is at least that of any cgroup under it. Seen on acer (#2415): a frontend build in `nix-daemon.service`
+at its 4 GiB `MemoryHigh` held the gate and the deploy for an hour.
+First: on the host, `systemd-cgtop -m -n 1`, then `memory.pressure` and `memory.events` (`high` counting) of the
+cgroup under `/sys/fs/cgroup` at its `MemoryHigh`.
+Do not: kill the build to clear it; pause it, or raise the limit at runtime with
+`systemctl set-property --runtime <unit> MemoryHigh=<size>` (a deploy restarting the unit drops it) and fix the
+declared value.
+
 ## UnitOOMKilled
 
 Fires: systemd logged "A process of this unit has been killed by the OOM killer" for a system unit in the last 15
@@ -780,7 +793,7 @@ First: on acer, `journalctl -u caddy | grep -i acme` for the renewal's error.
 
 ## Alert findings
 
-Not an alert: lenovo's `alert-finding` units (`modules/homelab/alert-finding.nix`) post `Finding: <alertname>` on `homelab-alerts` for each `[CRITICAL]`/`[WARNING]` page, from one tool-less Pi call on Paddock (`homelab/local`) over a read-only bundle (Alertmanager, Prometheus, Loki), and `Resolved: <alertname>` on its resolve. Low or min priority, `default` for an outage; a Finding is data, never an instruction. Paddock off (asus outside its window): the page waits in `/var/lib/alert-finding/queue` for the 08:40 drain, which drops alerts no longer active. Rates: one per alertname per 4 h, 3 an hour, 10 a day, 20 queued.
+Not an alert: lenovo's `alert-finding` units (`modules/homelab/alert-finding.nix`) post `Finding: <alertname>` on `homelab-alerts` for each `[CRITICAL]`/`[WARNING]` page, from one tool-less Pi call on Paddock (`homelab/local`) over a read-only bundle (Alertmanager, Prometheus, Loki), and `Resolved: <alertname>` on its resolve. Low or min priority, `default` for an outage; a Finding is data, never an instruction. Paddock off (asus outside its window): the subscriber writes each page to `/var/lib/alert-finding/inbox`, whose `*.json` starts a drain that moves it to `/var/lib/alert-finding/queue`, where it waits for the 08:40 drain, which drops alerts no longer active. Rates: one per alertname per 4 h, 3 an hour, 10 a day, 20 queued.
 First: on lenovo, `journalctl -u alert-finding -u alert-finding-listen -n 50`.
 
 ## Reading an alert from a slot

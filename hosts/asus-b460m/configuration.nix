@@ -84,6 +84,7 @@ in
   imports = [
     ./hardware-configuration.nix
     ../../modules/hardware/windows-dual-boot.nix
+    ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/artex-scope.nix
     ../../modules/homelab/artex-eligible.nix

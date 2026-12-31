@@ -62,8 +62,11 @@ deploy-due --needs HOST --flake BASE --target TARGET [--build-on target|local] [
     deploy.nodes.HOST.profiles.system.path at STATE/HOST.rev, deploy-rs's activatable wrapper of the toplevel: then
     nothing builds, light derivations included, and no builder is needed (#2320: black-pi deploys a built closure
     while msi is off). Else, an unreadable store or evaluation included, exit 1 unless UNIT here is active and then each
-    NODE answers ssh, in that order, so a closed builder window never contacts its builder. PREFIX is the lane's flock
-    and nix, as with --run, so the query never shares the deploy slice with a running deploy.
+    NODE answers ssh, in that order, so a closed builder window never contacts its builder; with UNIT inactive and
+    --build-on local, exit 0 without asking a NODE when the --run walk from the profile's derivation (from the same
+    evaluation) counts at most 12 derivations to build here and none heavy, each count logged, leaving
+    STATE/HOST.emulate ("SHA SYSTEM") so that only then --run passes deploy-rs `-- --option extra-platforms SYSTEM`.
+    PREFIX is the lane's flock and nix, as with --run, so the query never shares the deploy slice with a running deploy.
     Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
     /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
@@ -86,8 +89,9 @@ deploy-due --repo URL --record HOST
     without one. Before the sha, STATE/HOST.top gets "REV DRV PREV PREVDRV": DRV from STATE/HOST.drv when that names
     this rev and a store .drv, else unknown, and PREV, PREVDRV the sha STATE/HOST.sha held (kept as it is when that
     was this rev already) and the drvPath the old STATE/HOST.top gave that sha, unknown when it gave none;
-    STATE/HOST.drv goes with STATE/HOST.heavy. Only a live switch whose live is pass also writes the rev to
-    STATE/HOST.verified, the start of the next --live range.
+    STATE/HOST.drv goes with STATE/HOST.heavy. A live switch whose entries for the rev are each pass or unknown from
+    the PR's own Live-check line (cause "line", which reading it again gives again), at least one entry, also writes
+    the rev to STATE/HOST.verified, the start of the next --live range.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it.
 deploy-due --record-failure HOST
     the ExecStopPost of deploy-HOST: when systemd's $SERVICE_RESULT is neither success nor exec-condition (a skip),
@@ -110,15 +114,17 @@ deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX..
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
     "result", "at"}}, result pass (exit 0), fail (another exit or the timeout) or unknown (no build or no program); one
     whose body is unread, whose NAME is declared on no host or whose line starting Live-check: is not that form is
-    unknown, and so is every one while STATE/HOST.boot exists (the rev runs only after a reboot); one whose NAME
+    unknown, the last two with cause "line", and so is every one while STATE/HOST.boot exists (the rev runs only
+    after a reboot); one whose NAME
     only another host's liveChecks declares is read by this host's batch. Each PR of the range with no
     line starting Live-check: gets one batch entry, check "batch": every
     liveChecks.HOST check at REV run once, the worst of fail, unknown, pass (unknown while staged, and for a check
     whose name is not [a-z0-9][a-z0-9-]*, which never reaches nix), so a batch is read
     with no line per PR; no entry while liveChecks.HOST is empty. A "run" entry for the rev, unknown, is written first
     and dropped only when the step ends, so a failed gh or evaluation or the unit's timeout leaves live=unknown. The
-    range starts at STATE/HOST.verified, the last rev --record saw pass, else at STATE/HOST.booted's pre-boot sha,
-    else at STATE/HOST.sha: a batch that read fail, unknown or none, or ran staged, is read again with the next one,
+    range starts at STATE/HOST.verified, the last rev --record saw settled, else at STATE/HOST.booted's pre-boot sha,
+    else at STATE/HOST.sha: a batch that read fail, unknown but from a PR's line, or none, or ran staged, is read
+    again with the next one,
     never cleared by moving past it. With no STATE/HOST.boot, --live removes STATE/HOST.booted once it has written
     its entries or found no range, so the PRs of a staged boot get their checks once after it; a failed gh or
     evaluation keeps it, and the next run is due again.
@@ -146,6 +152,7 @@ from typing import Any
 import factory_machine
 
 LOCK = "/run/work-locks/heavy-work.lock"
+LOCAL_BUILDS = 12
 AGENTS = {"claude", "pi", ".claude-wrapped", ".pi-wrapped"}
 IDLE_READ = (f"machinectl list --no-legend || echo @@failed; echo @@; cat /proc/[0-9]*/comm 2>/dev/null; echo @@; "
              f"stat -L -c '%Hd %Ld %i' {LOCK} || echo @@failed; echo @@; cat /proc/locks || echo @@failed; echo @@end")
@@ -388,7 +395,7 @@ HOST_VIEW = ("c: { drv = c.system.build.toplevel.drvPath; caches = c.nix.setting
              "(c.nix.settings.extra-trusted-public-keys or [ ]); }")
 
 
-def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bool) -> int:
+def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bool) -> tuple[int, int]:
     top: str = view["drv"]
     if local:
         caches = nix(prefix, "config", "show", "substituters").split()
@@ -424,7 +431,7 @@ def heavy_builds(prefix: list[str], view: dict[str, Any], target: str, local: bo
                 if new and i not in built:
                     asked[i] |= new
                     frontier[i] = (frontier.get(i) or set()) | new
-    return heavy
+    return heavy, len(built)
 
 
 def count(a: argparse.Namespace, prefix: list[str], flake: str, head: str) -> str:
@@ -433,7 +440,7 @@ def count(a: argparse.Namespace, prefix: list[str], flake: str, head: str) -> st
         view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply",
                               HOST_VIEW))
         write(a.state, f"{a.run}.drv", f"{head} {view['drv']}")
-        n = str(heavy_builds(prefix, view, a.target, a.build_on == "local"))
+        n = str(heavy_builds(prefix, view, a.target, a.build_on == "local")[0])
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
         say(f"could not count the heavy builds of {a.run} on {a.target}: {detail}")
@@ -497,23 +504,40 @@ def healthy(a: argparse.Namespace) -> int:
 
 
 def needs(a: argparse.Namespace, prefix: list[str]) -> int:
+    (a.state / f"{a.run}.emulate").unlink(missing_ok=True)
     head = deployed(a.state, a.run)
     if head is None:
         return 1
     store = [] if a.build_on == "local" else ["--store", f"ssh-ng://deploy@{a.target}"]
+    profile: dict[str, str] = {}
     try:
-        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path.outPath"
-        path = nix(prefix, "eval", "--raw", node).strip()
-        built = path in present(prefix, store, [path])
-    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        node = f"{a.flake}?rev={head}#deploy.nodes.{a.run}.profiles.system.path"
+        view = "p: { out = p.outPath; drv = p.drvPath; inherit (p) system; }"
+        profile = json.loads(nix(prefix, "eval", "--json", node, "--apply", view))
+        built = profile["out"] in present(prefix, store, [profile["out"]])
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
         say(f"could not tell whether {a.run} at {head[:12]} is built: {detail}")
-        built = False
+        built, profile = False, {}
     if built:
         say(f"{a.run} at {head[:12]} is built: no builder needed")
         return 0
     if a.unit and subprocess.run(["systemctl", "is-active", "--quiet", a.unit], check=False).returncode != 0:
-        say(f"{a.run} at {head[:12]} would build and {a.unit} is not active: skipped, its builder not asked")
+        heavy, total = "unknown", "unknown"
+        if a.build_on == "local" and "drv" in profile:
+            try:
+                h, n = heavy_builds(prefix, profile, a.target, True)
+                heavy, total = str(h), str(n)
+            except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
+                detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
+                say(f"could not count the builds of {a.run} at {head[:12]}: {detail}")
+        if heavy == "0" and int(total) <= LOCAL_BUILDS:
+            say(f"{a.run} at {head[:12]} would build {total} derivations, 0 heavy, at most {LOCAL_BUILDS}, and "
+                f"{a.unit} is not active: building here, its builder not asked")
+            write(a.state, f"{a.run}.emulate", f"{head} {profile['system']}")
+            return 0
+        say(f"{a.run} at {head[:12]} would build {total} derivations, {heavy} heavy, and {a.unit} is not active: "
+            f"skipped, its builder not asked")
         return 1
     for node in a.node:
         if subprocess.run([*SSH, f"deploy@{node}", "true"], check=False).returncode != 0:
@@ -526,6 +550,10 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
+    emulate = a.state / f"{a.run}.emulate"
+    rev, _, system = (emulate.read_text().strip() if emulate.exists() else "").partition(" ")
+    emulate.unlink(missing_ok=True)
+    extra = ["--", "--option", "extra-platforms", system] if rev == head and system else []
     flake = f"{a.flake}?rev={head}"
     heavy = count(a, prefix, flake, head)
     say(f"{heavy} heavy builds for {a.run} on {a.target}")
@@ -545,7 +573,7 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     staged = f" as its next boot, reboot pending: {change}" if boot else ""
     say(f"deploying {head[:12]} to {a.run}{staged}")
     rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
-                         "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
+                         "--skip-checks", *(["--boot"] if boot else []), *extra], check=False).returncode
     if rc == 0 and boot:
         write(a.state, f"{a.run}.boot", f"{preboot(bootf) or owed or rev_in(shaf)} -> {head[:12]}: {change}")
         (a.state / f"{a.run}.booted").unlink(missing_ok=True)
@@ -657,7 +685,8 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
             say(f"{host} runs {new[:12]} only after its next boot: #{pr} unknown")
         results[pr] = {"sha": new, "check": name if known else "", "at": int(time.time()),
                        "result": verdict(prefix, f"{flake}#liveChecks.{host}.{name}", programs[name], a.target)
-                       if known and not staged else "unknown"}
+                       if known and not staged else "unknown", **({"cause": "line"} if name is not None and not known
+                                                                  else {})}
     if (bare := bare + other) and isinstance(programs, dict) and programs:
         ran = {"unknown"} if staged else {verdict(prefix, f"{flake}#liveChecks.{host}.{name}", program, a.target)
                                           if LIVE_NAME.fullmatch(name) else "unknown"
@@ -666,7 +695,9 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
         say(f"the batch's {len(programs)} checks of liveChecks.{host} at {new[:12]}: {batch} for #{', #'.join(bare)}")
         results |= {pr: {"sha": new, "check": "batch", "at": int(time.time()), "result": batch} for pr in bare}
     say(f"{len(results)} live entries for {host} at {new[:12]}: {len(checks)} PRs naming a check, {len(bare)} "
-        f"read by the batch, {len(other)} of them naming a check another host declares, not liveChecks.{host}")
+        f"read by the batch, {len(other)} of them naming a check another host declares, not liveChecks.{host}, "
+        f"{sum(e.get('cause') == 'line' for e in results.values() if isinstance(e, dict))} unknown from their "
+        f"Live-check line, which does not hold the next range")
     got = {**entries(a.state, host), **results}
     got.pop("run", None)
     write(a.state, f"{host}.live", json.dumps(got, sort_keys=True))
@@ -675,9 +706,11 @@ def live(a: argparse.Namespace, prefix: list[str]) -> int:
     return 0
 
 
-def worst(state: pathlib.Path, host: str, head: str) -> str:
-    got = {e.get("result") for e in entries(state, host).values() if isinstance(e, dict) and e.get("sha") == head}
-    return next((r for r in ("fail", "unknown", "pass") if r in got), "none")
+def worst(state: pathlib.Path, host: str, head: str) -> tuple[str, bool]:
+    got = [e for e in entries(state, host).values() if isinstance(e, dict) and e.get("sha") == head]
+    return (next((r for r in ("fail", "unknown", "pass") if r in {e.get("result") for e in got}), "none"),
+            bool(got) and all(e.get("result") == "pass" or (e.get("result"), e.get("cause")) == ("unknown", "line")
+                              for e in got))
 
 
 def record(a: argparse.Namespace) -> int:
@@ -686,7 +719,7 @@ def record(a: argparse.Namespace) -> int:
         return 1
     heavyf = a.state / f"{a.record}.heavy"
     heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
-    boot, checked = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
+    boot, (checked, settled) = (a.state / f"{a.record}.boot").exists(), worst(a.state, a.record, head)
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", f"sha={head[:7]}",
                           f"prev={last_good(a.state, a.record)}", f"heavy_builds={heavy}",
@@ -706,7 +739,7 @@ def record(a: argparse.Namespace) -> int:
     if was != head:
         write(a.state, f"{a.record}.top", f"{head} {drv or 'unknown'} {was} {prev or 'unknown'}")
     write(a.state, f"{a.record}.sha", head)
-    if checked == "pass" and not boot:
+    if settled and not boot:
         write(a.state, f"{a.record}.verified", head)
     (a.state / f"{a.record}.rev").unlink()
     heavyf.unlink(missing_ok=True)

@@ -1,23 +1,60 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
+  extended =
+    module:
+    (acer.extendModules {
+      modules = [
+        {
+          imports = [ ../modules/homelab/assistant.nix ];
+          homelab.assistant = {
+            enable = true;
+            secretsFile = lib.mkForce "/run/assistant.env";
+          };
+        }
+        module
+      ];
+    }).config;
+  messages = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   failed =
     env:
-    map (a: a.message) (
-      lib.filter (a: !a.assertion)
-        (acer.extendModules {
-          modules = [
-            {
-              imports = [ ../modules/homelab/assistant.nix ];
-              homelab.assistant = {
-                enable = true;
-                secretsFile = lib.mkForce "/run/assistant.env";
-              };
-              systemd.services.assistant.environment = lib.mapAttrs (_: lib.mkForce) env;
-            }
-          ];
-        }).config.assertions
-    );
+    messages (extended {
+      systemd.services.assistant.environment = lib.mapAttrs (_: lib.mkForce) env;
+    });
+  signinKeys = [
+    "ldap.enable"
+    "oauth.client_id"
+    "oauth.enable_role_mapping"
+    "oauth.enable_signup"
+    "oauth.merge_accounts_by_email"
+    "oauth.provider_name"
+    "oauth.provider_url"
+    "oauth.redirect_uri"
+    "oauth.roles_claim"
+    "oauth.scopes"
+    "ui.default_user_role"
+    "ui.enable_login_form"
+  ];
+  signinFacts = c: {
+    managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
+    rendered =
+      (acer.pkgs.openWebuiSettings.render {
+        inherit (c.homelab.assistant) settings;
+        secretFiles = { };
+      }).managed;
+  };
+  signinUnmanaged = extended {
+    homelab.assistant.settings.ui.default_user_role = lib.mkForce null;
+    systemd.services.assistant.environment.DEFAULT_USER_ROLE = "pending";
+  };
+  signinUnlisted = extended {
+    systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG =
+      lib.mkForce "${acer.pkgs.writeText "open-webui-managed-none.json" "[]"}";
+  };
+  signinOverridden = extended {
+    homelab.assistant.settings.ui.default_user_role = lib.mkForce "user";
+  };
+  signinGuarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: DEFAULT_USER_ROLE.");
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
     DEFAULT_MODEL_METADATA = builtins.toJSON {
@@ -123,20 +160,11 @@ let
     "video_generation.enable"
     "webui.url"
   ];
-  managedFacts = c: {
-    managed = c.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG or "";
-    rendered =
-      (acer.pkgs.openWebuiSettings.render {
-        inherit (c.homelab.assistant) settings;
-        secretFiles = { };
-      }).managed;
-  };
   unmanaged = extend {
     homelab.assistant.settings.memories.enable = lib.mkForce null;
     systemd.services.assistant.environment.ENABLE_MEMORIES = "True";
   };
   overridden = extend { homelab.assistant.settings.system_model.tags.enable = lib.mkForce true; };
-  assertionsOf = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: ENABLE_TAGS_GENERATION.");
 in
 {
@@ -146,9 +174,26 @@ in
     description = "Open WebUI settings acer's assistant.service must pin, by feature: each feature's check file adds its own set, and assistant-prompt-assertion requires every one pinned and holding this value; a name in two sets fails evaluation.";
   };
   config = {
-    assistantManaged.toggles = toggleKeys;
+    assistantManaged = {
+      signin = signinKeys;
+      toggles = toggleKeys;
+    };
     assistantPins = {
       inherit promptCut ownerChoice friendGuard;
+      signin = {
+        ENABLE_LOGIN_FORM = "False";
+        ENABLE_LDAP = "False";
+        DEFAULT_USER_ROLE = "pending";
+        ENABLE_OAUTH_ROLE_MANAGEMENT = "True";
+        OAUTH_ROLES_CLAIM = "groups";
+        ENABLE_OAUTH_SIGNUP = "True";
+        OAUTH_MERGE_ACCOUNTS_BY_EMAIL = "False";
+        OAUTH_PROVIDER_NAME = "Authentik";
+        OAUTH_CLIENT_ID = "open-webui";
+        OAUTH_SCOPES = "openid email profile";
+        OPENID_PROVIDER_URL = "https://auth.sammasak.dev/application/o/open-webui/.well-known/openid-configuration";
+        OPENID_REDIRECT_URI = "https://chat.sammasak.dev/oauth/oidc/callback";
+      };
     };
     perSystem =
       { pkgs, system, ... }:
@@ -169,12 +214,31 @@ in
               fi
               touch $out
             '';
+        signinCheck =
+          name: c:
+          pkgs.runCommand name
+            {
+              nativeBuildInputs = [ pkgs.jq ];
+              facts = builtins.toJSON (signinFacts c);
+              want = builtins.toJSON signinKeys;
+            }
+            ''
+              fail() {
+                echo "assistant-signin-managed: acer's Nix-managed Open WebUI settings lack a sign-in key: $1 $facts"
+                exit 1
+              }
+              jq -en --argjson f "$facts" --argjson w "$want" '$w - $f.rendered == []' || fail "declared"
+              file=$(jq -rn --argjson f "$facts" '$f.managed')
+              [ -n "$file" ] || fail "no OPEN_WEBUI_MANAGED_CONFIG"
+              jq -e --argjson w "$want" '$w - . == []' "$file" || fail "managed list"
+              touch $out
+            '';
         managedCheck =
           name: c:
           pkgs.runCommand name
             {
               nativeBuildInputs = [ pkgs.jq ];
-              facts = builtins.toJSON (managedFacts c);
+              facts = builtins.toJSON (signinFacts c);
               want = builtins.toJSON toggleKeys;
             }
             ''
@@ -191,6 +255,30 @@ in
       in
       {
         checks = lib.optionalAttrs (system == "x86_64-linux") {
+          assistant-signin-managed = signinCheck "assistant-signin-managed" acer.config;
+          assistant-signin-managed-seed = pkgs.testers.testBuildFailure' {
+            name = "assistant-signin-managed-seed";
+            drv = signinCheck "assistant-signin-managed-raw" signinUnmanaged;
+            expectedBuilderLogEntries = [
+              "assistant-signin-managed: acer's Nix-managed Open WebUI settings lack a sign-in key: declared"
+            ];
+          };
+          assistant-signin-managed-list-seed = pkgs.testers.testBuildFailure' {
+            name = "assistant-signin-managed-list-seed";
+            drv = signinCheck "assistant-signin-managed-unlisted" signinUnlisted;
+            expectedBuilderLogEntries = [
+              "assistant-signin-managed: acer's Nix-managed Open WebUI settings lack a sign-in key: managed list"
+            ];
+          };
+          assistant-signin-settings-guard-seed =
+            assert lib.assertMsg
+              (
+                signinGuarded (messages signinOverridden)
+                && !(builtins.tryEval signinOverridden.system.build.toplevel.drvPath).success
+                && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (messages acer.config)
+              )
+              "assistant-signin-settings-guard-seed: setting ui.default_user_role to user through homelab.assistant.settings does not fail evaluation naming DEFAULT_USER_ROLE";
+            pkgs.writeText "assistant-signin-settings-guard-seed" "ok";
           assistant-toggles-managed = managedCheck "assistant-toggles-managed" acer.config;
           assistant-toggles-managed-seed = pkgs.testers.testBuildFailure' {
             name = "assistant-toggles-managed-seed";
@@ -202,13 +290,25 @@ in
           assistant-toggles-settings-guard-seed =
             assert lib.assertMsg
               (
-                guarded (assertionsOf overridden)
+                guarded (messages overridden)
                 && !(builtins.tryEval overridden.system.build.toplevel.drvPath).success
-                && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (assertionsOf acer.config)
+                && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (messages acer.config)
               )
               "assistant-toggles-settings-guard-seed: switching system_model.tags.enable on through homelab.assistant.settings does not fail evaluation naming ENABLE_TAGS_GENERATION";
             pkgs.writeText "assistant-toggles-settings-guard-seed" "ok";
           assistant-vm = test { };
+          assistant-vm-signin-unmanaged-seed = pkgs.testers.testBuildFailure' {
+            name = "assistant-vm-signin-unmanaged-seed";
+            drv =
+              (test (
+                { pkgs, ... }:
+                {
+                  systemd.services.assistant.serviceConfig.Environment =
+                    "OPEN_WEBUI_MANAGED_CONFIG=${pkgs.writeText "open-webui-managed-none.json" "[]"}";
+                }
+              )).config.rawTestDerivation;
+            expectedBuilderLogEntries = [ "assistant-vm: an admin changed a Nix-managed sign-in setting" ];
+          };
           assistant-vm-seed = pkgs.testers.testBuildFailure' {
             name = "assistant-vm-seed";
             drv =

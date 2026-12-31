@@ -30,60 +30,10 @@ let
         "vocabulary.txt" = "sha256-NM4/4cUEECez+NQpEicJk/mG28S7NM8n+VHjSh5FORM=";
       }
   );
-  pinned = {
-    DATA_DIR = data;
-    STATIC_DIR = "${runtime}/static";
-    HOME = state;
-    WEBUI_SECRET_KEY = "";
-    ENABLE_PERSISTENT_CONFIG = "False";
-    ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
-    OFFLINE_MODE = "True";
-    OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.sam.fleet.listeners.gateway-api.port}/v1";
-    ENABLE_SIGNUP = "False";
-    ENABLE_LOGIN_FORM = "False";
-    ENABLE_PASSWORD_AUTH = "False";
-    ENABLE_LDAP = "False";
-    WEBUI_AUTH = "True";
-    ENABLE_INITIAL_ADMIN_SIGNUP = "False";
-    ENABLE_API_KEYS = "False";
-    ENABLE_ADMIN_CHAT_ACCESS = "False";
-    ENABLE_BEARER_SESSIONS = "False";
-    DEFAULT_USER_ROLE = "pending";
-    WEBUI_ADMIN_EMAIL = "bootstrap@assistant.invalid";
-    WEBUI_ADMIN_NAME = "Bootstrap, never signs in";
-    WEBUI_ADMIN_PASSWORD = "unused-password-sign-in-is-off";
-    ENABLE_OAUTH_ROLE_MANAGEMENT = "True";
-    OAUTH_ROLES_CLAIM = "groups";
-    OAUTH_ADMIN_ROLES = "assistant-owners";
-    OAUTH_ALLOWED_ROLES = "";
-    ENABLE_OAUTH_SIGNUP = "True";
-    OAUTH_MERGE_ACCOUNTS_BY_EMAIL = "False";
-    OAUTH_PROVIDER_NAME = "Authentik";
-    OAUTH_CLIENT_ID = "open-webui";
-    OAUTH_SCOPES = "openid email profile";
-    OPENID_PROVIDER_URL = "https://auth.${domain}/application/o/open-webui/.well-known/openid-configuration";
-    OPENID_REDIRECT_URI = "${url}/oauth/oidc/callback";
-    ACCESS_TOKEN_MAX_AGE = "5m";
-    BROWSER_SESSION_MAX_AGE = "12h";
-    SESSION_MAX_AGE = "1d";
-    WEBUI_SESSION_COOKIE_SECURE = "True";
-    DEFAULT_MODEL_METADATA = builtins.toJSON {
-      capabilities = {
-        builtin_tools = false;
-        file_context = true;
-      };
-    };
-    ENABLE_FUNCTIONS = "False";
-    ENABLE_TOOL_SERVERS = "True";
-    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
-    MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
-    USER_PERMISSIONS_FEATURES_TETHER = "False";
-    CONTENT_EXTRACTION_ENGINE = "";
-    WHISPER_COMPUTE_TYPE = "int8";
-  };
   settings = {
-    webui.url = url;
     ui = {
+      enable_login_form = false;
+      default_user_role = "pending";
       banners = [
         {
           id = "night";
@@ -96,6 +46,19 @@ let
       ];
       enable_community_sharing = false;
     };
+    ldap.enable = false;
+    oauth = {
+      enable_role_mapping = true;
+      roles_claim = "groups";
+      enable_signup = true;
+      merge_accounts_by_email = false;
+      provider_name = "Authentik";
+      client_id = "open-webui";
+      scopes = "openid email profile";
+      provider_url = "https://auth.${domain}/application/o/open-webui/.well-known/openid-configuration";
+      redirect_uri = "${url}/oauth/oidc/callback";
+    };
+    webui.url = url;
     ollama.enable = false;
     openai.enable = true;
     system_model = {
@@ -143,6 +106,45 @@ let
       realtime.enabled = false;
     };
   };
+  pinned = {
+    DATA_DIR = data;
+    STATIC_DIR = "${runtime}/static";
+    HOME = state;
+    WEBUI_SECRET_KEY = "";
+    ENABLE_PERSISTENT_CONFIG = "False";
+    ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
+    OFFLINE_MODE = "True";
+    OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.sam.fleet.listeners.gateway-api.port}/v1";
+    ENABLE_SIGNUP = "False";
+    ENABLE_PASSWORD_AUTH = "False";
+    WEBUI_AUTH = "True";
+    ENABLE_INITIAL_ADMIN_SIGNUP = "False";
+    ENABLE_API_KEYS = "False";
+    ENABLE_ADMIN_CHAT_ACCESS = "False";
+    ENABLE_BEARER_SESSIONS = "False";
+    WEBUI_ADMIN_EMAIL = "bootstrap@assistant.invalid";
+    WEBUI_ADMIN_NAME = "Bootstrap, never signs in";
+    WEBUI_ADMIN_PASSWORD = "unused-password-sign-in-is-off";
+    OAUTH_ADMIN_ROLES = "assistant-owners";
+    OAUTH_ALLOWED_ROLES = "";
+    ACCESS_TOKEN_MAX_AGE = "5m";
+    BROWSER_SESSION_MAX_AGE = "12h";
+    SESSION_MAX_AGE = "1d";
+    WEBUI_SESSION_COOKIE_SECURE = "True";
+    DEFAULT_MODEL_METADATA = builtins.toJSON {
+      capabilities = {
+        builtin_tools = false;
+        file_context = true;
+      };
+    };
+    ENABLE_FUNCTIONS = "False";
+    ENABLE_TOOL_SERVERS = "True";
+    TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
+    MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
+    USER_PERMISSIONS_FEATURES_TETHER = "False";
+    CONTENT_EXTRACTION_ENGINE = "";
+    WHISPER_COMPUTE_TYPE = "int8";
+  };
   expected =
     pinned
     // (pkgs.openWebuiSettings.render {
@@ -171,6 +173,15 @@ let
       inherit (s) spec;
     };
   env = config.systemd.services.assistant.environment;
+  called = lib.filter (l: lib.elem config.networking.hostName l.from) (
+    lib.attrValues config.sam.fleet.listeners
+  );
+  unlisted = lib.attrNames (
+    lib.filterAttrs (
+      _: s:
+      !lib.hasPrefix "http://127.0.0.1:" s.url && !lib.any (l: lib.hasPrefix "${l.url}/" s.url) called
+    ) cfg.toolServers
+  );
   forbidden =
     name:
     lib.hasPrefix "WEBUI_AUTH_TRUSTED_" name
@@ -183,8 +194,8 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
-    ./assistant-tools.nix
     ./assistant-settings.nix
+    ./assistant-tools.nix
   ];
 
   options.homelab.assistant = {
@@ -206,7 +217,7 @@ in
     };
     toolServers = mkOption {
       default = { };
-      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected (no toolIds in DEFAULT_MODEL_METADATA), the admin picks one per chat. Each is on loopback, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port; each runs in its own expendable slice, outside assistant.service's cap.";
+      description = "Open WebUI's tool server connections by id, rendered sorted by id into the pinned TOOL_SERVER_CONNECTIONS; none is preselected for every chat (no toolIds in DEFAULT_MODEL_METADATA): the admin picks one per chat, or picks a preset whose meta.toolIds attach some (acer's homelab-ops: fleet, Prometheus, notes and GitHub). Each is on loopback or a sam.fleet.listeners entry this host calls, sends no token and forwards no cookie, and has no access_grants, so only an admin (the owner) gets its tools (open_webui.utils.access_control, has_connection_access); modules/homelab/assistant-port.nix admits only root and the assistant user to its port, or on this host's output to the listener's address and port; each runs in its own expendable slice, outside assistant.service's cap, on this host or the listener's.";
       type = types.attrsOf (
         types.submodule {
           options = {
@@ -218,8 +229,8 @@ in
               description = "The connection type: an OpenAPI server, or MCP over Streamable HTTP.";
             };
             url = mkOption {
-              type = types.strMatching "http://127[.]0[.]0[.]1:[0-9]+(/.*)?";
-              description = "The server's base URL, on loopback.";
+              type = types.strMatching "http://[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+:[0-9]+(/.*)?";
+              description = "The server's base URL: on loopback, or under the url of a sam.fleet.listeners entry whose from names this host (asserted).";
             };
             path = mkOption {
               type = types.str;
@@ -252,13 +263,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    homelab.assistant = { inherit settings; };
-
     users.users.assistant = {
       isSystemUser = true;
       group = "assistant";
     };
     users.groups.assistant = { };
+
+    homelab.assistant = { inherit settings; };
 
     homelab.sqliteBackups.assistant = {
       database = "${data}/webui.db";
@@ -357,6 +368,10 @@ in
       {
         assertion = !lib.any forbidden (lib.attrNames env);
         message = "homelab.assistant: assistant.service's environment sets a trusted header, an Ollama URL or a provider key (${toString (lib.filter forbidden (lib.attrNames env))}); sign-in is Authentik OIDC and the only model backend is the llm-gateway.";
+      }
+      {
+        assertion = unlisted == [ ];
+        message = "homelab.assistant: the tool servers ${toString unlisted} are neither on loopback nor under the url of a sam.fleet.listeners entry whose from names ${config.networking.hostName}, so no firewall rule admits this host and modules/homelab/assistant-port.nix guards no port for them.";
       }
     ];
   };

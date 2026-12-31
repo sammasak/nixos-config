@@ -527,10 +527,11 @@ let
         "g"
         "i"
       ];
-    "the hosts that sign Codex calls are the three slot hosts, each with a GitHub instance" =
+    "the hosts that sign Codex calls are the four slot hosts, each with a GitHub instance" =
       lib.attrNames keyed == [
         "acer-swift"
         "asus-b460m"
+        "lenovo"
         "msi-ms7758"
       ]
       && lib.all (

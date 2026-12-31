@@ -344,6 +344,53 @@ acerPkgs.testers.runNixOSTest {
             f"assistant-vm: the user role may open Knowledge or upload files: {text}")
 
 
+    def signin_save(owner):
+        status, text = api("GET", "/api/v1/auths/admin/config", owner)
+        assert status == 200, f"assistant-vm: the owner cannot read the sign-in configuration: {status}"
+        before = json.loads(text)
+        status, text = api("GET", "/api/v1/auths/admin/config/ldap", owner)
+        assert status == 200, f"assistant-vm: the owner cannot read the LDAP configuration: {status}"
+        ldap = json.loads(text)["ENABLE_LDAP"]
+        status, text = api("POST", "/api/v1/auths/admin/config/ldap", owner, {"enable_ldap": ldap})
+        print(f"assistant-vm: unchanged admin save of LDAP sign-in: {status} {text[:300]}")
+        assert status == 200, f"assistant-vm: an unchanged admin save of LDAP sign-in is refused: {status} {text[:300]}"
+        status, text = api("GET", "/api/v1/auths/admin/config/oauth", owner)
+        oauth = json.loads(text)
+        assert status == 200 and oauth["ENABLE_OAUTH_PERSISTENT_CONFIG"] is False, (
+            f"assistant-vm: the sign-in page would save OAuth settings: {status} {text[:300]}")
+        status, text = api("POST", "/api/v1/auths/admin/config", owner, before)
+        print(f"assistant-vm: unchanged admin save of sign-in: {status} {text[:300]}")
+        assert status == 200, f"assistant-vm: an unchanged admin save of sign-in is refused: {status} {text[:300]}"
+        status, text = api("GET", "/api/v1/auths/admin/config", owner)
+        saved = json.loads(text)
+        print(f"assistant-vm: sign-in fields the app reshaped on an unchanged save: {sorted(k for k in before if saved.get(k) != before[k])}")
+        assert status == 200 and saved["DEFAULT_USER_ROLE"] == "pending" and saved["ENABLE_LOGIN_FORM"] is False, (
+            f"assistant-vm: an unchanged admin save changed sign-in: {status} {text[:300]}")
+        for path, body, key in (
+            ("/api/v1/auths/admin/config", dict(saved, DEFAULT_USER_ROLE="user"), "ui.default_user_role"),
+            ("/api/v1/auths/admin/config/ldap", {"enable_ldap": True}, "ldap.enable"),
+            ("/api/v1/auths/admin/config/oauth", {"OAUTH_PROVIDER_NAME": "Elsewhere"}, "oauth.provider_name"),
+        ):
+            status, text = api("POST", path, owner, body)
+            print(f"assistant-vm: admin save changing {key}: {status} {text[:300]}")
+            assert status == 403 and key in text, (
+                f"assistant-vm: an admin changed a Nix-managed sign-in setting: {key} {status} {text[:300]}")
+        status, text = api("GET", "/api/v1/auths/admin/config", owner)
+        assert status == 200 and json.loads(text) == saved, (
+            f"assistant-vm: the refused save changed the sign-in configuration: {status} {text[:300]}")
+        status, text = api("GET", "/api/v1/auths/admin/config/ldap", owner)
+        assert status == 200 and json.loads(text)["ENABLE_LDAP"] is False, (
+            f"assistant-vm: the refused save switched LDAP sign-in on: {status} {text[:300]}")
+        status, text = api("GET", "/api/v1/auths/admin/config/oauth", owner)
+        assert status == 200 and json.loads(text) == oauth, (
+            f"assistant-vm: the refused save changed the OAuth configuration: {status} {text[:300]}")
+        owner = signin("owner")
+        assert owner["token"] and api("GET", "/api/v1/auths/", owner["token"])[0] == 200, (
+            f"assistant-vm: the owner's OIDC sign-in fails after the sign-in saves: {owner}")
+        assert signin("friend")["token"] is None, "assistant-vm: the friend signs in after the sign-in saves"
+        return owner["token"]
+
+
     def retrieval_save(owner):
         status, text = api("GET", "/api/v1/retrieval/config", owner)
         assert status == 200, f"assistant-vm: the owner cannot read the retrieval configuration: {status}"
@@ -536,6 +583,7 @@ acerPkgs.testers.runNixOSTest {
         memory_reading("knowledge after boot")
         prompt_cut(owner)
         declared(owner)
+        owner = signin_save(owner)
         retrieval_save(owner)
         owner = admin_write(owner)
         speech_to_text(owner)
