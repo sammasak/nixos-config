@@ -2491,6 +2491,8 @@ def check_merge(tmp):
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
             ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
             ("a failed= proof on the current main", [status("failure", failed="fleet-contract-source")], old),
+            ("an error status with failed= on the older main", [status("error", main=OLD_MAIN,
+                                                                         failed="fleet-contract-source")], old),
             ("a failed= proof on the older main after two proofs on the current main", [status(
                 "failure", main=OLD_MAIN, failed="fleet-contract-source")], [*retried, *(comment(
                     93 + i, f"{w}: acer-swift (head {HEAD})\nMain: {MAIN}") for i, w in enumerate(
