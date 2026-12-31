@@ -3,6 +3,7 @@ let
   acer = config.flake.nixosConfigurations.acer-swift;
   ids = [
     "homelab-general"
+    "homelab-ops"
     "homelab-svenska"
   ];
   test =
@@ -22,6 +23,16 @@ let
       pre = toString (unit.serviceConfig.ExecStartPre or "");
       frontend = "FRONTEND_BUILD_DIR=${acer.pkgs.openWebui.frontend}/share/open-webui ";
       memoryMax = unit.serviceConfig.MemoryMax;
+      tools = map (s: "server:${if s.type == "mcp" then "mcp:" else ""}${s.info.id}") (
+        lib.filter (
+          s:
+          lib.elem s.info.id [
+            "fleet"
+            "github"
+            "notes"
+          ]
+        ) (builtins.fromJSON (unit.environment.TOOL_SERVER_CONNECTIONS or "[]"))
+      );
     };
   extend =
     module:
@@ -46,7 +57,7 @@ in
           }
           ''
             fail() {
-              echo "assistant-models-assertion: acer's assistant.service does not declare exactly the presets ${toString ids} through the managed_models pre-start step on its own package, a system prompt is over 300 characters, or the cap moved: $1 $facts"
+              echo "assistant-models-assertion: acer's assistant.service does not declare exactly the presets ${toString ids} through the managed_models pre-start step on its own package, a system prompt is over 300 characters, homelab-ops does not attach exactly the fleet, notes and declared GitHub servers under native function calling while the others attach none, or the cap moved: $1 $facts"
               exit 1
             }
             jq -en --argjson f "$facts" '$f.pre | endswith(" -m open_webui.utils.managed_models apply")' || fail "no pre-start step"
@@ -55,6 +66,7 @@ in
             jq -en --argjson f "$facts" '$f.file | startswith("/nix/store/")' || fail "no OPEN_WEBUI_MANAGED_MODELS"
             file=$(jq -rn --argjson f "$facts" '$f.file')
             jq -e --argjson w "$want" 'keys == $w and all(.[]; (.params.system | length) <= 300 and .adopt == false and .access_grants == [])' "$file" || fail "declared IDs"
+            jq -e --argjson f "$facts" '(.["homelab-ops"].meta.toolIds | sort) == ($f.tools | sort) and ($f.tools | index("server:fleet") and index("server:mcp:notes")) and .["homelab-ops"].params.function_calling == "native" and all(to_entries[] | select(.key != "homelab-ops"); .value.meta | has("toolIds") | not)' "$file" || fail "toolIds"
             touch $out
           '';
     in
@@ -76,6 +88,49 @@ in
             systemd.services.assistant.serviceConfig.ExecStartPre = lib.mkForce [ ];
           });
           expectedBuilderLogEntries = [ "no pre-start step" ];
+        };
+        assistant-models-assertion-maps-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-maps-seed";
+          drv = modelsCheck "assistant-models-assertion-maps" (extend {
+            homelab.assistant.models.homelab-ops.meta.toolIds = lib.mkForce [
+              "server:fleet"
+              "server:mcp:maps"
+              "server:mcp:notes"
+            ];
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-general-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-general-seed";
+          drv = modelsCheck "assistant-models-assertion-general" (extend {
+            homelab.assistant.models.homelab-general.meta.toolIds = [ "server:fleet" ];
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-fleet-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-fleet-seed";
+          drv = modelsCheck "assistant-models-assertion-fleet" (extend {
+            homelab.assistant.toolServers = lib.mkForce (
+              removeAttrs acer.config.homelab.assistant.toolServers [ "fleet" ]
+            );
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-notes-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-notes-seed";
+          drv = modelsCheck "assistant-models-assertion-notes" (extend {
+            homelab.assistant.toolServers = lib.mkForce (
+              removeAttrs acer.config.homelab.assistant.toolServers [ "notes" ]
+            );
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
+        };
+        assistant-models-assertion-legacy-seed = pkgs.testers.testBuildFailure' {
+          name = "assistant-models-assertion-legacy-seed";
+          drv = modelsCheck "assistant-models-assertion-legacy" (extend {
+            homelab.assistant.models.homelab-ops.params.function_calling = lib.mkForce "legacy";
+          });
+          expectedBuilderLogEntries = [ "toolIds" ];
         };
         assistant-models-vm = test { };
         assistant-models-vm-seed = pkgs.testers.testBuildFailure' {
