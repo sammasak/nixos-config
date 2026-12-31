@@ -38,7 +38,10 @@ distinct awaiting PRs with a host. A head with no grade of its own whose parents
 more and a commit on main is proved first and then credited with that grade when its newest `Grade survives: <graded>
 -> <head>` comment (prove-pr.py's, after a clean merge of main) names both (rule 2, #2396). A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
-so it is not reset under its build (#2073). Dry run unless --apply."""
+so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
+(asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
+each PROSE but docs/factory-states.md, so its proof evaluates no host; unread files give it none. Dry run unless
+--apply."""
 
 from __future__ import annotations
 
@@ -111,6 +114,7 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
+LIGHT, SKILLS = "light-review", f"{AUTHOR}/skills"
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)(?:\nTask: (" + TASK.pattern + r"))?\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
@@ -286,7 +290,7 @@ def main_sha(repo: str) -> tuple[str, float]:
                                                    ).timestamp()
 
 
-def read(repo: str) -> list[Item]:
+def read(repo: str, light: bool = False) -> list[Item]:
     raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
     items = []
@@ -332,6 +336,13 @@ def read(repo: str) -> list[Item]:
                     it.base = base
                 except (Failed, KeyError, TypeError, ValueError) as e:
                     log(f"{it.key}: its merge reads failed ({e!r}), neither proved nor merged this tick")
+            elif light and it.pr and repo == DEPLOY:
+                try:
+                    files = gh_list(f"repos/{repo}/pulls/{it.number}/files?per_page=100")
+                    it.files = [str(f[k]) for f in files for k in ("filename", "previous_filename") if f.get(k)] \
+                        if len(files) < 3000 else None
+                except (Failed, KeyError, TypeError) as e:
+                    log(f"{it.key}: its files are unread ({e!r}), no {LIGHT} slot takes it this tick")
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: an item or comment without its fields ({e})") from e
     return items
@@ -648,6 +659,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                                   or close(c, issue=linked.get(it.key)) is None))
         except Failed:
             return True
+
+    def light(it: Item) -> bool:
+        return it.repo == SKILLS or it.repo == DEPLOY and bool(it.files) and all(
+            PROSE.fullmatch(f) and f != "docs/factory-states.md" for f in it.files or [])
 
     def unmerged(it: Item) -> str:
         return next((w for w, bad in [("files unread", it.files is None),
@@ -989,8 +1004,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             log(f"{sid}: {entries:g} entries in its work dir, no job until worker-reset empties it")
             continue
         kinds = set(s["kinds"]) - (LIMITED if limited else set())
-        pick = next(((k, it) for k, it in pool if k in kinds and it.key not in taken and not (
-            k == "review" and sid in own(it))), None)
+        pick = next(((k, it) for k, it in pool if (k in kinds or k == "review" and LIGHT in kinds and light(it))
+                     and it.key not in taken and not (k == "review" and sid in own(it))), None)
         if pick is None:
             continue
         pane = h.roots.get(s["slot"])
@@ -1249,7 +1264,7 @@ def main() -> int:
         read_ok: set[str] = set()
         for repo in a.repo:
             try:
-                got.append(read(repo))
+                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed)))
                 read_ok.add(repo)
             except Failed as e:
                 log(f"{e}; {repo} skipped this tick")
