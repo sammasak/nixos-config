@@ -362,6 +362,16 @@ background subagent, counts as busy, and so does one with a process that has the
 (`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
+## FactoryDeployBatchFailed
+
+Fires: on the first evaluation of `node_sha:deploy_failed:count30m`, the Loki ruler's count of `kind="deploy"` platform
+records with `result=fail` in 30 min, by target host (`node`), batch head (`sha`) and the unit's `SERVICE_RESULT`
+(`reason`). `deploy-due --record-failure` writes that record when `deploy-<host>.service` on lenovo fails (#2385). It
+resolves 30 min after the last failed record. It carries `notify="coordinator"` and goes to homelab-coordinator, the
+topic that starts a coordinator session, with no night mute; the owner page does not get it.
+First: `journalctl -u deploy-<host>.service -n 80` on lenovo for the failed step, fix it on main, then
+`just deploy <host>`.
+
 ## FactoryNoDelivery
 
 Fires: for 4 h, a picker slot is busy (`factory_slots{state="busy"}`) while `factory:verified_deliveries:count24h`

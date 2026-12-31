@@ -416,6 +416,29 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'node_sha:deploy_failed:count30m{node="black-pi",sha="abc1234",reason="exit-code"}'
+        values: '_x5 1x29 _x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: FactoryDeployBatchFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: FactoryDeployBatchFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: coordinator, node: black-pi, sha: abc1234, reason: exit-code}
+            exp_annotations:
+              summary: "The deploy of batch abc1234 to black-pi failed"
+              description: "In the last 30 min deploy-black-pi.service on lenovo recorded result=fail (exit-code) for batch abc1234: black-pi does not run it. Run journalctl -u deploy-black-pi.service -n 80 on lenovo for the failed step, fix it on main, then just deploy black-pi."
+              query: 'node_sha:deploy_failed:count30m{node="black-pi"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorydeploybatchfailed"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the failed deploy unit's journal on lenovo, fix the cause on main, then run just deploy for that host."
+      - eval_time: 40m
+        alertname: FactoryDeployBatchFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'factory_pick_last_success_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
         values: '0x20'
     alert_rule_test:
