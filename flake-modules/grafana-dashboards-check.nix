@@ -989,13 +989,19 @@ in
               python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
               # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
               python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
-              python3 -I ${../scripts/fork-metrics.py} --list > fork.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/fork-metrics.py} --list > fork.prom
               # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
               python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
-              python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
-              python3 -I ${../scripts/worker-metrics.py} --list > worker.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/herdr-metrics.py} --list > herdr.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/worker-metrics.py} --list > worker.prom
               ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${

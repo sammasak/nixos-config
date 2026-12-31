@@ -557,7 +557,8 @@ with tempfile.TemporaryDirectory() as tmp:
     blocked = state / "blocked.prom"
     blocked.mkdir()
     check("a write that fails raises and leaves no temp file",
-          (attempt(lambda: wm.write(str(blocked), "x")), Path(f"{blocked}.tmp").exists()), ("raised IsADirectoryError", False))
+          (attempt(lambda: wm.write(str(blocked), "x")), sorted(p.name for p in state.iterdir() if "blocked" in p.name)),
+          ("raised IsADirectoryError", ["blocked.prom"]))
     scan = state / "scan" / "home" / "work"
     scan.mkdir(parents=True)
     in_cgroup(cg / "scan.service", sleeper(scan))

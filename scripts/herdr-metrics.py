@@ -17,13 +17,14 @@ Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+
+from prom_textfile import label, write
 
 METRICS = {
     "herdr_server_up": "1 when this host's Herdr server answered `herdr agent list`, else 0.",
@@ -109,10 +110,6 @@ def since(panes: list[Pane], state: dict[str, dict[str, int]], now: int) -> dict
     return kept
 
 
-def label(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-
-
 def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: int) -> str:
     out = []
     for metric, help_text in METRICS.items():
@@ -176,13 +173,6 @@ def load(path: str) -> dict[str, dict[str, int]]:
     except (OSError, ValueError):
         return {}
     return state if isinstance(state, dict) else {}
-
-
-def write(path: str, text: str) -> None:
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 def main() -> int:
