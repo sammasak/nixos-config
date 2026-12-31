@@ -3,7 +3,7 @@
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
 configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
 `agent-run` starts for one headless task, `ticket1`, which `agent-run --local` starts for one local Pi ticket, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
-`pi1` and `pi2`; on msi-ms7758 and asus-b460m `dev1` and `dev2`; lenovo declares no instance.
+`pi1` and `pi2`; on msi-ms7758, asus-b460m and lenovo `dev1` and `dev2`.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules and egress), and `modules/workers/agents.nix`
@@ -29,7 +29,7 @@ the host (`just deploy acer-swift`).
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
-`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2): the same
+`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2, lenovo 2): the same
 `headlessAgents` as `agent1`, `egress.github.repos` from the fleet list `sam.workers.repos`, a 2G reserve, `shell = true`
 and no `agent` unit. Every slot host signs its own GitHub calls with the sops secrets of `sam.workers.ghTokenFile`
 (below) and sends pushes, pull requests and issue writes through its own push filter, each slot's site to the
@@ -83,8 +83,16 @@ and systemd-oomd kills inside the slice under sustained memory pressure (ADR 001
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 An evaluation runs in the guest: on acer one grew to 9 GB, the slice reached its ceiling and the kernel killed small
 processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are capped at 4G and its `pi<n>` at 2560M
-(`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. msi
+(`memory.max`): the pool's 9G less the other instances' reserves, and a guest's own evaluation is killed first. lenovo's
+`dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services; its guests resolve through 1.1.1.1, as lenovo's
+firewall admits AdGuard from the LAN and tailscale0 alone. msi
 and asus set none yet.
+A capped guest also bounds each nix evaluator's heap at 5/8 of its `memory.max` (`GC_MAXIMUM_HEAP_SIZE`, set in its
+environment and forced by its nix wrappers, `modules/workers/heavy-lock-wrappers.nix`): an evaluation that cannot fit
+ends in about 30 s with `error: out of memory` instead of a kernel OOM kill (18 in 3 h on acer, 30 Dec, #2579). Under
+acer's 2.5G, every toplevel but acer's own evaluates (asus's peaks at 3.1 GB RSS); acer's fails (5.2 GB RSS unbounded,
+out of memory under 3G); under lenovo's 1.9G, msi's, lenovo's and black-pi's do. A slot leaves the rest to the prove
+step (`prove/pr-plus-main`), which evaluates every touched host on the host.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
 ## Picking the next job (factory-pick)
@@ -129,7 +137,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `no closing comment` or a quote of its closing comment, such as a worker's `Done: none` and what blocks it: the
   first two non-empty lines as one line, cut at 300 characters, with `Grade:` written `Grade ` so that no reader of
   the PR's comments counts a quoted grade. Removing the hold restarts the count after that comment.
-- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item, with `Task: <repo>-<N>` (worker-start's
+  `~/work` entry) for every job but triage; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
   `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start`,
@@ -161,14 +170,18 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   in the grammar, then remove the hold.
 - **Free.** In the same pass once that pane has exited (so the issue closing by the PR's merge right after
   cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (any job) is still the slot's latest, the slot's
-  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
-  `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
+  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`
+  (the reaped pane's task, else the one entry in `~/work`, else the claim's `Task:`; only a claim posted before
+  `Task:` falls back to the linked or first closing issue, #2395), `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
   skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
   `InactiveExitTimestampMonotonic` not older than its `ConditionTimestampMonotonic`), its `~/work` condition passed, so
-  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job and the next pass retries, for up to 90 min
-  after the claim's last comment, then Stuck:, #2176), then
+  the work dir is empty: neither Stuck: nor Freed:, the slot takes no job, the pass comments `Lingering: <host>-<slot>`
+  and the next pass retries, for up to 90 min after the claim's last comment, then Stuck:, #2176; a skip after that
+  `Lingering:` runs `sudo -n systemctl --machine=<slot> stop user.slice`, which ends a Claude session left in the
+  background with every other login session in the guest, and starts the idle-restart once more, then Stuck: if it
+  still skips or the stop fails (`Unit: user.slice@<slot>`); a `container-shell@` unit left in the guest is not stopped, #2595), then
   comments `Freed: <host>-<slot>` on the item (#1879). With `worker_work_entries` at exactly 0 it starts
   `container-idle-restart-<slot>` alone (no reset runs, and the snapshot's `AssertPathExists` needs a task dir), with no
   reading nothing, also while the guest has the heavy-work lock open, as long as no pane runs (acer dev1, 27 Dec,
@@ -180,7 +193,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `Freed:` takes the chain too when an `Unmatched:` after that `Freed:` names the pane's item, for that item's task
   (a session started after the free and reaped, acer dev1, 27 Dec), or with no such `Unmatched:`, when `~/work` holds one
 entry and worker-metrics' `worker_work_entry_info` names it `<name>-<N>`, for that task (a session started by hand
-after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A reap whose pane still runs its session 30 s
+after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is logged and left. A pane that shows Claude Code's
+  "Background work is running" dialog after `/exit` gets one answer: option 1 (exit and stop tasks) when the claim
+  has its closing line, option 2 (move to background and exit) on a timeout (#2523). A reap whose pane still runs its session 30 s
   after `/exit` is logged and freed on a later pass without failing the tick. Host, slot, repository and N
   come from the slots file and the claimed item and must match worker-start's name and issue patterns, else nothing
   starts and the pass logs it. A refused unit stops the chain and comments `Stuck: <host>-<slot>` with a `Unit:`
@@ -196,9 +211,9 @@ after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is l
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next
 pass, which keeps the exit status it had (#1890). A `--repo` whose read fails (a 404, an unparsable page) is skipped for the pass with a log line and the others go
 ahead with exit 0; only when no `--repo` can be read does the pass stop and exit 1. The unit runs `--apply` for
-`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of each always-on host but asus for
-`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's 4 GiB `environments.slice` cannot hold a herman
-build beside Paddock. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
+`sammasak/herman`, then `sammasak/nixos-config` and `sammasak/skills` (#1903), on dev1 and dev2 of acer, msi and lenovo and on asus's dev1 alone, msi and asus inside their power window and lenovo, the picker's own host, in the fleet's night (21:00 to 08:30) alone, for
+`implement`, `review` and `fix`, filling every host's dev1 before any dev2; asus's dev1 has no GPU device and its 4 GiB `environments.slice`
+kills a job's build that outgrows it before Paddock feels it. A slot is reaped only while its pane's session names the claim's repository and issue, or an issue of a read
 repository that is no longer open (#2176). A pane on any other `<owner>/<repo> <N>` is a mismatch, bounded to two ticks
 (#2176): the first comments `Unmatched: <host>-<slot>` and `Pane: <repo>#<N>` on the claimed item, the next exits the
 pane and frees the slot with the snapshot of the pane's task `<repo>-<N>` before the reset, so the reset still refuses
@@ -272,8 +287,9 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
 | acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
-| msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
+| msi-ms7758 | 5G, 2 of its 8 threads (`CPUQuota` 200%) | `msi` | about 2.5G; the fleet's builds in nix-daemon and the heavy lanes share heavy.slice's 5G at 2 jobs x 2 cores (400%), so with both swaps 1.5G of its 15.5G stays free and 2 threads idle (asserted in its configuration, #2469) | 2 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
+| lenovo-21CB001PMX | 6G, each slot 3G and 400% CPU, at night only | `lenovo` | DNS, ntfy, the picker and the deploys; about 9.4G available at night (29 Dec) | 3 | 2 |
 
 The reserve sum is what eval enforces; the recommendation is lower because a
 build in an environment spikes to 4 to 5G.
@@ -365,10 +381,11 @@ only when the slot's snapshot holds it: take a
 fresh `worker-snapshot-<slot>@<id>` first, and with two task dirs in `~/work` one snapshot covers neither and both
 stay. Every regular file must equal a member's bytes (a hard link member counts as its target), every symlink its
 target and every dir must be a member, each with the same permission bits and `user.*` xattrs, read after the freeze;
-times and sizes count for nothing. A path the snapshot lacks may go only when a component of it under `repo` is a
+times and sizes count for nothing. A path the snapshot lacks may go only when it lies in a worktree directly under the
+task dir, `repo` or another dir holding a `.git` (a reviewer's `merge-wt`, #2275), a component of it below that root is a
 real dir (not a file or symlink) named as a build dir (`target`, `.devenv`, `.direnv`, `node_modules`, the snapshot's
-exclusions, which the `worker-reset` check holds equal), `git ls-files` in `repo` lists nothing there as tracked or as untracked and not ignored, and no dir from
-`repo` down to it is a git dir (a `.git` entry in any case, a `packed-refs`, `gitdir` or `commondir` file, `HEAD`
+exclusions, which the `worker-reset` check holds equal), `git ls-files` in that worktree lists nothing there as tracked or as untracked and not ignored, and no dir
+below the worktree's root down to it is a git dir (a `.git` entry in any case, a `packed-refs`, `gitdir` or `commondir` file, `HEAD`
 with `objects` or `refs`, or a `refs` holding `heads`, so rustdoc's module dir `refs/` is no git dir, #1872) and the path is no git pack, index or reverse index (by name and magic) and no
 loose-object dir (two hex characters holding 38- or 62-hex names); ignore rules only ever add refusals. Any
 `objects/info/alternates` in the task keeps it, and so does a symlink the snapshot holds whose target starts with `/proc`,

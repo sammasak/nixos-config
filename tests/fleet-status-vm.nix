@@ -111,6 +111,13 @@ acerPkgs.testers.runNixOSTest {
           f"nft add rule inet probe out ip daddr {MSI} counter",
       )
 
+      lenovo.succeed(
+          "mkdir -p /var/lib/factory-outcomes /var/lib/herdr-metrics",
+          "printf 'factory_slots{host=\"acer-swift\",state=\"free\"} 2\\nfactory_state_items{state=\"review\"} 4\\nfactory_other 1\\n' > /var/lib/factory-outcomes/factory.prom",
+          "printf 'factory_pick_tick_duration_seconds 3\\n' > /var/lib/herdr-metrics/factory-pick.prom",
+          "chmod 0644 /var/lib/factory-outcomes/factory.prom /var/lib/herdr-metrics/factory-pick.prom",
+      )
+
       with subtest("each check's key runs exactly its fixed command, whatever the client sends"):
           lines = ("touch /tmp/pwned", "uptime; touch /tmp/pwned", "$(touch /tmp/pwned)", "`touch /tmp/pwned` && id",
                    "--help", "-H other", "; id", "cat /etc/passwd")
@@ -123,7 +130,7 @@ acerPkgs.testers.runNixOSTest {
                   want = lenovo.succeed(f"runuser -u {user} -- bash -c {shlex.quote(command)} 2>&1")
                   same = UPTIME.fullmatch(got) is not None if check == "uptime" else got == want
                   assert same, f"fleet-status-vm: a check passed the client's command line on: {user} {line!r} {got!r} {want!r}"
-          print("PASS: for uptime, failed and generation, eight command lines with arguments and shell metacharacters each produced exactly the fixed command's output")
+          print("PASS: for each check, eight command lines with arguments and shell metacharacters each produced exactly the fixed command's output")
 
       with subtest("each key logs in only from the caller's address"):
           for check in CHECKS:
@@ -148,7 +155,7 @@ acerPkgs.testers.runNixOSTest {
               assert status != 0, f"fleet-status-vm: scp ran: {user} {out}"
           status, out = lenovo.execute("ls /tmp/sftp-* /tmp/scp-* 2>&1")
           assert status != 0, f"fleet-status-vm: a file was copied in: {out}"
-          print("PASS: pty, -W, -R, sftp and scp are each refused for all three users")
+          print("PASS: pty, -W, -R, sftp and scp are each refused for every check user")
 
       with subtest("each check answers the assistant through the tool server"):
           status, out = tool("lenovo-21CB001PMX-uptime")
@@ -159,11 +166,15 @@ acerPkgs.testers.runNixOSTest {
           assert status == 0 and out.strip().startswith("/nix/store/"), f"fleet-status-vm: the generation check: {out!r}"
           status, out = tool("acer-swift-uptime")
           assert status == 0 and "load average" in out, f"fleet-status-vm: acer's own uptime: {out!r}"
+          status, out = tool("lenovo-21CB001PMX-factory")
+          assert status == 0 and 'factory_slots{host="acer-swift",state="free"} 2' in out and 'factory_state_items{state="review"} 4' in out and "factory_pick_tick_duration_seconds 3" in out and "factory_other" not in out, f"fleet-status-vm: the factory check: {out!r}"
+          status, out = tool("acer-swift-factory")
+          assert status == 0 and "factory_" not in out and "No such file" not in out, f"fleet-status-vm: acer without factory metrics: {out!r}"
           status, out = tool("lenovo-21CB001PMX-uptime?cmd=%24%28id%29")
           assert status == 0 and "uid=" not in out and "load average" in out, out
           code = acer.succeed(f"runuser -u assistant -- curl -s -o /dev/null -w '%{{http_code}}' {URL}/lenovo-21CB001PMX-shell")
           assert code == "404", f"fleet-status-vm: an unknown check answered: {code}"
-          print("PASS: uptime, failed and generation answer; a query string changes nothing; an unknown check is 404")
+          print("PASS: uptime, failed, generation and factory answer; a query string changes nothing; an unknown check is 404")
 
       with subtest("a read that fails leaves no failed unit"):
           status, out = tool("black-pi-uptime")
@@ -188,7 +199,7 @@ acerPkgs.testers.runNixOSTest {
           for check in CHECKS:
               lenovo.wait_until_fails(f"test -e /run/user/$(id -u fleet-status-{check})", timeout=60)
           baseline = writable("nobody")
-          for user in ("fleet-status-uptime", "fleet-status-failed", "fleet-status-generation"):
+          for user in (f"fleet-status-{check}" for check in CHECKS):
               out = lenovo.succeed(f"sudo -l -U {user} 2>&1 || true")
               assert "not allowed" in out, f"fleet-status-vm: {user} has sudo: {out}"
               groups = lenovo.succeed(f"id -Gn {user}").split()
@@ -197,12 +208,28 @@ acerPkgs.testers.runNixOSTest {
               assert extra == [], f"fleet-status-vm: {user} can write where nobody cannot: {extra}"
           print("PASS: no sudo, no extra group, and no writable path beyond what nobody can write")
 
-      with subtest("a sleeping host is not wired and never contacted"):
-          code = acer.succeed(f"runuser -u assistant -- curl -s -o /dev/null -w '%{{http_code}}' {URL}/msi-ms7758-uptime")
-          assert code == "404", f"fleet-status-vm: msi answered: {code}"
-          counter = acer.succeed("nft list chain inet probe out")
-          assert "packets 0 " in counter, f"fleet-status-vm: a packet went to msi: {counter}"
-          print("PASS: msi-ms7758 has no check and no packet went to its address")
+      with subtest("a power-window host answers off outside its window and is contacted only inside it"):
+          def packets():
+              found = re.search(r"packets ([0-9]+) ", acer.succeed("nft list chain inet probe out"))
+              assert found is not None, "fleet-status-vm: the probe counter is missing"
+              return int(found.group(1))
+          acer.wait_for_unit("fleet-status-msi-ms7758-off.target")
+          for check in CHECKS:
+              status, out = tool(f"msi-ms7758-{check}")
+              assert status == 0 and out == "off\n", f"fleet-status-vm: msi outside its window: {check} {out!r}"
+          acer.succeed("systemctl start sockets.target multi-user.target timers.target")
+          status, out = tool("msi-ms7758-uptime")
+          assert status == 0 and out == "off\n", f"fleet-status-vm: restarting the active targets read msi: {out!r}"
+          assert packets() == 0, "fleet-status-vm: a packet went to msi outside its window"
+          acer.succeed("systemctl start fleet-status-msi-ms7758-on.target")
+          acer.succeed("systemctl start sockets.target multi-user.target timers.target")
+          status, out = tool("msi-ms7758-uptime")
+          assert status == 0 and out != "off\n" and packets() > 0, f"fleet-status-vm: msi inside its window was not read: {out!r}"
+          acer.succeed("systemctl start fleet-status-msi-ms7758-off.target")
+          before = packets()
+          status, out = tool("msi-ms7758-uptime")
+          assert status == 0 and out == "off\n" and packets() == before, f"fleet-status-vm: msi after its power-off time: {out!r}"
+          print(f"PASS: msi answers off from boot, through a restart of the active targets, and after its off target; inside its window the read reached its address ({before} packets)")
 
       with subtest("the tool server's memory"):
           peak = acer.succeed("systemctl show -P MemoryPeak assistant-fleet.slice").strip()

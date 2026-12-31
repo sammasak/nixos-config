@@ -3,7 +3,9 @@ Caddy matches them: the admin API is a socket only caddy may write to; every ser
 route, scoped by host alone (no path-scoped site ahead of it), and no route matches without a host; artex, auth and
 grafana answer 404 to /outpost.goauthentik.io/auth/* before anything reaches Authentik, and artex and grafana 400 to a
 request target holding a raw # or no leading / before forward auth copies it to Authentik; grafana passes
-forward auth before its backend with the five X-Authentik-* fields; chat is native OIDC: the LAN alone, client-sent
+forward auth before its backend with the five X-Authentik-* fields, and lets only itself and the apex map frame it; past
+forward auth, grafana answers /signed-in.svg itself, only when its backend's /api/user passes, the one name with that
+probe; chat is native OIDC: the LAN alone, client-sent
 X-Authentik-* deleted, then its backend, with no forward auth or Authentik call; otlp admits the fleet alone;
 llm-gateway serves /v1 only; the apex is the LAN alone, then forward auth, then the map's files from its Nix build and
 no other backend, while any other name under the wildcard is 404; the metrics server serves Caddy's /metrics and proxies Authentik's two metrics paths to
@@ -22,6 +24,7 @@ OWNER = "modules/homelab/test-caddy-edge.py"
 HEADERS = {"X-Authentik-Username", "X-Authentik-Groups", "X-Authentik-Email", "X-Authentik-Name", "X-Authentik-Uid"}
 CHECKS = {"path": ["/outpost.goauthentik.io/auth/*"]}
 REQUEST_URI = "{http.request.uri}"
+PROBE = ({"path": ["/signed-in.svg"]},)
 METRICS_PATHS = {("/metrics",), ("/authentik/server/metrics",), ("/authentik/worker/metrics",)}
 failed = 0
 
@@ -47,6 +50,10 @@ def dials(h):
 
 def is_forward_auth(h):
     return h.get("handler") == "reverse_proxy" and h.get("rewrite", {}).get("uri") == "/outpost.goauthentik.io/auth/caddy"
+
+
+def is_probe(h):
+    return h.get("handler") == "reverse_proxy" and h.get("rewrite", {}).get("uri") == "/api/user"
 
 
 def paths(matchers):
@@ -118,7 +125,8 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
 
     for name, backend in backends.items():
         steps = list(flatten(route(name).get("handle", [])))
-        proxied = [i for i, (h, _) in enumerate(steps) if backend in dials(h) and not is_forward_auth(h)]
+        proxied = [i for i, (h, _) in enumerate(steps)
+                   if backend in dials(h) and not is_forward_auth(h) and not is_probe(h)]
         if len(proxied) != 1:
             found.add("routes")
         if name in ("grafana", "artex"):
@@ -133,6 +141,22 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
                     or {k for c in copies for k in c.get("set", {})} != HEADERS
                     or outpost != [({"path": ["/outpost.goauthentik.io/*"]},)]):
                 found.add("forward-auth")
+    steps = list(flatten(route("grafana").get("handle", [])))
+    auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
+    probe = [(i, m, dials(h)) for i, (h, m) in enumerate(steps) if is_probe(h)]
+    answer = [(i, h.get("status_code")) for i, (h, m) in enumerate(steps)
+              if h.get("handler") == "static_response" and m == PROBE]
+    elsewhere = [n for n, rs in by_host.items() if n != f"grafana.{domain}"
+                 for r in rs for h, _ in flatten(r.get("handle", [])) if is_probe(h)]
+    if (len(probe) != 1 or len(auth) != 1 or probe[0][1:] != (PROBE, [backends["grafana"]])
+            or not auth[0] < probe[0][0] or [s for _, s in answer] != [200] or answer[0][0] < probe[0][0]
+            or elsewhere):
+        found.add("probe")
+    framing = [h.get("response", {}).get("set", {}).get("Content-Security-Policy")
+               for h, m in flatten(route("grafana").get("handle", [])) if h.get("handler") == "headers" and m == ()
+               and h.get("response", {}).get("deferred")]
+    if framing != [[f"frame-ancestors 'self' https://{domain}"]]:
+        found.add("framing")
     for name in ("artex", "auth", "grafana"):
         steps = list(flatten(route(name).get("handle", [])))
         refused = [i for i, (h, m) in enumerate(steps)
@@ -200,6 +224,10 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
          "outpost-checks"),
         ("apex-without-forward-auth", text.replace(f"\timport authentik\n\t\troot * {P['apexRoot']}\n",
                                                    f"\troot * {P['apexRoot']}\n", 1), "apex"),
+        ("grafana-framed-anywhere", text.replace("header >Content-Security-Policy \"frame-ancestors 'self' "
+                                                 f"https://{d}\"\n", "", 1), "framing"),
+        ("grafana-signed-in-unchecked", text.replace("forward_auth " + P["backends"]["grafana"] + " {\n\t\t\t\turi /api/user\n\t\t\t}\n", "", 1),
+         "probe"),
         ("raw-fragment-reaches-authentik", text.replace("respond @fragment 400\n", "", 1), "outpost-checks"),
     ]
 
@@ -210,7 +238,7 @@ def main(path: str) -> int:
     got = problems(P["caddyfile"], P)
     want = set(P["planted"])
     check(got == want, ("seeded, each planted break caught: " if want else "") + "the edge's Caddyfile: admin on its "
-          "socket, one host-scoped route per name, forward auth before grafana, chat native OIDC on the LAN, otlp "
+          "socket, one host-scoped route per name, forward auth before grafana, grafana's /signed-in.svg behind its /api/user, grafana framed by the apex alone, chat native OIDC on the LAN, otlp "
           "fleet-only, llm-gateway /v1 only, the apex map on the LAN behind forward auth, the metrics server metrics only "
           f"(found {sorted(got)}, planted {sorted(want)})")
     if not want:

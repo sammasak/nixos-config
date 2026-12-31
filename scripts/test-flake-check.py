@@ -12,7 +12,9 @@ builder window's machines file is absent: built only when its dry run fetches ev
 result=deferred, green_deferred, deferred=1) and never built here, its same-toplevel claim deferred, not red; with the
 window open, or for a host only evaluated, no dry run; a failed dry run fails the host. A green head with a host
 deferred is due again once the window opens (due --builders), and that run gates only the deferred hosts, clearing
-green_deferred, or turning the head red when one fails.
+green_deferred, or turning the head red when one fails. A check unit whose stderr says "Shell did not start in time"
+or "Broken pipe" (a lost VM shell, #2383) runs once more in the same lock hold: retried=1 on its gate-step record, pass
+or fail as the retry ends; an ordinary failure, a host unit and a pass are not retried and carry no retried.
 Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE GATE_STEPS"""
 
 import fcntl
@@ -107,7 +109,15 @@ if name == "nix":
     elif args[0] == "build" and target.startswith(".#checks."):
         c = target.rsplit(".", 1)[1]
         if c in os.environ.get("FAKE_FAIL", "").split():
+            print(f"error: builder for '/nix/store/x-{c}.drv' failed with exit code 1", file=sys.stderr)
             sys.exit(1)
+        tries = pathlib.Path(os.environ["FAKE_MARK"]).with_name(f"{c}-tries")
+        if c in os.environ.get("FAKE_LOST", "").split():
+            n = int(tries.read_text()) + 1 if tries.exists() else 1
+            tries.write_text(str(n))
+            if n == 1 or c in os.environ.get("FAKE_LOST_TWICE", "").split():
+                print(os.environ.get("FAKE_LOST_LINE", "machine: Shell did not start in time"), file=sys.stderr)
+                sys.exit(1)
         out = pathlib.Path(os.environ["FAKE_MARK"]).with_name(f"{c}-out")
         out.write_text(os.environ.get(f"FAKE_CLAIM_{c}", "ok"))
         print(out)
@@ -121,6 +131,7 @@ if name == "nix":
               file=sys.stderr)
     elif args[0] == "build" and target.endswith(".toplevel"):
         if target.split("#nixosConfigurations.")[1].split(".")[0] in os.environ.get("FAKE_TOPLEVEL_FAIL", "").split():
+            print(os.environ.get("FAKE_LOST_LINE", "error: build failed"), file=sys.stderr)
             sys.exit(1)
         print("/nix/store/" + target.split("#nixosConfigurations.")[1].split(".")[0] + "-toplevel")
     sys.exit(0)
@@ -200,6 +211,8 @@ def main():
               f"every unit is --wait --collect --pipe -q in heavy.slice, MemorySwapMax=0, as the owner ({[e for e in runs if not all(s in e for s in shape)][:1]})")
         caps = {u: [a for a in e if a.startswith("MemoryMax=")] for u, e in zip(units(log), runs)}
         check(caps and all(c == ["MemoryMax=7G"] for c in caps.values()), f"every unit runs under MemoryMax=7G ({caps})")
+        limits = {u: [a for a in e if a.startswith("RuntimeMaxSec=")] for u, e in zip(units(log), runs)}
+        check(limits and all(c == ["RuntimeMaxSec=2h"] for c in limits.values()), f"every unit is stopped after RuntimeMaxSec=2h ({limits})")
         removes = [e for e in log if e[:3] == ["git", "worktree", "remove"]]
         check(not removes and ["git", "worktree", "prune"] in log,
               f"no worktree yet: prepare prunes and removes nothing, so git prints no fatal line ({removes})")
@@ -291,15 +304,15 @@ def main():
 
         sf.unlink(missing_ok=True)
         holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time\nf = open(sys.argv[1])\n"
-                                   "fcntl.flock(f, fcntl.LOCK_EX)\nprint(flush=True)\ntime.sleep(2)\n", str(lock)],
+                                   "fcntl.flock(f, fcntl.LOCK_EX)\nprint(flush=True)\ntime.sleep(3)\n", str(lock)],
                                   stdout=subprocess.PIPE)
         holder.stdout.readline()
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock), FAKE_LOCK=str(lock))
         holder.wait()
         steps = records(log, "gate-step")
         waits = [int(s["wait_seconds"]) for s in steps if "wait_seconds" in s]
-        check(rc == 0 and len(waits) >= 4 and waits[0] >= 1 and not any(waits[1:]),
-              f"--lock: a run that queued 2 s behind a holder records the wait on its first step alone, one "
+        check(rc == 0 and len(waits) >= 4 and waits[0] >= 2 and not any(waits[1:]),
+              f"--lock: a run that queued 3 s behind a holder records a wait of 2 s or more on its first step alone, one "
               f"acquisition ({waits})")
 
         sf.unlink(missing_ok=True)
@@ -348,6 +361,50 @@ def main():
         check(rc == 0 and units(log) and json.loads(sf.read_text())["retried"], "a red head runs once more, marked retried")
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         check(rc == 0 and not units(log), f"a red head already retried runs nothing ({rc}, {units(log)})")
+
+        def lost(**env):
+            sf.unlink(missing_ok=True)
+            for c in ("alpha", "beta"):
+                pathlib.Path(t, f"{c}-tries").unlink(missing_ok=True)
+            rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", **env)
+            steps = {s["check"]: s for s in records(log, "gate-step") if s["step"] == "nixos-flake-check"}
+            return rc, err, log, steps, json.loads(sf.read_text())
+        rc, err, log, steps, st = lost(FAKE_LOST="alpha")
+        check(rc == 0 and units(log).count("check-alpha") == 2 and units(log).count("check-beta") == 1
+              and steps["alpha"]["result"] == "pass" and steps["alpha"].get("retried") == "1"
+              and "retried" not in steps["beta"] and st["result"] == "pass" and len(records(log, "gate-step")) == 4,
+              f"a VM check whose shell did not start in time runs once more: one pass record with retried=1, the gate "
+              f"green ({units(log)}, {steps}, {st['result']}, {err[-300:]!r})")
+        rc, err, log, steps, st = lost(FAKE_LOST="alpha", FAKE_LOST_TWICE="alpha")
+        check(units(log).count("check-alpha") == 2 and steps["alpha"]["result"] == "fail"
+              and steps["alpha"].get("retried") == "1" and st["result"] == "fail"
+              and st["failed"] == ["nixos-flake-check\talpha"],
+              f"a VM check that loses its shell on the retry too: result=fail, retried=1, the gate red, no third run "
+              f"({units(log)}, {steps}, {st['failed']})")
+        rc, err, log, steps, st = lost(FAKE_LOST="alpha", FAKE_LOST_LINE="BrokenPipeError: [Errno 32] Broken pipe")
+        check(units(log).count("check-alpha") == 2 and steps["alpha"] == {**steps["alpha"], "result": "pass", "retried": "1"},
+              f"a VM check whose connection died with Broken pipe is retried too ({units(log)}, {steps})")
+        rc, err, log, steps, st = lost(FAKE_FAIL="alpha")
+        check(units(log).count("check-alpha") == 1 and steps["alpha"]["result"] == "fail" and "retried" not in steps["alpha"]
+              and "retried" not in steps["beta"] and st["result"] == "fail",
+              f"an ordinary failure is not retried and carries no retried ({units(log)}, {steps})")
+        rc, err, log, steps, st = lost(FAKE_LOST_LINE="Shell did not start in time", FAKE_TOPLEVEL_FAIL="pc")
+        hosts = [s for s in records(log, "gate-step") if s["step"] == "flake-check-host"]
+        check(not any("retried" in s for s in records(log, "gate-step")) and units(log).count("check-toplevel-pc") == 1,
+              f"a pass carries no retried, and a failed host unit is not retried ({hosts})")
+        lock = pathlib.Path(t, "heavy-work.lock")
+        sf.unlink(missing_ok=True)
+        pathlib.Path(t, "alpha-tries").unlink(missing_ok=True)
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--lock", str(lock),
+                              FAKE_LOCK=str(lock), FAKE_REVIEW_AFTER="check-alpha", FAKE_LOST="alpha")
+        log = settled(t, log)
+        review = [e for e in log if e[0] == "review"]
+        alpha = [i for i, e in enumerate(log) if e[0] == "span" and e[1] == "check-alpha"]
+        check(len(alpha) == 2 and not any(e[0] == "unlocked" for e in log) and len(review) == 1
+              and log.index(review[0]) > alpha[1],
+              f"--lock: the retry runs in the same lock hold, so a review queued during the first run waits past the "
+              f"retry ({alpha}, {review}, {err[-300:]!r})")
+        sf.write_text(json.dumps({"head": HEAD, "result": "pass", "green": HEAD}))
         machines = pathlib.Path(t, "machines")
         window = ["--in-window", "pc", "--in-window", "pi", "--builders", str(machines)]
 

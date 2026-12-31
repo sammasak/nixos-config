@@ -32,6 +32,7 @@ in
       uptime = lib.getExe' pkgs.procps "uptime";
       failed = "${systemctl} --failed --no-pager --plain";
       generation = "${lib.getExe' pkgs.coreutils "readlink"} /run/current-system";
+      factory = "${lib.getExe' pkgs.gnugrep "grep"} -hsE '^factory_(state_items|slots|free_slots|wip_batches|pr_awaiting_live|unattended_merges_total|prs_merged_24h|pick_)' /var/lib/factory-outcomes/factory.prom /var/lib/herdr-metrics/factory-pick.prom";
     };
     description = "The read-only status checks the assistant's host (sam.fleet.edge) runs here over SSH: one system user fleet-status-<check> per check, whose only key is the edge's host key with from= its LAN address, restrict, and command= this fixed command, so the client's command line never reaches a shell (docs/adr/0107-assistant-fleet-status.md).";
   };

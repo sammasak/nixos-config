@@ -9,6 +9,9 @@
         "nodes": [
           {
             "number": 110,
+            "author": {
+              "login": "sammasak"
+            },
             "body": "",
             "isDraft": false,
             "headRefOid": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
@@ -38,6 +41,9 @@
           },
           {
             "number": 50,
+            "author": {
+              "login": "sammasak"
+            },
             "body": "Harness: codex\n",
             "isDraft": false,
             "headRefOid": "0000000000000000000000000000000000000000",

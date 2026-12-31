@@ -9,6 +9,8 @@
   probed,
   dashboards,
   probes,
+  live,
+  status,
   night,
 }:
 let
@@ -133,7 +135,7 @@ let
         lib.optionalString (h.power == null) " on"
       }"></span><span class="state">${
         if h.power == null then "always on" else "planned window"
-      }</span></h2>
+      }</span><a class="now" href="${grafana}/d/${esc status.uid}?var-node=${esc hostName}" title="${esc status.title}">live status</a></h2>
       <p class="meta">${esc hostName} · ${esc h.address} · ${esc (concatStringsSep ", " entry.roles)} · ${esc (powerOf h)}</p>
       ${
         if mine == [ ] then
@@ -143,6 +145,12 @@ let
       }
       </section>
     '';
+  grafana = "https://grafana.${esc domain}";
+  panel = i: p: ''
+    <figure class="live"><iframe ${
+      if i == 0 then "src" else "data-src"
+    }="${grafana}/d-solo/${esc p.uid}?panelId=${toString p.id}&amp;from=now-6h&amp;to=now&amp;refresh=1m" title="${esc p.title}" loading="lazy"></iframe><figcaption><a href="${grafana}/d/${esc p.uid}?viewPanel=${toString p.id}">${esc p.title}</a>, live from Grafana</figcaption></figure>
+  '';
   index = pkgs.writeText "index.html" ''
     <!doctype html>
     <html lang="en">
@@ -157,7 +165,7 @@ let
     <body>
     <header>
     <h1>${esc domain}</h1>
-    <p class="sum">${toString (length served)} sites on ${toString (length (lib.attrNames hosts))} hosts · host dots follow each power window, not a probe</p>
+    <p class="sum">${toString (length served)} sites on ${toString (length (lib.attrNames hosts))} hosts · host dots follow each power window; the panels below are live from Grafana</p>
     <input id="q" type="search" placeholder="Filter sites and hosts (press /)" aria-label="Filter sites and hosts" autocomplete="off" hidden>
     </header>
     <nav><ul class="dash">
@@ -166,6 +174,9 @@ let
       ''<li><a href="https://grafana.${esc domain}/d/${esc d.uid}"><img class="ico" src="${iconFile "actions/view-grid"}" alt="">${esc d.title}</a></li>''
     ) dashboards}
     </ul></nav>
+    <section class="panels">
+    ${lib.concatStrings (lib.imap0 panel live)}
+    </section>
     <main>
     ${lib.concatStrings (lib.mapAttrsToList hostCard hosts)}
     </main>

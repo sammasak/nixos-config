@@ -20,7 +20,8 @@ let
       "dev1"
       "dev2"
     ];
-    asus-b460m = [
+    asus-b460m = [ "dev1" ];
+    ${config.networking.hostName} = [
       "dev1"
       "dev2"
     ];
@@ -77,23 +78,27 @@ let
         wake = lib.last (parsed h.power.wake);
         off = lib.last (parsed h.power.off);
       };
-  windowed = lib.filter (
-    m: m.label != "asus-b460m" && !alwaysOn config.sam.fleet.hosts.${m.label}
-  ) config.sam.herdr.machines;
+  windowed = lib.filter (m: !alwaysOn config.sam.fleet.hosts.${m.label}) config.sam.herdr.machines;
   slots = lib.concatMap (
     m:
-    lib.optionals (m.label != "asus-b460m") (
-      map (slot: {
-        host = m.label;
-        inherit slot;
-        window = window config.sam.fleet.hosts.${m.label};
-        kinds = [
-          "implement"
-          "review"
-          "fix"
-        ];
-      }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
-    )
+    map (slot: {
+      host = m.label;
+      inherit slot;
+      window =
+        if m.label == config.networking.hostName then
+          {
+            days = lib.range 1 7;
+            wake = night.start;
+            off = night.end;
+          }
+        else
+          window config.sam.fleet.hosts.${m.label};
+      kinds = [
+        "implement"
+        "review"
+        "fix"
+      ];
+    }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
   ) config.sam.herdr.machines;
 in
 {
@@ -101,13 +106,14 @@ in
     type = lib.types.path;
     readOnly = true;
     default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
-    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus left out until its memory work (#2208) is live";
+    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus's dev1 alone, which holds no GPU device, under the 4G cap of its environments.slice, and the picker's own host's slots in the fleet's night alone";
     description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
   };
 
   config.systemd.user = {
     services.factory-pick = {
       description = "One pass of the label-driven picker over the worker slots";
+      restartIfChanged = false;
       unitConfig.ConditionUser = user;
       path = [
         pkgs.gh
@@ -116,6 +122,8 @@ in
       ];
       serviceConfig = {
         Type = "oneshot";
+        StateDirectory = "factory-pick";
+        StateDirectoryMode = "0700";
         TimeoutStartSec = 1980;
         MemoryMax = "64M";
         Nice = 10;
@@ -140,6 +148,9 @@ in
           config.sam.fleet.listeners.prometheus.url
           "--prove"
           "acer-swift"
+          "--merge"
+          "--reviews"
+          "%S/factory-pick/reviews.json"
           "--stamp"
           stamp
           "--transitions"
@@ -166,9 +177,14 @@ in
           w = edge p.wake;
           o = edge p.off;
         in
-        w != null && o != null && lib.head w == lib.head o && lib.last w < lib.last o && valid (lib.head w)
+        w != null
+        && o != null
+        && valid (lib.head w)
+        && valid (lib.head o)
+        && lib.all (d: lib.elem d (days (lib.head o))) (days (lib.head w))
+        && lib.last w < lib.last o
       ) windowed;
-      message = "modules/homelab/factory-pick.nix reads each windowed slot host's power window as `<days> HH:MM` with the same days at wake and off and wake before off (${
+      message = "modules/homelab/factory-pick.nix reads each windowed slot host's power window as `<days> HH:MM` off on every day it wakes and wake before off (${
         toString (map (m: m.label) windowed)
       }), so the picker can tell by clock, before any ssh or Herdr call, that the host is up (rule 5).";
     }

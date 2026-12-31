@@ -36,10 +36,12 @@ let
         [
           "admin"
           "forward-auth"
+          "framing"
           "llm-gateway"
           "native-oidc"
           "otlp"
           "outpost-checks"
+          "probe"
           "routes"
         ]
         (

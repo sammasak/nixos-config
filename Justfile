@@ -38,11 +38,11 @@ diff HOST=host:
 audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
     scripts/nix-audit-candidate.sh {{HOST}} {{TARGET}}
 
-# Deploy origin/main's head to HOST now, from lenovo: start its deploy-HOST.service (modules/homelab/deploy-units.nix)
+# Deploy to HOST now, from lenovo (acer main's head, every other host acer's last good sha): start its deploy-HOST.service (modules/homelab/deploy-units.nix)
 # and wait for it. The unit is the timer's run: the same conditions, lane, caps, check and record. A host that is down,
-# already on main or behind a failed acer canary is a condition skip (exit 0, the reason in `journalctl -u
-# deploy-HOST`); a failed deploy fails the unit, which pages. It deploys main, never this checkout.
-[doc("Deploy origin/main to HOST now through its deploy-HOST.service, and wait for its result")]
+# already on that sha, not behind acer's, or behind a failed acer canary is a condition skip (exit 0, the reason in `journalctl -u
+# deploy-HOST`); a failed deploy fails the unit, which pages. It never deploys this checkout.
+[doc("Deploy main (acer) or acer's last good sha (the others) to HOST now through its deploy-HOST.service, and wait for its result")]
 deploy HOST:
     @python3 -I {{quote(justfile_directory() / "scripts/hosts-table.py")}} check {{quote(HOST)}}
     sudo systemctl start --wait deploy-{{HOST}}.service
@@ -176,7 +176,7 @@ heavy-busy:
 
 # The PR-plus-main proof a merge comment pastes (#1863), on a build host, never lenovo: a fresh clone, the PRs merged
 # onto origin/main in order, the checks once on the final tree under the heavy-work lock; a conflict exits 8.
-# `just prove-pr herman 132 133`, or `just prove-pr nixos-config 1845` (a --rebuild build of the one check each edited test
+# `just prove-pr herman 132 133`, or `just prove-pr nixos-config 1845` (a build, unless already built, of the one check each edited test
 # file maps to, then nixos:push-eval, then the rest, stopping at the first failure, an unmapped one named; add `--check 'nix build ...'` for more). `just prove-pr nixos-config --pin 1895` prints a pin bump's
 # rule 2 merge comment instead (#1899) and exits non-zero on a false fact.
 [positional-arguments]

@@ -74,8 +74,8 @@ work-in-progress limit (7), and the push checks (9). Stage 1 makes no performanc
 
 **How a stage is recorded.** One `stage:N` label on the issue, set at triage by the owner, the coordinator or the
 picker; the PR carries the same label. No label, two labels, or a PR whose label is lower than its issue's, reads as
-stage 4. A slot can add a label today (pkgs/exec-pool-push-filter/push_filter.py refuses only the authorizing labels
-and `agent:`), so `stage:` joins the refused prefixes before this binds. `mergeable` in
+stage 4. A slot cannot set one: pkgs/exec-pool-push-filter/push_filter.py refuses a `stage:` label as it refuses
+`agent:` (#2295). `mergeable` in
 pkgs/factory-machine/table.json gains the stage as a guard on the existing `grade` rows; there is no second machine.
 
 **How a stage is promoted.** Only on purpose: the owner or the coordinator opens one promotion issue for the thing,

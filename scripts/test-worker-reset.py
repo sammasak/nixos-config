@@ -365,6 +365,75 @@ def _(name, home):
     kept(name, home, "work/t1: target is not in the snapshot")
 
 
+def merge_wt(home: Path, patterns: str = ".devenv/\n") -> Path:
+    repo = task(home / "work")
+    ignore(repo, patterns)
+    git(repo, "worktree", "add", "-q", "-b", "merge", str(repo.parent / "merge-wt"))
+    (repo.parent / "merge-wt" / ".devenv" / "state").mkdir(parents=True)
+    (repo.parent / "merge-wt" / ".devenv" / "state" / "db").write_text("build\n")
+    return repo.parent / "merge-wt"
+
+
+@case("a second worktree of repo beside it, its ignored .devenv/ left out of the snapshot, lets the task go (#2275)")
+def _(name, home):
+    merge_wt(home)
+    snapshot(home, "t1")
+    check("work/t1/merge-wt/.devenv" not in held(home), f"{name}: the snapshot leaves merge-wt/.devenv out")
+    gone(name, home)
+
+
+@case("a tracked file under a second worktree's .devenv/, beside repo's ignored target/, both left out, keeps the task")
+def _(name, home):
+    wt = merge_wt(home, ".devenv/\ntarget/\n")
+    (wt.parent / "repo" / "target").mkdir()
+    (wt.parent / "repo" / "target" / "out").write_text("build\n")
+    (wt / ".devenv" / "keep.txt").write_text("tracked\n")
+    commit(wt, ".devenv/keep.txt")
+    snapshot(home, "t1")
+    kept(name, home, "merge-wt/.devenv/keep.txt is tracked or not ignored, and not in the snapshot")
+
+
+@case("a file under a second worktree's .devenv/ that its own ignore rules do not ignore keeps the task")
+def _(name, home):
+    merge_wt(home, "target/\n")
+    snapshot(home, "t1")
+    kept(name, home, "merge-wt/.devenv/state/db is tracked or not ignored, and not in the snapshot")
+
+
+@case("a tracked file under repo's target/ beside a second worktree's ignored .devenv/, both left out, keeps the task")
+def _(name, home):
+    repo = merge_wt(home, ".devenv/\ntarget/\n").parent / "repo"
+    (repo / "target").mkdir()
+    (repo / "target" / "keep.txt").write_text("tracked\n")
+    commit(repo, "target/keep.txt")
+    snapshot(home, "t1")
+    kept(name, home, "repo/target/keep.txt is tracked or not ignored, and not in the snapshot")
+
+
+@case("a nested repo under a second worktree's .devenv/, left out of the snapshot, keeps the task")
+def _(name, home):
+    nested(merge_wt(home), ".devenv/dep")
+    snapshot(home, "t1")
+    kept(name, home, "merge-wt/.devenv/dep is not in the snapshot and lies in a git dir")
+
+
+@case("a .devenv/ under a dir beside repo that is no git worktree, left out of the snapshot, keeps the task")
+def _(name, home):
+    task(home / "work")
+    (home / "work" / "t1" / "notes" / ".devenv").mkdir(parents=True)
+    (home / "work" / "t1" / "notes" / ".devenv" / "x").write_text("only copy\n")
+    snapshot(home, "t1")
+    kept(name, home, "work/t1: notes/.devenv is not in the snapshot")
+
+
+@case("a second worktree whose .git names no git dir, its .devenv/ left out, keeps the task")
+def _(name, home):
+    wt = merge_wt(home)
+    (wt / ".git").write_text("gitdir: /nonexistent\n")
+    snapshot(home, "t1")
+    kept(name, home, "no readable git repo in merge-wt (git ls-files")
+
+
 def loose_objects(repo: Path, target: Path) -> None:
     objects = bare(repo, target / "bk.git", "HEAD", "objects") / "objects"
     for d in ("pack", "info"):
@@ -480,7 +549,7 @@ def _(name, home):
     (d / "repo" / "target").mkdir(parents=True)
     (d / "repo" / "target" / "notes.md").write_text("only copy\n")
     snapshot(home, "t1")
-    kept(name, home, "no readable git repo (git ls-files")
+    kept(name, home, "no readable git repo in repo (git ls-files")
 
 
 @case("a tracked file under a target/ whose path reads as pathspec magic keeps the task")

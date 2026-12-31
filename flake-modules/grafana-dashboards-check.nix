@@ -58,6 +58,9 @@ let
     lib.concatLists (
       lib.filter lib.isList (
         builtins.split ''"(factory_pick_[a-z_]+)"'' (builtins.readFile ../pkgs/factory-pick/factory_pick.py)
+        ++ builtins.split ''"(factory_[a-z_]+_total)"'' (
+          builtins.readFile ../pkgs/factory-machine/factory_machine.py
+        )
       )
     )
   );

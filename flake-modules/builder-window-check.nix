@@ -1,15 +1,16 @@
 { config, lib, ... }:
 let
   open = [
-    "2026-12-14 08:30:00"
-    "2026-12-16 08:30:00"
+    "2026-12-14 11:00:00"
+    "2026-12-16 11:00:00"
     "2026-12-16 12:00:00"
     "2026-12-18 20:59:59"
   ];
   shut = [
     "2026-12-13 23:59:59"
-    "2026-12-14 08:29:59"
-    "2026-12-16 08:29:59"
+    "2026-12-14 10:59:59"
+    "2026-12-16 08:30:00"
+    "2026-12-16 10:59:59"
     "2026-12-16 21:00:00"
     "2026-12-16 21:00:01"
     "2026-12-16 23:00:00"
@@ -171,7 +172,7 @@ in
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
+          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 11:00-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 11:00 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
           touch $out
         '';
       };

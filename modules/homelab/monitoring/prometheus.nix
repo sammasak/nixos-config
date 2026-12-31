@@ -112,6 +112,7 @@ in
           ++ plainYaml ./rules
           ++ [
             (import ./rules/homelab.nix { inherit lib hosts; }).file
+            (import ./rules/factory.nix { inherit lib; }).file
             (import ./rules/paddock.nix {
               inherit lib;
               inherit (config.sam) fleet;
@@ -137,7 +138,7 @@ in
               "__name__"
               "state"
             ];
-            regex = "node_systemd_unit_state;(active|activating|deactivating|inactive)";
+            regex = "node_systemd_unit_state;(active|deactivating|inactive)";
             action = "drop";
           }
         ];
