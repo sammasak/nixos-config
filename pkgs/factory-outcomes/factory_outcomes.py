@@ -250,6 +250,10 @@ METRICS = {
     "Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge "
     "comments from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own "
     "comments and reviews to the merge are such comments too.",
+    "factory_slot_item_mismatch_total": "Picker slot cycles, free to free, whose closing transition names another "
+    "item than the one that launched them.",
+    "factory_slot_item_mismatch_info": "1 per picker slot that had such a cycle, labelled with the newest one's "
+    "launched and closed items and its start (UTC).",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -258,7 +262,7 @@ METRICS = {
 }
 
 COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count",
-            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total"}
+            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total", "factory_slot_item_mismatch_total"}
 DWELL_LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
 ITEM_STATES = tuple(dict.fromkeys(
     r.state for r in TABLE.rows if r.machine == "work-item"
@@ -876,6 +880,9 @@ class State:
     counters: dict[str, float] = field(default_factory=dict)
     unattended: dict[str, float] = field(default_factory=dict)
     same: set[str] = field(default_factory=set)
+    cycles: dict[str, tuple[str, float]] = field(default_factory=dict)
+    mismatched: dict[str, tuple[str, str, float]] = field(default_factory=dict)
+    cursor: str = ""
 
 
 @dataclass(frozen=True)
@@ -926,7 +933,12 @@ def load_state(path: pathlib.Path) -> State:
                      {typed(m, str) for m in typed(data.get("breached") or [], list)},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("counters") or {}, dict).items()},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()},
-                     {typed(k, str) for k in typed(data.get("same") or [], list)})
+                     {typed(k, str) for k in typed(data.get("same") or [], list)},
+                     {k: (typed(i, str), float(typed(t, NUM))) for k, (i, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("cycles") or {}, dict).items())},
+                     {k: (typed(a, str), typed(b, str), float(typed(t, NUM))) for k, (a, b, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("mismatched") or {}, dict).items())},
+                     typed(data.get("cursor") or "", str))
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
@@ -935,7 +947,8 @@ def load_state(path: pathlib.Path) -> State:
 def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
-                       "unattended": state.unattended, "same": sorted(state.same)}, sort_keys=True)
+                       "unattended": state.unattended, "same": sorted(state.same), "cycles": state.cycles,
+                       "mismatched": state.mismatched, "cursor": state.cursor}, sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -978,6 +991,43 @@ def journal(since: float) -> list[str] | None:
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
         print(f"factory-outcomes: deploy journal: {e}", file=sys.stderr)
         return None
+
+
+def transitions(cursor: str, since: float) -> tuple[list[tuple[float, str]], str] | None:
+    """(time, MESSAGE) of each line factory-pick.service wrote after the journal cursor (since `since` without one)
+    and the cursor of the last entry read, the old one when none; None when journalctl fails or prints
+    what is not JSON."""
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "_SYSTEMD_USER_UNIT=factory-pick.service",
+           f"--after-cursor={cursor}" if cursor else f"--since=@{int(since)}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 30))
+        if r.returncode != 0:
+            raise OSError(f"rc {r.returncode}: {r.stderr.strip()[-300:]}")
+        entries = [typed(json.loads(line), dict) for line in r.stdout.splitlines() if line.strip()]
+        found = [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries
+                 if isinstance(e.get("MESSAGE"), str)]
+        return found, typed(entries[-1]["__CURSOR"], str) if entries else cursor
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
+        print(f"factory-outcomes: picker journal: {e}", file=sys.stderr)
+        return None
+
+
+def cycle(state: State, lines: list[tuple[float, str]]) -> None:
+    """Follow each slot's free-to-free cycles through its transitions: one leaving free opens a cycle with its item,
+    one entering free closes the open one, and counts a mismatch when its item is not the launching one; a close with
+    no open cycle counts nothing, and a second launch replaces the first."""
+    for at, msg in lines:
+        f = dict(kv.split("=", 1) for kv in msg.split() if "=" in kv)
+        sid, item = f.get("slot", ""), f.get("item", "")
+        if f.get("result") != "transition" or not sid:
+            continue
+        if f.get("from") == "free":
+            state.cycles[sid] = (item, at)
+        elif f.get("to") == "free" and sid in state.cycles:
+            launched, start = state.cycles.pop(sid)
+            if item != launched:
+                state.counters[f"mismatch\t{sid}"] = state.counters.get(f"mismatch\t{sid}", 0.0) + 1
+                state.mismatched[sid] = (launched, item, start)
 
 
 def batches(clone: pathlib.Path, lines: list[str]) -> dict[str, list[Batch]]:
@@ -1297,6 +1347,18 @@ def main(argv: list[str] | None = None) -> int:
             out.add(name, value, repo=repo)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
+    read_slots = transitions(state.cursor, epoch(a.await_since))
+    out.add("factory_outcomes_source_failed", 0 if read_slots is not None else 1, source="picker-journal")
+    if read_slots is not None:
+        cycle(state, read_slots[0])
+        state.cursor = read_slots[1]
+    for host, s in sorted(listed):
+        sid = f"{host}-{s}"
+        out.add("factory_slot_item_mismatch_total", state.counters.get(f"mismatch\t{sid}", 0.0), host=host, slot=s)
+        if sid in state.mismatched:
+            launched, closed, start = state.mismatched[sid]
+            out.add("factory_slot_item_mismatch_info", 1, host=host, slot=s, launched=launched, closed=closed,
+                    start=datetime.fromtimestamp(start, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if whole:

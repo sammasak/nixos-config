@@ -540,6 +540,18 @@ homelab-improvements.
 First: `sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))`,
 then the item's issue and PR or the slot's `worker_work_entries`, and why its loop did not finish.
 
+## FactorySlotItemMismatch
+
+Fires: in the last 24 h `factory_slot_item_mismatch_total` rose for a picker slot: factory-outcomes counts, per slot,
+each free-to-free cycle whose closing item differs from the item the picker launched it for, and
+`factory_slot_item_mismatch_info` names the newest such cycle (launched, closed, start), which the alert joins to
+name both items and the cycle's start. Every picker slot has a counter at 0, so a slot with no mismatch is silent;
+a rise with no info series for that slot is silent too. No `for:`: it fires on the first evaluation after the rise
+and resolves 24 h after the last one. It goes to homelab-improvements.
+First: `increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}`,
+then the slot's claim, `Done:` and `Freed:` comments on both issues and its pane, and the dispatch or prompt that
+pointed it at the other item.
+
 ## FactoryCanScaleUp
 
 Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` or the oldest open ready

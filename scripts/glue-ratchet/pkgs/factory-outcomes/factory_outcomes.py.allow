@@ -10,6 +10,7 @@ python	+19	#2320	the epic table series: head-to-grade wait, merged by picker or 
 python	+13	#2397	no ready time while a review claim on the PR has no later Done: (any slot's, as closing reads it) and no Timeout: of its slot after it (#2381 merged under one, 28 Dec); retire with the #2091 row
 python	+1	#2151	no deployed stamp while STATE/HOST.boot exists; retire with the #2091 row
 python	+7	#2153	unattended() reads the PR's own comments and reviews for a Picker merge (#2101) comment and holds them to machine lines or a slot signature; retire with the #2091 row
+python	+40	#2388	the picker's slot transitions read from its user journal after a stored cursor, each free-to-free cycle followed across runs and one whose closing item is not its launching one counted per slot with the newest on an info series; retire with the #2091 row
 python	+11	#2412	the PRs, issues, comments and reviews kept only when AUTHOR wrote them (mine), the closing issues' comments too, and the page stop read from the unfiltered page; retire with the #2091 row
 python	+2	#2292	the cause pr_state hands settle on the Item and the CAUSED rows it picks, so a CONFLICTING mergeable fires conflict and a grade under 9 grade; retire with the #2091 row
 python	+4	#2497	the merged and closed PRs priced from their slot jobs before the Session: path, and the 24 h role reading; retire with the #2091 row

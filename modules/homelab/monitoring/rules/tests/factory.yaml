@@ -1417,6 +1417,52 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_slot_item_mismatch_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1"}'
+        values: '0x10 1x20'
+      - series: 'factory_slot_item_mismatch_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1",launched="nixos-config#2287",closed="nixos-config#2290",start="2026-12-27T10:00:00Z"}'
+        values: '_x10 1x20'
+      - series: 'factory_slot_item_mismatch_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev2"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactorySlotItemMismatch
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactorySlotItemMismatch
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, slot: dev1, launched: "nixos-config#2287", closed: "nixos-config#2290", start: "2026-12-27T10:00:00Z"}
+            exp_annotations:
+              summary: "Slot dev1 on acer-swift closed another item than it launched"
+              description: "In 24 h the cycle of slot dev1 on acer-swift that started at 2026-12-27T10:00:00Z was launched for nixos-config#2287 and closed on nixos-config#2290: the slot worked or reported on an item the picker did not claim for it. Read the slot's claim, Done: and Freed: comments on both issues and its pane, then fix the dispatch or prompt that pointed it at the other item."
+              query: 'increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotitemmismatch"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the slot's claim, Done: and Freed: comments on both issues, then fix the dispatch or prompt that pointed it at the other item."
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_slot_item_mismatch_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1"}'
+        values: '0 1x30'
+      - series: 'factory_slot_item_mismatch_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1",launched="nixos-config#2287",closed="nixos-config#2290",start="2026-12-27T10:00:00Z"}'
+        values: '_ 1x30'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: FactorySlotItemMismatch
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, slot: dev1, launched: "nixos-config#2287", closed: "nixos-config#2290", start: "2026-12-27T10:00:00Z"}
+            exp_annotations:
+              summary: "Slot dev1 on acer-swift closed another item than it launched"
+              description: "In 24 h the cycle of slot dev1 on acer-swift that started at 2026-12-27T10:00:00Z was launched for nixos-config#2287 and closed on nixos-config#2290: the slot worked or reported on an item the picker did not claim for it. Read the slot's claim, Done: and Freed: comments on both issues and its pane, then fix the dispatch or prompt that pointed it at the other item."
+              query: 'increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotitemmismatch"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the slot's claim, Done: and Freed: comments on both issues, then fix the dispatch or prompt that pointed it at the other item."
+      - eval_time: 26h
+        alertname: FactorySlotItemMismatch
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="host"}'
         values: '900+60x20'
       - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="dev1"}'
