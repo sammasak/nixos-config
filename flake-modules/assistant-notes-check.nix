@@ -55,15 +55,29 @@ let
     lib.filter (
       l:
       lib.hasInfix "ip daddr ${address "lenovo-21CB001PMX"} " l
-      && lib.hasInfix " ${toString listener.port} " l
+      || builtins.match ".*[^0-9]${toString listener.port}([^0-9].*)?" l != null
     ) (tableLines c);
+  load = c: "${lib.getExe acer.pkgs.nftables} -f ${c.homelab.assistant.portTable}";
+  unloaded =
+    map
+      (
+        attrs:
+        with' acer {
+          systemd.services.assistant-port-firewall = lib.mapAttrsRecursive (_: lib.mkForce) attrs;
+        }
+      )
+      [
+        { serviceConfig.ExecStart = "/bin/true"; }
+        { serviceConfig.ExecReload = "/bin/true"; }
+        { wantedBy = [ ]; }
+      ];
   ruleProblems =
     c:
     lib.optional (notesRules c != [ rule ])
       "acer's assistant-port table holds ${builtins.toJSON (notesRules c)} for the notes listener, not exactly the one rule `${rule}`"
     ++ lib.optional (
-      c.systemd.services.assistant-port-firewall.serviceConfig.ExecStart
-      != "${lib.getExe acer.pkgs.nftables} -f ${c.homelab.assistant.portTable}"
+      c.systemd.services.assistant-port-firewall.serviceConfig.ExecStart != load c
+      || c.systemd.services.assistant-port-firewall.serviceConfig.ExecReload != load c
       || c.systemd.services.assistant-port-firewall.wantedBy != [ "multi-user.target" ]
     ) "acer's assistant-port-firewall.service does not load homelab.assistant.portTable at boot";
   rewritten =
@@ -179,11 +193,14 @@ in
             (
               lib.any (lib.hasInfix rule) (ruleProblems dropped)
               && lib.any (lib.hasInfix rule) (ruleProblems widened)
+              && lib.all (
+                c: lib.any (lib.hasInfix "does not load homelab.assistant.portTable") (ruleProblems c)
+              ) unloaded
               &&
                 dropped.systemd.services.assistant-port-firewall.serviceConfig.ExecStart
                 != acer.config.systemd.services.assistant-port-firewall.serviceConfig.ExecStart
             )
-            "assistant-notes-eval-rule-seed: acer's assistant-port table without the notes listener's rule, or with it admitting caddy too, passes assistant-notes-eval without naming `${rule}`";
+            "assistant-notes-eval-rule-seed: acer's assistant-port table without the notes listener's rule, or with it admitting caddy too, passes assistant-notes-eval without naming `${rule}`, or assistant-port-firewall.service not loading it on start, reload or boot passes";
           pkgs.writeText "assistant-notes-eval-rule-seed" "ok";
         assistant-notes-eval-dir-seed =
           assert lib.assertMsg
