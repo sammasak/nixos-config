@@ -46,12 +46,12 @@ that fix), and a merged PR awaiting live is merged_not_live since its merge. LIM
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
 and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
-to the merge are only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage:
-lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, and, for a PR holding a Picker merge
-(#2101) comment, so are its own comments and reviews to the merge (unattended); a malformed state file is read as
-empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the picker's --slots
-list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy while the guest's CPU
-over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
+to the merge are only Slot:, Job:, Task:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main:
+and Stage: lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, and, for a PR holding a
+Picker merge (#2101) comment, so are its own comments and reviews to the merge (unattended); a malformed state file is
+read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the picker's
+--slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy while the
+guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
 heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
 nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
@@ -238,10 +238,10 @@ METRICS = {
     "factory_pool_recent_branch_without_pr_oldest_seconds": "Age of the oldest such branch whose head commit is "
     "younger than 14 days, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
-    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
-    "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
-    "from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own comments "
-    "and reviews to the merge are such comments too.",
+    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Task:, Grade:, "
+    "Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge "
+    "comments from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own "
+    "comments and reviews to the merge are such comments too.",
     "factory_slot_item_mismatch_total": "Picker slot cycles, free to free, whose closing transition names another "
     "item than the one that launched them.",
     "factory_slot_item_mismatch_info": "1 per picker slot that had such a cycle, labelled with the newest one's "
@@ -266,21 +266,25 @@ EXEMPT = {"needs-owner", "tracking", "epic"}
 SLOT_STATES = ("busy", "free", "stuck")
 ASSIGNABLE = tuple(s for s in ITEM_STATES if s != "hold")
 FOREIGN = ("picker", "timer")
-UNSEEN = (("mergeable", "conflict"), ("review", "merge"))
+UNSEEN = (("review", "merge"),)
 ROWS = [r for r in TABLE.rows if r.machine == "work-item" and (r.state, r.event) not in UNSEEN]
 PAIRS = [(r.state, r.next) for r in ROWS]
 OBSERVED = {(r.state, r.next): r for r in ROWS if r.owner not in FOREIGN
             and r.state != r.next and {r.state, r.next} <= set(ITEM_STATES) and PAIRS.count((r.state, r.next)) == 1}
+CAUSED = {(r.state, r.event, r.next): r for r in ROWS
+          if r.state != r.next and r.next in ("fix", "mergeable") and PAIRS.count((r.state, r.next)) > 1}
 SILENT = set(PAIRS) - {(r.state, r.next) for r in ROWS if r.owner not in FOREIGN}
-SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in OBSERVED.values() else r for r in TABLE.rows))
+SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in (*OBSERVED.values(), *CAUSED.values()) else r
+                                 for r in TABLE.rows))
 FLAT = 0.05
 MACHINE = re.compile(
-    rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence|Done|Freed|Timeout|Prove|Prove-retry|Main):.*|Stage: (?:{'|'.join(STAGES)}))"
+    rf"[ \t]*(?:(?:Slot|Job|Task|Grade|Evidence|Done|Freed|Timeout|Prove|Prove-retry|Main):.*"
+    rf"|Stage: (?:{'|'.join(STAGES)}))"
 )
 PICKED = "Picker merge (#2101)"
 SIGNED = re.compile(r"-- [a-z0-9]+(?:-[a-z0-9]+)*-(?:dev|pi)[0-9]+[ \t]*")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
-REVIEWING = re.compile(r"Slot: (\S+)\nJob: review\s*")
+REVIEWING = re.compile(r"Slot: (\S+)\nJob: review(?:\nTask: \S+)?\s*")
 
 
 @dataclass(frozen=True)
@@ -315,6 +319,7 @@ class Item:
     state: str
     since: float
     limit: float | None
+    cause: str = ""
 
 
 @dataclass(frozen=True)
@@ -673,11 +678,12 @@ def item_key(repo: str, pr: dict[str, Any]) -> str:
 
 
 def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool, before: tuple[str, float] | None = None,
-             now: float | None = None) -> tuple[str, float] | None:
+             now: float | None = None) -> tuple[str, float, str] | None:
     """A 9 or more on the head is fix while GitHub calls the PR CONFLICTING, since the kept fix or else now; UNKNOWN
-    keeps a kept fix of the same run of grades, so GitHub's recomputing moves nothing."""
+    keeps a kept fix of the same run of grades, so GitHub's recomputing moves nothing. The third field is the event that
+    caused a graded state: conflict for a 9 or more held as fix, else grade."""
     if pr.get("mergedAt"):
-        return ("merged_not_live", epoch(pr["mergedAt"])) if awaiting else None
+        return ("merged_not_live", epoch(pr["mergedAt"]), "") if awaiting else None
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
         return None
     head = (pr.get("headRefOid") or "").lower()
@@ -686,18 +692,18 @@ def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool, before: 
         ok = on_head[-1].grade >= 9
         run = list(itertools.takewhile(lambda g: (g.grade >= 9) == ok, reversed(on_head)))
         start = epoch(run[-1].at)
-        kept = before if before is not None and before[0] == "fix" and before[1] >= start else None
+        kept = (*before, "conflict") if before is not None and before[0] == "fix" and before[1] >= start else None
         if ok and pr.get("mergeable") == "CONFLICTING":
-            return kept or ("fix", start if now is None else max(start, now))
+            return kept or ("fix", start if now is None else max(start, now), "conflict")
         if ok and pr.get("mergeable") == "UNKNOWN" and kept:
             return kept
-        return "mergeable" if ok else "fix", start
+        return "mergeable" if ok else "fix", start, "grade"
     pushed = [epoch(n["commit"]["committedDate"]) for n in (pr.get("commits") or {}).get("nodes") or []
               if n["commit"]["oid"].lower() == head and n["commit"].get("committedDate")]
-    return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)])
+    return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)]), ""
 
 
-def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, Any], tuple[str, float] | None]]
+def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, Any], tuple[str, float, str] | None]]
           ) -> dict[str, Item]:
     """Each item of one repository in its one state: an issue (repo#N) by its pool label, overridden by its PR's state
     (the later when several), a PR without a closing issue as repo!N."""
@@ -710,7 +716,7 @@ def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, A
         key = item_key(repo, pr)
         if st[1] >= taken.get(key, -1.0):
             taken[key] = st[1]
-            found[key] = Item(repo, st[0], st[1], limit(st[0], frozenset()))
+            found[key] = Item(repo, st[0], st[1], limit(st[0], frozenset()), st[2])
     return found
 
 
@@ -719,7 +725,8 @@ def settle(state: State, current: dict[str, Item], read: set[str], now: float
     """Fold this run's items of the repositories read into the kept ones: an item that left its state adds the time
     to its next state's start (now when none) to the dwell sum and count and one to each bucket it fits, an item past
     its limit one breach per entry, each marked so no later run counts it again. An unread repository's items stay as
-    they were. Returned to fire once the state is saved: a kept item seen in another state as its OBSERVED row, or an
+    they were. Returned to fire once the state is saved: a kept item seen in another state as the CAUSED row of its
+    cause, else its OBSERVED row, or an
     unmatched `<from>-><to>` unless only the picker or the timer has rows for that pair, the rows of UNSEEN left out;
     a first-seen or vanished item and a moved since give nothing."""
     c, fired = state.counters, list[tuple[str, str, list[str], str]]()
@@ -732,7 +739,7 @@ def settle(state: State, current: dict[str, Item], read: set[str], now: float
             for le in (b for b in DWELL_LE if left - since <= float(b)):
                 c[f"dwell_bucket\t{repo}\t{was}\t{le}"] = c.get(f"dwell_bucket\t{repo}\t{was}\t{le}", 0.0) + 1
         if repo in read and new is not None and new.state != was:
-            r = OBSERVED.get((was, new.state))
+            r = CAUSED.get((was, new.cause, new.state)) or OBSERVED.get((was, new.state))
             if r or (was, new.state) not in SILENT:
                 fired.append((was, r.event if r else f"{was}->{new.state}", [r.guard] if r else [], key))
     for key, it in current.items():
@@ -1134,7 +1141,7 @@ def ready(pr: dict[str, Any], verdicts: list[Grade], held: bool | None) -> float
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
          clone: pathlib.Path, state: State, live_since: float, loop: Loop, held: bool | None = None,
          kept: dict[str, str] | None = None, now: float | None = None,
-         staged: frozenset[str] = frozenset()) -> tuple[str, float] | None:
+         staged: frozenset[str] = frozenset()) -> tuple[str, float, str] | None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),

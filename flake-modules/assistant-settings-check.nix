@@ -46,6 +46,24 @@ let
     (acer.extendModules {
       modules = [ { homelab.assistant.settings.ui.enable_community_sharing = false; } ];
     }).config;
+  rawRating =
+    service:
+    extend {
+      homelab.assistant.settings.ui = {
+        enable_message_rating = true;
+        enable_user_webhooks = true;
+      };
+      systemd.services.assistant = service;
+    };
+  twiceFunction = rawRating (_: {
+    environment = {
+      ENABLE_MESSAGE_RATING = "True";
+      ENABLE_USER_WEBHOOKS = lib.mkIf false "True";
+    };
+  });
+  twiceServiceConfig = rawRating {
+    serviceConfig.Environment = ''"WEBHOOK_NOTE=ENABLE_USER_WEBHOOKS ENABLE_USER_WEBHOOKS=True" ENABLE_MESSAGE_RATING=True'';
+  };
   managedUnion = lib.foldl' (
     acc: keys:
     assert lib.assertMsg (
@@ -67,6 +85,17 @@ in
   config.perSystem =
     { pkgs, system, ... }:
     let
+      twiceSeed =
+        name: form: c:
+        assert lib.assertMsg
+          (
+            lib.any (lib.hasInfix "declares ui.enable_message_rating, whose environment variable ENABLE_MESSAGE_RATING") (
+              failed c
+            )
+            && !(builtins.tryEval c.system.build.toplevel.drvPath).success
+          )
+          "${name}: declaring ui.enable_message_rating while assistant.service sets ENABLE_MESSAGE_RATING raw through ${form} does not fail the twice-declared assertion naming it";
+        pkgs.writeText name "ok";
       managedCheck =
         name: c:
         pkgs.runCommand name
@@ -151,6 +180,12 @@ in
             )
             "assistant-settings-twice-seed: declaring ui.enable_community_sharing, which assistant.service pins raw as ENABLE_COMMUNITY_SHARING, does not fail the twice-declared assertion naming it";
           pkgs.writeText "assistant-settings-twice-seed" "ok";
+        assistant-settings-twice-function-seed =
+          twiceSeed "assistant-settings-twice-function-seed" "a submodule function"
+            twiceFunction;
+        assistant-settings-twice-serviceconfig-seed =
+          twiceSeed "assistant-settings-twice-serviceconfig-seed" "serviceConfig.Environment"
+            twiceServiceConfig;
       };
     };
 }

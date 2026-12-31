@@ -253,7 +253,7 @@ stateDiagram-v2
 | State | Fact that defines it | Owner | Exits (exact cause) | Limit | Measure |
 | --- | --- | --- | --- | --- | --- |
 | off | The picker cannot read the host, or the machine is not `running` | power window, else coordinator | The host is read again. The picker gives it no job and times out no claim on it | none in a power window; else 15 min (choice) | MISSING |
-| exiting | A pane runs `machinectl shell lukas@<slot>`; the claim is closed | picker | The picker runs `/exit` in the pane on every pass and waits 30 s. A pane that will not exit (a dialog is open) stays here | 15 min (choice), then coordinator | MISSING |
+| exiting | A pane runs `machinectl shell lukas@<slot>`; the claim is closed | picker | The picker runs `/exit` in the pane on every pass and waits 30 s; a "Background work is running" dialog gets option 1 with a closing line, option 2 on a timeout (#2523). A pane that will not exit (another dialog is open) stays here | 15 min (choice), then coordinator | MISSING |
 | working | A pane runs the guest shell; the claim is not closed | the slot | A closing line, or `Timeout: <slot>` at 90 min for implement and fix. After `Unparsed:` the picker never exits the pane; the coordinator does | 90 min; review and `Unparsed:` none (MISSING, #1941) | EXISTS: `factory_slots{state="busy"}` |
 | stuck | No pane; `worker_work_entries` above 0; a `Stuck:` line after the latest claim | coordinator | The coordinator starts `worker-reset@<slot>` on the host. The picker retries the units once; a second `Stuck:` line ends the retries | 15 min | EXISTS, by another fact: see below |
 | closing | No pane; entries above 0; the claim is closed; no `Freed:` or `Stuck:` after it | picker | `ssh deploy@<host> sudo -n systemctl start` of `worker-snapshot-<slot>@<repo>-<N>`, `worker-reset@<slot>`, `worker-reset-keep@<slot>`, `container-idle-restart-<slot>`, in that order, then `Freed: <host>-<slot>`. A unit that refuses: `Stuck: <host>-<slot>` with `Unit: <unit>` | one pass; 33 min at worst | MISSING |
@@ -279,8 +279,8 @@ stateDiagram-v2
 | closing | stuck |  | stuck | picker | 2x |
 | stuck | reset |  | free | coordinator |  |
 
-**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>` and
-`Job: implement`, then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
+**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>`,
+`Job: implement` and `Task: <repo>-<N>` (no `Task:` for triage), then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
 `fix`: the same with `Job: fix`. `triage`: the same with `Job: triage`. `host_off`: the host is off or the machine is
 not `running`. `host_read`: the host is read again. `close`: the claim's closing line. `timeout`: `Timeout: <slot>`
 at 90 min, implement and fix claims, and any claim whose pane is gone. `pane_gone`: the pane is gone with no closing line. `pane_exited`: the

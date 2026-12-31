@@ -40,6 +40,7 @@ let
           inherit (inputs.pi-harness) rev;
         };
         openWebui = (inputs.open-webui.overlays.default final { }).open-webui;
+        openWebuiMaps = (inputs.open-webui.overlays.default final { }).open-webui-maps;
         openWebuiSettings = import "${inputs.open-webui}/nix/settings/render.nix" {
           inherit (final) lib formats;
           registry = lib.importJSON "${inputs.open-webui}/nix/settings/v${(lib.importJSON "${inputs.open-webui}/package.json").version}.json";

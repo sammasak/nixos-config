@@ -22,7 +22,7 @@ in
     ./assistant.nix
     ./assistant-github.nix
     ./assistant-search.nix
-    ./assistant-notes-server.nix
+    ./assistant-notes-tool.nix
   ];
 
   config = lib.mkIf cfg.enable (
