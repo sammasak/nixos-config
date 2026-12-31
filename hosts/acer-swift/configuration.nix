@@ -138,7 +138,7 @@ in
           "nix-daemon's builds, which fail and are retried, never the host's services";
       };
     };
-    workers.slots = 2;
+    workers.slots = 3;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "claude-code-skills"
       "knowledge"
@@ -168,6 +168,7 @@ in
         shell = true;
       })
       // lib.genAttrs (map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots)) (_: {
+        memory.reserved = lib.mkForce "1G";
         memory.max = "4G";
       });
   };
@@ -233,6 +234,17 @@ in
         lib.genAttrs (map (n: "container@${n}") (lib.attrNames config.services.devEnvironments.instances))
           (_: {
             serviceConfig.OOMScoreAdjust = 500;
+          });
+    }
+    {
+      services =
+        lib.genAttrs
+          (map (n: "shunt-metrics-guest-dev${toString n}") (lib.range 1 config.sam.workers.slots))
+          (_: {
+            serviceConfig = {
+              Slice = "environments.slice";
+              OOMScoreAdjust = 500;
+            };
           });
     }
     { slices.environments.sliceConfig.MemoryLow = lib.mkForce 0; }
