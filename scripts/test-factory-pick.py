@@ -1457,6 +1457,12 @@ def check_free(tmp):
     check(r.rc == 0 and r.units() == [*IDLE, END, *IDLE] and r.ghwrites() == [stuck] and not r.claims(),
           f"sessions ended but the idle-restart still skipped: Stuck:, no Freed: (#2595) ({r.rc}, {r.mutations()}, "
           f"{r.err[-300:]})")
+    r = run(tmp, {**lingered, "emptied": skipped, "fail": {"ssh": ["stop user.slice"]}}, slots=[slot("dev1")],
+            args=APPLY)
+    check(r.rc == 0 and r.units() == [*IDLE, END] and r.ghwrites() == [
+              ("POST", "repos/o/r/issues/20/comments", "body=Stuck: acer-swift-dev1\nUnit: user.slice@dev1")],
+          f"a refused stop of the guest's user.slice: Stuck: naming it, no restart, no Freed: (#2595) ({r.rc}, "
+          f"{r.mutations()}, {r.err[-300:]})")
     for what, w, e in [("a full work dir", {**lingered, "work": {"acer-swift/dev1": 3}},
                         "ConditionResult=no\nResult=success"),
                        ("a stale skip", lingered, stale)]:

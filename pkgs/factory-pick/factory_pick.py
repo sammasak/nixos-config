@@ -1063,15 +1063,17 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             log(f"pane {step['pane']} is gone, counted as exited")
     elif step["do"] in ("unit", "emptied"):
         ssh = ["ssh", f"deploy@{step['host']}"]
-        lingers = False
+        lingers, unit = False, step["unit"]
         try:
             if step["do"] == "unit":
                 run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
             else:
                 got = shown(ssh, step["unit"])
                 if skipped(got) and step.get("end"):
+                    unit = f"user.slice@{step['machine']}"
                     run([*ssh, "sudo", "-n", "systemctl", f"--machine={step['machine']}", "stop", "user.slice"],
                         STOP_SEC + SSH_SEC)
+                    unit = step["unit"]
                     log(f"{step['unit']}: ~/work is empty and the session left in the guest outlived a pass, "
                         f"stopped user.slice in {step['machine']} (#2595)")
                     run([*ssh, "sudo", "-n", "systemctl", "start", step["unit"]], step["wait"])
@@ -1087,7 +1089,7 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
                 run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", f"body=Lingering: {step['slot']}"])
             raise
         except Failed as e:
-            stuck = f"body=Stuck: {step['slot']}\nUnit: {step['unit']}"
+            stuck = f"body=Stuck: {step['slot']}\nUnit: {unit}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
             raise Stuck(str(e)) from e
     elif step["do"] == "launch":
