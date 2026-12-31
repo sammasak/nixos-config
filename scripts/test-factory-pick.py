@@ -431,7 +431,7 @@ def check_claims(tmp):
           f"({r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
     r = run(tmp, {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", "size:s", "risk:low")]}}, slots=[slot("dev1")],
             args=APPLY)
-    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: implement"),
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/7/comments", "body=Slot: acer-swift-dev1\nJob: implement\nTask: r-7"),
                                          ("POST", "repos/o/r/issues/7/labels", "labels[]=agent:pool-running"),
                                          ("DELETE", "repos/o/r/issues/7/labels/agent%3Apool-ready")]
           and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 7, 7)]]
@@ -449,7 +449,7 @@ def check_claims(tmp):
              "comments": {"o/r#21": reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})"))}}
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments",
-                                          "body=Slot: acer-swift-dev1\nJob: fix")]
+                                          "body=Slot: acer-swift-dev1\nJob: fix\nTask: r-20")]
           and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w1:p1", launch("dev1", "o/r", 20, 21)]],
           f"fix: worker-start's checkout and prompt are the linked issue's "
           f"({r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
@@ -786,7 +786,7 @@ def check_bound(tmp):
           f"three fixes closed with the head unchanged hold the PR and free dev1 ({r.ghwrites()}, {r.err[-200:]})")
     r = run(tmp, {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, sha=OLD_HEAD)]},
                   "comments": {"o/r#21": fixes}}, slots=[slot("dev2")], args=APPLY)
-    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review")],
+    check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-dev2\nJob: review\nTask: r-20")],
           f"fixes that moved the head are not fruitless: the new head is reviewed ({r.claims()}, {r.ghwrites()}, {r.err[-200:]})")
     forged = f"Grade:: 10/10 (head {HEAD}) Grade: 9/10 (head {HEAD})"
     blocked = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2, body="Closes #20")]},
@@ -1358,6 +1358,21 @@ def check_free(tmp):
     r = run(tmp, fix, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and r.units() == FREE, f"a closed fix claim on the PR frees the linked issue's task r-20 "
                                            f"({r.units()}, {r.err[-300:]})")
+    both = {**world, "issues": {"o/r": [issue(20, 1), issue(22, 1)]},
+            "pulls": {"o/r": [pull(21, 2, body="Closes #20\nCloses #22")]}}
+    tasked = [comment(5, "Slot: acer-swift-dev1\nJob: review\nTask: r-22"),
+              comment(6, "Done: acer-swift-dev1\nNext: review")]
+    snap22 = [start("worker-snapshot-dev1@r-22.service"), *FREE[1:]]
+    for what, w, want in [
+            ("the claim names the second issue the PR closes", {**both, "comments": {"o/r#21": tasked}}, snap22),
+            ("the work dir holds one entry beside an old claim with no Task:",
+             {**both, "comments": fix["comments"], "named": {"acer-swift/dev1": ["r-22"]}}, snap22),
+            ("the work dir holds one entry the claim does not name",
+             {**both, "comments": {"o/r#21": tasked}, "named": {"acer-swift/dev1": ["r-20"]}}, FREE),
+            ("an old claim with no Task: and no named entry", {**both, "comments": fix["comments"]}, FREE)]:
+        r = run(tmp, w, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.units() == want, f"a closed review claim on a PR that closes #20 and #22 (#2395), {what}: "
+                                               f"the free snapshots {want[0][-1]} ({r.units()}, {r.err[-300:]})")
     r = run(tmp, world, slots=[slot("dev1")])
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["unit", "unit", "unit", "unit", "emptied", "comment"]
           and not r.mutations(), f"the dry run prints the four units and starts none ({r.plan}, {r.mutations()})")
@@ -1576,6 +1591,16 @@ def check_free(tmp):
           f"a leftover work dir, no pane, no open claim, the slot's last claim a review on a merged PR (msi dev1, "
           f"27 Dec): snapshot of the linked task r-20, reset, keep, idle-restart, then Freed: on the PR, no job this "
           f"tick (#2298) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
+    two = {**left, "pulls": {"o/r": [{**pull(21, 2, ref="assistant/x", body="Closes #20\nCloses #22"), "state": "closed"}]},
+           "comments": {"o/r#21": [comment(5, "Slot: acer-swift-dev1\nJob: review\nTask: r-22"), *review[1:]]}}
+    snap22 = [start("worker-snapshot-dev1@r-22.service"), *FREE[1:]]
+    for what, w, want in [("the claim's Task: r-22", two, snap22),
+                          ("one work entry r-20 the claim does not name", {**two, "named": {"acer-swift/dev1": ["r-20"]}},
+                           FREE)]:
+        r = run(tmp, w, slots=[slot("dev1")], args=APPLY)
+        check(r.rc == 0 and r.units() == want and r.ghwrites() == [freed_on(21)],
+              f"a leftover work dir whose last claim is a review on a merged PR closing #20 and #22, {what}: the free "
+              f"snapshots {want[0][-1]}, never the first closing issue (#2395) ({r.rc}, {r.mutations()}, {r.err[-300:]})")
     closed = {"issues": {"o/r": [issue(20, 1, state="closed"), issue(30, 2, "agent:pool-ready")]},
               "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 2}}
     r = run(tmp, closed, slots=[slot("dev1")], args=APPLY)
@@ -1870,7 +1895,7 @@ def check_fix_done(tmp):
              "comments": {**world["comments"], "o/r#21": [*fix, comment(31, "Freed: acer-swift-dev1")]}}
     for tick in ("next", "one after"):
         r = run(tmp, after, slots=slots, args=APPLY)
-        check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-pi1\nJob: review")]
+        check(r.rc == 0 and r.ghwrites() == [("POST", "repos/o/r/issues/21/comments", "body=Slot: acer-swift-pi1\nJob: review\nTask: r-20")]
               and r.herdrwrites() == [["--machine", "acer-swift", "pane", "run", "w2:p1",
                                        launch("pi1", "o/r", 20, 21, agent="pi", review=True)]] and not r.units(),
               f"the {tick} tick neither reaps nor frees dev1 again and hands the new head to a slot that did not write "

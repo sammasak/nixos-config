@@ -137,7 +137,8 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   `no closing comment` or a quote of its closing comment, such as a worker's `Done: none` and what blocks it: the
   first two non-empty lines as one line, cut at 300 characters, with `Grade:` written `Grade ` so that no reader of
   the PR's comments counts a quoted grade. Removing the hold restarts the count after that comment.
-- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item; then the slot's workspace (labelled
+- **Claim.** A comment `Slot: <host>-<slot>` / `Job: <kind>` on the item, with `Task: <repo>-<N>` (worker-start's
+  `~/work` entry) for every job but triage; then the slot's workspace (labelled
   `<slot>`, created if missing) runs the launch line of [the slot sessions above](#developer-environments-nspawn) for
   `OWNER/REPO N` (the linked issue's N for review and fix, so worker-start's prompt names the issue); then, for
   `implement`, `agent:pool-running` added and `agent:pool-ready` removed. Triage's line has no `worker-start`,
@@ -169,8 +170,9 @@ must be 0; a missing series skips the slot, and a failed query skips every slot 
   in the grammar, then remove the hold.
 - **Free.** In the same pass once that pane has exited (so the issue closing by the PR's merge right after
   cannot orphan the slot, #1890), or on a later pass for a pane that had already exited, and the closed claim (any job) is still the slot's latest, the slot's
-  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`,
-  `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
+  machine is running and its `worker_work_entries` is above 0, the pass starts `worker-snapshot-<slot>@<repo>-<N>`
+  (the reaped pane's task, else the one entry in `~/work`, else the claim's `Task:`; only a claim posted before
+  `Task:` falls back to the linked or first closing issue, #2395), `worker-reset@<slot>`, `worker-reset-keep@<slot>` and `container-idle-restart-<slot>` in that order, each as `ssh
   deploy@<host> sudo -n systemctl start <unit>`, reads that the idle-restart's `ConditionResult` is `yes` and its `Result` is `success` (its condition is an empty
   `~/work`, and a refused reset exits 3, which its unit counts as success; a session or transient unit left in the guest
   skips the wipe with `ConditionResult=no` and `Result=exec-condition`; when that start is this one (its
@@ -285,7 +287,7 @@ The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
 | acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
-| msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
+| msi-ms7758 | 5G, 2 of its 8 threads (`CPUQuota` 200%) | `msi` | about 2.5G; the fleet's builds in nix-daemon and the heavy lanes share heavy.slice's 5G at 2 jobs x 2 cores (400%), so with both swaps 1.5G of its 15.5G stays free and 2 threads idle (asserted in its configuration, #2469) | 2 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 | lenovo-21CB001PMX | 6G, each slot 3G and 400% CPU, at night only | `lenovo` | DNS, ntfy, the picker and the deploys; about 9.4G available at night (29 Dec) | 3 | 2 |
 

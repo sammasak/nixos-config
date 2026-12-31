@@ -71,6 +71,15 @@ for the same host, which names the unit; so it pages alone only for a kill whose
 First: on the host, `journalctl -k --since -1h | grep -i 'killed process'` names the process and its cgroup.
 Do not: raise a `MemoryMax` before the journal shows which unit hit it.
 
+## NodeMemoryAvailableLow
+
+Fires: a host's `node_memory_MemAvailable_bytes` under 1.5 GB for 30 seconds. msi read 0.8 GB, then 1.3 GB, in the
+last minute before its unclean restart of 29 Dec, and under 1.5 GB for 5 minutes before the one of 30 Dec (#2469), with
+no OOM line in its kernel log either time.
+First: `systemd-cgtop -m -n 1` on the host for the cgroup holding it (nix-daemon's builds, on msi in heavy.slice; environments.slice);
+pause that work.
+Do not: kill a slot's work to clear it; pause it.
+
 ## NodeMemoryStalled
 
 Fires: `node:pressure_memory_full:ratio5m` (PSI memory full, every task stalled) over 0.5 for 15 minutes. A host
@@ -597,6 +606,15 @@ First: the Hosts dashboard's temperature panel; check the Pi's fan and airflow.
 Fires: a host's hottest hwmon sensor above 92 °C for 10 minutes, leaving out a sensor whose own critical mark is
 105 °C or more (msi's, which reads about 102 °C through a gate; NodeCpuThrottlingHigh still covers it).
 First: the Hosts dashboard's heat row, temperature; `machinectl list` on the host.
+
+## NodeCoreTemperatureNearTrip
+
+Fires: a host's hottest `platform_coretemp` sensor above 95 °C for 3 minutes, among the sensors
+NodeHwmonTemperatureHigh leaves out (critical mark 105 °C or more: msi's), plus any with no critical mark, which
+then fires both. msi reset uncleanly at
+99 °C on 29 Dec (#2469).
+First: `systemd-cgtop -n 1` and `machinectl list` on the host; pause the build or slot driving it.
+Do not: kill a slot's work to clear it; pause it.
 
 ## NodeCpuThrottlingHigh
 

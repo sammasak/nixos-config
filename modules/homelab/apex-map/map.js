@@ -1,4 +1,4 @@
-import { matches, plannedOn } from "./plan.js";
+import { afterSignIn, matches, plannedOn } from "./plan.js";
 
 const now = new Date();
 const days = (list) => list.split(",").map(Number);
@@ -43,3 +43,15 @@ addEventListener("keydown", (event) => {
     query.focus();
   }
 });
+
+const [first, ...rest] = document.querySelectorAll(".live iframe");
+if (first) {
+  afterSignIn(first, rest, () =>
+    new Promise((done) => {
+      const probe = new Image();
+      probe.onload = () => done(true);
+      probe.onerror = () => done(false);
+      probe.src = new URL("/signed-in.svg", first.src).href;
+    }),
+  );
+}

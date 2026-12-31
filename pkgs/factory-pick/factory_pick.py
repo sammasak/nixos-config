@@ -111,7 +111,7 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
-CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)\s*")
+CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)(?:\nTask: (" + TASK.pattern + r"))?\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
 TRY = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)[ \t]*(?:\nMain: (\S+)[ \t]*)?(?=\n|$)")
@@ -185,6 +185,7 @@ class Claim(NamedTuple):
     slot: str
     job: str
     item: Item
+    task: str = ""
 
 
 @dataclass
@@ -562,7 +563,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 linked[pr.key] = issues[f"{pr.repo}#{int(n)}"]
                 prs.setdefault(linked[pr.key].key, []).append(pr)
                 break
-    claims = [Claim(i, m.group(1), m.group(2), it) for it in items for i, body in it.comments
+    claims = [Claim(i, m.group(1), m.group(2), it, m.group(3) or "") for it in items for i, body in it.comments
               if (m := CLAIM.fullmatch(body))]
     named = {f"{s['host']}-{s['slot']}": s for s in slots}
     busy = {f"{s['host']}-{s['slot']}" for s in slots
@@ -753,7 +754,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 and h.machines.get(s["slot"]) == "running"
                 and entries is not None and not marked(it, c, ("Freed",)) and marked(it, c, ("Stuck",)) < 2):
             return []
-        name, n = task or (it.repo.split("/")[1], str(linked.get(it.key, it).number))
+        left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
+        one = TASK.fullmatch(left[0]) if len(left) == 1 and entries else None
+        given = TASK.fullmatch(c.task)
+        name, n = task or (one.groups() if one else given.groups() if given else (
+            it.repo.split("/")[1], str(linked.get(it.key, it).number)))
         if all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n):
             since = max([it.times.get(i, -math.inf) for i, _ in it.comments if i > c.id]
                         + [it.times.get(c.id, -math.inf)])
@@ -903,8 +908,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if (locked or {}).get((s["host"], s["slot"])):
             continue
         held = max((c for c in claims if c.slot == sid), key=lambda c: c.id, default=None)
-        prior = max([*([held] if held else []), *(Claim(i, m.group(1), m.group(2), it) for it in ended or []
-                                                   for i, b in it.comments
+        prior = max([*([held] if held else []), *(Claim(i, m.group(1), m.group(2), it, m.group(3) or "")
+                                                   for it in ended or [] for i, b in it.comments
                                                    if (m := CLAIM.fullmatch(b)) and m.group(1) == sid)],
                     key=lambda c: c.id, default=None)
         on = h.runs.get(s["slot"], [])
@@ -947,11 +952,14 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         seen = max(((i, m) for i, b in prior.item.comments
                     if i > since and (m := PANE.fullmatch(b)) and m.group(1) == sid), key=lambda x: x[0], default=None)
         left = sorted((entry_names or {}).get((s["host"], s["slot"]), set()))
-        dirs = TASK.fullmatch(left[0]) if freed_at and not seen and entries == 1 and len(left) == 1 else None
-        name = seen[1].group(2) if seen else dirs.group(1) if dirs else prior.item.repo.split("/")[1]
+        dirs = TASK.fullmatch(left[0]) if not seen and entries == 1 and len(left) == 1 else None
+        given = TASK.fullmatch(prior.task) if not freed_at else None
+        name = seen[1].group(2) if seen else dirs.group(1) if dirs else given.group(1) if given else \
+            prior.item.repo.split("/")[1]
         ref = re.fullmatch(rf"pool/{re.escape(name)}-([0-9]+)", prior.item.ref)
-        n = seen[1].group(3) if seen else dirs.group(2) if dirs else "" if freed_at else ref.group(1) if ref else (
-            next(iter(LINK.findall(prior.item.body)), "") if prior.item.pr else str(prior.item.number))
+        n = seen[1].group(3) if seen else dirs.group(2) if dirs else given.group(2) if given else "" if freed_at \
+            else ref.group(1) if ref else (
+                next(iter(LINK.findall(prior.item.body)), "") if prior.item.pr else str(prior.item.number))
         if sum(i > since and b.split("\n", 1)[0] == f"Stuck: {sid}" for i, b in prior.item.comments) >= 2 \
                 or not (all(NAME.fullmatch(x) for x in (s["host"], s["slot"], name)) and ISSUE.fullmatch(n)):
             after = " after its Freed:, no Unmatched: pane and no one named work entry" if freed_at and not seen else ""
@@ -991,11 +999,12 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         kind, it = pick
         taken.add(it.key)
         ctx = {"slot": sid, "job": kind, "item": it.key}
-        body = f"Slot: {sid}\nJob: {kind}"
+        n = linked[it.key].number if it.pr else it.number
+        body = f"Slot: {sid}\nJob: {kind}" + ("" if kind == "triage" else f"\nTask: {it.repo.split('/')[1]}-{n}")
         agent = "pi" if s["slot"].startswith("pi") else "claude"
         command = (TRIAGE_LAUNCH if kind == "triage" else LAUNCH).format(
             agent=agent, user=USER, slot=s["slot"], cmd=CMD[agent], repo=it.repo,
-            flag="--review " if kind == "review" else "", n=linked[it.key].number if it.pr else it.number, m=it.number)
+            flag="--review " if kind == "review" else "", n=n, m=it.number)
         swapped: list[Step] = [{**ctx, "do": "label", "label": RUNNING},
                                {**ctx, "do": "unlabel", "label": READY, "edge": ["work-item", "ready", "implement"]}]
         groups.append([{**ctx, "do": "comment", "body": body, **({"sha": it.sha} if kind == "review" else {})},
@@ -1157,7 +1166,8 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
         run(["gh", "api", "-X", "POST", f"{issue}/labels", "-f", f"labels[]={step['label']}"])
     else:
         posted = run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", f"body={step['body']}"])
-        if step.get("job") == "review" and step["body"] == f"Slot: {step['slot']}\nJob: review" and records:
+        if step.get("job") == "review" and (m := CLAIM.fullmatch(step["body"])) and m.group(1) == step["slot"] \
+                and m.group(2) == "review" and records:
             try:
                 cid = json.loads(posted)["id"]
                 if type(cid) is not int:

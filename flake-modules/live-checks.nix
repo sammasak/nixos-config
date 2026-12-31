@@ -26,6 +26,48 @@ let
       ).stdout
       assert out.splitlines() == ["running"], out
     '';
+  assistantModelsBound = 60;
+  assistantModels =
+    pkgs: ssh: bound: listen:
+    pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
+      import json
+      import shlex
+      import subprocess
+      import sys
+
+      BOUND = ${toString bound}
+      ATTEMPT = BOUND // 6
+      DELAY = BOUND // 12
+      RETRY_TIME = BOUND - ATTEMPT - DELAY
+      IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
+      QUERY = (
+          "import json, sqlite3, sys; "
+          "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
+          "ids = json.loads(sys.argv[1]); "
+          "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
+          "print(json.dumps(rows))"
+      )
+
+
+      def remote(script):
+          return subprocess.run(
+              ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+               f"deploy@{sys.argv[1]}", script],
+              capture_output=True, text=True, timeout=BOUND + 5, check=True,
+          ).stdout
+
+
+      remote("systemctl is-active --quiet assistant.service")
+      rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
+      assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
+      probes = " --next ".join(
+          f"-s -o /dev/null -w {shlex.quote(i + ' %{http_code}' + chr(10))} -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
+          f"-d {shlex.quote(json.dumps({'id': i}))} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
+          for i in IDS
+      )
+      codes = sorted(line.split() for line in remote(f"sudo curl --parallel {probes}").splitlines())
+      assert codes == [[i, "401"] for i in sorted(IDS)], codes
+    '';
 in
 {
   perSystem =
@@ -45,6 +87,22 @@ in
             done
             touch $out
           '';
+        live-check-assistant-models =
+          let
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
+            check = bound: lib.getExe (assistantModels pkgs ssh bound 18095);
+          in
+          pkgs.runCommand "live-check-assistant-models"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.curl
+              ];
+            }
+            ''
+              python3 -I ${../scripts/test-live-check-assistant-models.py} ${check 12} 12 ${check assistantModelsBound} ${toString assistantModelsBound} 18095
+              touch $out
+            '';
       };
     };
 
@@ -104,42 +162,7 @@ in
           ).split()
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
-        assistant-models = pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
-          import json
-          import shlex
-          import subprocess
-          import sys
-
-          IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
-          QUERY = (
-              "import json, sqlite3, sys; "
-              "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
-              "ids = json.loads(sys.argv[1]); "
-              "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
-              "print(json.dumps(rows))"
-          )
-
-
-          def remote(script, timeout=60):
-              p = subprocess.run(
-                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                   f"deploy@{sys.argv[1]}", script],
-                  capture_output=True, text=True, timeout=timeout,
-              )
-              assert p.returncode == 0, (script[:60], p.returncode, p.stdout, p.stderr[-300:])
-              return p.stdout
-
-
-          rows = json.loads(remote(f"systemctl is-active --quiet assistant.service && sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
-          assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
-          probes = " --next ".join(
-              f"-s -o /dev/null -w {shlex.quote(i + ' %{http_code}' + chr(10))} -m 20 --retry 18 --retry-delay 5 --retry-max-time 90 --retry-connrefused -X POST -H 'Content-Type: application/json' "
-              f"-d {shlex.quote(json.dumps({'id': i}))} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
-              for i in IDS
-          )
-          codes = sorted(line.split() for line in remote(f"sudo curl --parallel {probes}", timeout=150).splitlines())
-          assert codes == [[i, "401"] for i in sorted(IDS)], codes
-        '';
+        assistant-models = assistantModels pkgs (lib.getExe' pkgs.openssh "ssh") assistantModelsBound port;
         assistant-maps = pkgs.writers.writePython3Bin "assistant-maps" { flakeIgnore = [ "E501" ]; } ''
           import json
           import shlex
@@ -203,7 +226,10 @@ in
 
           tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
           assert set(json.loads('${builtins.toJSON notes.functions}')) <= set(tools) and "write_file" not in tools, tools
-          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": "${lenovo.config.homelab.assistant.notes.directory}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
+          allowed = rpc("tools/call", {"name": "list_allowed_directories", "arguments": {}})
+          dirs = [line.strip() for line in allowed["content"][0]["text"].split("\n\n")[0].splitlines()[1:] if line.strip()]
+          assert not allowed.get("isError") and len(dirs) == 1, str(allowed)[:300]
+          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": f"{dirs[0]}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
           assert not read.get("isError") and "remember" in json.dumps(read).lower(), str(read)[:300]
           code = remote("curl -s -o /dev/null -w '%{http_code}' -m 10 ${notes.url}; echo \" $?\"").split()
           assert code[-1] == "7", code
