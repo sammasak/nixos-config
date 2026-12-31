@@ -87,6 +87,12 @@ processes in other guests (17 kills on 26 Dec, #2212). So acer's `dev<n>` are ca
 `dev<n>` are capped at 3G with no swap and 400% CPU, in a slice weighted 20 for CPU and IO, below the host's services; its guests resolve through 1.1.1.1, as lenovo's
 firewall admits AdGuard from the LAN and tailscale0 alone. msi
 and asus set none yet.
+A capped guest also bounds each nix evaluator's heap at 5/8 of its `memory.max` (`GC_MAXIMUM_HEAP_SIZE`, set in its
+environment and forced by its nix wrappers, `modules/workers/heavy-lock-wrappers.nix`): an evaluation that cannot fit
+ends in about 30 s with `error: out of memory` instead of a kernel OOM kill (18 in 3 h on acer, 30 Dec, #2579). Under
+acer's 2.5G, every toplevel but acer's own evaluates (asus's peaks at 3.1 GB RSS); acer's fails (5.2 GB RSS unbounded,
+out of memory under 3G); under lenovo's 1.9G, msi's, lenovo's and black-pi's do. A slot leaves the rest to the prove
+step (`prove/pr-plus-main`), which evaluates every touched host on the host.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `memory_max` where the instance has one, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
 ## Picking the next job (factory-pick)
