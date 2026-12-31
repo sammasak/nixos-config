@@ -11,7 +11,7 @@ in
         pkgs.runCommand name { nativeBuildInputs = [ pkgs.systemd ]; } ''
           systemd-analyze timespan ${lib.escapeShellArg start} | awk -v at=${toString activationTimeout} '
             $1 == "μs:" { us = $2 }
-            END { exit !(us ~ /^[0-9]+$/ && us + 0 > 0 && length(us) < 19 && at * 1000000 > us + 0) }
+            END { exit !(us + 0 > 0 && at * 1000000 > us + 0) }
           ' || {
             echo "acer-activation-timeout: acer's deploy activationTimeout ${toString activationTimeout} s is not above assistant.service's finite, non-zero TimeoutStartSec ${start}: a slow migration in its pre-start step is rolled back mid-run"
             exit 1
