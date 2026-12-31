@@ -107,8 +107,8 @@ counted from merged too. A record the journal refuses, or no platform-record on 
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
     before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` first-parent subjects
     from the deployed rev in `gh api` compare from the range start below to STATE/HOST.rev (nothing without an earlier
-    sha or with the same; a compare without the rev is unknown), each with whole `Live-check: NAME` lines (or `NAME. prose`) in its body,
-    every one run and the PR's entry the worst of them (#2619), NAME
+    sha or with the same; a compare without the rev is unknown), each with whole `Live-check: NAME` lines (or
+    `NAME. prose`) in its body, every one run and the PR's entry the worst of them (#2619), NAME
     [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of BASE?rev=REV#liveChecks.HOST names the checks there,
     and each named one builds and runs its mainProgram with TARGET
     under a 300 s timeout (DEPLOY_DUE_LIVE_TIMEOUT). Into STATE/HOST.live, merged by PR: {"N": {"sha", "check",
