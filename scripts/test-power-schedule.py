@@ -93,17 +93,17 @@ for host, us in units.items():
     else:
         check(mine == [], f"{host} has no scheduled poweroff ({mine})")
 
-def next_occurrences(calendar, iterations=2):
+def next_occurrences(calendars, iterations=2, base="2026-11-21 10:00:00"):
     result = subprocess.run(
-        ["systemd-analyze", "calendar", "--base-time=2026-11-21 10:00:00 UTC",
-         f"--iterations={iterations}", calendar],
+        ["systemd-analyze", "calendar", f"--base-time={base} UTC",
+         f"--iterations={iterations}", *([calendars] if isinstance(calendars, str) else calendars)],
         capture_output=True, text=True, check=True, timeout=10,
         env={**os.environ, "TZ": "UTC0", "LC_ALL": "C"},
     )
-    return re.findall(
+    return sorted(set(re.findall(
         r"(?:Next elapse|Iteration #\d+): \w{3} (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC",
         result.stdout,
-    )
+    )))[:iterations]
 
 
 night_start = P["night"]["start"] + ":00"
@@ -115,6 +115,16 @@ check(next_occurrences("Mon-Fri " + P["night"]["start"]) == weekdays,
       "seeded: weekday-only shutdown misses both weekend nights")
 check(next_occurrences(windowed["msi-ms7758"]["off"]) == weekdays,
       "MSI retains its weekday-only shutdown policy")
+check(next_occurrences(windowed["asus-b460m"]["offCalendar"], base="2027-01-09 10:00:00")
+      == [("2027-01-09", night_start), ("2027-01-10", night_start)],
+      "the ASUS poweroff timer still shuts down Saturday and Sunday nights")
+check(next_occurrences(windowed["msi-ms7758"]["offCalendar"], base="2027-01-09 10:00:00")
+      == [("2027-01-11", night_start), ("2027-01-12", night_start)],
+      "the MSI poweroff timer keeps its weekday-only shutdown policy")
+for name, after in [("msi-ms7758", "2027-01-04"), ("asus-b460m", "2027-01-02")]:
+    check(next_occurrences(windowed[name]["offCalendar"], 3, "2026-12-31 19:00:00")
+          == [("2027-01-01", "01:00:00"), ("2027-01-01", night_start), (after, night_start)],
+          f"{name} skips the 31 Dec night start, powers off at 01:00 on 1 Jan 2027, then as before")
 for name, window in windowed.items():
     wake_time = window["wake"].split()[-1] + ":00"
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
