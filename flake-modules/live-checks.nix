@@ -26,6 +26,48 @@ let
       ).stdout
       assert out.splitlines() == ["running"], out
     '';
+  assistantModelsBound = 60;
+  assistantModels =
+    pkgs: ssh: bound: listen:
+    pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
+      import json
+      import shlex
+      import subprocess
+      import sys
+
+      BOUND = ${toString bound}
+      ATTEMPT = BOUND // 6
+      DELAY = BOUND // 12
+      RETRY_TIME = BOUND - ATTEMPT - DELAY
+      IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
+      QUERY = (
+          "import json, sqlite3, sys; "
+          "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
+          "ids = json.loads(sys.argv[1]); "
+          "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
+          "print(json.dumps(rows))"
+      )
+
+
+      def remote(script):
+          return subprocess.run(
+              ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+               f"deploy@{sys.argv[1]}", script],
+              capture_output=True, text=True, timeout=BOUND + 5, check=True,
+          ).stdout
+
+
+      remote("systemctl is-active --quiet assistant.service")
+      rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
+      assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
+      for i in IDS:
+          body = shlex.quote(json.dumps({"id": i}))
+          code = remote(
+              f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
+              f"-d {body} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
+          )
+          assert code == "401", (i, code)
+    '';
 in
 {
   perSystem =
@@ -45,6 +87,22 @@ in
             done
             touch $out
           '';
+        live-check-assistant-models =
+          let
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
+            check = bound: lib.getExe (assistantModels pkgs ssh bound 18095);
+          in
+          pkgs.runCommand "live-check-assistant-models"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.curl
+              ];
+            }
+            ''
+              python3 -I ${../scripts/test-live-check-assistant-models.py} ${check 12} 12 ${check assistantModelsBound} 18095
+              touch $out
+            '';
       };
     };
 
@@ -104,41 +162,7 @@ in
           ).split()
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
-        assistant-models = pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
-          import json
-          import shlex
-          import subprocess
-          import sys
-
-          IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
-          QUERY = (
-              "import json, sqlite3, sys; "
-              "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
-              "ids = json.loads(sys.argv[1]); "
-              "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
-              "print(json.dumps(rows))"
-          )
-
-
-          def remote(script):
-              return subprocess.run(
-                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                   f"deploy@{sys.argv[1]}", script],
-                  capture_output=True, text=True, timeout=150, check=True,
-              ).stdout
-
-
-          remote("systemctl is-active --quiet assistant.service")
-          rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
-          assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
-          for i in IDS:
-              body = shlex.quote(json.dumps({"id": i}))
-              code = remote(
-                  f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m 20 --retry 18 --retry-delay 5 --retry-max-time 90 --retry-connrefused -X POST -H 'Content-Type: application/json' "
-                  f"-d {body} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
-              )
-              assert code == "401", (i, code)
-        '';
+        assistant-models = assistantModels pkgs (lib.getExe' pkgs.openssh "ssh") assistantModelsBound port;
         assistant-maps = pkgs.writers.writePython3Bin "assistant-maps" { flakeIgnore = [ "E501" ]; } ''
           import json
           import shlex
