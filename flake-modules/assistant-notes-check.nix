@@ -48,6 +48,35 @@ let
       homelab.assistant.toolServers.notes.url = lib.mkForce "http://${address "msi-ms7758"}:8098/mcp";
     }
   );
+  rule = "ip daddr ${address "lenovo-21CB001PMX"} tcp dport ${toString listener.port} meta skuid != { root, assistant } reject with tcp reset";
+  tableLines = c: map lib.trim (lib.splitString "\n" c.homelab.assistant.portTable.text);
+  notesRules =
+    c:
+    lib.filter (
+      l:
+      lib.hasInfix "ip daddr ${address "lenovo-21CB001PMX"} " l
+      && lib.hasInfix " ${toString listener.port} " l
+    ) (tableLines c);
+  ruleProblems =
+    c:
+    lib.optional (notesRules c != [ rule ])
+      "acer's assistant-port table holds ${builtins.toJSON (notesRules c)} for the notes listener, not exactly the one rule `${rule}`"
+    ++ lib.optional (
+      c.systemd.services.assistant-port-firewall.serviceConfig.ExecStart
+      != "${lib.getExe acer.pkgs.nftables} -f ${c.homelab.assistant.portTable}"
+      || c.systemd.services.assistant-port-firewall.wantedBy != [ "multi-user.target" ]
+    ) "acer's assistant-port-firewall.service does not load homelab.assistant.portTable at boot";
+  rewritten =
+    f:
+    with' acer {
+      homelab.assistant.portTable = acer.pkgs.writeText "assistant-port.nft" (
+        lib.concatStringsSep "\n" (f (lib.splitString "\n" acer.config.homelab.assistant.portTable.text))
+      );
+    };
+  dropped = rewritten (lib.filter (l: !lib.hasInfix rule l));
+  widened = rewritten (
+    map (lib.replaceStrings [ "{ root, assistant }" ] [ "{ root, assistant, caddy }" ])
+  );
   acerCaps = budget.caps (with' acer { homelab.assistant.github.configFile = lib.mkForce null; });
   githubCaps = budget.caps both;
   test =
@@ -64,6 +93,9 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         assistant-notes-eval =
+          assert lib.assertMsg (ruleProblems acer.config == [ ]) (
+            "assistant-notes-eval: " + lib.concatStringsSep "; " (ruleProblems acer.config)
+          );
           assert lib.assertMsg
             (
               failed acer.config == [ ]
@@ -142,6 +174,17 @@ in
             )
             "assistant-notes-eval-seed: a tool server connection accepts access grants or forwarded cookies, or a LAN tool server no listener admits acer to passes";
           pkgs.writeText "assistant-notes-eval-seed" "ok";
+        assistant-notes-eval-rule-seed =
+          assert lib.assertMsg
+            (
+              lib.any (lib.hasInfix rule) (ruleProblems dropped)
+              && lib.any (lib.hasInfix rule) (ruleProblems widened)
+              &&
+                dropped.systemd.services.assistant-port-firewall.serviceConfig.ExecStart
+                != acer.config.systemd.services.assistant-port-firewall.serviceConfig.ExecStart
+            )
+            "assistant-notes-eval-rule-seed: acer's assistant-port table without the notes listener's rule, or with it admitting caddy too, passes assistant-notes-eval without naming `${rule}`";
+          pkgs.writeText "assistant-notes-eval-rule-seed" "ok";
         assistant-notes-eval-dir-seed =
           assert lib.assertMsg
             (secondDir.systemd.services.assistant-notes.serviceConfig.ExecStart != execStart)
