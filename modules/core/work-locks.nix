@@ -32,8 +32,10 @@ in
   config = {
     assertions = [
       {
-        assertion = heavyLanes == 1 || daemonBytes >= heavyLanes * laneMemory;
-        message = "sam.workLocks.heavyLanes = ${toString heavyLanes}: each lane is budgeted 5G, so nix-daemon's MemoryMax (${daemonMax}) must be at least ${toString (heavyLanes * 5)}G.";
+        assertion =
+          heavyLanes == 1 && config.networking.hostName != config.sam.fleet.builderHelper
+          || daemonBytes >= heavyLanes * laneMemory;
+        message = "sam.workLocks.heavyLanes = ${toString heavyLanes}: each lane is budgeted 5G, so nix-daemon's MemoryMax (${daemonMax}) must be at least ${toString (heavyLanes * 5)}G; on sam.fleet.builderHelper, whose builds for the builder take a lane (modules/core/remote-builds.nix), with one lane too.";
       }
     ];
 

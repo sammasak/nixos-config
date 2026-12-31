@@ -15,17 +15,21 @@ let
   offloads = helping || lib.elem host clients;
   callers =
     lib.optionals (host == builder) clients ++ lib.optionals (host == builderHelper) [ builder ];
-  laneMemory = 5 * 1073741824;
-  daemonMax = toString (config.systemd.services.nix-daemon.serviceConfig.MemoryMax or "");
-  daemonBytes =
-    let
-      m = builtins.match "([0-9]+)([MG])" daemonMax;
-    in
-    if m == null then
-      0
+  daemon = "${config.nix.package}/bin/nix-daemon --stdio";
+  heavyLane = lib.head (
+    import ../workers/heavy-lock-wrappers.nix {
+      inherit (pkgs) writeShellScriptBin;
+      nix = config.nix.package;
+      flock = "${pkgs.util-linux}/bin/flock";
+      logger = "${pkgs.util-linux}/bin/logger";
+    }
+  );
+  serve =
+    n:
+    if host == builderHelper && n == builder then
+      "${pkgs.coreutils}/bin/env HEAVY_LOCK_WAIT_MAX=1 ${heavyLane}/bin/heavy-lane ${daemon}"
     else
-      lib.toInt (builtins.elemAt m 0) * (if builtins.elemAt m 1 == "G" then 1073741824 else 1048576);
-  helperJobs = 1;
+      daemon;
   address = hosts.${target}.address;
   window = if offloads then hosts.${target}.power else null;
   onDuty = hosts.${target}.alwaysOnUntilOwnerSays != null;
@@ -53,14 +57,6 @@ in
         }
       ];
     })
-    (lib.mkIf (host == builderHelper) {
-      assertions = [
-        {
-          assertion = daemonBytes >= helperJobs * laneMemory;
-          message = "modules/core/remote-builds.nix: ${host} is sam.fleet.builderHelper and takes ${toString helperJobs} of ${builder}'s builds at a time, 5G each, so nix-daemon's MemoryMax (${daemonMax}) must be at least ${toString (helperJobs * 5)}G.";
-        }
-      ];
-    })
     (lib.mkIf (callers != [ ]) {
       users.groups.nix-builder = { };
       users.users.nix-builder = {
@@ -71,9 +67,7 @@ in
           n:
           ''restrict,from="${
             lib.concatStringsSep "," ([ hosts.${n}.address ] ++ hosts.${n}.extraAddresses)
-          }",command="${config.nix.package}/bin/nix-daemon --stdio" ${
-            config.programs.ssh.knownHosts.${n}.publicKey
-          }''
+          }",command="${serve n}" ${config.programs.ssh.knownHosts.${n}.publicKey}''
         ) callers;
       };
       nix.settings.trusted-users = [
@@ -98,7 +92,7 @@ in
             sshKey = "/etc/ssh/ssh_host_ed25519_key";
             protocol = "ssh-ng";
             systems = [ "x86_64-linux" ] ++ lib.optional (!helping) "aarch64-linux";
-            maxJobs = if helping then helperJobs else 2;
+            maxJobs = if helping then 1 else 2;
             speedFactor = if helping then 1 else 2;
             supportedFeatures = [
               "benchmark"

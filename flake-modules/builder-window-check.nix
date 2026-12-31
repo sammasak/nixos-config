@@ -128,6 +128,44 @@ in
           "nix-builder-window-close"
         ];
       faketime = "${pkgs.libfaketime}/bin/faketime";
+      cfg = host: config.flake.nixosConfigurations.${host}.config;
+      machines = host: map (m: { inherit (m) hostName maxJobs systems; }) (cfg host).nix.buildMachines;
+      keys = host: (cfg host).users.users.nix-builder.openssh.authorizedKeys.keys;
+      msiAt = (cfg "msi-ms7758").sam.fleet.hosts.msi-ms7758.address;
+      shape = ''
+        [ ${lib.escapeShellArg (builtins.toJSON (machines "msi-ms7758"))} = ${
+          lib.escapeShellArg (
+            builtins.toJSON [
+              {
+                hostName = builder "msi-ms7758";
+                maxJobs = 1;
+                systems = [ "x86_64-linux" ];
+              }
+            ]
+          )
+        } ] || fail "msi: its one build machine is not asus with 1 job and x86_64-linux only (asus emulates no aarch64, and holds one 5G job): ${lib.escapeShellArg (builtins.toJSON (machines "msi-ms7758"))}"
+        ${
+          lib.boolToString (
+            lib.all (m: m.maxJobs == 2 && lib.elem "aarch64-linux" m.systems) (
+              machines "lenovo" ++ machines "acer-swift"
+            )
+          )
+        } || fail "lenovo, acer: msi no longer takes 2 jobs and aarch64-linux"
+        ${
+          lib.boolToString (
+            lib.length (keys "asus-b460m") == 1
+            && lib.all (
+              k:
+              lib.hasPrefix ''restrict,from="${msiAt}",command="'' k
+              && lib.hasInfix "HEAVY_LOCK_WAIT_MAX=1 " k
+              && lib.hasInfix "/bin/heavy-lane " k
+            ) (keys "asus-b460m")
+          )
+        } || fail "asus: msi's nix-builder key is not msi's address alone, or its builds skip asus's heavy lane (heavy-lane, 1 s wait), so they could share nix-daemon's 6G with asus's own heavy job"
+        ${
+          lib.boolToString (!lib.any (lib.hasInfix "heavy-lane") (keys "msi-ms7758"))
+        } || fail "msi: its clients' builds wait on msi's heavy lane"
+      '';
       cases =
         host:
         lib.concatMapStrings (t: ''
@@ -165,6 +203,7 @@ in
           fail() { echo "FAIL $1"; failed=1; }
           ${nc} -lk 127.0.0.1 40022 &
           until ${nc} -z 127.0.0.1 40022; do sleep 0.1; done
+          ${shape}
           for TZ in UTC Europe/Stockholm; do
             export TZ
             ${cases "lenovo"}
@@ -176,7 +215,7 @@ in
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi, msi to asus: open Mon-Fri 11:00-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 11:00 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
+          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi (2 jobs, aarch64 too), msi to asus (1 job, x86_64 only, inside asus's heavy lane): open Mon-Fri 11:00-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 11:00 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
           touch $out
         '';
       };
