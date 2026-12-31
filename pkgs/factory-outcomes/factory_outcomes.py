@@ -997,7 +997,8 @@ def transitions(cursor: str, since: float) -> tuple[list[tuple[float, str]], str
     """(time, MESSAGE) of each line factory-pick.service wrote after the journal cursor (since `since` without one)
     and the cursor of the last entry read, the old one when none; None when journalctl fails or prints
     what is not JSON."""
-    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "_SYSTEMD_USER_UNIT=factory-pick.service",
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "--output-fields=MESSAGE", "--grep=result=transition",
+           "_SYSTEMD_USER_UNIT=factory-pick.service",
            f"--after-cursor={cursor}" if cursor else f"--since=@{int(since)}"]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 30))
