@@ -147,6 +147,43 @@ in
             (secondDir.systemd.services.assistant-notes.serviceConfig.ExecStart != execStart)
             "assistant-notes-eval-dir-seed: a second allowed directory in assistant-notes' start command passes the exact ExecStart comparison";
           pkgs.writeText "assistant-notes-eval-dir-seed" "ok";
+        live-check-assistant-notes =
+          let
+            ssh = pkgs.writers.writePython3 "ssh" { flakeIgnore = [ "E501" ]; } ''
+              import json
+              import os
+              import shlex
+              import sys
+
+              args = shlex.split(sys.argv[-1])
+              if "-d" not in args:
+                  print("000 7")
+                  sys.exit(0)
+              call = json.loads(args[args.index("-d") + 1])
+              dirs = [d for d in os.environ["DIRS"].split(",") if d]
+              tool = call["params"].get("name")
+              if call["method"] == "tools/list":
+                  result = {"tools": [{"name": n} for n in json.loads('${builtins.toJSON acer.config.homelab.assistant.toolServers.notes.functions}') + ["list_allowed_directories"]]}
+              elif tool == "list_allowed_directories":
+                  result = {"content": [{"type": "text", "text": "Allowed directories:\n" + "\n".join(dirs)}]}
+              elif any(call["params"]["arguments"]["path"].startswith(d + "/") for d in dirs) and not os.environ.get("UNREADABLE"):
+                  result = {"content": [{"type": "text", "text": "Opt-in remember me"}]}
+              else:
+                  result = {"content": [{"type": "text", "text": "Access denied - path outside allowed directories"}], "isError": True}
+              print("event: message\ndata: " + json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}))
+            '';
+          in
+          pkgs.runCommand "live-check-assistant-notes" { } ''
+            cp ${lib.getExe config.flake.liveChecks.acer-swift.assistant-notes} check
+            chmod +w check
+            substituteInPlace check --replace-fail ${lib.getExe' pkgs.openssh "ssh"} ${ssh}
+            DIRS=/nix/store/00000000000000000000000000000000-assistant-notes ${pkgs.python3.interpreter} check host
+            DIRS=/nix/store/11111111111111111111111111111111-assistant-notes ${pkgs.python3.interpreter} check host
+            for env in DIRS= DIRS=/nix/store/a-assistant-notes,/var "DIRS=/nix/store/a-assistant-notes UNREADABLE=1"; do
+              if env $env ${pkgs.python3.interpreter} check host; then exit 1; fi
+            done
+            touch $out
+          '';
         assistant-notes-vm = test { };
         assistant-notes-vm-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-notes-vm-seed";

@@ -30,6 +30,24 @@ let
         "vocabulary.txt" = "sha256-NM4/4cUEECez+NQpEicJk/mG28S7NM8n+VHjSh5FORM=";
       }
   );
+  settings = {
+    ui = {
+      enable_login_form = false;
+      default_user_role = "pending";
+    };
+    ldap.enable = false;
+    oauth = {
+      enable_role_mapping = true;
+      roles_claim = "groups";
+      enable_signup = true;
+      merge_accounts_by_email = false;
+      provider_name = "Authentik";
+      client_id = "open-webui";
+      scopes = "openid email profile";
+      provider_url = "https://auth.${domain}/application/o/open-webui/.well-known/openid-configuration";
+      redirect_uri = "${url}/oauth/oidc/callback";
+    };
+  };
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
@@ -53,30 +71,18 @@ let
     ENABLE_OPENAI_API = "True";
     OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.sam.fleet.listeners.gateway-api.port}/v1";
     ENABLE_SIGNUP = "False";
-    ENABLE_LOGIN_FORM = "False";
     ENABLE_PASSWORD_AUTH = "False";
-    ENABLE_LDAP = "False";
     WEBUI_AUTH = "True";
     ENABLE_INITIAL_ADMIN_SIGNUP = "False";
     ENABLE_API_KEYS = "False";
     ENABLE_COMMUNITY_SHARING = "False";
     ENABLE_ADMIN_CHAT_ACCESS = "False";
     ENABLE_BEARER_SESSIONS = "False";
-    DEFAULT_USER_ROLE = "pending";
     WEBUI_ADMIN_EMAIL = "bootstrap@assistant.invalid";
     WEBUI_ADMIN_NAME = "Bootstrap, never signs in";
     WEBUI_ADMIN_PASSWORD = "unused-password-sign-in-is-off";
-    ENABLE_OAUTH_ROLE_MANAGEMENT = "True";
-    OAUTH_ROLES_CLAIM = "groups";
     OAUTH_ADMIN_ROLES = "assistant-owners";
     OAUTH_ALLOWED_ROLES = "";
-    ENABLE_OAUTH_SIGNUP = "True";
-    OAUTH_MERGE_ACCOUNTS_BY_EMAIL = "False";
-    OAUTH_PROVIDER_NAME = "Authentik";
-    OAUTH_CLIENT_ID = "open-webui";
-    OAUTH_SCOPES = "openid email profile";
-    OPENID_PROVIDER_URL = "https://auth.${domain}/application/o/open-webui/.well-known/openid-configuration";
-    OPENID_REDIRECT_URI = "${url}/oauth/oidc/callback";
     ACCESS_TOKEN_MAX_AGE = "5m";
     BROWSER_SESSION_MAX_AGE = "12h";
     SESSION_MAX_AGE = "1d";
@@ -125,6 +131,12 @@ let
     WHISPER_COMPUTE_TYPE = "int8";
     AUDIO_REALTIME_ENABLED = "False";
   };
+  expected =
+    pinned
+    // (pkgs.openWebuiSettings.render {
+      inherit settings;
+      secretFiles = { };
+    }).environment;
   connection =
     name: s:
     {
@@ -168,6 +180,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-settings.nix
     ./assistant-tools.nix
   ];
 
@@ -241,6 +254,8 @@ in
       group = "assistant";
     };
     users.groups.assistant = { };
+
+    homelab.assistant = { inherit settings; };
 
     homelab.sqliteBackups.assistant = {
       database = "${data}/webui.db";
@@ -325,9 +340,9 @@ in
         message = "homelab.assistant: secretsFile and gatewayKeyFile must lie outside the Nix store.";
       }
       {
-        assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
+        assertion = lib.all (n: env.${n} or null == expected.${n}) (lib.attrNames expected);
         message = "homelab.assistant: assistant.service's environment overrides a pinned Open WebUI setting: ${
-          toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
+          toString (lib.filter (n: env.${n} or null != expected.${n}) (lib.attrNames expected))
         }.";
       }
       {

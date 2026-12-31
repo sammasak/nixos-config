@@ -354,7 +354,7 @@ with tempfile.TemporaryDirectory() as t:
                 f.write_text(text)
         gh_runs.unlink(missing_ok=True)
         q = prove(tmp, "nixos-config", bare, [31], [])
-        return (q.returncode, [r.rsplit(" ", 1)[1] for r in gh_runs.read_text().splitlines()] if gh_runs.exists()
+        return (q.returncode, re.findall(r"live=\S+(?: fallback=\S+)?", gh_runs.read_text()) if gh_runs.exists()
                 else [], [ln for ln in q.stdout.splitlines() if ln.startswith(("live:", "hosts:"))])
 
     svc = "live=ok:" + __import__("hashlib").sha256(b"svc").hexdigest()[:8]
@@ -381,6 +381,31 @@ with tempfile.TemporaryDirectory() as t:
             check(what, got[2][0], "hosts: 2/2 toplevel drvPaths evaluated, changed: a b")
             continue
         check(what, described(body, checks), want)
+    (tmp / "main-b-fails").touch()
+    for what, checks, want in [
+            ("a Live-check one changed host declares falls back to host-healthy on the other changed host",
+             '{"a": ["svc", "host-healthy"], "b": ["host-healthy"]}',
+             (0, [f"{svc} fallback=1"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a b", "live: a: svc",
+                                       "live: b: host-healthy (fallback: the Live-check names another changed "
+                                       "host's check)"])),
+            ("a changed host declaring no host-healthy gets no fallback", '{"a": ["svc"], "b": ["other"]}',
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a b", "live: a: svc",
+                                             "live: b: no Live-check: line names a check liveChecks.b declares"])),
+            ("no fallback when no changed host declares the Live-check", '{"a": ["host-healthy"], "b": ["host-healthy"]}',
+             (0, [svc.replace("ok", "no")], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a b",
+                                             "live: a: no Live-check: line names a check liveChecks.a declares",
+                                             "live: b: no Live-check: line names a check liveChecks.b declares"]))]:
+        check(what, described("Live-check: svc\n", checks), want)
+    (tmp / "main-b-fails").unlink()
+    spec = importlib.util.spec_from_file_location("prove_pr", SCRIPT)
+    prove_pr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(prove_pr)
+    prove_pr.DEADLINE = time.monotonic() + 600
+    replies = iter(["Live-check: svc\n", '{"a": ["svc"], "b": ["host-healthy"], "c": ["other"]}'])
+    prove_pr.subprocess = type("S", (), {"run": staticmethod(lambda *_, **__: subprocess.CompletedProcess(
+        [], 0, next(replies), "")), "SubprocessError": subprocess.SubprocessError})
+    check("a third changed host with neither the Live-check nor host-healthy keeps live=no beside a fallback",
+          prove_pr.live(tmp, "nixos-config", 31, 60, ["a", "b", "c"]), svc[5:].replace("ok", "no") + " fallback=1")
     Path(f"{gh_body}-fail").touch()
     check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
           ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])
@@ -400,8 +425,48 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", prose, [32], [])
     check("a prose-only tree evaluates no host and posts hosts=0/0",
-          (p.returncode, "toplevel drvPaths" in p.stdout, gh_runs.read_text().rstrip().endswith(" hosts=0/0")
+          (p.returncode, "toplevel drvPaths" in p.stdout, gh_runs.read_text().rstrip().endswith(" hosts=0/0 live=ok:e3b0c442")
            if gh_runs.exists() else None), (0, False, True))
+    top_runs = tmp / "top-runs"
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        "echo '[\"lenovo\", \"acer-swift\", \"black-pi\"]';;\n*definitionsWithLocations*) echo '[]';;\n"
+        f"*git+file*toplevel.drvPath*) echo /nix/store/a.drv;;\n*toplevel.drvPath*) echo \"$*\" >> {top_runs}; "
+        "echo /nix/store/a.drv;;\nesac\nexit 0\n")
+    table = ("{\n  configurations.nixos = {\n    lenovo = { hostDir = \"lenovo-21CB001PMX\"; roles = [ ]; };\n"
+             "    acer-swift = { roles = [ ]; };\n    black-pi = { roles = [ ]; };\n  };\n}\n")
+    lenovo, every = "hosts/lenovo-21CB001PMX/configuration.nix", ["lenovo", "acer-swift", "black-pi"]
+    for n, (what, files, want) in enumerate([
+            ("tests, check modules, test scripts, the glue ratchet and .github reach no host: hosts=0/0, live=ok",
+             ["tests/x.nix", "flake-modules/x-check.nix", "scripts/test-x.py", "scripts/glue-ratchet/x.allow",
+              ".github/x.yml"], []),
+            ("a file under one host's own directory evaluates that host's configuration name alone", [lenovo],
+             ["lenovo"]),
+            ("a module file evaluates every host", ["modules/x.nix"], every),
+            ("docs Markdown the tree's notes read evaluates every host", ["docs/factory-states.md"], every),
+            ("a mix of docs and a module evaluates every host", ["docs/factory-states.md", "modules/x.nix"], every),
+            ("a mix of a test file and a module evaluates every host", ["tests/x.nix", "modules/x.nix"], every),
+            ("a host-directory file and a shared file evaluate every host", [lenovo, "modules/x.nix"], every),
+            ("a host whose directory is its name evaluates alone", ["hosts/acer-swift/configuration.nix"],
+             ["acer-swift"]),
+            ("files under two host directories evaluate every host", [lenovo, "hosts/acer-swift/configuration.nix"],
+             every),
+            ("a host's ssh_known_hosts, which every host reads, evaluates every host",
+             ["hosts/lenovo-21CB001PMX/ssh_known_hosts"], every),
+            ("a host directory another host's module names evaluates every host", ["hosts/black-pi/x.pub"], every)],
+            start=81):
+        reached, _ = remote(tmp, f"reach{n}", {"scripts/lint_ratchet.py": "print('glue')\n", "flake-modules/hosts.nix": table,
+                                           "modules/pin.nix": "{ pinned = ../hosts/black-pi/x.pub; }\n"},
+                         {n: {f: "1\n" for f in files}})
+        gh_runs.unlink(missing_ok=True)
+        top_runs.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", reached, [n], [])
+        evaluated = re.findall(r"nixosConfigurations\.([\w-]+)\.", top_runs.read_text()) if top_runs.exists() else []
+        check(what, (p.returncode, evaluated, re.findall(r" (hosts=\d+/\d+ live=\w+)", gh_runs.read_text())
+                     if gh_runs.exists() else None, len(re.findall(r"^hosts chosen: .+: (.*)$", p.stdout, re.M)),
+                     "single: push-eval skipped, no PR changes flake.nix or flake.lock" in p.stdout),
+              (0, want, [f"hosts={len(want)}/{len(want)} live=ok"], 1, True))
+    (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}exit 0\n")
     gh_fail.touch()
     p = prove(tmp, "nixos-config", bare, [31], [])
     gh_fail.unlink()
