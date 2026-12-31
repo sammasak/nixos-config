@@ -3,9 +3,9 @@
 a small bound and PRODUCTION the one deploy-due runs, both with an ssh that runs the remote command here. A listener
 that appears within the bound and answers 401 passes; no listener, one that accepts and hangs, an ssh that hangs, and
 a 200, 403 or 500 answer fail within the bound; PRODUCTION's curl worst case stays within 60 s, it sends every preset
-in one parallel curl, and its ssh calls times their timeout stay under 300 s (nixos-config#2451).
+in one parallel curl, and its ssh calls times a hung call's duration stay under 300 s (nixos-config#2451).
 
-Usage: test-live-check-assistant-models.py SCALED SCALED_BOUND PRODUCTION PRODUCTION_BOUND PORT
+Usage: test-live-check-assistant-models.py SCALED SCALED_BOUND PRODUCTION PORT
 """
 
 import http.server
@@ -75,8 +75,7 @@ def run(script, mode, env):
 
 
 def main():
-    scaled, bound, production, production_bound, port = (sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4]),
-                                                     int(sys.argv[5]))
+    scaled, bound, production, port = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
     tmp = Path(tempfile.mkdtemp())
     fake = tmp / "ssh"
     fake.write_text(f"#!{sys.executable}\n{FAKE}")
@@ -137,8 +136,9 @@ def main():
     check("production check runs its deletes", rc == 0 and len(ids) > 0, f"rc={rc} {len(ids)}")
     check("production check sends every preset in one curl", len(curls) == 1 and len(transfers) == len(ids),
           f"{len(curls)} {len(transfers)} {len(ids)}")
-    check("production ssh calls times their timeout under 300 s for five presets",
-          len(calls) * (production_bound + 5) < 300, f"{len(calls)} calls")
+    rc, hung_call = run(production, "hang", env)
+    check("production ssh calls times a hung call under 300 s for any preset count",
+          rc != 0 and len(calls) * hung_call < 300, f"{len(calls)} calls x {hung_call:.1f}s")
     for argv in transfers:
         flag = {a: argv[i + 1] for i, a in enumerate(argv[:-1]) if a.startswith("-")}
         worst = int(flag["--retry-max-time"]) + int(flag["--retry-delay"]) + int(flag["-m"])

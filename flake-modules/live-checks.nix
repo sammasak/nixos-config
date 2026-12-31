@@ -100,7 +100,7 @@ in
               ];
             }
             ''
-              python3 -I ${../scripts/test-live-check-assistant-models.py} ${check 12} 12 ${check assistantModelsBound} ${toString assistantModelsBound} 18095
+              python3 -I ${../scripts/test-live-check-assistant-models.py} ${check 12} 12 ${check assistantModelsBound} 18095
               touch $out
             '';
       };
