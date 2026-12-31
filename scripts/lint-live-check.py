@@ -5,13 +5,13 @@
 
 The changed paths are `git diff --name-only REF...HEAD` (REF defaults to origin/main). A path under hosts/, modules/,
 pkgs/ or lib/, or flake.nix, flake.lock or flake-modules/hosts.nix, changes a host; such a PR needs a whole line
-`Live-check: <name>`. Exit 1 naming the first such path when it has none, 2 on a usage or git failure."""
+`Live-check: <name>`, or `<name>.` and prose after it. Exit 1 naming the first such path when it has none, 2 on a usage or git failure."""
 
 import re
 import subprocess
 import sys
 
-LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.M)
+LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.M)
 FILES = ("flake.nix", "flake.lock", "flake-modules/hosts.nix")
 DIRS = ("hosts/", "modules/", "pkgs/", "lib/")
 

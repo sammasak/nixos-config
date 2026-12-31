@@ -107,7 +107,7 @@ counted from merged too. A record the journal refuses, or no platform-record on 
 deploy-due --live HOST --flake BASE --target TARGET --github OWNER/NAME -- NIX...
     before --record: the PRs first deployed, `Merge pull request #N from` and squash `... (#N)` first-parent subjects
     from the deployed rev in `gh api` compare from the range start below to STATE/HOST.rev (nothing without an earlier
-    sha or with the same; a compare without the rev is unknown), each with whole `Live-check: NAME` lines in its body,
+    sha or with the same; a compare without the rev is unknown), each with whole `Live-check: NAME` lines (or `NAME. prose`) in its body,
     every one run and the PR's entry the worst of them (#2619), NAME
     [a-z0-9][a-z0-9-]*, only an attribute name: one evaluation of BASE?rev=REV#liveChecks.HOST names the checks there,
     and each named one builds and runs its mainProgram with TARGET
@@ -162,7 +162,7 @@ LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STORE = "/nix/store/"
 MERGE = re.compile(r"^Merge pull request #([0-9]+) from |.* \(#([0-9]+)\)$")
-LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
+LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 LIVE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LIVE_ANY = re.compile(r"^[ \t]*[*_]*[ \t]*live-check[*_ \t]*:.*$", re.MULTILINE | re.IGNORECASE)
 LIVE_TIMEOUT = int(os.environ.get("DEPLOY_DUE_LIVE_TIMEOUT", "300"))

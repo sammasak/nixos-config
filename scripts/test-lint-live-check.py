@@ -1,6 +1,6 @@
 """scripts/lint-live-check.py on a scratch git repo: a hosts/, modules/, pkgs/, lib/, flake.nix, flake.lock or
 flake-modules/hosts.nix change fails without a whole `Live-check: <name>` line and passes with one, a malformed, empty,
-quoted or trailing-junk line fails, a docs-only or other flake-modules/ change passes with none, and a base git cannot
+quoted or trailing-junk line fails (a period and prose after the name passes), a docs-only or other flake-modules/ change passes with none, and a base git cannot
 resolve exits 2.
 Run: python3 scripts/test-lint-live-check.py LINT_LIVE_CHECK_PY"""
 
@@ -32,6 +32,8 @@ CASES = [
     ("flake-modules/hosts.nix change, no line", "flake-modules/hosts.nix", "Fixes it.\n", 1),
     ("another flake-modules/ change, no line", "flake-modules/a.nix", "Fixes it.\n", 0),
     ("trailing junk", "modules/a.nix", "Live-check: x; junk\n", 1),
+    ("a name, a period and prose", "modules/a.nix", "Live-check: dns-resolves. Nothing moves at run time.\n", 0),
+    ("a period glued to junk", "modules/a.nix", "Live-check: x.y\n", 1),
 ]
 
 with tempfile.TemporaryDirectory() as d:

@@ -990,7 +990,10 @@ def main():
                 ("Live-check: bad\nLive-check: broken", None, ("fail", "bad,broken"), None, ["bad", "broken"]),
                 ("Live-check: broken\n**Live-check:** x", None, ("unknown", "broken"), None, ["broken"]),
                 ("Live-check: good\nLive-check: speech", None, ("pass", "good"), None, ["good"]),
-                ("Live-check: good\n**Live-check:** bad", None, ("unknown", "good"), "line", ["good"])]:
+                ("Live-check: good\n**Live-check:** bad", None, ("unknown", "good"), "line", ["good"]),
+                ("Live-check: good. Nothing moves at run time.\nLive-check: bad.\n", None, ("fail", "good,bad"), None,
+                 ["bad", "good"]),
+                ("Live-check: good\nLive-check: bad.x", None, ("unknown", "good"), "line", ["good"])]:
             rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("two lines (#33)"),
                                                  FAKE_GH_BODIES=json.dumps({"33": body}),
                                                  FAKE_LIVE=json.dumps(live or fixture), FAKE_LIVE_ELSEWHERE='["speech"]')
