@@ -217,9 +217,17 @@ METRICS = {
     "issue that ran (not review fix rounds).",
     "factory_triage_relabels": "Triage verdicts corrected in the last --days days: a class label swapped for another "
     "after a pool label, or ready to hold before running.",
-    "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki up to its merge, by type.",
-    "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
-    "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
+    "factory_pr_tokens": "Tokens of a merged PR by type: the sum of its slot jobs, else its Session: lines' events.",
+    "factory_pr_cost_usd": "Estimated USD cost of a merged PR: the sum of its slot jobs, else its Session: lines'.",
+    "factory_pr_tokens_unknown": "1 per merged PR whose tokens or cost are not all known (no slot job and no Session: "
+                                 "line, or one of them unread), else 0.",
+    "factory_task_tokens": "Tokens of one slot job (Slot:/Job: claim to its Freed:, Timeout: or signed Done:) on a "
+                           "merged or closed PR, from its slot's api_request events in Loki, by role, model and type.",
+    "factory_task_cost_usd": "Estimated USD cost of one slot job on a merged or closed PR, by role and model.",
+    "factory_task_rounds": "Slot jobs (implement, review, fix, triage) claimed on a merged or closed PR.",
+    "factory_task_tokens_unknown": "1 when a PR with slot jobs has a job whose tokens or cost Loki did not answer.",
+    "factory_role_tokens_24h": "Tokens of every harness session in the last 24 h by role: coordinator, pane or slot.",
+    "factory_role_cost_usd_24h": "Estimated USD cost of every harness session in the last 24 h by role and host.",
     "factory_state_items": "Items in each state now.",
     "factory_state_oldest_seconds": "Age in its state of the oldest item in each state, 0 when none.",
     "factory_state_breaches_total": "Entries into a state that passed its limit.",
@@ -1205,6 +1213,7 @@ def main(argv: list[str] | None = None) -> int:
     loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)), epoch(a.await_since),
                 batches(clone, lines or []))
     merged: list[tuple[str, str, float, list[str]]] = []
+    jobbed: list[pr_tokens.Task] = []
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
@@ -1242,6 +1251,7 @@ def main(argv: list[str] | None = None) -> int:
         if repo != a.deploy_repo:
             unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
                               for n in nodes if n.get("mergedAt")]
+        jobbed += pr_tokens.tasks(repo, nodes, item_key)
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
@@ -1308,8 +1318,12 @@ def main(argv: list[str] | None = None) -> int:
             if locked and repo in locked:
                 out.add("factory_pin_behind_seconds", behind(locked[repo], done, now.timestamp()), repo=repo)
     if a.loki:
+        whole, priced = pr_tokens.export_tasks(out.add, a.loki, jobbed, DEADLINE[0] - 80,
+                                               pathlib.Path(a.state) / "task-tokens.json", now.timestamp())
         whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
-                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
+                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp(), frozenset(priced)) and whole
+        whole = pr_tokens.export_roles(out.add, a.loki, pathlib.Path(a.state) / "role-tokens.json", DEADLINE[0] - 20,
+                                       now.timestamp()) and whole
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     day = now.timestamp() - 86400
     for repo in sorted(pulled):

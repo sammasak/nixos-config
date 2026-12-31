@@ -146,6 +146,13 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   `Session:` lines' whole session up to the merge, so they are per session: exact for a slot that runs one session per
   issue, while a long-lived pane that did several jobs in one session gives each PR naming it the whole session
   (skills#278 reads 207.88 USD).
+  Per task (#2497): each picker job, from its `Slot: <host>-<worker>` / `Job: <role>` claim to that slot's `Freed:`,
+  `Timeout:` or signed `Done:` (else the PR's end), is summed from the slot's own api_request events (`host_name`
+  and `worker`) into `factory_task_tokens` and `factory_task_cost_usd` by role, model, harness and slot, with
+  `outcome` merged or closed and `factory_task_rounds` per PR; a merged PR with jobs takes its `factory_pr_*` from
+  their sum, and every merged PR writes `factory_pr_tokens_unknown`, so its mean is the unknown share.
+  `factory_role_tokens_24h` and `factory_role_cost_usd_24h` price the last 24 h of every session as coordinator
+  (`worker=coordinator`), pane (no worker) or slot.
 - Work (`work.json`, #1226): what is queued, what shipped and what is live, from exporters only (no model call).
   Rows planned in #1226 and not built yet: usage, lanes, goals. Series per row:
   - Queue: `shipping_queue_issue_age_days{repo,issue,label}`.
