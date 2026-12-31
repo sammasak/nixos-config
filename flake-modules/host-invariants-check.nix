@@ -746,6 +746,11 @@ in
                 }).config;
           in
           assert daemonBound "msi-ms7758" "5G";
+          assert x "msi-ms7758 imports build-bounds.nix" (
+            lib.any (
+              f: lib.hasSuffix "hosts/msi-ms7758/build-bounds.nix" (toString f)
+            ) hosts.msi-ms7758.options.assertions.files
+          );
           assert x "msi-ms7758 fails no assertion (${toString (failing c)})" (failing c == [ ]);
           assert x "the bounds alone, as msi sets them, fail no assertion" (bounds { } { } { } == [ ]);
           assert x "seeded: heavy.slice at the morning gate's 9G fails" (
