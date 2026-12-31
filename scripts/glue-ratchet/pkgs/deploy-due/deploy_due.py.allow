@@ -2,3 +2,6 @@ python	426	#2073	the per-host deploy unit condition and record, now with a resul
 python	+34	#2111	the delivery transition events: each deploy-due record point fires one factory-transition line through platform-record transition (#2138); retire with its base row
 python	+41	#2346	the last verified sha kept in STATE/HOST.verified and the deploy record's prev, landed on main over its ceiling; retire with its base row
 python	+28	#2151	the staged boot's pre-boot sha kept in STATE/HOST.boot and STATE/HOST.booted, and the live checks of its PRs run once after the boot; retire with its base row
+python	+21	#2600	the lines main held over the ceiling at 8ccf620b (550 against 529), counted here so the next row is honest; retire with its base row
+python	+12	#2600	the bounded build on lenovo while the builder window is closed: the --needs walk from the one evaluation, at most 12 derivations and none heavy; retire with its base row, or when black-pi deploys from a cache that builds aarch64 around the clock
+python	+7	#2600	the extra-platforms hand-off from the bounded --needs pass to --run in STATE/HOST.emulate, so lenovo emulates aarch64 only on that path; retire with its base row

@@ -8,7 +8,9 @@ let
   inherit (config.flake.nixosConfigurations.acer-swift.pkgs) openWebui;
   acer = config.flake.nixosConfigurations.acer-swift;
   inherit (acer.config.homelab.assistant) speech port models;
-  inherit (acer.config.homelab.assistant.toolServers) maps;
+  inherit (acer.config.homelab.assistant.toolServers) maps notes;
+  lenovo = config.flake.nixosConfigurations.lenovo;
+  notesListener = lenovo.config.sam.fleet.listeners.assistant-notes;
   database = "${acer.config.systemd.services.assistant.environment.DATA_DIR}/webui.db";
   runForks = lib.attrNames (lib.filterAttrs (_: f: f.run) (import ../lib/forks.nix).forks);
   hostHealthy =
@@ -23,6 +25,48 @@ let
           capture_output=True, text=True, timeout=60, check=False,
       ).stdout
       assert out.splitlines() == ["running"], out
+    '';
+  assistantModelsBound = 60;
+  assistantModels =
+    pkgs: ssh: bound: listen:
+    pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
+      import json
+      import shlex
+      import subprocess
+      import sys
+
+      BOUND = ${toString bound}
+      ATTEMPT = BOUND // 6
+      DELAY = BOUND // 12
+      RETRY_TIME = BOUND - ATTEMPT - DELAY
+      IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
+      QUERY = (
+          "import json, sqlite3, sys; "
+          "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
+          "ids = json.loads(sys.argv[1]); "
+          "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
+          "print(json.dumps(rows))"
+      )
+
+
+      def remote(script):
+          return subprocess.run(
+              ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+               f"deploy@{sys.argv[1]}", script],
+              capture_output=True, text=True, timeout=BOUND + 5, check=True,
+          ).stdout
+
+
+      remote("systemctl is-active --quiet assistant.service")
+      rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
+      assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
+      for i in IDS:
+          body = shlex.quote(json.dumps({"id": i}))
+          code = remote(
+              f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
+              f"-d {body} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
+          )
+          assert code == "401", (i, code)
     '';
 in
 {
@@ -43,6 +87,22 @@ in
             done
             touch $out
           '';
+        live-check-assistant-models =
+          let
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
+            check = bound: lib.getExe (assistantModels pkgs ssh bound 18095);
+          in
+          pkgs.runCommand "live-check-assistant-models"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.curl
+              ];
+            }
+            ''
+              python3 -I ${../scripts/test-live-check-assistant-models.py} ${check 12} 12 ${check assistantModelsBound} 18095
+              touch $out
+            '';
       };
     };
 
@@ -102,41 +162,7 @@ in
           ).split()
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
-        assistant-models = pkgs.writers.writePython3Bin "assistant-models" { flakeIgnore = [ "E501" ]; } ''
-          import json
-          import shlex
-          import subprocess
-          import sys
-
-          IDS = json.loads('${builtins.toJSON (lib.attrNames models)}')
-          QUERY = (
-              "import json, sqlite3, sys; "
-              "db = sqlite3.connect('file:${database}?mode=ro', uri=True); "
-              "ids = json.loads(sys.argv[1]); "
-              "rows = db.execute('SELECT id, is_active, json_extract(meta, \\'$.managed_by\\') FROM model WHERE id IN (%s)' % ','.join('?' * len(ids)), ids).fetchall(); "
-              "print(json.dumps(rows))"
-          )
-
-
-          def remote(script):
-              return subprocess.run(
-                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                   f"deploy@{sys.argv[1]}", script],
-                  capture_output=True, text=True, timeout=60, check=True,
-              ).stdout
-
-
-          remote("systemctl is-active --quiet assistant.service")
-          rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
-          assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
-          for i in IDS:
-              body = shlex.quote(json.dumps({"id": i}))
-              code = remote(
-                  f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m 20 -X POST -H 'Content-Type: application/json' "
-                  f"-d {body} http://127.0.0.1:${toString port}/api/v1/models/model/delete"
-              )
-              assert code == "401", (i, code)
-        '';
+        assistant-models = assistantModels pkgs (lib.getExe' pkgs.openssh "ssh") assistantModelsBound port;
         assistant-maps = pkgs.writers.writePython3Bin "assistant-maps" { flakeIgnore = [ "E501" ]; } ''
           import json
           import shlex
@@ -172,8 +198,61 @@ in
           ).split()
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
+        assistant-notes = pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
+          import json
+          import shlex
+          import subprocess
+          import sys
+
+
+          def remote(script):
+              return subprocess.run(
+                  ["${lib.getExe' pkgs.openssh "ssh"}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                   f"deploy@{sys.argv[1]}", script],
+                  capture_output=True, text=True, timeout=60, check=True,
+              ).stdout
+
+
+          def rpc(method, params):
+              body = shlex.quote(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+              out = remote(
+                  "sudo curl -fsS -m 20 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "
+                  f"-H 'MCP-Protocol-Version: 2025-06-18' -d {body} ${notes.url}"
+              )
+              if "data:" in out:
+                  out = "\n".join(line[5:] for line in out.splitlines() if line.startswith("data:"))
+              return json.loads(out)["result"]
+
+
+          tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
+          assert set(json.loads('${builtins.toJSON notes.functions}')) <= set(tools) and "write_file" not in tools, tools
+          allowed = rpc("tools/call", {"name": "list_allowed_directories", "arguments": {}})
+          dirs = [line.strip() for line in allowed["content"][0]["text"].split("\n\n")[0].splitlines()[1:] if line.strip()]
+          assert not allowed.get("isError") and len(dirs) == 1, str(allowed)[:300]
+          read = rpc("tools/call", {"name": "read_text_file", "arguments": {"path": f"{dirs[0]}/nixos-config/docs/adr/0102-authentik-opt-in-remember-me.md"}})
+          assert not read.get("isError") and "remember" in json.dumps(read).lower(), str(read)[:300]
+          code = remote("curl -s -o /dev/null -w '%{http_code}' -m 10 ${notes.url}; echo \" $?\"").split()
+          assert code[-1] == "7", code
+        '';
       };
       lenovo = {
+        assistant-notes = pkgs.writers.writePython3Bin "assistant-notes" { flakeIgnore = [ "E501" ]; } ''
+          import subprocess
+
+
+          def run(*argv):
+              return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=True).stdout
+
+
+          SYSTEMCTL = "${lib.getExe' pkgs.systemd "systemctl"}"
+          run(SYSTEMCTL, "is-active", "--quiet", "assistant-notes.service")
+          listen = [line.split()[3] for line in run("${lib.getExe' pkgs.iproute2 "ss"}", "-Htln", "sport = :${toString notesListener.port}").splitlines()]
+          assert listen == ["${
+            lenovo.config.sam.fleet.hosts.${notesListener.host}.address
+          }:${toString notesListener.port}"], listen
+          peak, cap = (run(SYSTEMCTL, "show", "-P", p, "assistant-notes.slice").strip() for p in ("MemoryPeak", "MemoryMax"))
+          assert int(peak) < int(cap) * 9 // 10, (peak, cap)
+        '';
         inherit host-healthy;
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
