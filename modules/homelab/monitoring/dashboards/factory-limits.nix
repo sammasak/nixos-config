@@ -117,6 +117,12 @@ let
   claimed =
     state: base: kind:
     code state "${toString base} + 2 * (${unassigned state} == bool 0) + (${freeSlots kind} > bool 0) * (${unassigned state} > bool 0)";
+  holder = lib.concatStringsSep " " [
+    "max by (node, slot) (worker_heavy_lock_open{${job}} == 1"
+    ''unless on (node, slot) label_replace(worker_heavy_lock_waiters{${job}} > 0, "slot", "$1", "waiter", "(.+)")''
+    "and on (node) node:heavy_lock_held == 1)"
+    ''or on (node) label_replace(node:heavy_lock_held == 1, "slot", "not a slot", "", "")''
+  ];
   lockWaiters = "(sum(worker_heavy_lock_waiters{${job}}) or sum(worker_heavy_lock_held{${job}}) * 0)";
   awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
   deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
@@ -446,7 +452,6 @@ in
             | --- | --- |
             | The plan's token limit for Claude Code and Codex, and how much of it is used | no exporter reads it: **limit not known**. Claude Code's status line caches its five-hour and seven-day use in `~/.cache/claude-code/rate-limits.json` (docs/claude-usage.md); an exporter could read that |
             | GitHub API rate left | factory-outcomes |
-            | Who holds the heavy lock | worker-metrics (it writes held or not, who waits, and per slot whether the slot has the lock open, held or waited for) |
             | Why an item is on hold | factory-outcomes |
             | Changes with no issue (unlinked) | factory-outcomes |
             | Cost of Codex and gateway tokens | the harness telemetry |
@@ -561,6 +566,9 @@ in
           [ "node" ]
           ++ map (r: "Value #${r}") [
             "A"
+          ]
+          ++ [ "slot" ]
+          ++ map (r: "Value #${r}") [
             "B"
             "C"
             "D"
@@ -609,13 +617,14 @@ in
         ]
       )
       (sheet "Heavy lock and slots per host"
-        "The heavy lock lets one heavy build run per host. Held now, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do. Who holds the lock is not exported."
+        "The heavy lock lets one heavy build run per host. Held now and by which worker slot, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do."
         (grid 0 30 16 6)
         [
           (table "A" "max by (node) (node:heavy_lock_held)")
           (table "B" "max by (node) (node:heavy_lock_held:ratio1h)")
           (table "C" "max by (node) (node:heavy_lock_waiters)")
           (table "D" "max by (node) (node:heavy_lock_wait_seconds)")
+          (table "H" holder)
           (table "E" ''label_replace(sum by (host) (factory_slots{${job},state="busy"}), "node", "$1", "host", "(.*)")'')
           (table "F" ''label_replace(sum by (host) (factory_slots{${job},state="stuck"}), "node", "$1", "host", "(.*)")'')
           (table "G" ''label_replace(sum by (host) (factory_slots{${job}}), "node", "$1", "host", "(.*)")'')
@@ -624,6 +633,9 @@ in
           [ "node" ]
           ++ map (r: "Value #${r}") [
             "A"
+          ]
+          ++ [ "slot" ]
+          ++ map (r: "Value #${r}") [
             "B"
             "C"
             "D"
@@ -635,6 +647,11 @@ in
         [
           (byName "node" [ (prop "displayName" "Host") ])
           (byName "host" [ (prop "custom.hidden" true) ])
+          (byName "Value #H" [ (prop "custom.hidden" true) ])
+          (byName "slot" [
+            (prop "displayName" "Held by")
+            (prop "description" "The worker slot that holds the lock: one with the lock file open and no request waiting for it. \"not a slot\" is a build started on the host itself, outside every slot; empty when the lock is free.")
+          ])
           (measure "Value #A" "Lock" "Whether a heavy build holds the host's lock now." "none" [
             coloured
             (prop "mappings" [
