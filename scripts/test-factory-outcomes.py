@@ -192,6 +192,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
                 "factory_repo_paused", "factory_slot_host_deployed_info", "factory_pr_stage"}
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
+CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -690,10 +691,11 @@ def check_states(fo, exe):
              "done": [*claimed, (4, "Done: acer-swift-pi1\nNext: review\n\n-- acer-swift-pi1")],
              "timeout": [*claimed, (4, "Timeout: acer-swift-pi1")],
              "other-timeout": [*claimed, (5, "Slot: acer-swift-dev2\nJob: review"), (4, "Timeout: acer-swift-dev2")],
-             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")]}
+             "implement": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-dev1\nJob: implement")],
+             "tasked": [(8, f"Grade: 9/10 (head {head})"), (6, "Slot: acer-swift-pi1\nJob: review\nTask: r-9")]}
     got = {k: fo.ready(pr(27, comments=c) | {"mergeable": "MERGEABLE"}, good, False) for k, c in cases.items()}
     check(got == {"open": None, "own-open": None, "done": now - 300, "timeout": now - 300, "other-timeout": None,
-                  "implement": now - 300},
+                  "implement": now - 300, "tasked": None},
           f"a 9 on the head is not ready while a review claim (Slot:/Job: review) on the PR has no Done: or Timeout: of "
           f"its slot after it, its own reviewer's included; the same PR after Done: or the picker's Timeout: is ready, "
           f"another slot's Timeout: closes no claim and a claim of another job blocks nothing ({got})")
@@ -757,9 +759,10 @@ def check_states(fo, exe):
              pr(33, merged=4, comments=machine), pr(34, issue=9, on_issue=machine),
              pr(35, issue=9, merged=4, on_issue=[*machine, (10, "Grade: 9/10 (head " + head + ")\nAlso fix x.")]),
              pr(36, issue=9, merged=4, on_issue=[*machine, (10, "> Slot: acer-swift-dev1")]),
-             pr(37, issue=9, merged=4, on_issue=machine[2:])]
+             pr(37, issue=9, merged=4, on_issue=machine[2:]),
+             pr(38, issue=9, merged=4, on_issue=[machine[0], (50, machine[1][1] + "\nTask: r-9"), *machine[2:]])]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, False, True, False, False, False, False, False], f"unattended: merged with a closing issue "
+    check(got == [True, False, True, False, False, False, False, False, True], f"unattended: merged with a closing issue "
           f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
           f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
     sha = "c" * 40
@@ -1043,15 +1046,25 @@ def check_containment(fo, d, shas):
     check(got == [False, False, False, None], f"only a lower-case hex sha reaches git, never a ref or an option ({got})")
 
 
-FAKE_JOURNAL = """import os, sys
+FAKE_JOURNAL = """import json, os, re, sys
 args = sys.argv[1:]
 log = os.environ.get("JOURNAL_ARGS")
 if log:
     open(log, "a").write(" ".join(args) + "\\n")
 src = os.environ.get("JOURNAL")
 if src == "fail":
-    sys.exit(1)
-sys.stdout.write(open(src).read() if src else "")
+    sys.exit("journalctl: fake failure")
+lines = open(src).read().splitlines(keepends=True) if src else []
+after = [a.split("=", 1)[1] for a in args if a.startswith("--after-cursor=")]
+if after:
+    marks = [i for i, line in enumerate(lines) if '"__CURSOR": "' + after[0] + '"' in line]
+    lines = lines[marks[0] + 1:] if marks else lines
+grep = [a.split("=", 1)[1] for a in args if a.startswith("--grep=")]
+if grep:
+    lines = [line for line in lines if line.strip() and re.search(grep[0], json.loads(line).get("MESSAGE", ""))]
+    if not lines:
+        sys.exit(1)
+sys.stdout.write("".join(lines))
 """
 
 
@@ -1527,6 +1540,87 @@ def check_clone_paths(fo, tmp, src):
           f"a clone whose rename into place fails is a failed source, not a crashed run ({got!r})")
 
 
+def cycle_problems(fo):
+    """fo.cycle over the slot-cycles fixture: acer-swift-dev1's cycle carries one item, msi-ms7758-dev2's launches
+    nixos-config#2287 and closes on nixos-config#2283, an unmatched line, a work-item line, a picker log line, a close
+    with no open cycle and msi-ms7758-dev1's second launch, which replaces its first, count nothing."""
+    state = fo.State({}, set())
+    entries = [json.loads(line) for line in (FIXTURES / "slot-cycles.jsonl").read_text().splitlines()]
+    fo.cycle(state, [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries])
+    got = (state.counters, state.mismatched, state.cycles)
+    want = ({"mismatch\tmsi-ms7758-dev2": 1.0}, {"msi-ms7758-dev2": ("nixos-config#2287", "nixos-config#2283", 1797760860.0)},
+            {})
+    return [] if got == want else [got]
+
+
+def check_slot_cycles(exe, fo, tmp):
+    """#2388, through the CLI on a fake journalctl: two slot cycles, one with a single item and one with two, give 0
+    and 1 on factory_slot_item_mismatch_total, the second's items and start on the info series; the picker's user unit
+    is read since --await-since, then after the stored cursor, so a rerun counts nothing again; a failed journalctl
+    marks picker-journal failed and keeps the counts; a cycle opened in one run and closed in the next counts."""
+    state, out, args = tmp / "cycles-state", tmp / "out" / "cycles.prom", tmp / "cycles-args.log"
+    state.mkdir()
+    open_close = tmp / "cycles-split.jsonl"
+    total, info, failed = "factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info", \
+        "factory_outcomes_source_failed"
+
+    def once(journal):
+        r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "nixos-config",
+                more={"JOURNAL": str(journal), "JOURNAL_ARGS": str(args)})
+        rows = series(out.read_text() if out.exists() else "")
+        return r, {k: v for k, v in rows.items() if k.startswith("factory_slot_item_mismatch")
+                   or k == key(failed, source="picker-journal")}
+
+    def want(n=1, split=0, bad=0):
+        return {**{key(total, host=h, slot=s): 0 for h in ("acer-swift", "msi-ms7758") for s in ("dev1", "dev2")},
+                key(total, host="msi-ms7758", slot="dev2"): n, key(total, host="acer-swift", slot="dev2"): split,
+                key(info, host="msi-ms7758", slot="dev2", launched="nixos-config#2287", closed="nixos-config#2283",
+                    start="2026-12-20T10:01:00Z"): 1,
+                **({key(info, host="acer-swift", slot="dev2", launched="skills#1", closed="skills#2",
+                        start="2026-12-20T12:00:00Z"): 1} if split else {}),
+                key(failed, source="picker-journal"): bad}
+
+    r, got = once(FIXTURES / "slot-cycles.jsonl")
+    calls = args.read_text().splitlines() if args.exists() else []
+    check(r.returncode == 0 and got == want() and any("_SYSTEMD_USER_UNIT=factory-pick.service" in c
+                                                       and "--since=@1797811200" in c and "--grep=result=transition" in c
+                                                       and "--output-fields=MESSAGE" in c for c in calls),
+          f"a cycle with one item gives 0 and one with two gives 1, with both items and its start on the info series, "
+          f"read from the picker's user unit since --await-since ({got}, {calls}, {r.stderr[-300:]})")
+    args.unlink(missing_ok=True)
+    r, got = once(FIXTURES / "slot-cycles.jsonl")
+    calls = args.read_text().splitlines() if args.exists() else []
+    check(r.returncode == 0 and got == want() and any("--after-cursor=c14" in c for c in calls),
+          f"a rerun reads after the stored cursor and counts nothing again ({got}, {calls}, {r.stderr[-300:]})")
+    r, got = once(FIXTURES / "slot-cycles.jsonl")
+    check(r.returncode == 0 and got == want() and "picker journal" not in r.stderr,
+          f"a rerun with nothing new after the cursor, where journalctl --grep exits 1 with no output, leaves "
+          f"picker-journal source_failed at 0 ({got}, {r.stderr[-300:]})")
+    r, got = once("fail")
+    check(r.returncode == 0 and got == want(bad=1) and "picker journal" in r.stderr,
+          f"a failed journalctl marks picker-journal failed and keeps the counts and info ({got}, {r.stderr[-300:]})")
+    line = '{{"MESSAGE": "factory-transition machine=slot from={} to={} event={} item={} slot=acer-swift-dev2 by=picker ' \
+           'result=transition", "__CURSOR": "{}", "__REALTIME_TIMESTAMP": "{}"}}\n'
+    open_close.write_text((FIXTURES / "slot-cycles.jsonl").read_text()
+                          + line.format("free", "working", "review", "skills#1", "d1", 1797768000000000))
+    r, got = once(open_close)
+    check(r.returncode == 0 and got == want(), f"a launch alone counts nothing ({got}, {r.stderr[-300:]})")
+    open_close.write_text(open_close.read_text() + line.format("exiting", "free", "free", "skills#2", "d2",
+                                                               1797771600000000))
+    r, got = once(open_close)
+    check(r.returncode == 0 and got == want(split=1),
+          f"a cycle opened in one run and closed on another item in the next counts 1 ({got}, {r.stderr[-300:]})")
+    bad = cycle_problems(fo)
+    check(bad == [], f"cycle over the fixture lines ({bad})")
+    for anchor, mutant in (("if item != launched:", "if True:"),
+                           ('if f.get("result") != "transition" or', "if"),
+                           ("launched, start = state.cycles.pop(sid)", "launched, start = state.cycles[sid]"),
+                           ('elif f.get("to") == "free" and sid in state.cycles:', 'elif sid in state.cycles:'),
+                           ("state.cycles[sid] = (item, at)", "state.cycles.setdefault(sid, (item, at))")):
+        mut = cycle_problems(variant(exe, "factory_outcomes.py", anchor, mutant))
+        check(mut != [], f"mutant: {anchor} made {mutant} fails cycle_problems ({mut})")
+
+
 def check_deadline(exe, tmp):
     """--deadline-seconds on the CLI, over check_run's fixtures, records and clone: a fake gh and git on PATH log each
     call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page (GH_SLEEP_ISSUES, if set, per issues page) or GIT_SLEEP per git call whose op
@@ -1629,14 +1723,14 @@ def check_deadline(exe, tmp):
         rcs.append((r.returncode, r.stderr[-200:]))
         texts.append(out.read_text() if out.exists() else None)
     rows = series(texts[0] or "")
-    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS
     own = {k for k in rows if k.startswith("factory_outcomes_")}
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
         | {key("factory_outcomes_deploy_unknown", host=h) for h in ("acer-swift", "msi-ms7758", "black-pi", "lenovo")} \
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source=f"{s}-branches") for s in ("nixos-config", "skills", "herman")} \
-        | {key(failed, source="flake-lock")} | {key(failed, source="deploy-journal")} \
+        | {key(failed, source="flake-lock")} | {key(failed, source="deploy-journal")} | {key(failed, source="picker-journal")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
@@ -2364,6 +2458,7 @@ def main():
         check_strangers(exe, tmp, src, shas)
         check_deadline(exe, tmp)
         check_branches(exe, tmp)
+        check_slot_cycles(exe, fo, tmp)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)

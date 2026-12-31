@@ -117,7 +117,7 @@ let
   claimed =
     state: base: kind:
     code state "${toString base} + 2 * (${unassigned state} == bool 0) + (${freeSlots kind} > bool 0) * (${unassigned state} > bool 0)";
-  lockWaiters = "(sum(worker_heavy_lock_waiters{${job}}) or sum(worker_heavy_lock_held{${job}}) * 0)";
+  lockWaiters = "(sum(max by (node) (sum by (node, lane) (worker_heavy_lock_waiters{${job}}))) or sum(worker_heavy_lock_held{${job}}) * 0)";
   awaiting = "factory_pr_awaiting_live_timestamp_seconds{${mine}}";
   deployed = "factory_pr_deployed_timestamp_seconds{${mine}}";
   notLive = ''sum(factory_state_items{${mine},state="merged_not_live"})'';
@@ -446,7 +446,6 @@ in
             | --- | --- |
             | The plan's token limit for Claude Code and Codex, and how much of it is used | no exporter reads it: **limit not known**. Claude Code's status line caches its five-hour and seven-day use in `~/.cache/claude-code/rate-limits.json` (docs/claude-usage.md); an exporter could read that |
             | GitHub API rate left | factory-outcomes |
-            | Who holds the heavy lock | worker-metrics (it writes held or not, who waits, and per slot whether the slot has the lock open, held or waited for) |
             | Why an item is on hold | factory-outcomes |
             | Changes with no issue (unlinked) | factory-outcomes |
             | Cost of Codex and gateway tokens | the harness telemetry |
@@ -609,13 +608,14 @@ in
         ]
       )
       (sheet "Heavy lock and slots per host"
-        "The heavy lock lets one heavy build run per host. Held now, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do. Who holds the lock is not exported."
+        "The heavy lock lets one heavy build run per lane, and a host has one lane or more (sam.workLocks.heavyLanes, 1 on every host today). Held now (on any lane) and by which worker slots, the share of the last hour it was held, how many requests wait for it and how long the oldest has waited; then the host's worker slots by what they do."
         (grid 0 30 16 6)
         [
           (table "A" "max by (node) (node:heavy_lock_held)")
           (table "B" "max by (node) (node:heavy_lock_held:ratio1h)")
           (table "C" "max by (node) (node:heavy_lock_waiters)")
           (table "D" "max by (node) (node:heavy_lock_wait_seconds)")
+          (table "H" "max by (node, slot) (node:heavy_lock_holder)")
           (table "E" ''label_replace(sum by (host) (factory_slots{${job},state="busy"}), "node", "$1", "host", "(.*)")'')
           (table "F" ''label_replace(sum by (host) (factory_slots{${job},state="stuck"}), "node", "$1", "host", "(.*)")'')
           (table "G" ''label_replace(sum by (host) (factory_slots{${job}}), "node", "$1", "host", "(.*)")'')
@@ -624,6 +624,9 @@ in
           [ "node" ]
           ++ map (r: "Value #${r}") [
             "A"
+          ]
+          ++ [ "slot" ]
+          ++ map (r: "Value #${r}") [
             "B"
             "C"
             "D"
@@ -635,7 +638,12 @@ in
         [
           (byName "node" [ (prop "displayName" "Host") ])
           (byName "host" [ (prop "custom.hidden" true) ])
-          (measure "Value #A" "Lock" "Whether a heavy build holds the host's lock now." "none" [
+          (byName "Value #H" [ (prop "custom.hidden" true) ])
+          (byName "slot" [
+            (prop "displayName" "Held by")
+            (prop "description" "The worker slot that holds a lane: each slot with a lane's lock file open and no request waiting for one, a row per slot when two lanes are held. \"not known\" (one row) when more lanes are held than slots can be named: a build started on the host outside every slot, a holding slot that also has a request waiting, one slot holding two lanes, or a slot whose lock data is missing. \"free\" when the lock is free; \"no data\" when the host's lock is not exported.")
+          ])
+          (measure "Value #A" "Lock" "Whether a heavy build holds one of the host's lanes now." "none" [
             coloured
             (prop "mappings" [
               {

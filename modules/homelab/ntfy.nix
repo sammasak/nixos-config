@@ -9,6 +9,7 @@ let
   fleetTopics = import ./ntfy-topics.nix;
   anonymousReads = [
     "homelab-alerts"
+    "homelab-coordinator"
     "homelab-improvements"
     "homelab-owner"
     "homelab-urgent"

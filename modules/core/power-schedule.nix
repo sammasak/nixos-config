@@ -164,7 +164,7 @@ in
           description = "Scheduled work-hours shutdown of ${prefix host}";
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = own.off;
+            OnCalendar = own.offCalendar;
             Persistent = false;
           };
         };

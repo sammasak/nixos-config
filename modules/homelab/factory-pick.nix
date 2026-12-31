@@ -93,11 +93,15 @@ let
           }
         else
           window config.sam.fleet.hosts.${m.label};
-      kinds = [
-        "implement"
-        "review"
-        "fix"
-      ];
+      kinds =
+        if m.label == "asus-b460m" then
+          [ "light-review" ]
+        else
+          [
+            "implement"
+            "review"
+            "fix"
+          ];
     }) (lib.filter (lib.hasPrefix "dev") (shells.${m.label} or [ ]))
   ) config.sam.herdr.machines;
 in
@@ -105,8 +109,8 @@ in
   options.homelab.factoryPick.slotsFile = lib.mkOption {
     type = lib.types.path;
     readOnly = true;
-    default = pkgs.writeText "factory-pick-slots.json" (builtins.toJSON slots);
-    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus's dev1 alone, which holds no GPU device, under the 4G cap of its environments.slice, and the picker's own host's slots in the fleet's night alone";
+    default = builtins.toFile "factory-pick-slots.json" (builtins.toJSON slots);
+    defaultText = lib.literalMD "the dev slots of `sam.herdr.machines`, a host with a power window's carrying it as days, wake and off for the picker to read only inside it, asus's dev1 alone, which holds no GPU device, under its own 2G cap in the 4G of its environments.slice, too small for a host evaluation, for light-review alone (#2624), and the picker's own host's slots in the fleet's night alone";
     description = "The slots the picker serves, as JSON; factory-outcomes counts these alone.";
   };
 

@@ -428,8 +428,58 @@ in
                 ]
               ) (lib.attrNames c.services.devEnvironments.instances);
             gpuFree = c: !lib.any (p: builtins.match ".*(nvidia|/dri|opengl-driver).*" p != null) (gpuPaths c);
+            units = lib.mapAttrs (
+              n: _: c.systemd.services."container@${n}".serviceConfig
+            ) c.services.devEnvironments.instances;
+            reserves = lib.foldl' (s: u: s + bytes u.MemoryMin) 0 (lib.attrValues units);
+            sized =
+              units:
+              lib.all (
+                u:
+                bytes (u.MemoryMax or null) != null
+                && bytes u.MemoryMin <= bytes u.MemoryMax
+                && bytes u.MemoryMax + reserves - bytes u.MemoryMin <= pool.MemoryMax
+                && bytes u.MemorySwapMax * 4 <= bytes u.MemoryMax
+                && !(u ? MemoryHigh)
+              ) (lib.attrValues units);
+            picked = builtins.fromJSON (builtins.readFile hosts.lenovo.config.homelab.factoryPick.slotsFile);
+            routed =
+              picked: units:
+              lib.all (
+                s:
+                s.host != "asus-b460m"
+                || units ? ${s.slot} && bytes units.${s.slot}.MemoryMax >= 6 * GiB
+                || s.kinds == [ "light-review" ]
+              ) picked;
+            covered = picked: lib.any (s: s.host == "asus-b460m") picked && routed picked units;
           in
           assert x "asus's RAM assertion holds" (!fails msg c);
+          assert x
+            "every asus slot (${toString (lib.attrNames units)}) is killed at its own MemoryMax, which with every other instance's reserve fits in the pool, as acer's are (#2522)"
+            (
+              units ? dev1 && lib.all (u: u.Slice == "environments.slice") (lib.attrValues units) && sized units
+            );
+          assert x "seeded: a 3G dev1 cap beside dev2's 2G reserve overfills the 4G pool" (
+            !sized (
+              units
+              // {
+                dev1 = units.dev1 // {
+                  MemoryMax = 3 * GiB;
+                };
+              }
+            )
+          );
+          assert x
+            "an asus slot the picker serves (${
+              builtins.toJSON (lib.filter (s: s.host == "asus-b460m") picked)
+            }) capped under the 6G one host evaluation needs (#2522) takes light-review alone, a review whose proof evaluates no host (#2624)"
+            (covered picked);
+          assert x "seeded: a slots file with no asus slot is caught" (
+            !covered (lib.filter (s: s.host != "asus-b460m") picked)
+          );
+          assert x "seeded: a review kind on asus's 2G dev1 is caught" (
+            !routed (map (s: s // { kinds = [ "review" ]; }) picked) units
+          );
           assert x "user.slice is throttled before its 2G cap" (
             user.MemoryHigh < user.MemoryMax && user.MemoryMax == 2 * GiB
           );
@@ -718,7 +768,58 @@ in
           pkgs.writeText "build-bounds-acer-swift" "";
 
         build-bounds-msi-ms7758 =
-          assert daemonBound "msi-ms7758" "11G";
+          let
+            c = hosts.msi-ms7758.config;
+            x = expect "build-bounds-msi-ms7758";
+            caps = "the memory caps that can all be full at once";
+            threads = "take more than 6 of its 8 threads";
+            bounds =
+              daemon: heavy: pool:
+              failing
+                (lib.evalModules {
+                  modules = [
+                    ../hosts/msi-ms7758/build-bounds.nix
+                    {
+                      options = {
+                        assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; };
+                        systemd = lib.mkOption { type = lib.types.anything; };
+                      };
+                      config.systemd = {
+                        services.nix-daemon.serviceConfig = c.systemd.services.nix-daemon.serviceConfig // daemon;
+                        slices = {
+                          heavy.sliceConfig = c.systemd.slices.heavy.sliceConfig // heavy;
+                          environments.sliceConfig = c.systemd.slices.environments.sliceConfig // pool;
+                        };
+                      };
+                    }
+                  ];
+                }).config;
+          in
+          assert daemonBound "msi-ms7758" "5G";
+          assert x "msi-ms7758 imports build-bounds.nix" (
+            lib.any (
+              f: lib.hasSuffix "hosts/msi-ms7758/build-bounds.nix" (toString f)
+            ) hosts.msi-ms7758.options.assertions.files
+          );
+          assert x "msi-ms7758 fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "the bounds alone, as msi sets them, fail no assertion" (bounds { } { } { } == [ ]);
+          assert x "seeded: heavy.slice at the morning gate's 9G fails" (
+            lib.any (lib.hasInfix caps) (bounds { } { MemoryMax = "9G"; } { })
+          );
+          assert x "seeded: nix-daemon outside heavy.slice fails" (
+            lib.any (lib.hasInfix caps) (bounds { Slice = "system.slice"; } { } { })
+          );
+          assert x "seeded: the pool back at 6G with its 1.5G swap fails" (
+            lib.any (lib.hasInfix caps) (
+              bounds { } { } {
+                MemoryMax = "6G";
+                MemorySwapMax = "1536M";
+              }
+            )
+          );
+          assert x "seeded: 2 jobs x 4 cores (all 8 threads to nix-daemon) fails" (
+            lib.any (lib.hasInfix threads) (bounds { CPUQuota = "800%"; } { } { })
+          );
           pkgs.writeText "build-bounds-msi-ms7758" "";
 
         login-shell =
