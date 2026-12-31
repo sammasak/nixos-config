@@ -26,7 +26,9 @@ holds every path when no other .nix file names that directory and none is its ss
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that nothing selects is printed unreferenced and passes (#2562); one named only outside any check,
 or mapping to a check that cannot run, is printed unmapped. Last the glue
-ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
+ratchet and the plain-Python push lints of devenv.nix `lints` (#2635: lint-marker-grammar against origin/main,
+deploy-rs-pins), each bounded at 300 s, a failure or timeout failing the verdict, printed `verdict: FAIL (<lints>)`
+and named in the status's failed=, a lint script the tree lacks printed `not in the tree, not run`. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
 docs Markdown but the generated docs/factory-states.md, no rule, skill or agent file) passes at once, no check run
 (#2073). It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
@@ -135,6 +137,9 @@ ABSENT = ("let c = (builtins.getFlake {ref}).checks.x86_64-linux; names = builti
 OUTPUTS = ("let f = builtins.getFlake {ref}; c = f.checks.x86_64-linux; p = f.{pkgs}; t = x: let v = {{ inherit (x) "
            "drvPath; out = x.outPath; }}; r = builtins.tryEval (builtins.deepSeq v v); in if r.success then r.value else null; "
            "in {{ {body} }}")
+PUSH_LINTS = (("lint-marker-grammar", ["scripts/lint-marker-grammar.py", "--base", "origin/main"]),
+              ("deploy-rs-pins", ["scripts/deploy-rs-pins.py"]))
+LINT_SEC = 300
 STATUS_MAX = 140
 CHUNK = 6
 CHUNK_SEC = 600
@@ -575,9 +580,31 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
-        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
+        red = push_lints(clone)
+        failed |= bool(red)
+        bad = [*bad, *red]
+        named = f" ({', '.join(red)})" if red else ""
+        print("verdict: " + (f"FAIL{named}" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
     return failed, unknown, carried, hosts, (built, reused, tuple(bad))
+
+
+def push_lints(clone: Path) -> list[str]:
+    red = []
+    for name, argv in PUSH_LINTS:
+        if not (clone / argv[0]).is_file():
+            print(f"{name}: not in the tree, not run")
+            continue
+        try:
+            p = subprocess.run(["python3", *argv], cwd=clone, capture_output=True, text=True, timeout=LINT_SEC)
+            rc, out = p.returncode, (p.stdout + p.stderr).strip().splitlines()
+        except subprocess.TimeoutExpired:
+            rc, out = 124, [f"timed out after {LINT_SEC} s"]
+        print("\n".join(out[-10:]))
+        print(f"{name} rc={rc}")
+        if rc:
+            red.append(name)
+    return red
 
 
 def gh(*args: str) -> object:
