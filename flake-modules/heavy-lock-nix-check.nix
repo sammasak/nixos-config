@@ -182,7 +182,7 @@
               ok "$(GC_MAXIMUM_HEAP_SIZE=9G HEAVY_LOCK=$TMPDIR/absent PATH=${unbounded}/bin:$PATH nix eval --expr 1)" heap=9G "no heap given: the caller's GC_MAXIMUM_HEAP_SIZE passes through untouched"
               ok "$(env -u GC_MAXIMUM_HEAP_SIZE HEAVY_LOCK=$TMPDIR/absent PATH=${unbounded}/bin:$PATH nix eval --expr 1)" heap=unset "no heap given: none is set"
               ok "$(env -u GC_MAXIMUM_HEAP_SIZE HEAVY_LOCK=$TMPDIR/absent PATH=${guestWrappers}/bin:$PATH nix eval --expr 1)" heap=2147483648 "heavy-lock-nix.nix: a guest's environment.variables.GC_MAXIMUM_HEAP_SIZE reaches its wrappers"
-              for cmd in "nix eval --expr 1" "nix --version" "nix-build x.nix" "nix-instantiate x.nix" "nix-store -q /nix/store/x" "nix-store --realise /nix/store/x"; do
+              for cmd in "nix eval --expr 1" "nix --version" "nix-build x.nix" "nix-instantiate x.nix" "nix-instantiate --parse x.nix" "nix-store -q /nix/store/x" "nix-store --realise /nix/store/x"; do
                 ok "$(env -u GC_MAXIMUM_HEAP_SIZE HEAVY_LOCK=$TMPDIR/absent PATH=${bounded}/bin:$PATH $cmd)" heap=2147483648 "a capped guest's $cmd runs under its heap (#2579)"
                 ok "$(GC_MAXIMUM_HEAP_SIZE=5000M HEAVY_LOCK=$TMPDIR/absent PATH=${bounded}/bin:$PATH $cmd)" heap=2147483648 "a capped guest's $cmd: a caller's larger heap is overridden (#2579)"
               done
