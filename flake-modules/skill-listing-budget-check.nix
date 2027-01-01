@@ -16,7 +16,15 @@ let
     texts: lib.filter (f: lib.stringLength texts.${f} > instructionCeilings.${f}) instructionFiles;
   instructionBytes = lib.mapAttrs (_: lib.stringLength) instructionTexts;
   seededMissed = lib.filter (
-    f: overCeiling (instructionTexts // { ${f} = instructionTexts.${f} + "x"; }) != [ f ]
+    f:
+    !lib.elem f (
+      overCeiling (
+        instructionTexts
+        // {
+          ${f} = lib.concatStrings (lib.replicate (instructionCeilings.${f} + 1) "x");
+        }
+      )
+    )
   ) instructionFiles;
   slotHosts = [
     "msi-ms7758"

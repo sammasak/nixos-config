@@ -464,7 +464,7 @@ def sops_rules(text):
     return rules, repeated
 
 
-def secrets_table_drift(sops_text, claude_text, hosts):
+def secrets_table_drift(sops_text, doc_text, hosts):
     """Rows of docs/ssh-host-keys.md's secrets table that .sops.yaml does not bear out, and rules it leaves out. Recipients by name:
     a host by its key (SOPS_RECIPIENTS), the key every rule lists as Personal, any other key by its .sops.yaml comment
     ("naked-pi")."""
@@ -482,7 +482,7 @@ def secrets_table_drift(sops_text, claude_text, hosts):
         full = [h for h in hosts if h == word or h.startswith(word + "-")]
         return full[0] if len(full) == 1 else word
 
-    table = re.search(r"\| Path pattern \| Recipients \|.*?\n\n", claude_text, re.DOTALL)
+    table = re.search(r"\| Path pattern \| Recipients \|.*?\n\n", doc_text, re.DOTALL)
     doc, twice = {}, []
     for row in re.findall(r"^\| `([^`]+)` \| ([^|]+) \|", table[0] if table else "", re.M):
         if row[0] in doc:
