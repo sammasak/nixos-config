@@ -33,6 +33,8 @@ import sys
 import time
 from datetime import datetime
 
+from prom_textfile import write
+
 METRICS = {
     "agent_nav_collector_success_timestamp_seconds": "Unix time a section last collected without error.",
     "agent_nav_window_end_timestamp_seconds": "Unix time the window ends: the last full hour, so a reading compares with Prometheus at that hour.",
@@ -793,10 +795,7 @@ def main(argv=None):
         files.close()
         for r in SKIPS:
             out.add("agent_nav_collector_skipped", skipped[r], reason=r, worker=w)
-    tmp = f"{a.out}.tmp"
-    with open(tmp, "w") as f:
-        f.write(out.text())
-    os.replace(tmp, a.out)
+    write(a.out, out.text())
     return 0
 
 

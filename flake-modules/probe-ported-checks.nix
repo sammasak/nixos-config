@@ -21,6 +21,137 @@ let
   };
   failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
+  noSuspendOf =
+    host: seeds:
+    let
+      c = hosts.${host}.config;
+      modulesPath = "${self.inputs.nixpkgs}/nixos/modules";
+      inherit (lib) mkOption types;
+      kinds = [
+        "service"
+        "socket"
+        "timer"
+        "path"
+        "target"
+        "slice"
+      ];
+      unit = types.submodule {
+        freeformType = types.lazyAttrsOf types.anything;
+        options = {
+          enable = mkOption {
+            type = types.bool;
+            default = true;
+          };
+          where = mkOption {
+            type = types.str;
+            default = "";
+          };
+        }
+        // lib.genAttrs [ "wantedBy" "requiredBy" "upheldBy" "wants" "requires" "upholds" ] (
+          _:
+          mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+          }
+        );
+      };
+      etc = types.submodule (
+        { name, ... }:
+        {
+          freeformType = types.lazyAttrsOf types.anything;
+          options = {
+            enable = mkOption {
+              type = types.bool;
+              default = true;
+            };
+            target = mkOption {
+              type = types.str;
+              default = name;
+            };
+          };
+        }
+      );
+      lines = mkOption {
+        type = types.lines;
+        default = "";
+      };
+    in
+    (lib.evalModules {
+      specialArgs = { inherit modulesPath; };
+      modules = [
+        ../modules/core/no-suspend.nix
+        ../modules/hardware/thermal.nix
+        {
+          options = {
+            assertions = mkOption { type = types.listOf types.unspecified; };
+            boot = mkOption { type = types.anything; };
+            services = mkOption {
+              type = types.attrsOf types.anything;
+              default = { };
+            };
+            environment.etc = mkOption {
+              type = types.attrsOf etc;
+              default = { };
+            };
+            powerManagement = {
+              resumeCommands = lines;
+              powerDownCommands = lines;
+            };
+            systemd = {
+              sleep = mkOption { type = types.anything; };
+              units = mkOption {
+                type = types.attrsOf unit;
+                default = { };
+              };
+              mounts = mkOption {
+                type = types.listOf unit;
+                default = [ ];
+              };
+              automounts = mkOption {
+                type = types.listOf unit;
+                default = [ ];
+              };
+            }
+            // lib.genAttrs (map (kind: "${kind}s") kinds) (
+              _:
+              mkOption {
+                type = types.attrsOf unit;
+                default = { };
+              }
+            );
+          };
+          config = {
+            sam.noSuspend.enable = c.sam.noSuspend.enable;
+            sam.thermal = { inherit (c.sam.thermal) enable platform energyPerformancePreference; };
+          };
+        }
+        (
+          { config, ... }:
+          {
+            _file = "${modulesPath}/system/boot/systemd.nix";
+            config.systemd.units = lib.mkMerge (
+              map (
+                kind:
+                lib.mapAttrs' (
+                  name: u: lib.nameValuePair "${name}.${kind}" { inherit (u) enable; }
+                ) config.systemd."${kind}s"
+              ) kinds
+            );
+          }
+        )
+        (
+          { config, ... }:
+          {
+            _file = "${modulesPath}/services/hardware/thinkfan.nix";
+            config.systemd.services = lib.mkIf (config.services.thinkfan.enable or false) {
+              thinkfan-wakeup.wantedBy = [ "sleep.target" ];
+              thinkfan-sleep.wantedBy = [ "sleep.target" ];
+            };
+          }
+        )
+      ]
+      ++ seeds;
+    }).config;
   sections = {
     caddy-edge = {
       caddy = lib.getExe acer.services.caddy.package;
@@ -405,7 +536,7 @@ let
       ) hosts;
       seeded = {
         service = failing (
-          extend "acer-swift" [
+          noSuspendOf "acer-swift" [
             {
               systemd.services.resume-hook = {
                 wantedBy = [ "suspend.target" ];
@@ -415,7 +546,7 @@ let
           ]
         );
         wrappedTimer = failing (
-          extend "acer-swift" [
+          noSuspendOf "acer-swift" [
             (
               { lib, ... }:
               {
@@ -428,14 +559,14 @@ let
           ]
         );
         targetWants = failing (
-          extend "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
+          noSuspendOf "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
         );
-        resumeCommands = failing (extend "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
+        resumeCommands = failing (noSuspendOf "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
         upstreamHookTouched = failing (
-          extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
+          noSuspendOf "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
         );
         upstreamResume = failing (
-          extend "black-pi" [
+          noSuspendOf "black-pi" [
             (
               { modulesPath, ... }:
               {
@@ -446,7 +577,7 @@ let
           ]
         );
         unitsEdge = failing (
-          extend "acer-swift" [
+          noSuspendOf "acer-swift" [
             {
               systemd.units."resume-unit.service" = {
                 text = "";
@@ -456,10 +587,10 @@ let
           ]
         );
         targetHook = failing (
-          extend "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
+          noSuspendOf "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
         );
         mountHook = failing (
-          extend "black-pi" [
+          noSuspendOf "black-pi" [
             {
               systemd.mounts = [
                 {
@@ -473,7 +604,7 @@ let
           ]
         );
         mountWrapped = failing (
-          extend "black-pi" [
+          noSuspendOf "black-pi" [
             (
               { lib, ... }:
               {
@@ -488,7 +619,7 @@ let
           ]
         );
         mountElementWrapped = failing (
-          extend "black-pi" [
+          noSuspendOf "black-pi" [
             (
               { lib, ... }:
               {
@@ -505,7 +636,7 @@ let
           ]
         );
         sleepScriptTarget = failing (
-          extend "msi-ms7758" [
+          noSuspendOf "msi-ms7758" [
             {
               environment.etc.resume-renamed = {
                 target = "systemd/system-sleep/resume-renamed";
@@ -515,7 +646,7 @@ let
           ]
         );
         disabledUnit = failing (
-          extend "acer-swift" [
+          noSuspendOf "acer-swift" [
             {
               systemd.services.resume-disabled = {
                 enable = false;
@@ -526,7 +657,7 @@ let
           ]
         );
         splitEnable = failing (
-          extend "msi-ms7758" [
+          noSuspendOf "msi-ms7758" [
             (
               { lib, ... }:
               {
@@ -549,7 +680,7 @@ let
           ]
         );
         sleepScriptOff = failing (
-          extend "msi-ms7758" [
+          noSuspendOf "msi-ms7758" [
             (
               { lib, ... }:
               {
@@ -566,13 +697,15 @@ let
             )
           ]
         );
-        sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
-        sleepScript = failing (
-          extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
+        sleepDir = failing (
+          noSuspendOf "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]
         );
-        shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
+        sleepScript = failing (
+          noSuspendOf "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
+        );
+        shutdownHook = failing (noSuspendOf "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
         thermalSleeps = failing (
-          extend "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
+          noSuspendOf "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
         );
       };
     };
@@ -690,13 +823,21 @@ in
             assert lib.assertMsg (reach "msi-ms7758" == [ "msi-ms7758" ])
               "deploy-units-lenovo: lenovo's deploy-msi-ms7758.service must check only msi-ms7758 reachable; it checks ${builtins.toJSON (reach "msi-ms7758")}";
             pkgs.writeText "deploy-units-lenovo" "ok";
-          power-roles-hosts = runAs "power-roles-hosts" "power-roles" [ ] {
-            inherit (sections.power-roles) hosts;
-            allSeeds = roleSeeds;
-            chunks = roleChunks;
-            seeded = { };
-            seedNames = [ ];
-          };
+          power-roles-hosts =
+            let
+              baseline = lib.filterAttrs (_: m: m != [ ]) (
+                lib.mapAttrs (host: _: failing (noSuspendOf host [ ])) hosts
+              );
+            in
+            assert lib.assertMsg (baseline == { })
+              "power-roles-hosts: no-suspend.nix and thermal.nix evaluated alone with each host's facts and no seed must fail no assertion; ${builtins.toJSON baseline}";
+            runAs "power-roles-hosts" "power-roles" [ ] {
+              inherit (sections.power-roles) hosts;
+              allSeeds = roleSeeds;
+              chunks = roleChunks;
+              seeded = { };
+              seedNames = [ ];
+            };
         }
         // lib.listToAttrs (
           lib.imap0 (

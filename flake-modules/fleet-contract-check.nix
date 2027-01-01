@@ -19,6 +19,82 @@ let
   failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   firewallLib = import ../lib/firewall.nix lib;
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
+  netOf =
+    host: seeds:
+    let
+      c = hosts.${host}.config;
+      fw = c.networking.firewall;
+      t = lib.types;
+      opt = type: lib.mkOption { inherit type; };
+      portLists = {
+        allowedTCPPorts = opt (t.listOf t.port);
+        allowedUDPPorts = opt (t.listOf t.port);
+        allowedTCPPortRanges = opt (t.listOf (t.attrsOf t.port));
+        allowedUDPPortRanges = opt (t.listOf (t.attrsOf t.port));
+      };
+      portsOf = lib.getAttrs (lib.attrNames portLists);
+    in
+    (lib.evalModules {
+      specialArgs = { inherit (hosts.${host}) pkgs; };
+      modules = [
+        ../modules/core/network.nix
+        {
+          options = {
+            assertions = opt (t.listOf t.unspecified);
+            sam = {
+              fleet = opt t.raw;
+              profile = opt t.raw;
+              desktop = opt t.raw;
+            };
+            networking = {
+              hostName = opt t.str;
+              networkmanager.enable = opt t.bool;
+              firewall = portLists // {
+                enable = opt t.bool;
+                backend = opt t.str;
+                extraCommands = opt t.lines;
+                extraInputRules = opt t.lines;
+                trustedInterfaces = opt (t.listOf t.str);
+                interfaces = opt (t.attrsOf (t.submodule { options = portLists; }));
+              };
+            };
+            services = {
+              openssh = {
+                openFirewall = opt t.bool;
+                ports = opt (t.listOf t.port);
+              };
+              ntfy-sh = opt t.anything;
+            };
+            sops = opt t.anything;
+            systemd = opt t.anything;
+            system.checks = opt (t.listOf t.unspecified);
+            environment.systemPackages = opt (t.listOf t.unspecified);
+          };
+          config = {
+            sam = {
+              inherit (c.sam) fleet profile desktop;
+              firewall.lanPorts = c.sam.firewall.lanPorts;
+            };
+            services.openssh.ports = c.services.openssh.ports;
+            networking.firewall = portsOf fw // {
+              inherit (fw)
+                enable
+                backend
+                extraCommands
+                extraInputRules
+                trustedInterfaces
+                ;
+              interfaces = lib.mapAttrs (_: portsOf) fw.interfaces;
+            };
+          };
+        }
+      ]
+      ++ seeds;
+    }).config;
+  factsWith = host: patch: lib.recursiveUpdate hosts.${host}.config patch;
+  msi = hosts.msi-ms7758.config;
+  msiPolkit = msi.security.polkit.extraConfig;
+  withPolkit = extraConfig: factsWith "msi-ms7758" { security.polkit.extraConfig = extraConfig; };
   expect = name: ok: lib.assertMsg ok "fleet-contract: ${name}";
   search = re: s: builtins.match ".*(${re}).*" s != null;
   sp = "[[:space:]]";
@@ -405,50 +481,53 @@ let
           (
             plant:
             lib.elem "the polkit rules are not exactly the shell rule for [\"dev1\",\"dev2\"]" (
-              slotsWrong (extend "msi-ms7758" [ plant ])
+              slotsWrong (withPolkit plant)
             )
           )
           [
-            {
-              security.polkit.extraConfig = lib.mkForce ''
-                polkit.addRule(function(action, subject) {
-                  if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
-                      && (true || ["dev1","dev2"].indexOf(action.lookup("machine")) >= 0)
-                      && action.lookup("user") == "lukas") {
-                    return polkit.Result.YES;
-                  }
-                });
-              '';
-            }
-            {
-              security.polkit.extraConfig = lib.mkAfter ''
+            ''
+              polkit.addRule(function(action, subject) {
+                if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
+                    && (true || ["dev1","dev2"].indexOf(action.lookup("machine")) >= 0)
+                    && action.lookup("user") == "lukas") {
+                  return polkit.Result.YES;
+                }
+              });
+            ''
+            (
+              msiPolkit
+              + ''
                 polkit.addRule(function(action, subject) {
                   if (action.id == "org.freedesktop.machine1.shell") { return polkit.Result.YES; }
                 });
-              '';
-            }
-            {
-              security.polkit.extraConfig = lib.mkAfter ''
+              ''
+            )
+            (
+              msiPolkit
+              + ''
                 polkit.addRule(function(action, subject) { return polkit.Result.YES; });
-              '';
-            }
+              ''
+            )
           ];
     };
     slot-without-shell-or-github = {
       what = "msi with no polkit rule, a slot outside the shell rule, and one with no GitHub repositories";
       found =
-        slotsWrong (extend "msi-ms7758" [ { security.polkit.extraConfig = lib.mkForce ""; } ]) == [
+        slotsWrong (withPolkit "") == [
           "the polkit rules are not exactly the shell rule for [\"dev1\",\"dev2\"]"
         ]
         &&
           slotsWrong (
-            extend "msi-ms7758" [ { services.devEnvironments.instances.dev1.shell = lib.mkForce false; } ]
+            factsWith "msi-ms7758" {
+              services.devEnvironments.instances.dev1.shell = false;
+              security.polkit.extraConfig =
+                builtins.replaceStrings [ ''["dev1","dev2"]'' ] [ ''["dev2"]'' ]
+                  msiPolkit;
+            }
           ) == [ "dev1 has no machinectl shell rule" ]
         &&
           slotsWrong (
-            extend "msi-ms7758" [
-              { services.devEnvironments.instances.dev2.egress.github.repos = lib.mkForce [ ]; }
-            ]
+            factsWith "msi-ms7758" { services.devEnvironments.instances.dev2.egress.github.repos = [ ]; }
           ) == [ "dev2 has no GitHub egress" ];
     };
     open-port = {
@@ -456,14 +535,33 @@ let
       found = caught [
         "acer-swift's ${opens}"
         ''"port":9999''
-      ] (failing (extend "acer-swift" [ { networking.firewall.allowedTCPPorts = [ 9999 ]; } ]));
+      ] (failing (netOf "acer-swift" [ { networking.firewall.allowedTCPPorts = [ 9999 ]; } ]));
     };
     upstream-open = {
-      what = "the node exporter's upstream openFirewall on msi";
-      found = caught [
-        "msi-ms7758's ${opens}"
-        "--dport 9100"
-      ] (failing (extend "msi-ms7758" [ { services.prometheus.exporters.node.openFirewall = true; } ]));
+      what = "the node exporter's openFirewall accept rule on msi, as nixpkgs' exporters.nix renders it, replicated";
+      found =
+        let
+          node = msi.services.prometheus.exporters.node;
+          filter =
+            if node.firewallFilter == null then
+              "-p tcp -m tcp --dport ${toString node.port}"
+            else
+              node.firewallFilter;
+        in
+        caught
+          [
+            "msi-ms7758's ${opens}"
+            "--dport 9100"
+          ]
+          (
+            failing (
+              netOf "msi-ms7758" [
+                {
+                  networking.firewall.extraCommands = "ip46tables -A nixos-fw ${filter} -m comment --comment node-exporter -j nixos-fw-accept";
+                }
+              ]
+            )
+          );
     };
     stray-rule = {
       what = "a hand-written accept rule on lenovo";
@@ -475,7 +573,7 @@ let
           ]
           (
             failing (
-              extend "lenovo" [
+              netOf "lenovo" [
                 {
                   networking.firewall.extraCommands = "iptables -w -A nixos-fw -s 192.168.10.50 -p tcp --dport 9100 -j nixos-fw-accept";
                 }
@@ -488,14 +586,14 @@ let
       found = caught [
         "black-pi's ${opens}"
         "eth0"
-      ] (failing (extend "black-pi" [ { networking.firewall.trustedInterfaces = [ "eth0" ]; } ]));
+      ] (failing (netOf "black-pi" [ { networking.firewall.trustedInterfaces = [ "eth0" ]; } ]));
     };
     dns-any-source = {
       what = "AdGuard's 53/udp and 853/tcp to any source on lenovo";
       found =
         let
           m = failing (
-            extend "lenovo" [
+            netOf "lenovo" [
               {
                 networking.firewall = {
                   allowedUDPPorts = [ 53 ];
@@ -516,7 +614,7 @@ let
       found = caught [
         "black-pi's ${opens}"
         ''"port":${toString ports.loki}''
-      ] (failing (extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ ports.loki ]; } ]));
+      ] (failing (netOf "black-pi" [ { networking.firewall.allowedTCPPorts = [ ports.loki ]; } ]));
     };
     ntfy-elsewhere = {
       what = "ntfy on msi, off its public entry's host";
@@ -528,7 +626,7 @@ let
           ]
           (
             failing (
-              extend "msi-ms7758" [
+              netOf "msi-ms7758" [
                 ../modules/homelab/ntfy.nix
                 { homelab.ntfy.enable = true; }
               ]
@@ -539,7 +637,7 @@ let
       what = "sam.firewall.lanPorts = [ 9998 ] on acer, no lan public entry";
       found =
         let
-          m = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
+          m = failing (netOf "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
         in
         caught [
           "sam.firewall.lanPorts on acer-swift names"
@@ -611,34 +709,29 @@ let
           };
         in
         table.configurations.nixos ? asus-b460m
-        &&
-          caught
-            [
-              "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m lenovo-21CB001PMX, not the runtime hosts"
-            ]
-            (
-              failing
-                (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
-            );
+        && caught [
+          "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m lenovo-21CB001PMX, not the runtime hosts"
+        ] (failing (extend "lenovo" [ { _module.args.hostsTable = without; } ]));
     };
     inside-job-narrowed = {
       what = "black-pi's inside-names job without ntfy, which insideNames names";
       found =
         let
-          base = hosts.black-pi.config.homelab.monitoring.server.scrapeConfigs;
-          narrowed = map (
-            j:
-            if j.job_name == "inside-names" then
-              j // { static_configs = lib.filter (sc: sc.labels.name != "ntfy") j.static_configs; }
-            else
-              j
-          ) base;
+          base = builtins.fromJSON (
+            builtins.unsafeDiscardStringContext hosts.black-pi.config.services.prometheus.configText
+          );
+          narrowed = base // {
+            scrape_configs = map (
+              j:
+              if j.job_name == "inside-names" then
+                j // { static_configs = lib.filter (sc: sc.labels.name != "ntfy") j.static_configs; }
+              else
+                j
+            ) base.scrape_configs;
+          };
         in
         caught [ "black-pi's rendered inside-names job probes" ] (
-          jobWrong
-            (hosts.black-pi.extendModules {
-              modules = [ { homelab.monitoring.server.scrapeConfigs = lib.mkForce narrowed; } ];
-            }).config
+          jobWrong (factsWith "black-pi" { services.prometheus.configText = builtins.toJSON narrowed; })
         );
     };
     inside-admitted-unprobed = {
@@ -685,6 +778,34 @@ let
           { homelab.journalCollector.enable = true; }
         ])
       );
+    };
+    network-module-alone = {
+      what = "network.nix alone, fed each seeded host's firewall and fleet, keeping every line, port and trusted interface the host has, fails no assertion";
+      found =
+        let
+          keeps =
+            h:
+            let
+              fw = hosts.${h}.config.networking.firewall;
+              n = (netOf h [ ]).networking.firewall;
+              linesOf = lib.splitString "\n";
+              within = xs: ys: lib.all (x: lib.elem x ys) xs;
+            in
+            within (linesOf fw.extraCommands) (linesOf n.extraCommands)
+            && within (linesOf fw.extraInputRules) (linesOf n.extraInputRules)
+            && within fw.trustedInterfaces n.trustedInterfaces
+            && within fw.allowedTCPPorts n.allowedTCPPorts
+            && within fw.allowedUDPPorts n.allowedUDPPorts
+            && lib.all (i: within fw.interfaces.${i}.allowedTCPPorts n.interfaces.${i}.allowedTCPPorts) (
+              lib.attrNames fw.interfaces
+            );
+        in
+        lib.all (h: failing (netOf h [ ]) == [ ] && keeps h) [
+          "acer-swift"
+          "black-pi"
+          "lenovo"
+          "msi-ms7758"
+        ];
     };
     bound-off-port = {
       what = "prometheus bound off its listener's port, and a listener the drift check does not read";
