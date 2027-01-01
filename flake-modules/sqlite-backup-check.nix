@@ -2,6 +2,12 @@
 let
   t = lib.types;
   opt = type: lib.mkOption { inherit type; };
+  unitValue = t.oneOf [
+    t.bool
+    t.int
+    t.str
+    (t.listOf t.str)
+  ];
   seed =
     entry:
     (lib.evalModules {
@@ -19,11 +25,20 @@ let
                 t.attrsOf (
                   t.submodule {
                     freeformType = t.attrsOf t.anything;
-                    options.serviceConfig = opt (t.attrsOf (t.either (t.listOf t.str) t.anything));
+                    options.serviceConfig = opt (t.attrsOf unitValue);
                   }
                 )
               );
-              timers = opt (t.attrsOf t.anything);
+              timers = opt (
+                t.attrsOf (
+                  t.submodule {
+                    options = {
+                      wantedBy = opt (t.listOf t.str);
+                      timerConfig = opt (t.attrsOf unitValue);
+                    };
+                  }
+                )
+              );
             };
           };
           config = {
@@ -74,6 +89,13 @@ let
     ];
     gatewayFloorTables = [ "ledger" ];
     job = "scratch_restore";
+    timer = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*-*-* 03:00:00";
+        Persistent = true;
+      };
+    };
     failing = [ ];
     stranger = [ "homelab.sqliteBackups.fx.user: no user fx-nobody is declared in users.users." ];
     invalidFloorMessages = [ "homelab.sqliteBackups.fx.floorTables must be a subset of tables." ];
@@ -107,6 +129,7 @@ let
     gatewayTables = gateway.tables;
     gatewayFloorTables = gateway.floorTables;
     job = seeded.homelab.backupMetrics.jobs.fx-backup;
+    timer = seeded.systemd.timers.fx-backup;
     failing = failing seeded;
     caps = unit.CapabilityBoundingSet;
     unrootedCaps = unrooted.systemd.services.fx-backup.serviceConfig.CapabilityBoundingSet;
@@ -120,6 +143,7 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         sqlite-backup =
+          assert builtins.deepSeq seeded.systemd.services.fx-backup true;
           assert lib.assertMsg (got == expected)
             "sqlite-backup: the seeded unit differs: ${builtins.toJSON got}, expected ${builtins.toJSON expected}";
           pkgs.runCommand "sqlite-backup-test"
