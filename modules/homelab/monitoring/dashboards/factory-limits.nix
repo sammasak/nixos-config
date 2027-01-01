@@ -548,7 +548,7 @@ in
         [
           (table "A" planUsed)
           (table "B" "max by (window) (claude_plan_resets_at_timestamp_seconds{${job}}) * 1000")
-          (table "C" "time() - (max(claude_plan_reading_timestamp_seconds{${job}}) + on () group_right (0 * max by (window) (claude_plan_resets_at_timestamp_seconds{${job}})))")
+          (table "C" "time() - (max(claude_plan_reading_timestamp_seconds{${job}}) + on () group_right 0 * max by (window) (claude_plan_resets_at_timestamp_seconds{${job}}))")
         ]
         [
           "window"
