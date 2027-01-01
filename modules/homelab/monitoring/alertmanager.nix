@@ -143,7 +143,7 @@ in
               receiver = "ntfy-owner";
               matchers = [ ''notify = "owner"'' ];
               group_by = [ "alertname" ];
-              repeat_interval = "8760h";
+              repeat_interval = "120h";
               mute_time_intervals = [ "night" ];
             }
             {

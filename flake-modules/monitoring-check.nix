@@ -511,7 +511,7 @@ in
               queueEmpty=$(yq -r '.groups[].rules[] | select(.alert == "FactoryQueueEmpty") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
               route ntfy-owner alertname=FactoryQueueEmpty $queueEmpty
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"owner\""])]
-                | length == 1 and .[0].repeat_interval == "8760h" and .[0].group_by == ["alertname"]
+                | length == 1 and .[0].repeat_interval == "120h" and .[0].group_by == ["alertname"]
                 and .[0].mute_time_intervals == ["night"]' "$configPath" > /dev/null \
                 && jq -e '.receivers[] | select(.name == "ntfy-owner") | .webhook_configs[0].payload.topic == "homelab-owner"' "$configPath" > /dev/null || {
                 echo "monitoring-alert-routes: the owner route does not page homelab-owner once per episode, muted at night" >&2

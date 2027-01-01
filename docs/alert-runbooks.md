@@ -318,7 +318,10 @@ row.
 Fires: for 15 min no item in herman, nixos-config or skills is ready, running, review, fix or mergeable
 (`factory_state_items`), while factory-outcomes wrote all three repositories and its last run
 (`factory_outcomes_last_run_timestamp_seconds`) is under 15 min old, so a dead or partial exporter does not read as
-done. The summary names the issues on hold. It goes to homelab-owner once per episode (repeat 8760h, muted at night).
+done. It keeps firing for 15 min after the condition drops, so one exporter run that misses a repository does not end
+the episode and page again. The summary names the issues on hold. It goes to homelab-owner, muted at night, and repeats
+only after 120h, Alertmanager's notification-log retention. A newly filed issue counts once triage labels it ready: the
+exporter writes no untriaged or unlinked series, and an open PR counts only through its linked issue's state.
 First: file new work, or take an issue off hold; if work exists, read `journalctl -u factory-outcomes` on lenovo.
 
 ## FactoryStateUnassigned

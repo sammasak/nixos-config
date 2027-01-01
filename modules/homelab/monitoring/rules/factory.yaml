@@ -149,6 +149,7 @@ groups:
             and on () count(count by (repo) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills"})) == 3
             and on () time() - max(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}) < 15 * 60
         for: 15m
+        keep_firing_for: 15m
         labels:
           severity: warning
           team: shipping
