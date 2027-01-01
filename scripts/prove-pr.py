@@ -84,7 +84,7 @@ without --batch posts none, its tree is no single head's, nor does a host withou
 checks set it. After a success posted for one PR whose head is a merge, it posts the rule 2 `Grade survives:
 <first> -> <head>` comment (#2396) when the newest sammasak grade on the first parent is 9 or more, the second parent
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
-not. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
+not. After a success posted for one PR, not a --batch member, it prints `merge comment:` with the grade it read (or prose-only), the status and the proven tree, then the line `merge: git fetch -q origin main && [ "$(git merge-tree --write-tree origin/main <head>)" = <tree> ] && gh pr merge N -R sammasak/REPO --squash --match-head-commit <head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Before any check, push-eval or lint, and without --pin, it reads each PR's sammasak comments with gh and refuses a
 PR, printed `REFUSED: #N <reason>: no check run` with a failure status described `REFUSED <reason>` on its head
@@ -93,7 +93,7 @@ unsigned or signed `-- <slot>` by the slot of the review claim it sits in (the n
 Done: between), that slot holding no implement or fix claim on the PR or on an issue its body links; or the head has
 no grade and is a merge whose first parent has such a grade, whose second parent is on origin/main and whose
 `git show --remerge-diff --format=` is empty, the three commands printed; or every file it changes against main
-matches PROSE. An unread comment list or body, or no gh on the host, refuses. A refused PR exits 1 at once; with
+matches PROSE. A graded or surviving head is refused too while the newest Slot: claim on the PR, or on an issue its body links, has no `Freed: <its slot>` after it. An unread comment list or body, or no gh on the host, refuses. A refused PR exits 1 at once; with
 --batch only it is left out, and the run exits 1 after the rest. Grades in the --pin range need an Evidence: line too.
 
 Before the proof lock and the clone it reads each PR's state with gh (#2527): a PR that is not open is printed
@@ -175,6 +175,7 @@ LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?
 AUTHOR = "sammasak"
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
 GH_SEC = 120
+GRADES: dict[int, str] = {}
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
@@ -765,29 +766,43 @@ def admitted(clone: Path, repo: str, n: int) -> str:
               f"- `git show --remerge-diff --format= {head}` -> rc={remerge.returncode} "
               + ("empty" if not remerge.stdout else f"{len(remerge.stdout.splitlines())} lines"))
         why, seen = ("" if not up and not remerge.returncode and not remerge.stdout else
-                     f"{why}, and its merge of main is no survival of the first parent's grade"), first[1]
+                     f"{why}, and its merge of main is no survival of the first parent's grade"), \
+            f"{first[1]} on first parent {parents[0][:12]}, second parent on origin/main, remerge-diff empty"
     if why:
         return why
-    if slot := re.search(r"signed by (\S+)$", seen):
-        if why := implementer(clone, repo, n, bodies, slot.group(1)):
-            return why
+    why, lists = linked(clone, repo, n, bodies)
+    if why:
+        return why
+    slot = re.search(r"signed by (\S+)$", seen)
+    if slot and any((c := pick.CLAIM.fullmatch(b)) and c.group(1) == slot.group(1) and c.group(2) in ("implement", "fix")
+                    for b in (b for x in lists for b in x)):
+        return f"graded by {slot.group(1)}, which holds an implement or fix claim on it or its issue"
+    if why := unfreed(lists):
+        return why
     print(f"grade: #{n} {seen}")
+    GRADES[n] = seen
     return ""
 
 
-def implementer(clone: Path, repo: str, n: int, bodies: list[str], slot: str) -> str:
+def linked(clone: Path, repo: str, n: int, bodies: list[str]) -> tuple[str, list[list[str]]]:
     try:
         body = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/pulls/{n}", "--jq", ".body"], capture_output=True,
                               text=True, timeout=GH_SEC, check=True).stdout
     except (OSError, subprocess.SubprocessError):
-        return "its body unread, so its linked issue's claims are unread"
+        return "its body unread, so its linked issue's claims are unread", []
+    lists = [bodies]
     for m in sorted({int(k) for k in pick.LINK.findall(body)}):
         if (more := comments(clone, repo, m)) is None:
-            return f"the comments of its linked issue #{m} unread"
-        bodies = bodies + more
-    if any((c := pick.CLAIM.fullmatch(b)) and c.group(1) == slot and c.group(2) in ("implement", "fix")
-           for b in bodies):
-        return f"graded by {slot}, which holds an implement or fix claim on it or its issue"
+            return f"the comments of its linked issue #{m} unread", []
+        lists.append(more)
+    return "", lists
+
+
+def unfreed(lists: list[list[str]]) -> str:
+    for bodies in lists:
+        at = [(i, c) for i, b in enumerate(bodies) if (c := pick.CLAIM.fullmatch(b))]
+        if at and not any(b.split("\n", 1)[0].rstrip() == f"Freed: {at[-1][1].group(1)}" for b in bodies[at[-1][0] + 1:]):
+            return f"the {at[-1][1].group(2)} claim of {at[-1][1].group(1)} has no Freed: after it"
     return ""
 
 
@@ -1001,6 +1016,19 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
               + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
         if state == "success" and not p.returncode:
             survives(clone, f"sammasak/{a.repo}", n, head, desc)
+            if not members:
+                merge_line(clone, a, n, head, desc, tree)
+
+
+def merge_line(clone: Path, a: argparse.Namespace, n: int, head: str, desc: str, tree: str) -> None:
+    full = git(clone, "rev-parse", f"{'refs/prove/' + str(n) if a.pin else 'HEAD'}^{{tree}}").stdout.strip()
+    main = git(clone, "rev-parse", "origin/main").stdout.strip()
+    grade = "the pin-bump merge comment above" if a.pin else GRADES.get(n, "prose-only")
+    print(f"merge comment:\nMerged by prove-pr's merge line on main {main}:\n- grade: {grade}\n"
+          f"- proof: prove/pr-plus-main success on {head} ({desc})\n"
+          f"- tree: `git merge-tree --write-tree origin/main {head}` must print {full} (tree={tree})")
+    print(f"merge: git fetch -q origin main && [ \"$(git merge-tree --write-tree origin/main {head})\" = {full} ] && "
+          f"gh pr merge {n} -R sammasak/{a.repo} --squash --match-head-commit {head}")
 
 
 def flake_prs(clone: Path, prs: list[int]) -> list[int]:

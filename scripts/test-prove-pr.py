@@ -71,6 +71,13 @@ else:
 """
 
 
+def unmerged(out: str) -> list[str]:
+    lines = out.splitlines()
+    at = next((i for i, ln in enumerate(lines) if ln == "merge comment:"), None)
+    end = next((i for i, ln in enumerate(lines) if ln.startswith("merge: ")), None)
+    return lines if at is None or end is None else lines[:at] + lines[end + 1:]
+
+
 def check(name: str, got: object, want: object) -> None:
     if got == want:
         print(f"PASS {name}")
@@ -170,7 +177,9 @@ with tempfile.TemporaryDirectory() as t:
                                     f"*\"--jq .state\"*) n=${{2##*/}}; "
                                     f"echo \"$n\" >> {gh_state}-reads; [ -e {gh_state}-fail ] && exit 1; "
                                     f"cat {gh_state}-$n 2>/dev/null || echo open; exit 0;; "
-                                    f"*\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+                                    f"*\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; if [ -e {gh_body}-later ]; then "
+                                    f"[ -e {gh_body}-read ] && exit 1; touch {gh_body}-read; fi; "
+                                    f"cat {gh_body} 2>/dev/null; exit 0;; esac\n"
                                     f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
@@ -370,20 +379,20 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [31], [])
     check("a host whose toplevel fails on the tree and evaluates on main fails the proof (rule 2, #2352)",
           (p.returncode, "hosts: 1/2 toplevel drvPaths evaluated" in p.stdout, "evalboom" in p.stdout,
-           p.stdout.splitlines()[-3:-2], [re.sub(r" \d+s ", " Ns ", r).split("description=")[1].split(" ", 2)[2]
+           unmerged(p.stdout)[-3:-2], [re.sub(r" \d+s ", " Ns ", r).split("description=")[1].split(" ", 2)[2]
                                           for r in gh_runs.read_text().splitlines()] if gh_runs.exists() else None),
           (1, True, True, ["verdict: FAIL"], ["Ns hosts=1/2 live=ok:e3b0c442"]))
     main_fail.touch()
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [])
     check("a host whose toplevel fails on main too makes the verdict UNKNOWN, posted as failure",
-          (p.returncode, p.stdout.splitlines()[-3:-2], "state=failure" in gh_runs.read_text() if gh_runs.exists()
+          (p.returncode, unmerged(p.stdout)[-3:-2], "state=failure" in gh_runs.read_text() if gh_runs.exists()
            else None), (0, ["verdict: UNKNOWN, not run: host b, whose toplevel fails on main too; --check ran: none"],
                         True))
     (tmp / "bin" / "nix").write_text("#!/bin/sh\ncase \"$*\" in *attrNames*) echo '{}';; esac\nexit 0\n")
     p = prove(tmp, "nixos-config", bare, [31], [])
     check("a host list that is no list of names makes the verdict UNKNOWN",
-          (p.returncode, p.stdout.splitlines()[-3:-2]),
+          (p.returncode, unmerged(p.stdout)[-3:-2]),
           (0, ["verdict: UNKNOWN, not run: the host list; --check ran: none"]))
     nix_runs0 = tmp / "nix-runs0"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$(flock -n {tmp / 'heavy.lock'} true && echo free || echo locked) "
@@ -480,10 +489,11 @@ with tempfile.TemporaryDirectory() as t:
         [], 0, next(replies), "")), "SubprocessError": subprocess.SubprocessError})
     check("a third changed host with neither the Live-check nor host-healthy keeps live=no beside a fallback",
           prove_pr.live(tmp, "nixos-config", 31, 60, ["a", "b", "c"]), svc[5:].replace("ok", "no") + " fallback=1")
-    Path(f"{gh_body}-fail").touch()
+    Path(f"{gh_body}-later").touch()
     check("an unread PR body is live=no", described("Live-check: svc\n", '{"a": ["svc"]}')[1],
           ["live=no:" + __import__("hashlib").sha256(b"unread").hexdigest()[:8]])
-    Path(f"{gh_body}-fail").unlink()
+    Path(f"{gh_body}-later").unlink()
+    Path(f"{gh_body}-read").unlink(missing_ok=True)
     for f in (gh_body, declared):
         f.unlink(missing_ok=True)
     (tmp / "bin" / "nix").write_text(
@@ -745,11 +755,13 @@ with tempfile.TemporaryDirectory() as t:
     gate_ran = tmp / "gate-ran"
     gate, gheads = remote(tmp, "gate", {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"},
                           {**{n: {"g": f"{n}\n"} for n in range(121, 128)}, 128: {"docs/x.md": "prose\n"},
-                           129: {"g": "129\n"}, 130: {"g": "130\n"}, 131: {"g": "131\n"}})
+                           **{n: {"g": f"{n}\n"} for n in range(129, 134)}})
     older = git(tmp / "gate-src", "rev-parse", "main")
     review = "Slot: s-rev\nJob: review\nTask: nixos-config-{n}"
 
-    def graded(n: int, bodies: list[str], batch: tuple[int, ...] = (), body: str = "") -> subprocess.CompletedProcess[str]:
+    def graded(n: int, bodies: list[str], batch: tuple[int, ...] = (), body: str = "",
+               freed: bool = True) -> subprocess.CompletedProcess[str]:
+        bodies = [*bodies, *["Freed: s-rev"] * (freed and bool(bodies))]
         Path(f"{grades}-{n}").write_text("".join(json.dumps(b.format(n=n, h=gheads[n])) + "\n" for b in bodies))
         gh_body.write_text(body)
         gh_runs.unlink(missing_ok=True)
@@ -766,6 +778,30 @@ with tempfile.TemporaryDirectory() as t:
            gate_ran.read_text() if gate_ran.exists() else None,
            f"statuses/{gheads[121]} -f state=success" in (gh_runs.read_text() if gh_runs.exists() else "")),
           (0, True, "run\n", True))
+    tree121 = git(tmp / "gate-src", "merge-tree", "--write-tree", "main", gheads[121])
+    lines = p.stdout.splitlines()
+    check("a success prints the merge comment and, before the rc line, the merge line on that head and tree (#1935)",
+          (lines[-2], "merge comment:" in p.stdout,
+           f"- grade: Grade: 9/10 (head {gheads[121]}) signed by s-rev" in p.stdout, "pr merge" in gh_runs.read_text()),
+          (f'merge: git fetch -q origin main && [ "$(git merge-tree --write-tree origin/main {gheads[121]})" = {tree121} ] '
+           f"&& gh pr merge 121 -R sammasak/nixos-config --squash --match-head-commit {gheads[121]}", True, True, False))
+    at = tmp / "merge-at"
+    git(tmp, "clone", "-q", str(gate), str(at))
+    git(at, "fetch", "-q", "origin", "refs/pull/121/head")
+    line = lines[-2].removeprefix("merge: ")
+    gh_runs.unlink(missing_ok=True)
+    ran_line = subprocess.run(["bash", "-c", line], cwd=at, env={**GIT_ENV, "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"},
+                              capture_output=True, text=True)
+    merged_on = gh_runs.read_text() if gh_runs.exists() else ""
+    git(tmp / "gate-src", "checkout", "-q", "main")
+    moved = commit(tmp / "gate-src", {"other": "moved\n"}, "main moves")
+    git(tmp / "gate-src", "push", "-q", str(gate), "main")
+    gh_runs.unlink(missing_ok=True)
+    stale = subprocess.run(["bash", "-c", line], cwd=at, env={**GIT_ENV, "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"},
+                           capture_output=True, text=True)
+    check("the merge line runs gh pr merge on the proven main and refuses once main has moved",
+          (ran_line.returncode, f"pr merge 121 -R sammasak/nixos-config --squash --match-head-commit {gheads[121]}"
+           in merged_on, stale.returncode, gh_runs.exists()), (0, True, 1, False))
     Path(f"{grades}-900").write_text(json.dumps("Slot: s-rev\nJob: implement\nTask: nixos-config-900") + "\n")
     for n, bodies, link, why in (
             (122, [review, signed], "Closes #900", "graded by s-rev, which holds an implement or fix claim on it or its issue"),
@@ -797,6 +833,22 @@ with tempfile.TemporaryDirectory() as t:
                in (gh_runs.read_text() if gh_runs.exists() else ""), "[echo run" in p.stdout),
               (1, True, False, True, False))
     Path(f"{grades}-900").unlink()
+    p = graded(132, [review, signed], freed=False)
+    check("a 9/10 whose review claim has no Freed: after it is refused before any check (#1935)",
+          (p.returncode, "REFUSED: #132 the review claim of s-rev has no Freed: after it: no check run" in p.stdout,
+           gate_ran.exists(), "[echo run" in p.stdout), (1, True, False, False))
+    p = graded(132, [review, signed, "Freed: s-other"], freed=False)
+    check("a Freed: of another slot does not free the review claim",
+          (p.returncode, "REFUSED: #132 the review claim of s-rev has no Freed: after it" in p.stdout,
+           gate_ran.exists()), (1, True, False))
+    for freed_issue, want in ((False, 1), (True, 0)):
+        Path(f"{grades}-902").write_text("".join(json.dumps(b) + "\n" for b in [
+            "Slot: s-impl\nJob: implement\nTask: nixos-config-902", "Done: PR #133", *["Freed: s-impl"] * freed_issue]))
+        p = graded(133, [review, signed], body="Refs #902")
+        check(f"a linked issue whose newest claim {'is' if freed_issue else 'is not'} freed: rc={want} (#1935)",
+              (p.returncode, "REFUSED: #133 the implement claim of s-impl has no Freed: after it" in p.stdout,
+               gate_ran.exists()), (want, not freed_issue, freed_issue))
+    Path(f"{grades}-902").unlink()
     Path(f"{gh_body}-fail").touch()
     p = graded(121, [review, signed])
     Path(f"{gh_body}-fail").unlink()
@@ -811,14 +863,14 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "grade: #128 prose-only, 1 changed file(s) each matching PROSE" in p.stdout,
            "128" in (Path(f"{grades}-reads").read_text().split() if Path(f"{grades}-reads").exists() else [])),
           (0, True, False))
-    Path(f"{grades}-121").write_text("".join(json.dumps(b.format(n=121, h=gheads[121])) + "\n" for b in [review, signed]))
+    Path(f"{grades}-121").write_text("".join(json.dumps(b.format(n=121, h=gheads[121])) + "\n" for b in [review, signed, "Freed: s-rev"]))
     p = graded(123, [review, "Grade: 9/10 (head {h})\n\n-- s-rev"], batch=(121, 123))
     check("--batch leaves a refused PR out, proves the rest and exits 1",
           (p.returncode, "REFUSED: #123" in p.stdout, "batch: proving #121" in p.stdout,
            gate_ran.read_text() if gate_ran.exists() else None,
            re.findall(r"statuses/(\w+) -f state=(\w+)", gh_runs.read_text()) if gh_runs.exists() else None),
           (1, True, True, "run\n", [(gheads[123], "failure"), (gheads[121], "success")]))
-    for n in (*range(121, 132), 900):
+    for n in (*range(121, 134), 900):
         Path(f"{grades}-{n}").unlink(missing_ok=True)
 
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
@@ -869,7 +921,7 @@ with tempfile.TemporaryDirectory() as t:
           [bool(re.fullmatch(r"eval free --option builders  --json --expr let f = builtins\.getFlake "
                              r'"git\+file:///\S+\?rev=[0-9a-f]{40}"; .* in \{ "foo" = t c\."foo"; \}', r)) for r in runs
            if r.startswith("eval")], [True])
-    check("a mapped test file's proof ends verdict: PASS", p.stdout.splitlines()[-3:-2], ["verdict: PASS"])
+    check("a mapped test file's proof ends verdict: PASS", unmerged(p.stdout)[-3:-2], ["verdict: PASS"])
     check("each output's set names no outPath, which nix --json would print as the bare path string (#2532)",
           [bool(re.search(r"let v = \{ inherit \(x\) drvPath; out = x\.outPath; \};", r)) for r in runs
            if r.startswith("eval")], [True])
@@ -882,19 +934,19 @@ with tempfile.TemporaryDirectory() as t:
     check("a test file named only outside any check is unmapped, not skipped",
           (p.returncode, "unmapped: scripts/test-orphan.py (maps to 1: flake-modules/orphan.nix:2 (no check))" in p.stdout,
            "checks.x86_64-linux" in p.stdout), (0, True, False))
-    check("an unmapped test file makes the verdict UNKNOWN, never PASS", p.stdout.splitlines()[-3:-2],
+    check("an unmapped test file makes the verdict UNKNOWN, never PASS", unmerged(p.stdout)[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: none"])
     check("an UNKNOWN verdict posts failure, described UNKNOWN, never success",
           [("state=failure" in ln, "description=UNKNOWN main=" in ln) for ln in
            (gh_runs.read_text().splitlines() if gh_runs.exists() else [])], [(True, True)])
     p = prove(tmp, "nixos-config", bare, [37], ["true", "echo hi"])
-    check("an UNKNOWN verdict names the --check commands that ran, not push-eval", p.stdout.splitlines()[-3:-2],
+    check("an UNKNOWN verdict names the --check commands that ran, not push-eval", unmerged(p.stdout)[-3:-2],
           ["verdict: UNKNOWN, not run: scripts/test-orphan.py; --check ran: [true] [echo hi]"])
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [41], [])
     check("a docs-plus-unreferenced-test PR passes with a printed note and posts success (#2562)",
           (p.returncode, "unreferenced: scripts/test-lone.py, nothing selects it: pass" in p.stdout,
-           "unmapped" in p.stdout, p.stdout.splitlines()[-3:-2],
+           "unmapped" in p.stdout, unmerged(p.stdout)[-3:-2],
            re.findall(r"state=(\w+) -f context", gh_runs.read_text()) if gh_runs.exists() else None),
           (0, True, False, ["verdict: PASS"], ["success"]))
     p = prove(tmp, "nixos-config", bare, [38], [])
@@ -905,7 +957,7 @@ with tempfile.TemporaryDirectory() as t:
     check("a check module that defines several checks rebuilds every one and passes",
           (p.returncode, "test flake-modules/x-check.nix -> checks.x86_64-linux.bar, checks.x86_64-linux.foo"
            in p.stdout, [c for c in ("bar", "foo") if f"checks.x86_64-linux.{c}: built" in p.stdout],
-           p.stdout.splitlines()[-3:-2]), (0, True, ["bar", "foo"], ["verdict: PASS"]))
+           unmerged(p.stdout)[-3:-2]), (0, True, ["bar", "foo"], ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [40], [])
     check("a check two changed files map to is rebuilt once",
           (p.returncode, p.stdout.count(foo), p.stdout.count('"foo" = t c."foo";')), (0, 1, 0))
@@ -919,7 +971,7 @@ with tempfile.TemporaryDirectory() as t:
     asked = (tmp / "absent-runs").read_text() if (tmp / "absent-runs").exists() else ""
     check("a selected check the tree lacks is printed absent and dropped, never failing a chunk or the verdict (#2562)",
           (p.returncode, "absent: foo" in p.stdout.splitlines(), "absent: zed" in p.stdout, foo in p.stdout,
-           "checks.x86_64-linux.bar: built" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+           "checks.x86_64-linux.bar: built" in p.stdout.splitlines(), unmerged(p.stdout)[-3:-2],
            asked.count("\n"), '[ "bar" "foo" ]' in asked, "--option builders  --json --expr" in asked,
            re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(UNKNOWN )?", gh_runs.read_text())
            if gh_runs.exists() else None),
@@ -1016,7 +1068,7 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", bare, [51], [])
     check("a check module that generates check names rebuilds each one flake-parts says it defines and passes",
           (p.returncode, "test flake-modules/gen-check.nix -> checks.x86_64-linux.baz, checks.x86_64-linux.gen-a, "
-           "checks.x86_64-linux.gen-b" in p.stdout, p.stdout.splitlines()[-3:-2]), (0, True, ["verdict: PASS"]))
+           "checks.x86_64-linux.gen-b" in p.stdout, unmerged(p.stdout)[-3:-2]), (0, True, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [52], [])
     check("a test referenced outside any named check is unmapped",
           (p.returncode, "unmapped: scripts/test-gen.py" in p.stdout, ": built\n" in p.stdout), (0, True, False))
@@ -1055,33 +1107,33 @@ with tempfile.TemporaryDirectory() as t:
 
     p = prove(tmp, "nixos-config", bare, [81], [])
     check("a pkgs/<name>/ source rebuilds every check whose module names the directory, all of a module's when "
-          "named outside any check, and passes", (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          "named outside any check, and passes", (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]),
           (0, ["other", "tokens", "tool"], ["verdict: PASS"]))
     monitoring = ["grafana-dashboard-removal", "grafana-dashboards", "grafana-workers", "monitoring-rules-tests"]
     for n, what in ((82, "a rules"), (83, "a dashboard")):
         p = prove(tmp, "nixos-config", bare, [n], [])
         check(f"{what} file rebuilds monitoring-rules-tests and the grafana checks and passes",
-              (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, monitoring, ["verdict: PASS"]))
+              (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]), (0, monitoring, ["verdict: PASS"]))
     (tmp / "devenv-runs").unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [84], [])
     check("a scripts/test-* file only a devenv task runs runs that task, not one naming it in a comment, and passes",
           (p.returncode, "nixos:other-test" in p.stdout, "test scripts/test-qa.py -> devenv tasks run nixos:qa-test" in p.stdout,
            re.search(r"^\[timeout -k 30 1500 devenv tasks run nixos:qa-test\] rc=0$", p.stdout, re.M) is not None,
-           "tasks run nixos:qa-test" in (tmp / "devenv-runs").read_text(), p.stdout.splitlines()[-3:-2]),
+           "tasks run nixos:qa-test" in (tmp / "devenv-runs").read_text(), unmerged(p.stdout)[-3:-2]),
           (0, False, True, True, True, ["verdict: PASS"]))
     nix_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [85], [])
     check("flake-modules/live-checks.nix builds the liveChecks packages and passes",
           (p.returncode, "test flake-modules/live-checks.nix -> the liveChecks packages" in p.stdout,
-           "build --no-link .#liveChecks.h.n" in nix_runs.read_text().splitlines(), p.stdout.splitlines()[-3:-2]),
+           "build --no-link .#liveChecks.h.n" in nix_runs.read_text().splitlines(), unmerged(p.stdout)[-3:-2]),
           (0, True, True, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [86], [])
     check("a source file no check names, or named only outside any check, selects nothing and is no UNKNOWN",
           (p.returncode, built(p.stdout), "unmapped" in p.stdout, "-test" in p.stdout,
-           p.stdout.splitlines()[-3:-2]), (0, [], False, False, ["verdict: PASS"]))
+           unmerged(p.stdout)[-3:-2]), (0, [], False, False, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [87], [])
     check("a deleted pkgs source and a deleted dashboard still rebuild what reads them",
-          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]),
           (0, sorted(["other", "tokens", "tool", *monitoring]), ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", bare, [88], [])
     check("a scripts/test-NAME.py rebuilds the check written test \"NAME\", not its module's others",
@@ -1106,25 +1158,25 @@ with tempfile.TemporaryDirectory() as t:
                           (93, "a flake-modules file that defines no check", ["check-out-constant"])):
         p = prove(tmp, "nixos-config", scanned, [n], [])
         check(f"{what} also rebuilds check-out-constant, which scans it, and passes",
-              (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, want, ["verdict: PASS"]))
+              (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]), (0, want, ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", scanned, [94], [])
     check("a deleted lib/ file leaves check-out-constant nothing to scan and selects nothing",
-          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, [], ["verdict: PASS"]))
+          (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]), (0, [], ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", scanned, [95], [])
     check("a scanned-for check never selects for a file outside flake-modules and lib",
           (p.returncode, built(p.stdout)), (0, ["tool"]))
     p = prove(tmp, "nixos-config", scanned, [97], [])
     check("check-out-constant's own module rebuilds it and passes",
-          (p.returncode, built(p.stdout), p.stdout.splitlines()[-3:-2]), (0, ["check-out-constant"], ["verdict: PASS"]))
+          (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]), (0, ["check-out-constant"], ["verdict: PASS"]))
     p = prove(tmp, "nixos-config", scanned, [96], [])
     check("a test module that selects only check-out-constant is unmapped, never PASS",
           (p.returncode, "unmapped: flake-modules/foo-test.nix" in p.stdout, built(p.stdout),
-           p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True))
+           unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True))
     defs.write_text(defs_of({**owners, "grafana-dashboards-check": ["grafana-dashboards", "grafana-dashboard-removal"]}))
     p = prove(tmp, "nixos-config", bare, [82], [])
     defs.write_text(defs_of(owners))
     check("a rules file whose monitoring check no longer exists is unmapped, never a smaller PASS",
-          (p.returncode, "grafana-workers (no check)" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith(
+          (p.returncode, "grafana-workers (no check)" in p.stdout, unmerged(p.stdout)[-3:-2][0].startswith(
               "verdict: UNKNOWN")), (0, True, True))
     def packages(out: str) -> list[str]:
         return sorted(re.findall(r"^legacyPackages\.x86_64-linux\.pkgsDir\.([a-z-]+): \w+$", out, re.M))
@@ -1148,12 +1200,12 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", pkgbare, [61], [])
     check("flake-modules/pkgs-dir.nix and a new pkgs/<name>/ build each package new or changed against main, "
           "check-out-constant too, and pass",
-          (p.returncode, packages(p.stdout), built(p.stdout), "unmapped" in p.stdout, p.stdout.splitlines()[-3:-2]),
+          (p.returncode, packages(p.stdout), built(p.stdout), "unmapped" in p.stdout, unmerged(p.stdout)[-3:-2]),
           (0, ["artex"], ["check-out-constant"], False, ["verdict: PASS"]))
     pkgs_head.write_text('{"tool": "/nix/store/t2.drv"}\n')
     p = prove(tmp, "nixos-config", pkgbare, [62], [])
     check("a pkgs/<name>/ file builds its changed package beside the checks that name it",
-          (p.returncode, packages(p.stdout), built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (p.returncode, packages(p.stdout), built(p.stdout), unmerged(p.stdout)[-3:-2]),
           (0, ["tool"], ["tool"], ["verdict: PASS"]))
     pkgs_head.write_text('{"tool": "/nix/store/t2.drv"}\n')
     for name, pr, main, what in (
@@ -1183,7 +1235,7 @@ with tempfile.TemporaryDirectory() as t:
     pkgs_head.write_text('{"tool": "/nix/store/t.drv"}\n')
     p = prove(tmp, "nixos-config", pkgbare, [61], [])
     check("pkgs-dir.nix with no package drvPath moved builds no package and passes on check-out-constant",
-          (p.returncode, packages(p.stdout), built(p.stdout), p.stdout.splitlines()[-3:-2]),
+          (p.returncode, packages(p.stdout), built(p.stdout), unmerged(p.stdout)[-3:-2]),
           (0, [], ["check-out-constant"], ["verdict: PASS"]))
     for text, what in (("", "fails"), ('{"artex": "/nix/store/a.drv"}\n', "prints drvPaths and then fails")):
         pkgs_fail.write_text(text)
@@ -1191,7 +1243,7 @@ with tempfile.TemporaryDirectory() as t:
         check(f"a pkgsDir eval that {what} leaves each pkgs file unmapped, the verdict UNKNOWN, never PASS",
               (p.returncode, "unmapped: flake-modules/pkgs-dir.nix (the pkgsDir drvPaths did not evaluate)" in p.stdout,
                "unmapped: pkgs/artex/package.nix" in p.stdout, packages(p.stdout),
-               p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, True, [], True))
+               unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, True, [], True))
     pkgs_fail.unlink()
     defs.write_text(defs_of(owners))
     live_empty.touch()
@@ -1210,7 +1262,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "store-valid").unlink()
     check("a check already in the store counts as run, never rebuilt, the status saying reused=1 (#2501)",
           (p.returncode, [r.split()[:3] for r in store_runs.read_text().splitlines()] if store_runs.exists() else None,
-           f"{foo}reused" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+           f"{foo}reused" in p.stdout.splitlines(), unmerged(p.stdout)[-3:-2],
            re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text()) if gh_runs.exists() else None),
           (0, [["eval", "free", "--option"], ["store", "free", "--check-validity"]], True, ["verdict: PASS"],
            [("success", "0", "1")]))
@@ -1225,7 +1277,7 @@ with tempfile.TemporaryDirectory() as t:
         (tmp / flag).unlink()
         (tmp / "store-valid").unlink()
         check(what, (p.returncode, f"{foo}{'FAILED' if want[0] else 'built'}" in p.stdout.splitlines(),
-                     p.stdout.splitlines()[-3:-2], re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text())
+                     unmerged(p.stdout)[-3:-2], re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+)", gh_runs.read_text())
                      if gh_runs.exists() else None), want)
         if want[0]:
             check(f"{what}: the status description", re.findall(r" failed=(\S+)", gh_runs.read_text()), ["foo"])
@@ -1236,7 +1288,7 @@ with tempfile.TemporaryDirectory() as t:
         (tmp / flag).unlink()
         check(f"an eval chunk that {'fails' if flag == 'outputs-fail' else 'times out'} leaves its checks UNKNOWN, "
               "never failed=, the status UNKNOWN (#2532)",
-              (p.returncode, f"{foo}UNKNOWN" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+              (p.returncode, f"{foo}UNKNOWN" in p.stdout.splitlines(), unmerged(p.stdout)[-3:-2],
                re.findall(r"state=(\w+) -f context=prove/pr-plus-main -f description=(UNKNOWN) ", gh_runs.read_text())
                if gh_runs.exists() else None, "failed=" in (gh_runs.read_text() if gh_runs.exists() else "")),
               (0, True, ["verdict: UNKNOWN, not run: checks.x86_64-linux.foo, whose eval failed or timed out; --check ran: "
@@ -1323,7 +1375,7 @@ with tempfile.TemporaryDirectory() as t:
         p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [])
         (tmp / flag).unlink()
         check(f"{what} fails the proof, the status naming it failed=foo",
-              (p.returncode, f"{foo}FAILED" in p.stdout.splitlines(), p.stdout.splitlines()[-3:-2],
+              (p.returncode, f"{foo}FAILED" in p.stdout.splitlines(), unmerged(p.stdout)[-3:-2],
                re.findall(r"state=(\w+) .* built=(\d+) reused=(\d+) failed=(\S+)", gh_runs.read_text())
                if gh_runs.exists() else None), (1, True, ["verdict: FAIL"], [("failure", "0", "0", "foo")]))
     (tmp / "build-broken").write_text("foo\n")
@@ -1352,7 +1404,7 @@ with tempfile.TemporaryDirectory() as t:
     check("a hung test check is bounded: rc 124 printed as a timeout, the proof fails",
           (p.returncode, re.search(r"^\[nix build --no-link --keep-going of 1 unbuilt\] rc=124 \(timed out after 2 s\)$",
                                    p.stdout, re.M) is not None,
-           p.stdout.splitlines()[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
+           unmerged(p.stdout)[-3:-2], took < 25), (1, True, ["verdict: FAIL"], True))
     check("on timeout the child nix build is terminated and the heavy lock released",
           (pid > 0, pid > 0 and Path(f"/proc/{pid}").exists(), free), (True, False, True))
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [39], [], ("--timeout", "2"))
@@ -1400,7 +1452,7 @@ with tempfile.TemporaryDirectory() as t:
     for extra in ((), ("--keep-going",)):
         marker.unlink(missing_ok=True)
         p = prove(tmp, "nixos-config", tmp / "mapped.git", [35], [f"touch {marker}"], extra)
-        out = p.stdout.splitlines()
+        out = unmerged(p.stdout)
         stop = [ln for ln in out if ln.startswith("stopped at the first failure")]
         stops += stop
         check(f"a failed test check {'with --keep-going still runs the rest' if extra else 'stops the proof'}",
@@ -1433,7 +1485,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "store-valid").write_text("foo\n")
     p = prove(tmp, "nixos-config", flakes, [101], [])
     (tmp / "store-valid").unlink()
-    out = p.stdout.splitlines()
+    out = unmerged(p.stdout)
     at = [next((i for i, ln in enumerate(out) if ln.startswith(k)), -1) for k in
           ("[nix eval of 6 of 14 selected outputs] rc=0", "[nix build --no-link --keep-going of 13 unbuilt] rc=0",
            "checks.x86_64-linux.foo: reused", "[devenv tasks run nixos:push-eval]")]
@@ -1462,7 +1514,7 @@ with tempfile.TemporaryDirectory() as t:
                   if ln.startswith("eval") and '"tool" = t' in ln), [])
     check("a chunk that times out leaves only its own checks UNKNOWN, the other chunks built, no failed= (#2532)",
           (p.returncode, lost == sorted(chunk) and "tool" in lost, len(batched(p.stdout)) + len(lost), "FAILED" in p.stdout,
-           p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN"),
+           unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN"),
            "failed=" in (gh_runs.read_text() if gh_runs.exists() else "failed="),
            bool(re.search(r"state=failure -f context=prove/pr-plus-main -f description=UNKNOWN ",
                           gh_runs.read_text() if gh_runs.exists() else ""))),
@@ -1471,7 +1523,7 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs.unlink(missing_ok=True)
     store_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [102], [])
-    out, builds = p.stdout.splitlines(), [ln for ln in store_runs.read_text().splitlines() if ln.startswith("build")]
+    out, builds = unmerged(p.stdout), [ln for ln in store_runs.read_text().splitlines() if ln.startswith("build")]
     check("flake.lock selects the checks whose drvPath moved or is new, in one build with no --rebuild",
           (p.returncode, batched(p.stdout), [len(b.split()) - 4 for b in builds], any("--rebuild" in b for b in builds),
            out[-3:-2]), (0, moved, [len(moved)], False, ["verdict: PASS"]))
@@ -1505,14 +1557,14 @@ with tempfile.TemporaryDirectory() as t:
     check("a failed eval on main leaves flake.lock unmapped, skips the tree's eval and builds no check: UNKNOWN",
           (p.returncode, batched(p.stdout), unmapped in p.stdout, re.search(r"drvPath\)'\] rc=3$", p.stdout, re.M) is not None,
            len([ln for ln in nix_runs.read_text().splitlines() if "drvPath" in ln]),
-           "[devenv tasks run nixos:push-eval] rc=0" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")),
+           "[devenv tasks run nixos:push-eval] rc=0" in p.stdout, unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN")),
           (0, [], True, True, 1, True, True))
     fail_main.unlink()
     fail_head.touch()
     p = prove(tmp, "nixos-config", flakes, [102], [])
     check("a failed eval on the tree leaves flake.lock unmapped, never every check, never a FAIL with no check run",
           (p.returncode, batched(p.stdout), unmapped in p.stdout, "evalboom" in p.stdout,
-           "stopped at the first failure" in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")),
+           "stopped at the first failure" in p.stdout, unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN")),
           (0, [], True, True, False, True))
     store_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", flakes, [101], [])
@@ -1525,7 +1577,7 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", flakes, [102], [], ("--timeout", "2"))
     check("a hung eval on the tree is killed at --timeout and leaves flake.lock unmapped",
           (p.returncode, re.search(r"drvPath\)'\] rc=124$", p.stdout, re.M) is not None, batched(p.stdout),
-           unmapped in p.stdout, p.stdout.splitlines()[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True, True))
+           unmapped in p.stdout, unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True, True))
     hang.unlink()
     p = prove(tmp, "nixos-config", flakes, [103], [])
     check("a source file's checks build without --rebuild", (p.returncode, batched(p.stdout),
