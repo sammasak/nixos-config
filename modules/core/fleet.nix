@@ -439,6 +439,12 @@ in
           description = "The ntfy topic URL an improvement alert notifies, not the owner page; derived from ntfy, not set.";
           default = "${fleet.config.ntfy.url}/homelab-improvements";
         };
+        coordinatorUrl = mkOption {
+          type = types.str;
+          readOnly = true;
+          description = "The ntfy topic URL a factory page (notify=coordinator) goes to, which starts a coordinator session, not the owner page; derived from ntfy, not set.";
+          default = "${fleet.config.ntfy.url}/homelab-coordinator";
+        };
       };
       config = {
         listeners =

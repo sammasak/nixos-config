@@ -3,8 +3,10 @@
 more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
-Nix writer, an extendModules call (new, in a string, held to its base, a row), an inline-shell Exec with flags, a
-new exporter with its own textfile writer (#2437: held to its base, a row, a test, no exposition, one in a comment),
+Nix writer, an extendModules call (new, in a string, held to its base, a row), a check redefining the failed-assertion
+filter with a hasInfix match (outside modules/core/checks.nix, outside flake-modules/, in a string, a row), an
+inline-shell Exec with flags, a new exporter with its own textfile writer (#2437: held to its base, a row, a test,
+no exposition, one in a comment),
 exceptions (at and over the ceiling, malformed, citing an ADR, staged or not, a line main dropped coming back,
 increment rows), a syntax error, a union merge of two PRs' monitoring.md bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
 
@@ -46,6 +48,9 @@ def lint(repo: pathlib.Path, *args: str, staged: bool = False, env: dict[str, st
 
 WRITER = '{ pkgs, ... }:\n{\n  a = pkgs.writeShellScript "a" "echo writeShellApplication";\n}\n'
 EXTEND = '{ h, ... }:\n{\n  c = (h.extendModules { modules = [ ]; }).config;\n}\n'
+FAILING = ('{ lib, c, ... }:\nrec {\n  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);\n'
+           '  any = lib.any (x: ! x.assertion) c.assertions;\n  ok = lib.any (lib.hasInfix "x") (failing c) && "lib.hasInfix !a.assertion" != "";\n'
+           '  b = ! c.assertions;\n  d = lib.hasInfixFoo;\n}\n')
 PROM = ('import os\n\n\ndef write(path, text, a):\n    with open(f"{path}.tmp", "w") as f:\n'
         '        f.write(f"# HELP x_up Up.\\nx_up 1\\n")\n    os.chmod(path, 0o644)\n    a.os.replace(path, "b")\n'
         '    text.replace("a", "b")\n    os.replace(f"{path}.tmp", path)\n')
@@ -262,6 +267,27 @@ with tempfile.TemporaryDirectory() as tmp:
            f"glue, a second call over the base and its row: {r.returncode} {r.stderr}")
     git(repo, "reset", "-q", "--hard", "HEAD~1")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    reset()
+    (repo / "flake-modules").mkdir()
+    (repo / "flake-modules" / "y-check.nix").write_text(FAILING)
+    (repo / "modules" / "core").mkdir(parents=True)
+    (repo / "modules" / "core" / "checks.nix").write_text(FAILING)
+    (repo / "y.nix").write_text(FAILING.replace("!a.assertion)", "a.assertion)").replace("! x.", "x."))
+    (repo / "modules" / "x.nix").write_text(FAILING)
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "flake-modules/y-check.nix: assertion-filter 2, 0 at" in r.stderr
+           and "flake-modules/y-check.nix: hasInfix 1, 0 at" in r.stderr
+           and "modules/x.nix: assertion-filter 2, 0 at" in r.stderr and "modules/x.nix: hasInfix" not in r.stderr
+           and "checks.nix" not in r.stderr and " y.nix" not in r.stderr and "lint-ratchet glue: 3 problem(s)" in r.stderr,
+           f"glue, a check redefining failing, a filter outside flake-modules, the shared helper, hasInfix outside "
+           f"flake-modules, names that only start with the counted ones: {r.returncode} {r.stderr}")
+    rows("modules/x.nix", "assertion-filter\t2\t#2435\twhen it uses failedAssertions\n")
+    rows("flake-modules/y-check.nix", "assertion-filter\t2\t#2435\twhen it uses failedAssertions\n"
+         "hasInfix\t1\t#2435\twhen it reads facts\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, assertion-filter and hasInfix rows up to their counts: {r.returncode} {r.stderr}")
     reset()
     python_row = "python\t9\t#2437\twhen the exporter goes\n"
     (repo / "scripts" / "x-metrics.py").write_text(PROM)

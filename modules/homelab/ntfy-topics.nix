@@ -4,4 +4,5 @@
   "homelab-improvements"
   "homelab-urgent"
   "homelab-owner"
+  "homelab-coordinator"
 ]

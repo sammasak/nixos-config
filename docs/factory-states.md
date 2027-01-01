@@ -322,7 +322,7 @@ The #2320 table: `factory_review_head_wait_seconds` (the commit time of the head
 verdict), `factory_pr_merged_by{by=picker|coordinator}` (picker when a `Picker merge` comment is on the PR),
 `factory_pr_hand_live_markers` (`Live:` lines, each posted by hand), `factory_pr_merge_to_live_seconds{host}`, and
 `factory_prs_merged_24h{repo}` and `factory_prs_delivered_24h{repo}` (deploy-repository merges whose last verified
-reading, or the merge when nothing awaited them, fell in the 24 h before the run; left out, like the batch counts,
+reading on a host they awaited, or the merge when nothing awaited them, fell in the 24 h before the run; left out, like the batch counts,
 when the journal, git or the deploy repository's PRs were not read).
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the
