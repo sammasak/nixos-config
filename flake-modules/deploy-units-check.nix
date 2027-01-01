@@ -59,7 +59,7 @@ let
     { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..20:10"; }
   ];
   lateStep = bare [
-    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..19:20/15"; }
+    { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..20:00/15"; }
   ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
@@ -580,9 +580,9 @@ in
               caught "msi-ms7758 at Mon-Fri 09..20:10 is not inside the window of msi-ms7758" (failing lateHourly)
             );
           assert expect
-            "seeded: msi every 15 min to Mon-Fri 19:20, its last run at 20:05 less than an hour before power-off where 19:20 alone fits, passes"
+            "seeded: msi every 15 min to Mon-Fri 20:00, its last run at 20:45 less than an hour before power-off where 20:00 alone fits, passes"
             (
-              caught "msi-ms7758 at Mon-Fri 09..19:20/15 is not inside the window of msi-ms7758" (
+              caught "msi-ms7758 at Mon-Fri 09..20:00/15 is not inside the window of msi-ms7758" (
                 failing lateStep
               )
             );
