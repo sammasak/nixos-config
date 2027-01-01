@@ -499,6 +499,27 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout,
            "-f state=failure -f context=prove/pr-plus-main" in gh_runs.read_text()), (1, True, True, True))
     gh_runs.unlink()
+    lint = (SCRIPT.parent / "lint-marker-grammar.py").read_text()
+    marked, _ = remote(tmp, "marked", {"scripts/lint_ratchet.py": "print('glue')\n", "scripts/lint-marker-grammar.py": lint,
+                                       "scripts/marker-grammar-baseline.json": "{}\n"},
+                       {33: {"x.py": "import re\nGRADE = re.compile(r'Grade: (\\d+)/10')\n"}, 34: {"y.py": "x = 1\n"},
+                        35: {"scripts/lint-marker-grammar.py": None}})
+    p = prove(tmp, "nixos-config", marked, [33], [])
+    check("a tree that fails the marker-grammar push lint fails the proof, its verdict and status naming the lint (#2635)",
+          (p.returncode, "lint-marker-grammar rc=1" in p.stdout, "x.py: 1 marker pattern(s), 0 allowed" in p.stdout,
+           "verdict: FAIL (lint-marker-grammar)" in p.stdout, "deploy-rs-pins: not in the tree, not run" in p.stdout,
+           re.findall(r"state=(\w+) -f context=prove/pr-plus-main .* failed=(\S+)$", gh_runs.read_text(), re.M)),
+          (1, True, True, True, True, [("failure", "lint-marker-grammar")]))
+    gh_runs.unlink()
+    p = prove(tmp, "nixos-config", marked, [34], [])
+    check("a tree the marker-grammar lint passes keeps a green proof",
+          (p.returncode, "lint-marker-grammar rc=0" in p.stdout, "verdict: PASS" in p.stdout), (0, True, True))
+    gh_runs.unlink()
+    p = prove(tmp, "nixos-config", marked, [35], [])
+    check("a PR that deletes a push lint main has fails the proof naming it, never skips it",
+          (p.returncode, "lint-marker-grammar: not in the tree, but on main" in p.stdout,
+           "verdict: FAIL (lint-marker-grammar)" in p.stdout), (1, True, True))
+    gh_runs.unlink()
     (tmp / "devenv-runs").unlink(missing_ok=True)
     prose, _ = remote(tmp, "prose", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n",
                                      "docs/a.md": "a\n"},
