@@ -363,11 +363,14 @@ in
         '';
         github-rate = pkgs.writeScriptBin "github-rate" ''
           #!${lib.getExe pkgs.gawk} -f
-          BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
+          BEGIN {
+            if (system("${lib.getExe' pkgs.openssh "ssh"} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@" ARGV[1] " sudo systemctl start factory-outcomes.service") != 0) { failed = 1; exit }
+            ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2
+          }
           $1 == "factory_outcomes_last_run_timestamp_seconds" { last = $2 }
           $1 == "factory_github_rate_read_up" { up = $2 }
           match($1, /^factory_github_rate_(remaining|limit)\{resource="(core|graphql)"\}$/, m) && $2 >= 0 { seen[m[1] m[2]] = 1 }
-          END { exit !(last != "" && systime() - last <= 900 && up == "1" && length(seen) == 4) }
+          END { exit failed || !(last != "" && systime() - last <= 900 && up == "1" && length(seen) == 4) }
         '';
         factory-pick = pkgs.writeScriptBin "factory-pick" ''
           #!${lib.getExe pkgs.gawk} -f
@@ -379,6 +382,7 @@ in
           #!${lib.getExe pkgs.gawk} -f
           @load "filefuncs"
           BEGIN {
+            if (system("XDG_RUNTIME_DIR=/run/user/$(${lib.getExe' pkgs.coreutils "id"} -u) ${lib.getExe' pkgs.systemd "systemctl"} --user start usage-reset-pages.service") != 0) { stale = 1; exit }
             ARGV[1] = "/var/lib/claude-plan-metrics/claude-plan.prom"; ARGC = 2
             if (stat(ARGV[1], st) != 0 || systime() - st["mtime"] > 900) { stale = 1; exit }
           }
