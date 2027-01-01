@@ -1,11 +1,37 @@
 { config, lib, ... }:
 let
+  t = lib.types;
+  opt = type: lib.mkOption { inherit type; };
   seed =
     entry:
-    (config.flake.nixosConfigurations.msi-ms7758.extendModules {
+    (lib.evalModules {
+      specialArgs = { inherit (config.flake.nixosConfigurations.msi-ms7758) pkgs; };
       modules = [
         ../modules/homelab/sqlite-backup.nix
-        { homelab.sqliteBackups.fx = entry; }
+        {
+          options = {
+            assertions = opt (t.listOf t.unspecified);
+            users.users = opt (t.attrsOf t.unspecified);
+            services.prometheus.exporters.node.enable = opt t.bool;
+            environment.systemPackages = opt (t.listOf t.package);
+            systemd = {
+              services = opt (
+                t.attrsOf (
+                  t.submodule {
+                    freeformType = t.attrsOf t.anything;
+                    options.serviceConfig = opt (t.attrsOf (t.either (t.listOf t.str) t.anything));
+                  }
+                )
+              );
+              timers = opt (t.attrsOf t.anything);
+            };
+          };
+          config = {
+            users.users = { };
+            services.prometheus.exporters.node.enable = true;
+            homelab.sqliteBackups.fx = entry;
+          };
+        }
       ];
     }).config;
   fixture = {
