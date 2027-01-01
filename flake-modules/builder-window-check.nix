@@ -1,16 +1,15 @@
 { config, lib, ... }:
 let
   open = [
-    "2026-12-14 11:00:00"
-    "2026-12-16 11:00:00"
+    "2026-12-14 08:30:00"
+    "2026-12-16 08:30:00"
     "2026-12-16 12:00:00"
     "2026-12-18 20:59:59"
   ];
   shut = [
     "2026-12-13 23:59:59"
-    "2026-12-14 10:59:59"
-    "2026-12-16 08:30:00"
-    "2026-12-16 10:59:59"
+    "2026-12-14 08:29:59"
+    "2026-12-16 08:29:59"
     "2026-12-16 21:00:00"
     "2026-12-16 21:00:01"
     "2026-12-16 23:00:00"
@@ -23,11 +22,16 @@ in
   perSystem =
     { pkgs, system, ... }:
     let
-      fleetBuilder = config.flake.nixosConfigurations.lenovo.config.sam.fleet.builder;
+      target =
+        host:
+        let
+          inherit (config.flake.nixosConfigurations.${host}.config.sam.fleet) builder builderHelper;
+        in
+        if host == builder then builderHelper else builder;
       duty =
         date: host:
         (config.flake.nixosConfigurations.${host}.extendModules {
-          modules = [ { sam.fleet.hosts.${fleetBuilder}.alwaysOnUntilOwnerSays = lib.mkForce date; } ];
+          modules = [ { sam.fleet.hosts.${target host}.alwaysOnUntilOwnerSays = lib.mkForce date; } ];
         }).config;
       offDuty = duty null;
       onDuty = duty "2026-12-21";
@@ -42,11 +46,7 @@ in
       condition = host: lib.elemAt (conditions host) 0;
       reach = host: lib.elemAt (conditions host) 1;
       builder =
-        host:
-        let
-          inherit (config.flake.nixosConfigurations.${host}.config.sam.fleet) hosts builder;
-        in
-        hosts.${builder}.address;
+        host: config.flake.nixosConfigurations.${host}.config.sam.fleet.hosts.${target host}.address;
       local =
         host: port: probe:
         if lib.hasSuffix " ${builder host} 22" probe then
@@ -94,15 +94,16 @@ in
         '';
       nc = "${pkgs.netcat-openbsd}/bin/nc";
       wakes =
+        host:
         let
           lenovo = config.flake.nixosConfigurations.lenovo.config;
-          inherit (lenovo.sam.fleet) hosts builder;
+          inherit (lenovo.sam.fleet) hosts;
         in
         map (t: lenovo.systemd.timers.${t}.timerConfig.OnCalendar) (
           lib.filter (
             t:
             lib.hasSuffix "-wake" t
-            && lib.hasInfix hosts.${builder}.power.mac (
+            && lib.hasInfix hosts.${target host}.power.mac (
               lenovo.systemd.services.${t}.serviceConfig.ExecStart or ""
             )
           ) (lib.attrNames lenovo.systemd.timers)
@@ -126,6 +127,44 @@ in
           "nix-builder-window-close"
         ];
       faketime = "${pkgs.libfaketime}/bin/faketime";
+      cfg = host: config.flake.nixosConfigurations.${host}.config;
+      machines = host: map (m: { inherit (m) hostName maxJobs systems; }) (cfg host).nix.buildMachines;
+      keys = host: (cfg host).users.users.nix-builder.openssh.authorizedKeys.keys;
+      msiAt = (cfg "msi-ms7758").sam.fleet.hosts.msi-ms7758.address;
+      shape = ''
+        [ ${lib.escapeShellArg (builtins.toJSON (machines "msi-ms7758"))} = ${
+          lib.escapeShellArg (
+            builtins.toJSON [
+              {
+                hostName = builder "msi-ms7758";
+                maxJobs = 1;
+                systems = [ "x86_64-linux" ];
+              }
+            ]
+          )
+        } ] || fail "msi: its one build machine is not asus with 1 job and x86_64-linux only (asus emulates no aarch64, and holds one 5G job): ${lib.escapeShellArg (builtins.toJSON (machines "msi-ms7758"))}"
+        ${
+          lib.boolToString (
+            lib.all (m: m.maxJobs == 2 && lib.elem "aarch64-linux" m.systems) (
+              machines "lenovo" ++ machines "acer-swift"
+            )
+          )
+        } || fail "lenovo, acer: msi no longer takes 2 jobs and aarch64-linux"
+        ${
+          lib.boolToString (
+            lib.length (keys "asus-b460m") == 1
+            && lib.all (
+              k:
+              lib.hasPrefix ''restrict,from="${msiAt}",command="'' k
+              && lib.hasInfix "HEAVY_LOCK_WAIT_MAX=1 " k
+              && lib.hasInfix "/bin/heavy-lane " k
+            ) (keys "asus-b460m")
+          )
+        } || fail "asus: msi's nix-builder key is not msi's address alone, or its builds skip asus's heavy lane (heavy-lane, 1 s wait), so they could share nix-daemon's 6G with asus's own heavy job"
+        ${
+          lib.boolToString (!lib.any (lib.hasInfix "heavy-lane") (keys "msi-ms7758"))
+        } || fail "msi: its clients' builds wait on msi's heavy lane"
+      '';
       cases =
         host:
         lib.concatMapStrings (t: ''
@@ -140,10 +179,10 @@ in
           grep -qxF 'ExecCondition=${condition host}' ${unit host} || fail "${host}: the unit runs no ExecCondition on a start"
           ${lib.boolToString (lib.hasSuffix " ${builder host} 22" (reach host))} || fail "${host}: the second ExecCondition does not probe the builder's ssh port"
           [ "$(grep '^ExecCondition=' ${unit host})" = "$(printf 'ExecCondition=%s\nExecCondition=%s' '${condition host}' '${reach host}')" ] || fail "${host}: the reachability probe does not run after the time condition, so it could contact the builder outside its window"
-          ${lib.boolToString (wakes != [ ])} || fail "${host}: lenovo sends the builder no wake"
+          ${lib.boolToString (wakes host != [ ])} || fail "${host}: lenovo sends the builder no wake"
           ${lib.concatMapStrings (w: ''
             [[ "$(${elapse} ${lib.escapeShellArg w} | sed -n 's/^ *Next elapse: //p')" < "$(${elapse} ${lib.escapeShellArg (firstOpen host)} | sed -n 's/^ *Next elapse: //p')" ]] || fail "${host}: the window first opens (${firstOpen host}) no later than the builder's wake (${w}), so the probe refuses while it boots"
-          '') wakes}
+          '') (wakes host)}
           ${reachLocal host "40022"} || fail "${host}: the window refused to open with the builder answering"
           if ${reachLocal host "40023"}; then fail "${host}: the window opened with the builder not answering"; fi
           grep -qxF 'RemainAfterExit=true' ${unit host} || fail "${host}: a second start of an open window is not a no-op"
@@ -163,16 +202,19 @@ in
           fail() { echo "FAIL $1"; failed=1; }
           ${nc} -lk 127.0.0.1 40022 &
           until ${nc} -z 127.0.0.1 40022; do sleep 0.1; done
+          ${shape}
           for TZ in UTC Europe/Stockholm; do
             export TZ
             ${cases "lenovo"}
             ${cases "acer-swift"}
             ${dutyCases "lenovo"}
             ${dutyCases "acer-swift"}
+            ${cases "msi-ms7758"}
+            ${dutyCases "msi-ms7758"}
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 11:00-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 11:00 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
+          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi (2 jobs, aarch64 too), msi to asus (1 job, x86_64 only, inside asus's heavy lane): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
           touch $out
         '';
       };

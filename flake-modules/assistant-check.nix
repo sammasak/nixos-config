@@ -15,7 +15,7 @@ let
         module
       ];
     }).config;
-  messages = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  messages = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   failed =
     env:
     messages (extended {
@@ -54,7 +54,8 @@ let
   signinOverridden = extended {
     homelab.assistant.settings.ui.default_user_role = lib.mkForce "user";
   };
-  signinGuarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: DEFAULT_USER_ROLE.");
+  pinnedOverride = names: lib.any (lib.hasInfix "overrides a pinned Open WebUI setting${names}");
+  signinGuarded = pinnedOverride ": DEFAULT_USER_ROLE.";
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
     DEFAULT_MODEL_METADATA = builtins.toJSON {
@@ -165,7 +166,7 @@ let
     systemd.services.assistant.environment.ENABLE_MEMORIES = "True";
   };
   overridden = extend { homelab.assistant.settings.system_model.tags.enable = lib.mkForce true; };
-  guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: ENABLE_TAGS_GENERATION.");
+  guarded = pinnedOverride ": ENABLE_TAGS_GENERATION.";
 in
 {
   options.assistantPins = lib.mkOption {
@@ -275,7 +276,7 @@ in
               (
                 signinGuarded (messages signinOverridden)
                 && !(builtins.tryEval signinOverridden.system.build.toplevel.drvPath).success
-                && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (messages acer.config)
+                && !pinnedOverride "" (messages acer.config)
               )
               "assistant-signin-settings-guard-seed: setting ui.default_user_role to user through homelab.assistant.settings does not fail evaluation naming DEFAULT_USER_ROLE";
             pkgs.writeText "assistant-signin-settings-guard-seed" "ok";
@@ -292,7 +293,7 @@ in
               (
                 guarded (messages overridden)
                 && !(builtins.tryEval overridden.system.build.toplevel.drvPath).success
-                && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (messages acer.config)
+                && !pinnedOverride "" (messages acer.config)
               )
               "assistant-toggles-settings-guard-seed: switching system_model.tags.enable on through homelab.assistant.settings does not fail evaluation naming ENABLE_TAGS_GENERATION";
             pkgs.writeText "assistant-toggles-settings-guard-seed" "ok";

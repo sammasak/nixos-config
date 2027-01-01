@@ -6,7 +6,7 @@
 }:
 let
   hosts = config.flake.nixosConfigurations;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   hm = c: c.home-manager.users.${c.sam.profile.username};
   discard = v: builtins.fromJSON (builtins.unsafeDiscardStringContext (builtins.toJSON v));
 
@@ -135,6 +135,7 @@ in
           passAsFile = [ "facts" ];
         } "${command}\ntouch $out\n";
       test = name: "python3 ${self}/scripts/test-${name}.py";
+      textfilePython = lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { });
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") (
@@ -151,20 +152,35 @@ in
           )
         ) hosts
         // {
+          prom-textfile-units =
+            let
+              units = lib.filterAttrs (
+                n: _:
+                builtins.match "(nav-metrics|shunt-metrics|adguard-textfile|worker-snapshot-dev[0-9]+@).*" n != null
+              ) hosts.lenovo.config.systemd.services;
+              starts = lib.mapAttrs (
+                _: u: lib.hasPrefix "${textfilePython} -I " (toString u.serviceConfig.ExecStart)
+              ) units;
+              wrong = lib.attrNames (lib.filterAttrs (_: ok: !ok) starts);
+            in
+            assert lib.assertMsg
+              (units ? adguard-textfile && lib.length (lib.attrNames units) >= 8 && wrong == [ ])
+              "prom-textfile-units: lenovo's ${toString (lib.attrNames units)} must run under the prom-textfile python, which has the module the scripts import; wrong: ${toString wrong}";
+            pkgs.runCommand "prom-textfile-units" { } "touch $out";
           shunt-metrics = run "shunt-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/shunt-metrics.py ${self}/scripts/test-shunt-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/shunt-metrics.py
-            ${test "shunt-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/shunt-metrics.py
+            ${textfilePython} ${self}/scripts/test-shunt-metrics.py
           '';
           herdr-metrics = run "herdr-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/herdr-metrics.py ${self}/scripts/test-herdr-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
-            ${test "herdr-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
+            ${textfilePython} ${self}/scripts/test-herdr-metrics.py
           '';
           fork-metrics = run "fork-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/fork-metrics.py ${self}/scripts/test-fork-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/fork-metrics.py
-            ${test "fork-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/fork-metrics.py
+            ${textfilePython} ${self}/scripts/test-fork-metrics.py
           '';
           fork-sync = run "fork-sync" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/fork-sync.py ${self}/scripts/test-fork-sync.py
@@ -173,13 +189,13 @@ in
           '';
           worker-metrics = run "worker-metrics" [ pkgs.ruff pkgs.mypy pkgs.git ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/worker-metrics.py ${self}/scripts/test-worker-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/worker-metrics.py
-            ${test "worker-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/worker-metrics.py
+            ${textfilePython} ${self}/scripts/test-worker-metrics.py
           '';
           usage-reset-pages = run "usage-reset-pages" [ pkgs.ruff pkgs.mypy ] usagePages ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/usage-reset-pages.py ${self}/scripts/test-usage-reset-pages.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
-            ${test "usage-reset-pages"} "$factsPath"
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
+            ${textfilePython} ${self}/scripts/test-usage-reset-pages.py "$factsPath"
           '';
           rotate-secret = run "rotate-secret" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/rotate-secret.py ${self}/scripts/test-rotate-secret.py

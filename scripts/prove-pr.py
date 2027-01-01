@@ -26,7 +26,12 @@ holds every path when no other .nix file names that directory and none is its ss
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that nothing selects is printed unreferenced and passes (#2562); one named only outside any check,
 or mapping to a check that cannot run, is printed unmapped. Last the glue
-ratchet. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
+ratchet and the plain-Python push lints of devenv.nix `lints` (#2635: lint-marker-grammar against origin/main,
+deploy-rs-pins), each bounded at 300 s, a failure or timeout failing the verdict, printed `verdict: FAIL (<lints>)`
+and named in the status's failed=, a lint script the tree lacks printed `not in the tree, not run`, or failed when main has it. For nixos-config it first prints `stage-floor: 4` when a file the tree changes against origin/main
+matches factory_pick's PROTECTED or FLOOR, or it deletes a test or a flake-modules file, or the diff fails, else
+`stage-floor: 1` (ADR 0104, #2293; it binds nothing).
+A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
 docs Markdown but the generated docs/factory-states.md, no rule, skill or agent file) passes at once, no check run
 (#2073). It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
@@ -67,7 +72,7 @@ the lock file says so and runs unserialised.
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s hosts=<evaluated>/<hosts>` (`hosts=0/0` for a prose-only
 tree, none for herman), then for nixos-config with a host ` live=ok:<digest>` or ` live=no:<digest>` (#2427): ok when
-each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line in the PR
+each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line (or `NAME. prose`) in the PR
 body, read with gh, whose NAME the tree's liveChecks.<host> declares, or, when another such host has one, declares
 host-healthy, counted after the digest as ` fallback=<n>`, the hosts named in the log (#2605), no when one has none or the body or liveChecks
 is unread; the digest is the first 8 hex of sha256 over the body's sorted distinct names joined by newlines, so the
@@ -81,7 +86,17 @@ checks set it. After a success posted for one PR whose head is a merge, it posts
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
 not. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
+Before the proof lock and the clone it reads each PR's state with gh (#2527): a PR that is not open is printed
+`prove-pr: #N is <state>, not open: not proved, no status`, and the run exits 3 at once, no lock, clone or status;
+with --batch only those PRs are left out, and it exits 3 when none is open. An unread state (gh failed, printed
+nothing or ran past 60 s) is printed and the PR proved as an open one; a host without gh reads none.
+
+On SIGINT (the picker's ctrl+c to a proof of a PR no longer open, #2527) it sends SIGTERM to every process it started,
+each `timeout` in its own process group included, so no build keeps the heavy-work lock, deletes its clone, posts no
+status and exits 130.
+
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
+3 a PR is not open (named),
 7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
 a host without gh exits 2.
 """
@@ -97,6 +112,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -124,6 +140,7 @@ MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers",
 SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
 PKG_FILE = re.compile(r"flake-modules/pkgs-dir\.nix|pkgs/[^/]+/.+")
 PKGS = "legacyPackages.x86_64-linux.pkgsDir"
+TESTS = re.compile(r"(?:.*/)?(?:tests?/.+|test[-_][^/]+|[^/]+[-_]tests?\.[A-Za-z]+)|flake-modules/[^/]+\.nix")
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
@@ -135,13 +152,16 @@ ABSENT = ("let c = (builtins.getFlake {ref}).checks.x86_64-linux; names = builti
 OUTPUTS = ("let f = builtins.getFlake {ref}; c = f.checks.x86_64-linux; p = f.{pkgs}; t = x: let v = {{ inherit (x) "
            "drvPath; out = x.outPath; }}; r = builtins.tryEval (builtins.deepSeq v v); in if r.success then r.value else null; "
            "in {{ {body} }}")
+PUSH_LINTS = (("lint-marker-grammar", ["scripts/lint-marker-grammar.py", "--base", "origin/main"]),
+              ("deploy-rs-pins", ["scripts/deploy-rs-pins.py"]))
+LINT_SEC = 300
 STATUS_MAX = 140
 CHUNK = 6
 CHUNK_SEC = 600
 PART = 4
 PART_SEC = 1800
 DECLARED = "nix eval --option builders '' --json .#liveChecks --apply 'builtins.mapAttrs (_: builtins.attrNames)'"
-LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
+LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 AUTHOR = "sammasak"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
@@ -157,6 +177,11 @@ _spec = importlib.util.spec_from_file_location("hosts_table", Path(__file__).res
 assert _spec is not None and _spec.loader is not None
 hosts_table = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hosts_table)
+_spec = importlib.util.spec_from_file_location(
+    "factory_pick", Path(__file__).resolve().parent.parent / "pkgs/factory-pick/factory_pick.py")
+assert _spec is not None and _spec.loader is not None
+pick = sys.modules["factory_pick"] = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pick)
 
 
 def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -203,6 +228,13 @@ def bounded(lock: str | None, cmd: str) -> list[str]:
 def defined(text: str, names: list[str]) -> list[tuple[int, str]]:
     return [(i, m.group(1)) for i, ln in enumerate(text.splitlines())
             if (m := re.match(r'\s*"?([A-Za-z0-9_-]+)"?\s*=', ln)) and m.group(1) in names]
+
+
+def stage_floor(clone: Path) -> int:
+    p = git(clone, "diff", "--no-renames", "--name-status", "origin/main", "HEAD")
+    rows = [ln.split("\t") for ln in p.stdout.splitlines()]
+    return 4 if p.returncode or any(pick.PROTECTED.fullmatch(r[-1]) or pick.FLOOR.fullmatch(r[-1])
+                                    or r[0] == "D" and TESTS.fullmatch(r[-1]) for r in rows) else 1
 
 
 def task_of(clone: Path, path: str) -> set[str]:
@@ -525,6 +557,8 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
                 "CARGO_TARGET_DIR": str(Path.home() / ".cache" / "prove-pr" / "herman-target")}
     failed, unknown, extra, given = 0, list[str](), list[str](), [f"[{c}]" for c in cmds if c != PUSH_EVAL]
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    if repo == "nixos-config":
+        print(f"stage-floor: {stage_floor(clone)}")
     if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
         return 0, [], "", (0, 0, []), (0, 0, ())
@@ -575,9 +609,33 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
-        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
+        red = push_lints(clone)
+        failed |= bool(red)
+        bad = [*bad, *red]
+        named = f" ({', '.join(red)})" if red else ""
+        print("verdict: " + (f"FAIL{named}" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
     return failed, unknown, carried, hosts, (built, reused, tuple(bad))
+
+
+def push_lints(clone: Path) -> list[str]:
+    red = []
+    for name, argv in PUSH_LINTS:
+        if not (clone / argv[0]).is_file():
+            gone = git(clone, "cat-file", "-e", f"origin/main:{argv[0]}").returncode == 0
+            print(f"{name}: not in the tree" + (f", but on main: {name} rc=missing" if gone else ", not run"))
+            red += [name] * gone
+            continue
+        try:
+            p = subprocess.run(["python3", *argv], cwd=clone, capture_output=True, text=True, timeout=LINT_SEC)
+            rc, out = p.returncode, (p.stdout + p.stderr).strip().splitlines()
+        except subprocess.TimeoutExpired:
+            rc, out = 124, [f"timed out after {LINT_SEC} s"]
+        print("\n".join(out[-10:]))
+        print(f"{name} rc={rc}")
+        if rc:
+            red.append(name)
+    return red
 
 
 def gh(*args: str) -> object:
@@ -585,6 +643,40 @@ def gh(*args: str) -> object:
     if p.returncode:
         raise RuntimeError(f"gh {' '.join(args)} exited {p.returncode}: {p.stderr.strip()[-300:]}")
     return json.loads(p.stdout)
+
+
+def descendants(pid: int) -> list[int]:
+    try:
+        kids = [int(k) for t in os.listdir(f"/proc/{pid}/task")
+                for k in Path(f"/proc/{pid}/task/{t}/children").read_text().split()]
+    except OSError:
+        return []
+    return [d for k in kids for d in (k, *descendants(k))]
+
+
+def interrupted(*_: object) -> None:
+    for pid in descendants(os.getpid()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    raise KeyboardInterrupt
+
+
+def shut(repo: str, prs: list[int]) -> list[tuple[int, str]]:
+    out = []
+    for n in prs:
+        try:
+            p = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/pulls/{n}", "--jq", ".state"],
+                               capture_output=True, text=True, timeout=60)
+            state = p.stdout.strip() if not p.returncode else ""
+        except subprocess.TimeoutExpired:
+            state = ""
+        if not state:
+            print(f"prove-pr: #{n}'s state is unread, proved as an open PR", file=sys.stderr)
+        elif state != "open":
+            out.append((n, state))
+    return out
 
 
 def graded(slug: str, sha: str) -> list[str]:
@@ -937,6 +1029,12 @@ def main() -> int:
     if a.pin and not shutil.which("gh"):
         print("prove-pr: --pin reads each range PR's grade with gh, and this host has none", file=sys.stderr)
         return 2
+    if shutil.which("gh") and (gone := shut(a.repo, a.prs)):
+        for n, state in gone:
+            print(f"prove-pr: #{n} is {state}, not open: not proved, no status")
+        if not a.batch or len(gone) == len(a.prs):
+            return 3
+        a.prs = [n for n in a.prs if n not in dict(gone)]
     if (holder := held_by_ancestor(a.lock)) is not None:
         print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
               "per check", file=sys.stderr)
@@ -984,4 +1082,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    signal.signal(signal.SIGINT, interrupted)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("prove-pr: interrupted, every check it started sent SIGTERM, its clone deleted, no status")
+        sys.exit(130)

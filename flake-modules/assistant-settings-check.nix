@@ -1,7 +1,15 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
-  declared = (rendered acer.config).managed;
+  inherit (acer.pkgs) openWebuiSettings;
+  declared = lib.filter (
+    k:
+    let
+      p = lib.splitString "." k;
+    in
+    lib.isOption (lib.attrByPath p null openWebuiSettings.options.settings)
+    && lib.attrByPath p null acer.config.homelab.assistant.settings != null
+  ) (lib.attrNames (openWebuiSettings.registry.settings // openWebuiSettings.registry.nested));
   blankModule = {
     homelab.assistant.settings = lib.foldl' lib.recursiveUpdate { } (
       map (k: lib.setAttrByPath (lib.splitString "." k) (lib.mkForce null)) declared
@@ -19,7 +27,7 @@ let
         module
       ];
     }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   rendered =
     c:
     acer.pkgs.openWebuiSettings.render {

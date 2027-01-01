@@ -62,7 +62,7 @@ in
                 ]
             );
           assert expect
-            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix; its first condition is nixpkgs-weekly's window check, open Mon-Fri 11:00 to 12:00 so its 9 h bound ends by msi's 21:00 off, then the nixpkgs lane's two reachability conditions; it gets the nixpkgs lane's limits"
+            "one input-bump-lane run, Tue..Fri 11:00, bumps at most one app pin: every listed input is pinned by rev in flake.nix; its first condition is nixpkgs-weekly's window check, open Mon-Fri 08:30 to 12:00 so its 9 h bound ends by msi's 21:00 off, then the nixpkgs lane's two reachability conditions; it gets the nixpkgs lane's limits"
             (
               inputs != [ ]
               && lib.all (
@@ -73,7 +73,7 @@ in
               ) inputs
               && app.serviceConfig.ExecStart == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs}"
               && lib.length app.serviceConfig.ExecCondition == 3
-              && lib.hasSuffix "/bin/nixpkgs-weekly window 'Mon-Fri 11:00' 'Mon-Fri 12:00'" (
+              && lib.hasSuffix "/bin/nixpkgs-weekly window 'Mon-Fri 08:30' 'Mon-Fri 12:00'" (
                 lib.head app.serviceConfig.ExecCondition
               )
               && lib.tail app.serviceConfig.ExecCondition == unit.ExecCondition

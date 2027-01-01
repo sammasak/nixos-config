@@ -4,7 +4,8 @@ Alertmanager as UnitOOMKilled, with no other label, whose query annotation runs 
 platform-record wrote to a journal (GATE_STEPS, captured with journalctl -o json) must record each gated host's
 newest flake-check-host result as deferred 1 or 0; pi-ticket's issue outcomes must record each served model's
 local-lane tasks and those that reached review, requeues, records with no served model, infrastructure blocks,
-pool and hosted runs left out.
+pool and hosted runs left out; a failed deploy record counts by host, sha and reason, a passed deploy and a failed gate
+record not at all.
 The rules are evaluated as Loki parses them, not imitated.
 Usage: test-loki-ruler.py LOKI PROMETHEUS CONFIG_JSON WORKDIR GATE_STEPS"""
 import http.server
@@ -118,6 +119,10 @@ try:
         # what UnitOOMKilled's query annotation names besides init.scope: the unit's own stream
         journal('nav-metrics.service', ['fatal error: runtime: out of memory']),
         *platform('acer-swift', [json.loads(line) for line in open(gate_steps)]),
+        *platform('lenovo-21CB001PMX', [
+            {'SYSLOG_IDENTIFIER': 'platform-deploy', 'MESSAGE': 'node=black-pi result=fail reason=exit-code seconds=40 sha=abc1234 prev=1234567'},
+            {'SYSLOG_IDENTIFIER': 'platform-deploy', 'MESSAGE': 'node=msi-ms7758 result=ok seconds=90 sha=abc1234 prev=1234567 mode=switch'},
+            {'SYSLOG_IDENTIFIER': 'platform-gate', 'MESSAGE': 'node=asus-b460m result=fail gate=nixos-qa sha=abc1234'}]),
         outcomes([dict(lane='local', served_model='qwen', status='passed', outcome='review'),
                   dict(lane='local', served_model='qwen', status='passed', outcome='blocked', gate='g3'),
                   dict(lane='local', served_model='qwen', status='unavailable', outcome='later'),
@@ -143,6 +148,7 @@ try:
             (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'},
         'served_model:pi_ticket_local_tasks:count7d': {qwen: '3', gemma: '1'},
         'served_model:pi_ticket_local_reviewed:count7d': {qwen: '2', gemma: '0'},
+        'node_sha:deploy_failed:count30m': {(('node', 'black-pi'), ('reason', 'exit-code'), ('sha', 'abc1234')): '1'},
     }
     want_alerts = {'nav-metrics.service', 'transient', 'session'}
 

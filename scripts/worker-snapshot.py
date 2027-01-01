@@ -14,8 +14,9 @@ import os
 import pathlib
 import subprocess
 import sys
-import tempfile
 import time
+
+from prom_textfile import write
 
 
 def textfile(slot: str, host: str, size: int, seconds: float, finished: float) -> str:
@@ -26,17 +27,6 @@ def textfile(slot: str, host: str, size: int, seconds: float, finished: float) -
         ("worker_snapshot_last_timestamp_seconds", "When the slot's last good snapshot finished.", f"{finished:.3f}"),
     )
     return "".join(f"# HELP {name} {doc}\n# TYPE {name} gauge\n{name}{labels} {value}\n" for name, doc, value in rows)
-
-
-def write(directory: str, slot: str, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".worker-snapshot-{slot}.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, pathlib.Path(directory) / f"worker-snapshot-{slot}.prom")
-    finally:
-        pathlib.Path(tmp).unlink(missing_ok=True)
 
 
 def inode(path: str) -> int | None:
@@ -61,7 +51,8 @@ def main(argv: list[str]) -> int:
         return 3
     seconds = time.monotonic() - begun
     try:
-        write(directory, slot, textfile(slot, host, os.stat(snapshot).st_size, seconds, time.time()))
+        write(str(pathlib.Path(directory) / f"worker-snapshot-{slot}.prom"),
+              textfile(slot, host, os.stat(snapshot).st_size, seconds, time.time()))
     except OSError as e:
         print(f"worker-snapshot: {snapshot} written, but its metrics in {directory} were not: {e}", file=sys.stderr)
     return 0

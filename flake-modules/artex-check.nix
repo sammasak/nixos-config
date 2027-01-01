@@ -6,7 +6,7 @@ let
       { homelab.artex.ownerUid = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"; }
     ];
   };
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   seeded = module: failing (asus.extendModules { modules = [ module ]; }).config;
   inGuest = guest: { containers.artex.config = guest; };
   artexEnv = env: inGuest { systemd.services.artex.environment = env; };

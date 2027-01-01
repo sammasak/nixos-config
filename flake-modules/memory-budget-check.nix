@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ config, lib, ... }:
 let
   budget = oomd: expendable: seed oomd expendable { } { };
   seed =
@@ -27,7 +27,7 @@ let
         }
       ];
     }).config;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   both = {
     "environments.slice" = "the seed's guests";
     "system-nixwork.slice" = "the seed's builds";

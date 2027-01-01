@@ -479,11 +479,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798562677,
-        "narHash": "sha256-ig/Lz3QEGrTyKCjWutFKnm2dosi19FJfUIxqwY6j1Oo=",
+        "lastModified": 1798568017,
+        "narHash": "sha256-M5qFw8/W1zxEGPTx9AklwnAZj+lIea4vky3Qq+PvbeQ=",
         "owner": "sammasak",
         "repo": "open-webui",
-        "rev": "3a24a5d38e14e0eac8dd5ee164aaed4eaea57986",
+        "rev": "4675f98798b96456be4b4e3b0115f341d97fcfbd",
         "type": "github"
       },
       "original": {
@@ -620,11 +620,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1798444182,
-        "narHash": "sha256-LssOCMw0t9cNMUMjiOzMQ33Dx9kT0qoEjLbS/whJNFM=",
+        "lastModified": 1798566842,
+        "narHash": "sha256-CCq5tcEAWC6yBsQKjj0PgJb9qg83DZq8CDwSKD3tCAs=",
         "ref": "refs/heads/main",
-        "rev": "8d76c7ce1718f20883cccc2857f08e15c8b26093",
-        "revCount": 653,
+        "rev": "bc8d7799036dbfe38a8fdb22ec1df74c83649a45",
+        "revCount": 654,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },

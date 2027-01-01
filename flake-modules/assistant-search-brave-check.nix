@@ -8,7 +8,7 @@ let
     "mwmbl"
   ];
   extend = m: (acer.extendModules { modules = [ m ]; }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   facts = c: {
     keepOnly = c.services.searx.settings.use_default_settings.engines.keep_only;
     brave = lib.filter (e: e.name == "braveapi") c.services.searx.settings.engines;

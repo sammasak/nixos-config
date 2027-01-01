@@ -46,12 +46,12 @@ that fix), and a merged PR awaiting live is merged_not_live since its merge. LIM
 state's time limit. Per repository read whole: items and the oldest age per state, and as counters kept in the state
 file a breach per entry into a state past its limit, the time an item spent in a state it left (dwell, its sum, count
 and cumulative buckets of DWELL_LE seconds), and merged PRs whose closing issue's comments from its implement claim
-to the merge are only Slot:, Job:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage:
-lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, and, for a PR holding a Picker merge
-(#2101) comment, so are its own comments and reviews to the merge (unattended); a malformed state file is read as
-empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the picker's --slots
-list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy while the guest's CPU
-over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
+to the merge are only Slot:, Job:, Task:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main:
+and Stage: lines, a slot's comment signed `-- <slot>` by the push filter or a merge comment, on a PR holding a Picker
+merge (#2101) comment whose own comments and reviews to the merge are such comments too (unattended); a malformed state
+file is read as empty, with one line on stderr. Slots of running workers (worker_work_entries on Prometheus) that the
+picker's --slots list holds are busy with a worker_task_info naming a running or fix item, free when empty, busy while
+the guest's CPU over 15 min (worker_cpu_usage_nanoseconds) is FLAT cores or more or a process in it has the
 heavy-work lock open (worker_heavy_lock_open: it waits for the lock or holds it while the host's nix-daemon builds,
 nixos-config#2073), else stuck: an idle claim's guest with no CPU reading is stuck, as before the reading existed.
 
@@ -133,7 +133,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }"""
-HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet/.+"
+HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:(?:test|lint)[-_][^/]+|fixtures/.+|glue-ratchet/.+"
                       r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
                       r"|comment-ban-baseline\.json|statix\.toml|devenv\.(?:nix|lock|yaml)")
 WRAPPER = re.compile(r"flake\.(?:nix|lock)|flake-modules/deploy\.nix|pkgs/patches/deploy-rs[^/]*")
@@ -206,7 +206,7 @@ METRICS = {
     "factory_pr_merge_to_live_seconds": "Seconds from the merge to the host's verified live reading.",
     "factory_prs_merged_24h": "PRs of the repository merged in the 24 h before the run, of those read.",
     "factory_prs_delivered_24h": "Deploy-repository PRs merged since --live-since whose delivery finished in the 24 h "
-    "before the run: the last verified live reading, or the merge when no host awaited it.",
+    "before the run: the last verified live reading on a host it awaited, or the merge when no host awaited it.",
     "factory_pr_verified_live_timestamp_seconds": "Sample time at which the host was first found live with the merge.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_pin_behind_seconds": "Age of the oldest merged PR of a repository the deploy repository's flake.lock "
@@ -217,9 +217,17 @@ METRICS = {
     "issue that ran (not review fix rounds).",
     "factory_triage_relabels": "Triage verdicts corrected in the last --days days: a class label swapped for another "
     "after a pool label, or ready to hold before running.",
-    "factory_pr_tokens": "Tokens of a merged PR's Session: lines' api_request events in Loki up to its merge, by type.",
-    "factory_pr_cost_usd": "Estimated USD cost of a merged PR's Session: lines' api_request events in Loki.",
-    "factory_pr_tokens_unknown": "1 when a merged PR's Session: lines' tokens or cost are not all known, else 0.",
+    "factory_pr_tokens": "Tokens of a merged PR by type: the sum of its slot jobs, else its Session: lines' events.",
+    "factory_pr_cost_usd": "Estimated USD cost of a merged PR: the sum of its slot jobs, else its Session: lines'.",
+    "factory_pr_tokens_unknown": "1 per merged PR whose tokens or cost are not all known (no slot job and no Session: "
+                                 "line, or one of them unread), else 0.",
+    "factory_task_tokens": "Tokens of one slot job (Slot:/Job: claim to its Freed:, Timeout: or signed Done:) on a "
+                           "merged or closed PR, from its slot's api_request events in Loki, by role, model and type.",
+    "factory_task_cost_usd": "Estimated USD cost of one slot job on a merged or closed PR, by role and model.",
+    "factory_task_rounds": "Slot jobs (implement, review, fix, triage) claimed on a merged or closed PR.",
+    "factory_task_tokens_unknown": "1 when a PR with slot jobs has a job whose tokens or cost Loki did not answer.",
+    "factory_role_tokens_24h": "Tokens of every harness session in the last 24 h by role: coordinator, pane or slot.",
+    "factory_role_cost_usd_24h": "Estimated USD cost of every harness session in the last 24 h by role and host.",
     "factory_state_items": "Items in each state now.",
     "factory_state_oldest_seconds": "Age in its state of the oldest item in each state, 0 when none.",
     "factory_state_breaches_total": "Entries into a state that passed its limit.",
@@ -238,10 +246,14 @@ METRICS = {
     "factory_pool_recent_branch_without_pr_oldest_seconds": "Age of the oldest such branch whose head commit is "
     "younger than 14 days, 0 when none.",
     "factory_repo_paused": "1 while an open issue of the repository holds agent:pool-pause, else 0.",
-    "factory_unattended_merges_total": "Merged PRs whose closing issue has only Slot:, Job:, Grade:, Evidence:, "
-    "Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, slot-signed comments or merge comments "
-    "from its implement claim to the merge, and, for a PR holding a Picker merge (#2101) comment, whose own comments "
-    "and reviews to the merge are such comments too.",
+    "factory_unattended_merges_total": "Merged PRs holding a Picker merge (#2101) comment whose closing issue has only "
+    "Slot:, Job:, Task:, Grade:, Evidence:, Done:, Freed:, Timeout:, Prove:, Prove-retry:, Main: and Stage: lines, "
+    "slot-signed comments or merge comments from its implement claim to the merge, and whose own comments and reviews "
+    "to the merge are such comments too.",
+    "factory_slot_item_mismatch_total": "Picker slot cycles, free to free, whose closing transition names another "
+    "item than the one that launched them.",
+    "factory_slot_item_mismatch_info": "1 per picker slot that had such a cycle, labelled with the newest one's "
+    "launched and closed items and its start (UTC).",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -250,7 +262,7 @@ METRICS = {
 }
 
 COUNTERS = {"factory_state_breaches_total", "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count",
-            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total"}
+            "factory_state_dwell_seconds_bucket", "factory_unattended_merges_total", "factory_slot_item_mismatch_total"}
 DWELL_LE = ("300", "900", "1800", "3600", "7200", "14400", "28800", "86400", "+Inf")
 ITEM_STATES = tuple(dict.fromkeys(
     r.state for r in TABLE.rows if r.machine == "work-item"
@@ -274,12 +286,13 @@ SEEN = TABLE._replace(rows=tuple(r._replace(owner="exporter") if r in (*OBSERVED
                                  for r in TABLE.rows))
 FLAT = 0.05
 MACHINE = re.compile(
-    rf"[ \t]*(?:(?:Slot|Job|Grade|Evidence|Done|Freed|Timeout|Prove|Prove-retry|Main):.*|Stage: (?:{'|'.join(STAGES)}))"
+    rf"[ \t]*(?:(?:Slot|Job|Task|Grade|Evidence|Done|Freed|Timeout|Prove|Prove-retry|Main):.*"
+    rf"|Stage: (?:{'|'.join(STAGES)}))"
 )
 PICKED = "Picker merge (#2101)"
 SIGNED = re.compile(r"-- [a-z0-9]+(?:-[a-z0-9]+)*-(?:dev|pi)[0-9]+[ \t]*")
 CLAIMED = re.compile(r"^Slot: \S+\nJob: implement\b", re.MULTILINE)
-REVIEWING = re.compile(r"Slot: (\S+)\nJob: review\s*")
+REVIEWING = re.compile(r"Slot: (\S+)\nJob: review(?:\nTask: \S+)?\s*")
 
 
 @dataclass(frozen=True)
@@ -826,8 +839,8 @@ def unattended(pr: dict[str, Any]) -> bool:
     issue = said((refs[0].get("comments") or {}).get("nodes") or [])
     own = thread(pr)
     claim = next((i for i, c in enumerate(issue) if CLAIMED.search(c["body"])), None)
-    return claim is not None and quiet(issue[claim:]) and (
-        not any((c.get("body") or "").startswith(PICKED) for c in own) or quiet(said(own)))
+    return claim is not None and quiet(issue[claim:]) and any((c.get("body") or "").startswith(PICKED) for c in own) \
+        and quiet(said(own))
 
 
 def records(deploy_dir: pathlib.Path) -> dict[str, tuple[str, float]]:
@@ -867,6 +880,9 @@ class State:
     counters: dict[str, float] = field(default_factory=dict)
     unattended: dict[str, float] = field(default_factory=dict)
     same: set[str] = field(default_factory=set)
+    cycles: dict[str, tuple[str, float]] = field(default_factory=dict)
+    mismatched: dict[str, tuple[str, str, float]] = field(default_factory=dict)
+    cursor: str = ""
 
 
 @dataclass(frozen=True)
@@ -917,7 +933,12 @@ def load_state(path: pathlib.Path) -> State:
                      {typed(m, str) for m in typed(data.get("breached") or [], list)},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("counters") or {}, dict).items()},
                      {k: float(typed(v, NUM)) for k, v in typed(data.get("unattended") or {}, dict).items()},
-                     {typed(k, str) for k in typed(data.get("same") or [], list)})
+                     {typed(k, str) for k in typed(data.get("same") or [], list)},
+                     {k: (typed(i, str), float(typed(t, NUM))) for k, (i, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("cycles") or {}, dict).items())},
+                     {k: (typed(a, str), typed(b, str), float(typed(t, NUM))) for k, (a, b, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("mismatched") or {}, dict).items())},
+                     typed(data.get("cursor") or "", str))
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
@@ -926,7 +947,8 @@ def load_state(path: pathlib.Path) -> State:
 def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
-                       "unattended": state.unattended, "same": sorted(state.same)}, sort_keys=True)
+                       "unattended": state.unattended, "same": sorted(state.same), "cycles": state.cycles,
+                       "mismatched": state.mismatched, "cursor": state.cursor}, sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -969,6 +991,44 @@ def journal(since: float) -> list[str] | None:
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
         print(f"factory-outcomes: deploy journal: {e}", file=sys.stderr)
         return None
+
+
+def transitions(cursor: str, since: float) -> tuple[list[tuple[float, str]], str] | None:
+    """(time, MESSAGE) of each line factory-pick.service wrote after the journal cursor (since `since` without one)
+    and the cursor of the last entry read, the old one when none; None when journalctl fails or prints
+    what is not JSON."""
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "--output-fields=MESSAGE", "--grep=result=transition",
+           "_SYSTEMD_USER_UNIT=factory-pick.service",
+           f"--after-cursor={cursor}" if cursor else f"--since=@{int(since)}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 30))
+        if r.returncode != 0 and (r.returncode, r.stdout.strip(), r.stderr.strip()) != (1, "", ""):
+            raise OSError(f"rc {r.returncode}: {r.stderr.strip()[-300:]}")
+        entries = [typed(json.loads(line), dict) for line in r.stdout.splitlines() if line.strip()]
+        found = [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries
+                 if isinstance(e.get("MESSAGE"), str)]
+        return found, typed(entries[-1]["__CURSOR"], str) if entries else cursor
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
+        print(f"factory-outcomes: picker journal: {e}", file=sys.stderr)
+        return None
+
+
+def cycle(state: State, lines: list[tuple[float, str]]) -> None:
+    """Follow each slot's free-to-free cycles through its transitions: one leaving free opens a cycle with its item,
+    one entering free closes the open one, and counts a mismatch when its item is not the launching one; a close with
+    no open cycle counts nothing, and a second launch replaces the first."""
+    for at, msg in lines:
+        f = dict(kv.split("=", 1) for kv in msg.split() if "=" in kv)
+        sid, item = f.get("slot", ""), f.get("item", "")
+        if f.get("result") != "transition" or not sid:
+            continue
+        if f.get("from") == "free":
+            state.cycles[sid] = (item, at)
+        elif f.get("to") == "free" and sid in state.cycles:
+            launched, start = state.cycles.pop(sid)
+            if item != launched:
+                state.counters[f"mismatch\t{sid}"] = state.counters.get(f"mismatch\t{sid}", 0.0) + 1
+                state.mismatched[sid] = (launched, item, start)
 
 
 def batches(clone: pathlib.Path, lines: list[str]) -> dict[str, list[Batch]]:
@@ -1148,7 +1208,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
             if at is not None:
                 out.add("factory_pr_verified_live_timestamp_seconds", at, **lab, host=host)
                 out.add("factory_pr_merge_to_live_seconds", max(0.0, at - epoch(pr["mergedAt"])), **lab, host=host)
-                done.append(at)
+                done += [at] if t["scheduled"] and host in owed else []
             elif failing or t["scheduled"] and host in owed:
                 awaiting = True
                 out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab, host=host)
@@ -1204,6 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
     loop = Loop(hosts, live_checks(pathlib.Path(a.deploy_dir), sorted(hosts)), epoch(a.await_since),
                 batches(clone, lines or []))
     merged: list[tuple[str, str, float, list[str]]] = []
+    jobbed: list[pr_tokens.Task] = []
     unpinned: dict[str, list[tuple[str, float]]] = {}
     for host, (sha, _) in deploys.items():
         out.add("factory_outcomes_deploy_unknown", 0 if has(clone, sha) else 1, host=host)
@@ -1241,6 +1302,7 @@ def main(argv: list[str] | None = None) -> int:
         if repo != a.deploy_repo:
             unpinned[repo] = [((n.get("mergeCommit") or {}).get("oid") or "", epoch(n["mergedAt"]))
                               for n in nodes if n.get("mergedAt")]
+        jobbed += pr_tokens.tasks(repo, nodes, item_key)
         prs = []
         for pr in nodes:
             prs.append((pr, emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, state,
@@ -1286,6 +1348,18 @@ def main(argv: list[str] | None = None) -> int:
             out.add(name, value, repo=repo)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
+    read_slots = transitions(state.cursor, epoch(a.await_since))
+    out.add("factory_outcomes_source_failed", 0 if read_slots is not None else 1, source="picker-journal")
+    if read_slots is not None:
+        cycle(state, read_slots[0])
+        state.cursor = read_slots[1]
+    for host, s in sorted(listed):
+        sid = f"{host}-{s}"
+        out.add("factory_slot_item_mismatch_total", state.counters.get(f"mismatch\t{sid}", 0.0), host=host, slot=s)
+        if sid in state.mismatched:
+            launched, closed, start = state.mismatched[sid]
+            out.add("factory_slot_item_mismatch_info", 1, host=host, slot=s, launched=launched, closed=closed,
+                    start=datetime.fromtimestamp(start, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if whole:
@@ -1307,8 +1381,12 @@ def main(argv: list[str] | None = None) -> int:
             if locked and repo in locked:
                 out.add("factory_pin_behind_seconds", behind(locked[repo], done, now.timestamp()), repo=repo)
     if a.loki:
+        whole, priced = pr_tokens.export_tasks(out.add, a.loki, jobbed, DEADLINE[0] - 80,
+                                               pathlib.Path(a.state) / "task-tokens.json", now.timestamp())
         whole = pr_tokens.export(out.add, a.loki, merged, a.days, DEADLINE[0] - 20,
-                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp())
+                                 pathlib.Path(a.state) / "pr-tokens.txt", now.timestamp(), frozenset(priced)) and whole
+        whole = pr_tokens.export_roles(out.add, a.loki, pathlib.Path(a.state) / "role-tokens.json", DEADLINE[0] - 20,
+                                       now.timestamp()) and whole
         out.add("factory_outcomes_source_failed", 0 if whole else 1, source="loki")
     day = now.timestamp() - 86400
     for repo in sorted(pulled):

@@ -15,7 +15,7 @@ let
         module
       ];
     });
-  failing = s: map (a: a.message) (builtins.filter (a: !a.assertion) s.config.assertions);
+  failing = s: config.flake.nixosConfigurations.lenovo._module.args.failedAssertions s.config;
   # what black-pi's stored chunks were written with: modules/homelab/loki.nix may append periods, never edit this one
   firstPeriod = {
     from = "2024-01-01";

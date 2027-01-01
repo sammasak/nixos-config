@@ -141,7 +141,6 @@ let
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
-    USER_PERMISSIONS_FEATURES_TETHER = "False";
     CONTENT_EXTRACTION_ENGINE = "";
     WHISPER_COMPUTE_TYPE = "int8";
   };
@@ -194,6 +193,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-permissions.nix
     ./assistant-settings.nix
     ./assistant-tools.nix
   ];

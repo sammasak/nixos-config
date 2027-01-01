@@ -71,6 +71,15 @@ for the same host, which names the unit; so it pages alone only for a kill whose
 First: on the host, `journalctl -k --since -1h | grep -i 'killed process'` names the process and its cgroup.
 Do not: raise a `MemoryMax` before the journal shows which unit hit it.
 
+## NodeMemoryAvailableLow
+
+Fires: a host's `node_memory_MemAvailable_bytes` under 1.5 GB for 30 seconds. msi read 0.8 GB, then 1.3 GB, in the
+last minute before its unclean restart of 29 Dec, and under 1.5 GB for 5 minutes before the one of 30 Dec (#2469), with
+no OOM line in its kernel log either time.
+First: `systemd-cgtop -m -n 1` on the host for the cgroup holding it (nix-daemon's builds, on msi in heavy.slice; environments.slice);
+pause that work.
+Do not: kill a slot's work to clear it; pause it.
+
 ## NodeMemoryStalled
 
 Fires: `node:pressure_memory_full:ratio5m` (PSI memory full, every task stalled) over 0.5 for 15 minutes. A host
@@ -206,7 +215,7 @@ or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073; a module o
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
-settles it on every host. A merge whose files no host's closure reads (docs, top-level Markdown, tests, fixtures,
+settles it on every host. A merge whose files no host's closure reads (docs, top-level Markdown, tests, lint scripts, fixtures,
 `flake-modules/*-check.nix`, rule tests, ratchet allow files: `HOSTLESS` in `pkgs/factory-outcomes/factory_outcomes.py`)
 awaits live nowhere. It fires once per host with the count of such PRs and the oldest awaiting live there (#2026).
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot) and that host's `.live` entry
@@ -294,7 +303,8 @@ and reopen events; it is left out of the series.
 
 ## FactoryReadyUnclaimed
 
-Fires: for 15 min, a picker slot is free (`factory_slots{state="free"}`) while an issue in a repository the picker
+Fires: for 15 min, a picker slot that takes an implement job is free (`factory_free_slots{kind="implement"}`, so not
+asus's light-review dev1, #2624) while an issue in a repository the picker
 reads (herman, nixos-config, skills) is labelled ready (`factory_state_items{state="ready"}`): the label-driven picker
 factory-pick on lenovo has not claimed it. It also fires while the picker holds implement and fix back at the WIP limit
 (rule 7): its description names that count, the merged PRs with a host's `factory_pr_awaiting_live_timestamp_seconds`
@@ -352,6 +362,16 @@ reading: it gets no job until worker-reset empties it. A guest still working, su
 background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
 (`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
+
+## FactoryDeployBatchFailed
+
+Fires: on the first evaluation of `node_sha:deploy_failed:count30m`, the Loki ruler's count of `kind="deploy"` platform
+records with `result=fail` in 30 min, by target host (`node`), batch head (`sha`) and the unit's `SERVICE_RESULT`
+(`reason`). `deploy-due --record-failure` writes that record when `deploy-<host>.service` on lenovo fails (#2385). It
+resolves 30 min after the last failed record. It carries `notify="coordinator"` and goes to homelab-coordinator, the
+topic that starts a coordinator session, with no night mute; the owner page does not get it.
+First: `journalctl -u deploy-<host>.service -n 80` on lenovo for the failed step, fix it on main, then
+`just deploy <host>`.
 
 ## FactoryNoDelivery
 
@@ -521,6 +541,18 @@ homelab-improvements.
 First: `sum by (machine, from, event) (increase(factory_transition_total{job="node-exporter",machine=~"work-item|slot",event=~"timeout|park|stuck|hold"}[1h]) or increase(factory_transition_total{job="node-exporter",machine="work-item",from="review",event="grade",to="hold"}[1h]))`,
 then the item's issue and PR or the slot's `worker_work_entries`, and why its loop did not finish.
 
+## FactorySlotItemMismatch
+
+Fires: in the last 24 h `factory_slot_item_mismatch_total` rose for a picker slot: factory-outcomes counts, per slot,
+each free-to-free cycle whose closing item differs from the item the picker launched it for, and
+`factory_slot_item_mismatch_info` names the newest such cycle (launched, closed, start), which the alert joins to
+name both items and the cycle's start. Every picker slot has a counter at 0, so a slot with no mismatch is silent;
+a rise with no info series for that slot is silent too. No `for:`: it fires on the first evaluation after the rise
+and resolves 24 h after the last one. It goes to homelab-improvements.
+First: `increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}`,
+then the slot's claim, `Done:` and `Freed:` comments on both issues and its pane, and the dispatch or prompt that
+pointed it at the other item.
+
 ## FactoryCanScaleUp
 
 Fires: for 15 min, `factory:scale_demand` is 1 (`factory:issue_to_claim_seconds:p50_24h` or the oldest open ready
@@ -546,8 +578,9 @@ First: `factory:host_scale_input{node="<host>"}`, then hold new work on that hos
 Fires: for 5 min, a process on a host has waited over 20 min for `/run/work-locks/heavy-work.lock`
 (`worker_heavy_lock_wait_seconds{waiter}` from `scripts/worker-metrics.py`; `host` is the host's own processes, a slot
 name a guest's). FactoryOverCommitted reads the same wait but is info and pages no one; this one goes to
-homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The series has no
-holder yet (asked on #2324).
+homelab-improvements. On 27 Dec grades came 30 to 80 min after a ready head, with 7 waiters on acer. The holding slot
+is `node:heavy_lock_holder{slot}`, one series per holding slot ("not known" when more lanes are held than slots can be named),
+the limits page's "Held by" column.
 First: `lslocks | grep heavy-work` on that host for the holder's pid, `ps -o pid,etime,args -p <pid>`; then run a
 waiting review's check on another host, or stop a build that can wait.
 
@@ -597,6 +630,15 @@ First: the Hosts dashboard's temperature panel; check the Pi's fan and airflow.
 Fires: a host's hottest hwmon sensor above 92 °C for 10 minutes, leaving out a sensor whose own critical mark is
 105 °C or more (msi's, which reads about 102 °C through a gate; NodeCpuThrottlingHigh still covers it).
 First: the Hosts dashboard's heat row, temperature; `machinectl list` on the host.
+
+## NodeCoreTemperatureNearTrip
+
+Fires: a host's hottest `platform_coretemp` sensor above 95 °C for 3 minutes, among the sensors
+NodeHwmonTemperatureHigh leaves out (critical mark 105 °C or more: msi's), plus any with no critical mark, which
+then fires both. msi reset uncleanly at
+99 °C on 29 Dec (#2469).
+First: `systemd-cgtop -n 1` and `machinectl list` on the host; pause the build or slot driving it.
+Do not: kill a slot's work to clear it; pause it.
 
 ## NodeCpuThrottlingHigh
 

@@ -47,6 +47,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from prom_textfile import write
+
 METRICS = {
     "shunt_events": "Shunt hook decisions, by hook and result. A 24 h rolling sum, refreshed every 15 min; for a longer period read it at 24 h steps, do not sum_over_time.",
     "shunt_read_tokens": "Tokens the read hooks estimated: seen (every decision), returned (all but redirects) and bypassed (re-reads let through after a redirect, a saving undone; absent until one happens). A 24 h rolling sum, refreshed every 15 min; for a longer period read it at 24 h steps, do not sum_over_time.",
@@ -526,10 +528,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"shunt-metrics: the scan failed, only the previous timestamps are kept: {type(e).__name__}",
               file=sys.stderr)
         t = None
-    tmp = f"{a.out}.tmp"
-    with open(tmp, "w") as f:
-        f.write(render(t, success, last, **labels).text())
-    os.replace(tmp, a.out)
+    write(a.out, render(t, success, last, **labels).text())
     return 0
 
 

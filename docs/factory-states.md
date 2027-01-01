@@ -279,8 +279,8 @@ stateDiagram-v2
 | closing | stuck |  | stuck | picker | 2x |
 | stuck | reset |  | free | coordinator |  |
 
-**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>` and
-`Job: implement`, then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
+**Moves.** `created`: the guest is created. `implement`: the picker comments `Slot: <host>-<slot>`,
+`Job: implement` and `Task: <repo>-<N>` (no `Task:` for triage), then runs `worker-start` in the pane in the same pass. `review`: the same with `Job: review`.
 `fix`: the same with `Job: fix`. `triage`: the same with `Job: triage`. `host_off`: the host is off or the machine is
 not `running`. `host_read`: the host is read again. `close`: the claim's closing line. `timeout`: `Timeout: <slot>`
 at 90 min, implement and fix claims, and any claim whose pane is gone. `pane_gone`: the pane is gone with no closing line. `pane_exited`: the
@@ -322,7 +322,7 @@ The #2320 table: `factory_review_head_wait_seconds` (the commit time of the head
 verdict), `factory_pr_merged_by{by=picker|coordinator}` (picker when a `Picker merge` comment is on the PR),
 `factory_pr_hand_live_markers` (`Live:` lines, each posted by hand), `factory_pr_merge_to_live_seconds{host}`, and
 `factory_prs_merged_24h{repo}` and `factory_prs_delivered_24h{repo}` (deploy-repository merges whose last verified
-reading, or the merge when nothing awaited them, fell in the 24 h before the run; left out, like the batch counts,
+reading on a host they awaited, or the merge when nothing awaited them, fell in the 24 h before the run; left out, like the batch counts,
 when the journal, git or the deploy repository's PRs were not read).
 
 **lenovo is not a scheduled host.** It is the deployer: no timer, deployed by hand. The picker, the exporter and the

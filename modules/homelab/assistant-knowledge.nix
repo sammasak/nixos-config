@@ -25,8 +25,6 @@ let
     RERANKING_MODEL = "";
     ENABLE_HYBRID_SEARCH = "False";
     RETRIEVAL_FULL_CONTEXT = "False";
-    USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
-    USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
   };
   expected =
     pinned
