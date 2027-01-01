@@ -135,6 +135,7 @@ in
           passAsFile = [ "facts" ];
         } "${command}\ntouch $out\n";
       test = name: "python3 ${self}/scripts/test-${name}.py";
+      textfilePython = lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { });
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") (
@@ -158,13 +159,13 @@ in
           '';
           herdr-metrics = run "herdr-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/herdr-metrics.py ${self}/scripts/test-herdr-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
-            ${test "herdr-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/herdr-metrics.py
+            ${textfilePython} ${self}/scripts/test-herdr-metrics.py
           '';
           fork-metrics = run "fork-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/fork-metrics.py ${self}/scripts/test-fork-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/fork-metrics.py
-            ${test "fork-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/fork-metrics.py
+            ${textfilePython} ${self}/scripts/test-fork-metrics.py
           '';
           fork-sync = run "fork-sync" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/fork-sync.py ${self}/scripts/test-fork-sync.py
@@ -173,8 +174,8 @@ in
           '';
           worker-metrics = run "worker-metrics" [ pkgs.ruff pkgs.mypy pkgs.git ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/worker-metrics.py ${self}/scripts/test-worker-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/worker-metrics.py
-            ${test "worker-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/worker-metrics.py
+            ${textfilePython} ${self}/scripts/test-worker-metrics.py
           '';
           usage-reset-pages = run "usage-reset-pages" [ pkgs.ruff pkgs.mypy ] usagePages ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/usage-reset-pages.py ${self}/scripts/test-usage-reset-pages.py

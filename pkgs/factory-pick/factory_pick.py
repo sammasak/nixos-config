@@ -4,7 +4,10 @@ host, reap the slots whose claimed job is finished and free them once their pane
 closing comment is outside the grammar and free its exited slot, park PRs out of rounds, claim the oldest job per free
 slot with a Slot: comment and a fresh session in the slot's Herdr workspace, and start scripts/prove-pr.py once per
 head graded 9 or more and main in each --prove host's idle prove pane, one PR per pass (#2575): hotfix first, then
-oldest passing grade first, then post Prove: and Main: on it; a proof
+oldest passing grade first, that PR read open again just before, then post Prove: and Main: on it; a
+proof whose prove-pr.py argv names a PR of a --repo that is no longer among the open items gets ctrl+c in its pane
+when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527), and each open member
+of it whose Prove: on its head still counts gets Prove-retry:, so it is proved again; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
 tick; a nixos-config head whose proof passed on an older main gets `--carry <that main> --head <head>`, before any
 other PR of its hotfix rank (needs proof on new main, #2536),
@@ -38,7 +41,10 @@ distinct awaiting PRs with a host. A head with no grade of its own whose parents
 more and a commit on main is proved first and then credited with that grade when its newest `Grade survives: <graded>
 -> <head>` comment (prove-pr.py's, after a clean merge of main) names both (rule 2, #2396). A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
-so it is not reset under its build (#2073). Dry run unless --apply."""
+so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
+(asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
+each prove-pr's PROSE (NO_EVAL), so its proof evaluates no host; unread files give it none. Dry run unless
+--apply."""
 
 from __future__ import annotations
 
@@ -72,6 +78,7 @@ LIMITED = {"implement", "fix"}
 DEPLOY = f"{AUTHOR}/nixos-config"
 PROVEN = {f"{AUTHOR}/herman", DEPLOY}
 SHELLS = {"fish", "bash", "zsh", "sh"}
+VALUED = {"--check", "--remote", "--workdir", "--lock", "--proof-lock", "--timeout", "--total", "--carry", "--head"}
 ROUNDS = 3
 BOUND = 3
 FRESH = 20 * 60
@@ -88,14 +95,14 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
-EVIDENCE = re.compile(r"^Evidence: \S[^\n]*?[ \t]*(?:->|→|:)[ \t]+\S", re.MULTILINE)
+EVIDENCE = re.compile(r"^Evidence: (?:\S[^\n]*?[ \t]*(?:->|→|:)[ \t]+\S|[^\n]*?`[^`\n]+`[ \t]+rc=\d)", re.MULTILINE)
 SURVIVES = re.compile(r"Grade survives: ([0-9a-f]{40}) -> ([0-9a-f]{40})")
 SIGNED = re.compile(r"\n\n-- \S+$")
 PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=([0-9a-f]{12}) )?tree=[0-9a-f]{12} [0-9]+s"
                    r"(?: hosts=([0-9]+)/([0-9]+))?(?: live=(ok|no):([0-9a-f]{8})(?: fallback=[1-9][0-9]*)?)?"
                    r"(?: built=[0-9]+ reused=[0-9]+)?"
                    r"(?: failed=[A-Za-z0-9_.:,+-]+)?(?: batch=[1-9][0-9]*)?")
-LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
+LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-context\.md)"
                        r"|(?:.*/)?(?:\.claude|\.agents|\.codex|\.github|\.githooks|skills|agents|secrets)/.*"
                        r"|(?:.*/)?\.sops\.yaml"
@@ -111,6 +118,9 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
+LIGHT, SKILLS = "light-review", f"{AUTHOR}/skills"
+NO_EVAL = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
+                     r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 CLAIM = re.compile(r"Slot: (\S+)\nJob: (triage|implement|review|fix)(?:\nTask: (" + TASK.pattern + r"))?\s*")
 TRIAGE = re.compile(r"Triage: (duplicate|wontfix|tracking|needs-owner|epic|blocked|question|ready)")
 NEXT = re.compile(r"Next: (review|hold|parked|none)")
@@ -124,17 +134,19 @@ AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
 BATCHES = re.compile(r"^factory_wip_batches_total (\S+)$", re.MULTILINE)
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
-SHELL = "bash -c 'exec -a {agent} machinectl shell {user}@{slot} /run/current-system/sw/bin/fish -l -c "
+SHELL = ("bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell {user}@{slot} "
+         "/run/current-system/sw/bin/fish -l -c ")
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
 LAUNCH = SHELL + "\"exec worker-start {flag}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
-PROVE = ("bash -c 'd=$(mktemp -d) && "
+PROVE = ("bash -c 'd=$(mktemp -d) && trap \"rm -rf $d\" EXIT && "
          "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+         "python3 -I \"$d/src/scripts/prove-pr.py\" {carry}\"$0\" \"$1\"; rc=$?; [ $rc != 7 ] || "
          "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
          "{repo} {n} 'Prove-retry: {host} (head {sha})\\nMain: {main}'")
 PROVE_BATCH = ("bash -c 'r=$0 h=$1 m=$2; shift 2; ns=(); for ((i=1; i<$#; i+=2)); do ns+=(\"${{!i}}\"); done; "
-               "d=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-               "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${{ns[@]}}\"; rc=$?; rm -rf \"$d\"; "
+               "d=$(mktemp -d) && trap \"rm -rf $d\" EXIT && "
+               "git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+               "python3 -I \"$d/src/scripts/prove-pr.py\" --batch \"$r\" \"${{ns[@]}}\"; rc=$?; "
                "[ $rc != 7 ] || while [ $# -gt 1 ]; do "
                "gh api --silent -X POST \"repos/sammasak/$r/issues/$1/comments\" "
                "-f \"body=$(printf \"Prove-retry: %s (head %s)\\nMain: %s\" \"$h\" \"$2\" \"$m\")\"; shift 2; done; "
@@ -195,6 +207,7 @@ class Host:
     idle: set[str] = field(default_factory=set)
     roots: dict[str, str] = field(default_factory=dict)
     machines: dict[str, str] = field(default_factory=dict)
+    proving: dict[str, tuple[str, list[int]]] = field(default_factory=dict)
 
 
 def log(msg: str) -> None:
@@ -275,6 +288,11 @@ def proved_on(it: Item) -> set[str]:
     return {main for main, n in started.items() if n > busy[main]}
 
 
+def started_on(it: Item) -> str | None:
+    return next((m.group(3) or "" for _, b in sorted(it.comments, reverse=True)
+                 if (m := TRY.match(b)) and m.group(1) == "Prove" and m.group(2) == it.sha), None)
+
+
 def live_digest(body: str) -> str:
     return hashlib.sha256("\n".join(sorted(set(LIVE_LINE.findall(body)))).encode()).hexdigest()[:8]
 
@@ -285,7 +303,7 @@ def main_sha(repo: str) -> tuple[str, float]:
                                                    ).timestamp()
 
 
-def read(repo: str) -> list[Item]:
+def read(repo: str, light: bool = False) -> list[Item]:
     raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
     items = []
@@ -331,6 +349,13 @@ def read(repo: str) -> list[Item]:
                     it.base = base
                 except (Failed, KeyError, TypeError, ValueError) as e:
                     log(f"{it.key}: its merge reads failed ({e!r}), neither proved nor merged this tick")
+            elif light and it.pr and repo == DEPLOY:
+                try:
+                    files = gh_list(f"repos/{repo}/pulls/{it.number}/files?per_page=100")
+                    it.files = [str(f[k]) for f in files for k in ("filename", "previous_filename") if f.get(k)] \
+                        if len(files) < 3000 else None
+                except (Failed, KeyError, TypeError) as e:
+                    log(f"{it.key}: its files are unread ({e!r}), no {LIGHT} slot takes it this tick")
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: an item or comment without its fields ({e})") from e
     return items
@@ -360,6 +385,22 @@ def read_ended(repo: str, sids: set[str]) -> list[Item]:
     return out
 
 
+def proving(argv: list[str]) -> tuple[str, list[int]] | None:
+    at = next((i for i, a in enumerate(argv) if a.rpartition("/")[2] == "prove-pr.py"), None)
+    if at is None:
+        return None
+    rest, words = argv[at + 1:], list[str]()
+    while rest:
+        a = rest.pop(0)
+        if a in VALUED:
+            rest = rest[1:]
+        elif not a.startswith("--"):
+            words.append(a)
+    if len(words) < 2 or not all(ISSUE.fullmatch(w) for w in words[1:]):
+        return None
+    return words[0], [int(w) for w in words[1:]]
+
+
 def read_host(host: str, slots: list[str]) -> Host:
     out = Host()
     try:
@@ -375,6 +416,8 @@ def read_host(host: str, slots: list[str]) -> Host:
                 out.idle.add(pane)
             for proc in procs:
                 argv = [str(a) for a in proc.get("argv") or []]
+                if (got := proving(argv)) is not None:
+                    out.proving[pane] = got
                 if proc["name"] == "machinectl" and "shell" in argv:
                     out.tails[pane] = argv[argv.index("-c") + 2:] if "-c" in argv else []
                     for a in argv:
@@ -647,6 +690,10 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                                   or close(c, issue=linked.get(it.key)) is None))
         except Failed:
             return True
+
+    def light(it: Item) -> bool:
+        return it.repo == SKILLS or it.repo == DEPLOY and bool(it.files) and all(
+            NO_EVAL.fullmatch(f) for f in it.files or [])
 
     def unmerged(it: Item) -> str:
         return next((w for w, bad in [("files unread", it.files is None),
@@ -988,8 +1035,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             log(f"{sid}: {entries:g} entries in its work dir, no job until worker-reset empties it")
             continue
         kinds = set(s["kinds"]) - (LIMITED if limited else set())
-        pick = next(((k, it) for k, it in pool if k in kinds and it.key not in taken and not (
-            k == "review" and sid in own(it))), None)
+        pick = next(((k, it) for k, it in pool if (k in kinds or k == "review" and LIGHT in kinds and light(it))
+                     and it.key not in taken and not (k == "review" and sid in own(it))), None)
         if pick is None:
             continue
         pane = h.roots.get(s["slot"])
@@ -1011,6 +1058,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                        {**ctx, "do": "launch", "host": s["host"], "pane": pane, "command": command,
                         "edge": ["slot", "free", kind]},
                        *(swapped if kind == "implement" else [])])
+    open_prs = {it.key: it for it in items if it.pr}
+
     def carried(it: Item) -> str | None:
         state, desc = it.proof or ("", "")
         m = PROOF.fullmatch(desc)
@@ -1027,6 +1076,17 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for host in prove:
         h, due = hosts.get(host), [it for k, it in pool if k == "prove" and it.key not in taken
                                    and it.repo not in merged]
+        prove_ctx = {"slot": f"{host}-prove", "job": "prove"}
+        if h is not None and (inflight := h.proving.get(h.roots.get("prove", ""))) and (
+                slug := f"{AUTHOR}/{inflight[0]}") in repos and (
+                gone := [n for n in inflight[1] if f"{slug}#{n}" not in open_prs]):
+            ctx = {**prove_ctx, "item": f"{slug}#{gone[0]}"}
+            kept = [(member, main) for n in inflight[1] if (member := open_prs.get(f"{slug}#{n}"))
+                    and (main := started_on(member)) is not None and main in proved_on(member)]
+            groups.append([{**ctx, "do": "interrupt", "host": host, "pane": h.roots.get("prove"), "prs": gone},
+                           *({**ctx, "item": it.key, "do": "comment",
+                              "body": f"Prove-retry: {host} (head {it.sha})\nMain: {main}"} for it, main in kept)])
+            continue
         if h is None or not due:
             continue
         top = [it for it in due if hot(it) == hot(due[0])]
@@ -1040,14 +1100,21 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         for it in (x for x in same if not carry_first and x not in batch):
             log(f"{it.key}: left out of the proof on {host}, the picker may not merge it: {unmerged(it)}")
         taken.add(proof.key)
-        ctx = {"slot": f"{host}-prove", "job": "prove", "item": proof.key}
+        ctx = {**prove_ctx, "item": proof.key}
         carry = f"--carry {old} --head {proof.sha} " if (old := carried(proof)) else ""
         command = PROVE.format(repo=proof.repo.split("/")[1], n=proof.number, carry=carry, host=host, sha=proof.sha,
                                main=proof.main)
-        groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command},
+        groups.append([{**ctx, "do": "launch", "host": host, "pane": pane, "command": command, "prs": [proof.number]},
                        {**ctx, "do": "comment", "edge": ["work-item", "mergeable", "prove"],
                         "body": f"Prove: {host} (head {proof.sha})\nMain: {proof.main}"}])
     return groups
+
+
+def pr_state(repo: str, n: int) -> str:
+    got = parse(["gh", "api", f"repos/{repo}/pulls/{n}"])
+    if not isinstance(got, dict) or not isinstance(got.get("state"), str):
+        raise Failed(f"gh api repos/{repo}/pulls/{n}: no state")
+    return str(got["state"])
 
 
 def session(machine: list[str], pane: str) -> bool:
@@ -1117,7 +1184,14 @@ def apply(step: dict[str, Any], records: pathlib.Path | None = None) -> None:
             stuck = f"body=Stuck: {step['slot']}\nUnit: {unit}"
             run(["gh", "api", "-X", "POST", f"{issue}/comments", "-f", stuck])
             raise Stuck(str(e)) from e
+    elif step["do"] == "interrupt":
+        if not (shut := [n for n in step["prs"] if pr_state(repo, n) != "open"]):
+            raise Waits(f"{step['host']}: the proof in {step['pane']} is of open PRs {step['prs']}, not interrupted")
+        log(f"{step['host']}: {repo} {shut} not open, ctrl+c to the proof in {step['pane']}")
+        run([*machine, "pane", "send-keys", step["pane"], "ctrl+c"])
     elif step["do"] == "launch":
+        if step.get("job") == "prove" and (shut := [n for n in step["prs"] if pr_state(repo, n) != "open"]):
+            raise Failed(f"{step['item']}: {repo} {shut} not open since the tick's read, no proof started")
         pane = step["pane"]
         if pane is None:
             created = parse([*machine, "workspace", "create", "--label", step["slot"].rpartition("-")[2],
@@ -1248,7 +1322,7 @@ def main() -> int:
         read_ok: set[str] = set()
         for repo in a.repo:
             try:
-                got.append(read(repo))
+                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed)))
                 read_ok.add(repo)
             except Failed as e:
                 log(f"{e}; {repo} skipped this tick")

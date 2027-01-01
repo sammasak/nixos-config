@@ -110,7 +110,6 @@ let
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
     ENABLE_TETHER = "True";
-    USER_PERMISSIONS_FEATURES_TETHER = "False";
     ENABLE_APPS = "True";
     ENABLE_CHANNELS = "True";
     ENABLE_COMMENTS = "True";
@@ -180,6 +179,7 @@ in
   imports = [
     ./sqlite-backup.nix
     ./assistant-port.nix
+    ./assistant-permissions.nix
     ./assistant-settings.nix
     ./assistant-tools.nix
   ];

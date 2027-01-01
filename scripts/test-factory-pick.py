@@ -6,11 +6,13 @@ own PR; a fix claim closed by a Done: on its linked issue; parking after three r
 per-write failures; the merge of a PR graded and proved on the current main, each refusal and the re-read before
 it, the carry of a proof when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
+A light-review slot reviews only skills PRs and nixos-config PRs whose files, read only for it, are all prose.
 The decision cases run the picker's main() in this process with an in-process fake subprocess.run; check_modes,
 check_deadline and check_unit run the real binary as a CLI.
 Run: python3 scripts/test-factory-pick.py FACTORY_PICK [--unit EXECSTART_FILE --github-hosts HOST,...] [--skills SKILLS_REPO] [--waits JSON]"""
 
 import argparse
+import ast
 import contextlib
 import hashlib
 import importlib.util
@@ -101,7 +103,11 @@ elif TOOL == "gh":
     elif parts[3] == "compare" and len(parts) == 5:
         print(json.dumps({"status": world.get("compare", {}).get(parts[4].partition("...")[0], "diverged")}))
     elif parts[3] == "pulls" and len(parts) == 5:
-        pr = next(p for p in world.get("pulls", {}).get(repo, []) if str(p["number"]) == parts[4])
+        pr = next((p for p in world.get("pulls", {}).get(repo, []) + world.get("closed", {}).get(repo, [])
+                   if str(p["number"]) == parts[4]), None)
+        if pr is None:
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            sys.exit(1)
         served(route, {"mergeable": True, "draft": False, "changed_files": len(world.get("files", {}).get(key, [])), **pr})
     elif parts[3] == "pulls" and parts[5:] == ["files"]:
         pages(world.get("files", {}).get(key, []), query)
@@ -159,7 +165,7 @@ else:
     elif rest[:2] == ["pane", "run"] and rest[2] in world.get("gone", []):
         print(json.dumps({"error": {"code": "pane_not_found", "message": f"pane {rest[2]} not found"}}, separators=(",", ":")), file=sys.stderr)
         sys.exit(1)
-    elif rest[:2] == ["pane", "run"]:
+    elif rest[:2] in (["pane", "run"], ["pane", "send-keys"]):
         print(json.dumps({"result": {"type": "ok"}}))
     else:
         sys.exit(2)
@@ -400,7 +406,7 @@ def run(tmp, world, slots=None, wip=None, args=("--repo", "o/r"), now=NOW, argv=
 
 def launch(sid, repo, n, m, agent="claude", start=True, review=False):
     cmd = "claude --dangerously-skip-permissions" if agent == "claude" else "pi --model homelab/local"
-    head = f"bash -c 'exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
+    head = f"bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell lukas@{sid} /run/current-system/sw/bin/fish -l -c "
     if start:
         return head + f"\"exec worker-start {'--review ' if review else ''}\\$argv[1] \\$argv[2] -- {cmd}\" \"$@\"' bash {repo} {n}"
     return head + f"\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
@@ -1263,6 +1269,25 @@ def check_local_herdr(tmp):
           f"({r.rc}, {r.claims()}, {r.herdrwrites()}, {r.err[-300:]})")
 
 
+def check_herdr_agent(tmp):
+    stub = tmp / "herdr-agent-bin"
+    stub.mkdir()
+    seen = tmp / "herdr-agent-seen"
+    (stub / "machinectl").write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$HERDR_AGENT\" \"$1\" >> {seen}\n")
+    (stub / "machinectl").chmod(0o755)
+    triage = {"issues": {"o/r": [issue(5, 3)]}}
+    implement = {"issues": {"o/r": [issue(7, 3, "agent:pool-ready", "size:s", "risk:low")]}}
+    for what, world, sl, agent in [("triage", triage, "dev1", "claude"), ("implement", implement, "dev1", "claude"),
+                                   ("triage", triage, "pi1", "pi")]:
+        cmds = [c[-1] for c in run(tmp, world, slots=[slot(sl)], args=APPLY).herdrwrites() if c[-3:-2] == ["run"]]
+        seen.write_text("")
+        r = [subprocess.run(["bash", "-c", c], capture_output=True, text=True, timeout=30,
+                            env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) for c in cmds]
+        check(len(cmds) == 1 and r[0].returncode == 0 and seen.read_text() == f"{agent} shell\n",
+              f"the picker's {sl} {what} launch execs machinectl with HERDR_AGENT={agent}, the hint Herdr 0.9.5 lists "
+              f"a wrapped agent by (#2612) ({cmds}, {[x.returncode for x in r]}, {seen.read_text()!r})")
+
+
 def check_failures(tmp):
     world = {"issues": {"o/r": [issue(7, 1), issue(8, 2)]},
              "herdr": {"acer-swift": herdr(), "msi-ms7758": herdr()}}
@@ -2030,8 +2055,8 @@ def check_waits(tmp, path):
                                 f"step started just before it with each step's wait, and a Stuck: comment ({tick} s)")
 
 
-PROVE_CMD = ("bash -c 'd=$(mktemp -d) && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
-             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; rm -rf \"$d\"; [ $rc != 7 ] || "
+PROVE_CMD = ("bash -c 'd=$(mktemp -d) && trap \"rm -rf $d\" EXIT && git clone -q --depth 1 git@github.com:sammasak/nixos-config.git \"$d/src\" && "
+             "python3 -I \"$d/src/scripts/prove-pr.py\" \"$0\" \"$1\"; rc=$?; [ $rc != 7 ] || "
              "gh api --silent -X POST \"repos/sammasak/$0/issues/$1/comments\" -f \"body=$(printf %b \"$2\")\"; exit $rc' "
              f"nixos-config 21 'Prove-retry: acer-swift (head {HEAD})\\nMain: {MAIN}'")
 
@@ -2301,6 +2326,83 @@ def check_prove(tmp):
         check(proves(r) == want, f"{what} does not count: the head is proved ({proves(r)}, {r.err[-200:]})")
 
 
+def check_interrupt(tmp):
+    repo, prove = "sammasak/nixos-config", ("--repo", "sammasak/nixos-config", "--prove", "acer-swift", "--merge")
+    send = ["--machine", "acer-swift", "pane", "send-keys", "w4:p1", "ctrl+c"]
+
+    def world(*argv, closed=(19,), others=(), said=()):
+        h = herdr()
+        h["spaces"]["w4"] = "prove"
+        h["procs"]["w4:p1"] = [{"argv": ["bash", "-c", "x prove-pr.py y"], "name": "bash", "pid": 3},
+                               {"argv": ["python3", "-I", "/tmp/tmp.x/src/scripts/prove-pr.py", *argv],
+                                "name": "python3", "pid": 4}]
+        return {"issues": {repo: [issue(20, 1, "agent:pool-running")]},
+                "pulls": {repo: [pull(21, 2, ref="pool/nixos-config-20"), *others]},
+                "closed": {repo: [{**pull(n, 1), "state": "closed"} for n in closed]},
+                "comments": {f"{repo}#21": [*reviewed(comment(1, f"Grade: 9/10 (head {HEAD[:7]})")), *said]},
+                "herdr": {"acer-swift": h}}
+
+    def steps(r):
+        return [(p["do"], p["item"], p.get("prs")) for p in r.plan if p.get("job") == "prove"]
+
+    started = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
+    retry = ("POST", f"repos/{repo}/issues/21/comments", f"body=Prove-retry: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
+
+    r = run(tmp, world("nixos-config", "19"), slots=[slot("dev1")], args=prove)
+    check(r.rc == 0 and steps(r) == [("interrupt", f"{repo}#19", [19])],
+          f"a prove pane proving a PR no longer open plans its interrupt and starts no proof ({steps(r)}, {r.err[-300:]})")
+    r = run(tmp, world("nixos-config", "19"), slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites() == [send] and r.ghwrites() == [] and "[19] not open" in r.err,
+          f"--apply reads #19 closed and sends ctrl+c to the prove pane, and nothing else ({r.herdrwrites()}, "
+          f"{r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, world("--carry", MAIN[:12], "--head", HEAD, "nixos-config", "19"), slots=[slot("dev1")],
+            args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites() == [send], f"a carried proof's flags are read past ({r.herdrwrites()})")
+    r = run(tmp, world("--batch", "nixos-config", "21", "19", said=[started]), slots=[slot("dev1")],
+            args=(*prove, "--apply"))
+    check(r.rc == 0 and steps(r)[0] == ("interrupt", f"{repo}#19", [19]) and r.herdrwrites() == [send]
+          and r.ghwrites() == [retry],
+          f"a batch with one member no longer open is interrupted and its open member gets Prove-retry: on the main its "
+          f"Prove: named, so it is proved again ({steps(r)}, {r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    cancelled = comment(91, f"Prove-retry: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
+    r = run(tmp, world("--batch", "nixos-config", "21", "19", said=[started, cancelled]), slots=[slot("dev1")],
+            args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites() == [send] and r.ghwrites() == [],
+          f"a member whose Prove: is already cancelled gets no second Prove-retry: ({r.ghwrites()})")
+    r = run(tmp, {**world("--batch", "nixos-config", "21", "19", said=[started], closed=(),
+                          others=[pull(19, 1, user="someone")])}, slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites() == [] and r.ghwrites() == [],
+          f"a proof not interrupted posts no Prove-retry: ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**world("nixos-config", "19"), "moved": {f"repos/{repo}/pulls/19": [0, {"state": None}]}},
+            slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 1 and r.herdrwrites() == [] and "pulls/19: no state" in r.err,
+          f"a PR read with no state interrupts nothing ({r.rc}, {r.herdrwrites()}, {r.err[-300:]})")
+    r = run(tmp, world("--batch", "nixos-config", "21"), slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and steps(r) == [] and r.herdrwrites() == [] and "prove pane w4:p1" in r.err,
+          f"a proof of open PRs is left running ({steps(r)}, {r.herdrwrites()}, {r.err[-300:]})")
+    r = run(tmp, world("herman", "19"), slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and steps(r) == [] and r.herdrwrites() == [],
+          f"a proof of a repository the picker does not read is left running ({steps(r)}, {r.herdrwrites()})")
+    other = world("nixos-config", "19", closed=(), others=[pull(19, 1, user="someone")])
+    r = run(tmp, other, slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and r.herdrwrites() == [] and "of open PRs [19], not interrupted" in r.err,
+          f"a PR missing from the items but open on re-read is not interrupted ({r.herdrwrites()}, {r.err[-300:]})")
+    r = run(tmp, {**world("nixos-config", "19"), "fail": {"gh": ["pulls/19"]}}, slots=[slot("dev1")],
+            args=(*prove, "--apply"))
+    check(r.rc == 1 and r.herdrwrites() == [], f"an unread state interrupts nothing and fails the pass "
+                                               f"({r.rc}, {r.herdrwrites()}, {r.err[-300:]})")
+    idle = world(closed=())
+    idle["herdr"]["acer-swift"]["procs"]["w4:p1"] = SHELL
+    route = f"repos/{repo}/pulls/21"
+    r = run(tmp, {**idle, "moved": {route: [2, {"state": "closed"}]}}, slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 1 and r.herdrwrites() == [] and r.ghwrites() == [] and "[21] not open since the tick's read" in r.err,
+          f"a PR closed between the read and the launch gets no proof and no Prove: ({r.herdrwrites()}, {r.ghwrites()}, "
+          f"{r.err[-300:]})")
+    r = run(tmp, idle, slots=[slot("dev1")], args=(*prove, "--apply"))
+    check(r.rc == 0 and [c[3] for c in r.herdrwrites()] == ["run"] and len(r.ghwrites()) == 1,
+          f"an open PR read again at the launch is proved ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+
+
 PROTECTED_FILES = [
     "CLAUDE.md", "hosts/x/claude.md", "AGENTS.md", "skills/x/SKILL.md", "global-context.md", ".claude/settings.json",
     ".agents/skills/x", ".codex/config.toml", ".github/workflows/x.yml", ".githooks/pre-push", "agents/scout.md",
@@ -2348,6 +2450,11 @@ def check_merge(tmp):
                         f"{MERGE_REPO}#21": [comment(5, f"Grade: 4/10 (head {HEAD})", user="stranger")]}}),
                     ("an Evidence: line with a command and an arrow result", ready(
                         grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: python3 -u t.py (acer) -> rc 0, 5 PASS")),
+                    ("an Evidence: line with a backticked command and rc=0 (#2617)", ready(
+                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: on 126c6975 merged with origin/main 37779f06 "
+                        "(local merge 545b4365), `nix build --no-link -L .#checks.x86_64-linux.{grafana-dashboards,"
+                        "monitoring-rules-tests,grafana-workers,grafana-dashboard-removal}` rc=0 in 587 s on acer-dev1; "
+                        "`python3 -I scripts/lint_ratchet.py glue` rc=0 (1 changed file checked against 37779f06).")),
                     ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")])),
                     ("a proof naming built and reused checks", ready(
                         statuses=[status(live=LIVE_OK + " built=2 reused=5 batch=3")]))]:
@@ -2405,6 +2512,11 @@ def check_merge(tmp):
     check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
           f"a proof whose other changed host falls back to host-healthy (fallback=1) is merged "
           f"({r.merges()}, {r.err[-300:]})")
+    r = go(ready(pr={"body": "x\nLive-check: open-webui. Nothing moves at run time.\n"}, statuses=[status(
+        live=" live=ok:" + hashlib.sha256(b"open-webui").hexdigest()[:8])]))
+    check(r.rc == 0 and r.merges() == [merge] and "no live check" not in r.err,
+          f"a Live-check name followed by a period and prose is digested as that name and merged "
+          f"({r.merges()}, {r.err[-300:]})")
     edited = ready(pr={"body": named})
     r = go(edited, a=args[:-1])
     twice = ready(pr={"body": named}, comments=[*edited["comments"][f"{MERGE_REPO}#21"],
@@ -2457,6 +2569,17 @@ def check_merge(tmp):
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: diff read:\n- a finding"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: line is followed by an arrow line",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: none\n-> ok"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names a backticked command and no result",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: ran `nix build .#checks.x86_64-linux.x`"), None,
+             "no Evidence: line"),
+            ("a 9/10 whose Evidence: names a backticked command and rc= with no code",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` rc="), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names rc=0 and no backticked command",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: done rc=0"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names text between its backticked command and rc=0",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` (acer) rc=0"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names rc=0 on the line after its backticked command",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x`\nrc=0"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names a URL and no result",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: https://example.org/run"), None, "no Evidence: line"),
             *[(f"a 4/10 on its head in PR {kind}", {**ready(), kind: {f"{MERGE_REPO}#21": [
@@ -2482,6 +2605,10 @@ def check_merge(tmp):
              "no live check"),
             ("a host-changing PR whose body's Live-check lines changed since its proof",
              ready(pr={"body": "Live-check: open-webui\n"}), None, "no live check"),
+            *[(f"a Live-check line {what} is no name its proof found", ready(pr={"body": body}, statuses=[status(
+                live=" live=ok:" + hashlib.sha256(b"open-webui").hexdigest()[:8])]), None, "no live check")
+              for what, body in (("with junk glued to its period", "Live-check: open-webui.x\n"),
+                                 ("with prose and no period", "Live-check: open-webui junk\n"))],
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
@@ -3006,6 +3133,76 @@ def check_transitions(tmp):
           f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
 
 
+LIGHT_SLOT = slot("dev1", ["light-review"])
+
+
+def light_world(repo, files=("docs/x.md",), issues=()):
+    name = repo.split("/")[1]
+    return {"issues": {repo: [issue(20, 1, "agent:pool-running"), *issues]},
+            "pulls": {repo: [pull(21, 2, ref=f"pool/{name}-20")]},
+            "files": {f"{repo}#21": [f if isinstance(f, dict) else {"filename": f} for f in files]}}
+
+
+def check_light_review(tmp):
+    repo, skills = MERGE_REPO, "sammasak/skills"
+    review = [("acer-swift-dev1", f"{repo}#21", "review")]
+    r = run(tmp, light_world(repo, files=("docs/x.md", "README.md")), slots=[LIGHT_SLOT], args=("--repo", repo, "--apply"))
+    check(r.rc == 0 and r.claims() == review
+          and r.ghwrites()[:1] == [("POST", f"repos/{repo}/issues/21/comments", "body=Slot: acer-swift-dev1\nJob: review\nTask: nixos-config-20")]
+          and [c[-1] for c in r.herdrwrites()] == [launch("dev1", repo, 20, 21, review=True)],
+          f"a light-review slot claims the review of a prose-only nixos-config PR as Job: review "
+          f"({r.claims()}, {r.ghwrites()}, {r.herdrwrites()}, {r.err[-300:]})")
+    for files, what in [(("docs/x.md", "modules/homelab/x.nix"), "a .nix file beside the prose"),
+                        (("docs/factory-states.md",), "docs/factory-states.md"),
+                        (("docs/CLAUDE.md",), "a CLAUDE.md under docs/"),
+                        (tuple(f"docs/{n}.md" for n in range(3000)), "3000 files, the most GitHub lists"),
+                        (({"filename": "docs/x.md", "previous_filename": "modules/x.nix"},), "a .nix file renamed to prose"),
+                        ((), "no file at all")]:
+        r = run(tmp, light_world(repo, files=files), slots=[LIGHT_SLOT], args=("--repo", repo))
+        check(r.rc == 0 and r.claims() == [],
+              f"a light-review slot does not review a nixos-config PR with {what} ({r.claims()}, {r.err[-300:]})")
+        r = run(tmp, light_world(repo, files=files), slots=[LIGHT_SLOT, slot("dev2")], args=("--repo", repo))
+        check(r.rc == 0 and r.claims() == [("acer-swift-dev2", f"{repo}#21", "review")],
+              f"a full slot beside it still reviews the PR with {what} ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(skills, files=("skills/x/run.sh",)), slots=[LIGHT_SLOT], args=("--repo", skills))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev1", f"{skills}#21", "review")]
+          and not [c for c in r.calls if "/files" in " ".join(c)],
+          f"a light-review slot reviews a skills PR whatever its files, without reading them ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(repo), slots=[slot("dev1", ["implement"])], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [],
+          f"a slot without light-review or review takes no review of a prose-only PR ({r.claims()}, {r.err[-300:]})")
+    pattern = {name: next(n.value.args[0].value for n in ast.walk(ast.parse(pathlib.Path(path).read_text()))
+                          if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == name)
+               for name, path in (("NO_EVAL", EXE), ("PROSE", pathlib.Path(__file__).resolve().parent / "prove-pr.py"))}
+    check(pattern["NO_EVAL"] == pattern["PROSE"],
+          f"the picker's NO_EVAL is prove-pr's PROSE, the files whose proof evaluates no host ({pattern})")
+    r = run(tmp, light_world("o/r"), slots=[LIGHT_SLOT])
+    check(r.rc == 0 and r.claims() == [],
+          f"nor a PR of another repo, prose or not ({r.claims()}, {r.err[-300:]})")
+    world = {"issues": {repo: [issue(7, 1, "agent:pool-ready", "size:s", "risk:low"), issue(8, 1)]},
+             "pulls": {repo: [pull(31, 2, ref="pool/nixos-config-30", body="Closes #30")]},
+             "comments": {f"{repo}#31": reviewed(comment(1, f"Grade: 6/10 (head {HEAD[:7]})"))},
+             "files": {f"{repo}#31": [{"filename": "docs/x.md"}]}}
+    world["issues"][repo].append(issue(30, 1, "agent:pool-running"))
+    r = run(tmp, world, slots=[LIGHT_SLOT], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [],
+          f"a light-review slot takes no implement, triage or fix job, a prose PR's fix included ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, world, slots=[LIGHT_SLOT, slot("dev2")], args=("--repo", repo))
+    check(r.rc == 0 and [j for _, _, j in r.claims()] in (["fix"], ["implement"], ["triage"]),
+          f"which a full slot beside it does ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, {**light_world(repo), "fail": {"gh": [f"repos/{repo}/pulls/21/files"]}}, slots=[LIGHT_SLOT],
+            args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [] and f"{repo}#21" in r.err
+          and [c for c in r.calls if f"repos/{repo}/pulls/21/files" in " ".join(c)],
+          f"a nixos-config PR whose files read fails is not reviewed by a light-review slot, and the pass goes on "
+          f"({r.rc}, {r.claims()}, {r.err[-300:]})")
+    r = run(tmp, light_world(repo), slots=[slot("dev2")], args=("--repo", repo))
+    check(r.rc == 0 and r.claims() == [("acer-swift-dev2", f"{repo}#21", "review")]
+          and not [c for c in r.calls if "/files" in " ".join(c)],
+          f"with no light-review slot an ungraded PR's files are never read ({r.claims()}, "
+          f"{[c for c in r.calls if '/files' in ' '.join(c)]})")
+
+
 def check_records(tmp):
     world = {"issues": {"o/r": [issue(20, 1, "agent:pool-running")]}, "pulls": {"o/r": [pull(21, 2)]},
              "comments": {"o/r#20": [claim(1, "dev1", "implement"), comment(2, f"Done: PR #21 (head {HEAD})")]},
@@ -3049,14 +3246,15 @@ def check_unit(tmp, path, github_hosts):
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
     win = {"days": [1, 2, 3, 4, 5], "wake": "11:00", "off": "21:00"}
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
-    want = [{**slot(d, ["implement", "review", "fix"], host=h), "window": w}
+    want = [{**slot(d, ["light-review"] if h == "asus-b460m" else ["implement", "review", "fix"], host=h), "window": w}
             for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
                              ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
                              ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
           f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
-          f"in the fleet's night, asus's dev1 alone inside its window, implement, review and fix, no Pi slot ({slots})")
+          f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
+          f"alone (#2624), no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")
@@ -3155,9 +3353,9 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_failures,
-                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_merge,
-                     check_transitions, check_records):
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
+                     check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_interrupt, check_merge,
+                     check_transitions, check_records, check_light_review):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

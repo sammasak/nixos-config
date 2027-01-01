@@ -167,7 +167,7 @@ in
   };
   # The whole memory budget (modules/core/memory-budget.nix): 15.3 GiB of MemTotal; every MemoryMax on the host
   # (these two, and alloy 256M, node-exporter 64M, backup-metrics 64M, journal-metrics 16M, shipping-metrics 96M, fork-metrics 48M,
-  # factory-outcomes 128M, nav-metrics 48M and shunt-metrics 48M from their modules) plus the floors fits in it. The kernel, page tables and the zram store (about 1 GiB
+  # factory-outcomes 224M, nav-metrics 48M and shunt-metrics 48M from their modules) plus the floors fits in it. The kernel, page tables and the zram store (about 1 GiB
   # measured) are outside: the caps meet only with the daemon pushed past its MemoryHigh while the user slice is at
   # its ceiling. Swap is a quarter of each cap, as the worker pools: zram is charged to no cgroup.
   # the deploy-<host> units (modules/homelab/deploy-units.nix) and dry-activate share the daemon's budget: both build the
