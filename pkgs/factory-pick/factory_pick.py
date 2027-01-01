@@ -222,7 +222,11 @@ def log(msg: str) -> None:
     print(f"factory-pick: {msg}", file=sys.stderr)
 
 
+GH_CALLS = [0]
+
+
 def run(argv: list[str], timeout: int = 20) -> str:
+    GH_CALLS[0] += argv[0] == "gh"
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -1290,7 +1294,7 @@ def stamp(path: str, rc: int, seconds: float) -> None:
 
 
 def main() -> int:
-    started = time.monotonic()
+    started, GH_CALLS[0] = time.monotonic(), 0
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing (the default)")
@@ -1351,7 +1355,7 @@ def main() -> int:
             raise Failed("no --repo could be read")
         items = [it for its in got for it in its]
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        log(f"{e}; pass stopped")
+        log(f"{e}; pass stopped after {GH_CALLS[0]} gh calls")
         return 1
     hosts: dict[str, Host] = {}
     for name in names:
@@ -1432,6 +1436,7 @@ def main() -> int:
                     machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions, hooks=hooks)
+    log(f"{GH_CALLS[0]} gh calls this pass")
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc
