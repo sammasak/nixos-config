@@ -39,7 +39,7 @@ in
             && lib.any (
               l:
               lib.hasPrefix "ExecCondition=/nix/store/" l
-              && lib.hasSuffix " window 'Mon-Fri 11:00' 'Mon-Fri 21:00'" l
+              && lib.hasSuffix " window 'Mon-Fri 08:30' 'Mon-Fri 21:00'" l
             ) (rendered msi "nixpkgs-weekly@.service")
             &&
               lib.hasInfix " build %i --state /var/lib/nixpkgs-weekly "
