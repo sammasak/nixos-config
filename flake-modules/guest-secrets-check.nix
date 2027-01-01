@@ -621,7 +621,7 @@ let
     h: c:
     let
       h' = "${h} with a Codex key and a GitHub egress secret";
-      failing = map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+      failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions c;
       secret = c.sops.secrets.codex_api_key or { };
       dev = c.services.devEnvironments;
       unit = c.systemd.services.dev-env-egress.serviceConfig;
