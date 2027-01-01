@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """usage-reset-pages.py against a stub ntfy: only a weekly Claude window at 95 to 99 % pages, once per reset; a 5-hour
 window and a Codex-shaped file page nothing; a missing, unreadable or malformed file; the journal line of each run; a
-refused, truncated or malformed ntfy reply or a bad --url keeps the state and is retried. With lenovo's facts: its
-statusline at the stable path that writes the file, and a unit that reads no Codex input."""
+refused, truncated or malformed ntfy reply or a bad --url keeps the state and is retried. The --prom textfile: no
+window series when the reading fails, each window's ratio and reset when it holds. With lenovo's facts: its statusline
+at the stable path that writes the file, and a unit that reads no Codex input and writes the textfile."""
 import json
 import os
 import subprocess
@@ -66,25 +67,38 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     claude = root / "rate-limits.json"
     state = root / "state" / "sent.json"
+    prom = root / "claude-plan.prom"
 
     def run(to: str = url) -> Run:
         pages.clear()
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
-                               "--url", to], capture_output=True, text=True, check=False)
+                               "--url", to, "--prom", str(prom)], capture_output=True, text=True, check=False)
         return Run(list(pages), done.returncode, done.stdout, done.stderr)
 
     def limits(**windows: object) -> None:
         claude.write_text(json.dumps(windows))
 
+    def series() -> list[str]:
+        return [line for line in prom.read_text().splitlines() if not line.startswith("#")]
+
+    listed = subprocess.run([sys.executable, "-I", str(SCRIPT), "--list"], capture_output=True, text=True, check=True)
+    check("--list names the four claude_plan metrics", listed.stdout.split(),
+          ["claude_plan_reading_up", "claude_plan_reading_timestamp_seconds", "claude_plan_used_ratio",
+           "claude_plan_resets_at_timestamp_seconds"])
+
     r = run()
     check("no Claude file: no page, exit 0, logged as no reading", (r.pages, r.rc, r.out),
           ([], 0, f"usage-reset-pages: no Claude reading: {claude} is missing (no session's statusline has written it "
                   "yet)\n"))
+    check("no Claude file: the textfile says the reading is down and has no window or timestamp", series(),
+          ["claude_plan_reading_up 0"])
     for text in ("", "not json", "[1, 2]"):
         claude.write_text(text)
         r = run()
         check(f"a Claude file holding {text!r}: no page, exit 0, logged as not a JSON object",
               (r.pages, r.rc, "is not a JSON object" in r.out), ([], 0, True))
+        check(f"a Claude file holding {text!r}: reading down, its mtime kept, no window series",
+              series(), ["claude_plan_reading_up 0", f"claude_plan_reading_timestamp_seconds {int(claude.stat().st_mtime)}"])
     claude.unlink()
     claude.mkdir()
     r = run()
@@ -104,6 +118,8 @@ with tempfile.TemporaryDirectory() as tmp:
         claude.write_text(bad)
         r = run()
         check(f"{bad} is no window: no page, no crash", (r.pages, r.rc, "no window" in r.out), ([], 0, True))
+        check(f"{bad}: the reading is up with no window series", [x.split(" ")[0] for x in series()],
+              ["claude_plan_reading_up", "claude_plan_reading_timestamp_seconds"])
 
     limits(seven_day={"used_percentage": 21, "resets_at": 1798430400})
     aged = int(time.time()) - 7 * 60
@@ -112,10 +128,18 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run()
     check("a reading below the threshold pages nothing and is logged with its ratio, reset and age",
           (r.pages, r.out), ([], f"usage-reset-pages: Claude weekly 21% resets {at} (rate-limits.json 7m old)\n"))
+    check("a weekly 21 % reading is a 0.21 ratio with its reset and the file's mtime", series(),
+          ["claude_plan_reading_up 1", f"claude_plan_reading_timestamp_seconds {aged}",
+           'claude_plan_used_ratio{window="seven_day"} 0.21',
+           'claude_plan_resets_at_timestamp_seconds{window="seven_day"} 1798430400'])
 
     limits(five_hour={"used_percentage": 94.9, "resets_at": now + 3600},
            seven_day={"used_percentage": 97.2, "resets_at": now + 2 * 86400 + 3 * 3600 + 5 * 60})
     sent = run().pages
+    check("both windows are written, the 5-hour one first", [x.split(" ")[0] for x in series()[2:]],
+          ['claude_plan_used_ratio{window="five_hour"}', 'claude_plan_used_ratio{window="seven_day"}',
+           'claude_plan_resets_at_timestamp_seconds{window="five_hour"}',
+           'claude_plan_resets_at_timestamp_seconds{window="seven_day"}'])
     check("a weekly 97.2 % pages once", titles(sent), [WEEKLY.format(97)])
     check("the page goes to homelab-owner at high priority", (sent[0][0], sent[0][1]["Priority"]),
           ("/homelab-owner", "high"))
@@ -152,6 +176,8 @@ with tempfile.TemporaryDirectory() as tmp:
         check(f"a {reply} ntfy reply exits 1, logs why and keeps the state file readable",
               (titles(r.pages), r.rc, "failed (" in r.err, "Traceback" in r.err, json.loads(state.read_text()) != {}),
               ([WEEKLY.format(used)], 1, True, False, True))
+        check(f"a {reply} ntfy reply still writes the textfile", f'claude_plan_used_ratio{{window="seven_day"}} {used / 100:g}'
+              in series(), True)
         Ntfy.reply = "ok"
         check(f"after a {reply} reply the window pages on the next run", titles(run().pages), [WEEKLY.format(used)])
     limits(seven_day={"used_percentage": 98, "resets_at": now + 19 * 86400})
@@ -177,6 +203,7 @@ if len(sys.argv) > 1:
     facts = json.loads(Path(sys.argv[1]).read_text())
     check("lenovo's statusline is the stable ~/.claude/statusline link, so a running session reads each new generation",
           facts["statusLine"], {"type": "command", "command": f"{facts['homeDirectory']}/.claude/statusline"})
+    check("lenovo's unit writes the textfile node-exporter serves", "--prom" in facts["execStart"], True)
     check("lenovo's unit reads only the Claude file: no Codex sessions argument",
           ("codex" in facts["execStart"].lower(), "--claude" in facts["execStart"]), (False, True))
     check("the linked statusline writes rate-limits.json from the rate_limits input",

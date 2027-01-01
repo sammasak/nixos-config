@@ -88,6 +88,7 @@ let
   slotMemoryShare = "${slotMemory} / on (node) node:memory_slots_limit_bytes";
   hostMemoryShare = "1 - max by (node) (node_memory_MemAvailable_bytes{${job}}) / on (node) node:memory_total_bytes";
   wipLimit = 2;
+  planUsed = "max by (window) (claude_plan_used_ratio{${job}}) and on (window) (max by (window) (claude_plan_resets_at_timestamp_seconds{${job}}) > time())";
   gpuShare = ''max by (node) (nvidia_smi_memory_used_bytes{job="nvidia-gpu"} / nvidia_smi_memory_total_bytes{job="nvidia-gpu"})'';
   candidates = [
     (named "slots" "Worker slots in use" ""
@@ -105,6 +106,7 @@ let
     (named "model quota" "Free model quota, $1" "quota_group"
       "1 - min by (quota_group) (llm_gateway_quota_remaining_ratio)"
     )
+    (named "claude plan" "Claude plan, $1 window" "window" planUsed)
     (named "wip" "Unread deploy batches (rule 7, limit ${toString wipLimit})" ""
       "max(factory_wip_batches_total{${job}}) / ${toString wipLimit} and on () (time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200) unless on () (max(factory_outcomes_source_failed{${job}}) == 1)"
     )
@@ -342,7 +344,7 @@ in
         }
       )
       (tile "Limits measured"
-        "How many of the ${families} kinds of limit have data now: slots, job kinds, heavy lock, slot memory, host memory, GPU memory, model quota and unread deploy batches. Fewer than ${families} means the tightest limit was picked without the missing ones."
+        "How many of the ${families} kinds of limit have data now: slots, job kinds, heavy lock, slot memory, host memory, GPU memory, model quota, Claude plan and unread deploy batches. Fewer than ${families} means the tightest limit was picked without the missing ones."
         (grid 10 0 4 4)
         "none"
         "count(count by (family) (${allLimits}))"
@@ -399,7 +401,7 @@ in
       {
         type = "bargauge";
         title = "Every measured limit, fullest first";
-        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
+        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, the Claude plan's five-hour and weekly window use until the window resets, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
         datasource = prom;
         gridPos = grid 0 4 14 11;
         targets = [ (instant "A" "sort_desc(${allLimits})" "{{limit}}") ];
@@ -444,7 +446,7 @@ in
 
             | Missing | Who should write it |
             | --- | --- |
-            | The plan's token limit for Claude Code and Codex, and how much of it is used | no exporter reads it: **limit not known**. Claude Code's status line caches its five-hour and seven-day use in `~/.cache/claude-code/rate-limits.json` (docs/claude-usage.md); an exporter could read that |
+            | The plan's token limit for Codex, and how much of it is used | no exporter reads it: **limit not known** |
             | GitHub API rate left | factory-outcomes |
             | Why an item is on hold | factory-outcomes |
             | Changes with no issue (unlinked) | factory-outcomes |
@@ -458,7 +460,7 @@ in
       (
         sheet "Tokens and cost by harness and model"
           "Tokens and estimated US dollars in the last hour and the last 24 hours, per harness and model, as far as harness telemetry reaches Prometheus. Gateway rows are the local and free models behind the LLM gateway. No plan limit is shown because none is known; an empty cost cell means no cost series, not zero."
-          (grid 0 16 16 6)
+          (grid 0 16 12 6)
           [
             (table "A" (tokens "1h"))
             (table "B" (tokens "24h"))
@@ -503,9 +505,9 @@ in
       {
         type = "bargauge";
         title = "Free model quota used today";
-        description = "The only token limit that is known: the daily free quota of each quota group behind the LLM gateway. 100 % means the provider now refuses requests; 0 % also covers a group with no daily limit configured.";
+        description = "The daily free quota of each quota group behind the LLM gateway. 100 % means the provider now refuses requests; 0 % also covers a group with no daily limit configured.";
         datasource = prom;
-        gridPos = grid 16 16 8 6;
+        gridPos = grid 12 16 6 6;
         targets = [
           (instant "A" "sort_desc(1 - min by (quota_group) (llm_gateway_quota_remaining_ratio))"
             "{{quota_group}}"
@@ -540,6 +542,31 @@ in
           };
         };
       }
+      (sheet "Claude plan use"
+        "The Claude plan's five-hour and weekly windows as lenovo's Claude Code status line last saw them (usage-reset-pages writes them every 5 min from ~/.cache/claude-code/rate-limits.json). The status line reads them only while a session on lenovo runs, so a used share older than the reading age may be low. A window whose reset has passed shows no used share: it is not known until a session reads it again. No rows: the file is missing or unreadable."
+        (grid 18 16 6 6)
+        [
+          (table "A" planUsed)
+          (table "B" "max by (window) (claude_plan_resets_at_timestamp_seconds{${job}}) * 1000")
+          (table "C" "time() - (max(claude_plan_reading_timestamp_seconds{${job}}) + on () group_right (0 * max by (window) (claude_plan_resets_at_timestamp_seconds{${job}})))")
+        ]
+        [
+          "window"
+          "Value #A"
+          "Value #B"
+          "Value #C"
+        ]
+        [
+          (byName "window" [ (prop "displayName" "Window") ])
+          (measure "Value #A" "Used" "Share of the window used at the last reading." "percentunit" (
+            ratio ++ [ (prop "noValue" "reset since") ]
+          ))
+          (measure "Value #B" "Resets" "When the window resets." "dateTimeFromNow" [ ])
+          (measure "Value #C" "Reading age" "Time since the status line last wrote the file." "s" [
+            (prop "decimals" 0)
+          ])
+        ]
+      )
       (section "Hardware per host" 22)
       (sheet "Memory, kills and pressure per host"
         "One row per host. Slot memory is what the worker slots use together against their slice budget; a host with no slots has no budget. Pressure is the share of the last 5 min in which some task waited for that resource."

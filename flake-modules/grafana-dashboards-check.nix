@@ -2,8 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names the shipping, nav, shunt, herdr and worker *-metrics.py scripts and pkgs/factory-outcomes print with
-#   --list (shipping.prom, nav.prom, shunt.prom, herdr.prom, worker.prom, factory.prom);
+#   the names the shipping, nav, shunt, herdr, worker *-metrics.py and usage-reset-pages.py scripts and pkgs/factory-outcomes
+#   print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom, claude-plan.prom, worker.prom, factory.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -1001,6 +1001,9 @@ in
               } -I ${../scripts/herdr-metrics.py} --list > herdr.prom
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/usage-reset-pages.py} --list > claude-plan.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
               } -I ${../scripts/worker-metrics.py} --list > worker.prom
               ${lib.getExe (pkgs.callPackage ../pkgs/factory-outcomes/package.nix { })} --list > factory.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
@@ -1012,7 +1015,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=fork.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=fork.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=claude-plan.prom node-exporter=worker.prom node-exporter=push-filter.prom node-exporter=factory.prom
                 node-exporter=${pkgs.writeText "worker-snapshot-1773.prom" "worker_snapshot_last_timestamp_seconds\n"}
                 node-exporter=${pkgs.writeText "factory-pick.prom" (lib.concatLines pickStamp)}
                 node-exporter=${compactionInfo}
