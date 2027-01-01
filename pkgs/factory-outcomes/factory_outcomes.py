@@ -133,7 +133,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
     }
   }
 }"""
-HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:test[-_][^/]+|fixtures/.+|glue-ratchet/.+"
+HOSTLESS = re.compile(r"docs/.+|[^/]+\.md|scripts/(?:(?:test|lint)[-_][^/]+|fixtures/.+|glue-ratchet/.+"
                       r"|path-pointers\.allow)|flake-modules/[^/]+-check\.nix|modules/homelab/monitoring/rules/tests/.+"
                       r"|comment-ban-baseline\.json|statix\.toml|devenv\.(?:nix|lock|yaml)")
 WRAPPER = re.compile(r"flake\.(?:nix|lock)|flake-modules/deploy\.nix|pkgs/patches/deploy-rs[^/]*")

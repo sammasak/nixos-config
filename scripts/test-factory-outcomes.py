@@ -1902,9 +1902,9 @@ def check_reach(fo):
 
 def check_hostless(fo, tmp):
     """emit() on scripts/fixtures/factory-outcomes/hostless-prs.json, recent nixos-config merges with no Live: line:
-    one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
-    files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script a module
-    reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
+    one whose files are all docs, top-level Markdown, tests, lint scripts, fixtures, check modules, rule tests or
+    ratchet allow files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script
+    a module reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
     hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it. A merge whose
     other files all lie under hosts/<dir>/ awaits live only on the scheduled hosts of those dirs (the case's hosts),
     and one merged before the loop's since (2026-12-21T08:30:00Z) awaits nowhere and still keeps its reading."""
