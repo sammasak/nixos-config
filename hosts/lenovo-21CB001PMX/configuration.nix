@@ -20,7 +20,7 @@ let
       spec =
         wake:
         "${lib.head (lib.splitString " " wake)} ${hour ((at wake - minute + 59) / 60)}..${
-          hour ((at power.off - 60 - 45 - minute) / 60)
+          hour ((at power.off - 120 - 45 - minute) / 60)
         }:${hour minute}/15";
       specs = map spec (lib.toList power.wake);
     in

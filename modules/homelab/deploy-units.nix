@@ -83,7 +83,7 @@ let
         at == null
         || days hc.calendar != days power.wake
         || early h n power.wake at.first
-        || at.last + 60 > minutes power.off
+        || at.last + timeout * 60 > minutes power.off
       )
     ) ([ h ] ++ gating hc);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
@@ -117,7 +117,7 @@ in
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run at least an hour, the deploy lane's wait, before power-off. Every deploy unit is ordered after acer-swift's and the deployer's after every other, so a deploy started while an earlier one runs waits for it to end, its live reading included. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off. A deploy skips its run while another host's deploy unit runs, its live reading included (each holds RuntimeDirectory /run/deploy-active/<h>, and ConditionDirectoryNotEmpty=!/run/deploy-active), and its timer's next run retries it, so one host is deployed and read at a time; every deploy unit is also ordered after acer-swift's and the deployer's after every other's. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
@@ -176,7 +176,7 @@ in
               "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
             ) outsideWindow
           )
-        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), its last run at least an hour, the deploy lane's wait, before power-off (sam.fleet.hosts.<h>.power).";
+        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off (sam.fleet.hosts.<h>.power).";
       }
     ];
 
@@ -187,6 +187,7 @@ in
             if h == "acer-swift" then "origin/main" else "acer's last good sha"
           } to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
           restartIfChanged = false;
+          unitConfig.ConditionDirectoryNotEmpty = "!/run/deploy-active";
           after = map (n: "deploy-${n}.service") (
             if h == deployerAttr then lib.attrNames cfg.hosts else lib.optional (h != "acer-swift") "acer-swift"
           );
@@ -206,6 +207,7 @@ in
             Type = "oneshot";
             User = user;
             StateDirectory = "deploy";
+            RuntimeDirectory = "deploy-active/${h}";
             Slice = "system-nixwork.slice";
             MemoryMax = "6G";
             MemorySwapMax = 0;
