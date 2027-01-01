@@ -162,7 +162,12 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     gh_body = tmp / "gh-body"
     gh_state = tmp / "gh-state"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .state\"*) n=${{2##*/}}; "
+    grades = tmp / "grades"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"/comments --jq\"*) n=${{3%/comments}}; n=${{n##*/}}; "
+                                    f"echo \"$n\" >> {grades}-reads; [ -e {grades}-fail ] && exit 1; "
+                                    f"if [ -e {grades}-$n ]; then cat {grades}-$n; else printf '\"Grade: 9/10 (head %s)"
+                                    f"\\\\nEvidence: t -> ok\"\\n' \"$(git rev-parse -q --verify refs/prove/$n)\"; fi; exit 0;; "
+                                    f"*\"--jq .state\"*) n=${{2##*/}}; "
                                     f"echo \"$n\" >> {gh_state}-reads; [ -e {gh_state}-fail ] && exit 1; "
                                     f"cat {gh_state}-$n 2>/dev/null || echo open; exit 0;; "
                                     f"*\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
@@ -550,9 +555,9 @@ with tempfile.TemporaryDirectory() as t:
             (nogh / tool).symlink_to(found)
     gh_runs.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", bare, [31], [], path=str(nogh))
-    check("a host without gh posts no status and keeps the checks' rc",
-          (p.returncode, "status: none posted, no gh on this host" in p.stdout, gh_runs.exists(),
-           p.stdout.splitlines()[-1].startswith("prove-pr: rc=0 ")), (0, True, False, True))
+    check("a host without gh cannot read the grade: refused, no check, no status",
+          (p.returncode, "REFUSED: #31 no gh on this host to read its grade: no check run" in p.stdout,
+           gh_runs.exists(), p.stdout.splitlines()[-1].startswith("prove-pr: rc=1 ")), (1, True, False, True))
     red, _ = remote(tmp, "red", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n"},
                     {32: {"g": "1\n"}})
     gh_runs.unlink(missing_ok=True)
@@ -669,13 +674,18 @@ with tempfile.TemporaryDirectory() as t:
     single = commit(src, {"g": "7\n"}, "pr 107")
     git(src, "push", "-q", str(gbare), "HEAD:refs/pull/107/head")
 
+    ran = tmp / "survival-ran"
+    ev = "\nEvidence: `t` -> ok"
+
     def survival(n: int, bodies: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
         comments.write_text("".join(json.dumps(b) + "\n" for b in bodies))
         gh_runs.unlink(missing_ok=True)
         posted.unlink(missing_ok=True)
-        return prove(tmp, "nixos-config", gbare, [n], []), posted.read_text() if posted.exists() else ""
+        ran.unlink(missing_ok=True)
+        return prove(tmp, "nixos-config", gbare, [n], [f"echo {n} >> {ran}"]), \
+            posted.read_text() if posted.exists() else ""
 
-    p, body = survival(101, ["looks fine", f"Grade: 9/10 (head {firsts[101][:12]})\nEvidence: ran it"])
+    p, body = survival(101, ["looks fine", f"Grade: 9/10 (head {firsts[101][:12]}){ev}"])
     desc = re.search(r"description=(.*)$", gh_runs.read_text(), re.M)
     check("a clean main merge into a head graded 9 posts the survival proof (rule 2, #2396)",
           (p.returncode, body, f"grade survives: posted {firsts[101][:12]} -> {merges[101][:12]} rc=0" in p.stdout),
@@ -685,40 +695,129 @@ with tempfile.TemporaryDirectory() as t:
               f"- remerge-diff: `git show --remerge-diff --format= {merges[101]}` -> empty\n"
               f"- narrow check: prove/pr-plus-main success on {merges[101][:12]} ({desc and desc.group(1)})\n=====\n",
               True))
-    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]})", f"Grade survives: {firsts[101]} -> {merges[101]}\n- x"])
+    check("an ungraded clean merge of main into a graded head is admitted, the three survive commands printed (#1935)",
+          (f"`git rev-parse {merges[101]}^1` -> {firsts[101]}" in p.stdout,
+           f"`git merge-base --is-ancestor {m2} origin/main` -> rc=0" in p.stdout,
+           f"`git show --remerge-diff --format= {merges[101]}` -> rc=0 empty" in p.stdout, ran.exists()),
+          (True, True, True, True))
+    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]}){ev}", f"Grade survives: {firsts[101]} -> {merges[101]}\n- x"])
     check("an already posted survival line is not posted again",
           (p.returncode, body, "grade survives: already posted" in p.stdout), (0, "", True))
-    p, body = survival(102, [f"Grade: 10/10 (head {firsts[102][:12]})"])
-    check("a hand-resolved merge is refused: its remerge-diff is not empty",
-          (p.returncode, body, "grade survives: refused, remerge-diff not empty" in p.stdout), (0, "", True))
-    p, body = survival(103, [f"Grade: 9/10 (head {firsts[103][:12]})"])
-    check("a merge whose second parent is not on origin/main is refused",
-          (p.returncode, body, f"grade survives: refused, second parent {side[:12]} is not on origin/main" in p.stdout),
-          (0, "", True))
-    for bodies, what in (([f"Grade: 9/10 (head {firsts[104][:12]})", f"Grade: 8/10 (head {firsts[104][:12]})"],
-                          "a newest grade of 8"), ([f"Grade: 9/10 (head {merges[104][:12]})"], "no grade")):
+    p, body = survival(101, [f"Grade: 9/10 (head {firsts[101]}){ev}", f"Grade: 7/10 (head {merges[101]}){ev}"])
+    check("a merge head whose own newest grade is under 9 is refused, its first parent's grade notwithstanding",
+          (p.returncode, f"REFUSED: #101 the newest grade on head {merges[101][:12]} is 7/10: no check run" in p.stdout,
+           ran.exists()), (1, True, False))
+    p, body = survival(102, [f"Grade: 10/10 (head {firsts[102][:12]}){ev}"])
+    check("a hand-resolved merge is refused before any check: its remerge-diff is not empty (#1935)",
+          (p.returncode, body, f"REFUSED: #102 no grade on head {merges[102][:12]}, and its merge of main is no "
+           "survival" in p.stdout, re.search(r"remerge-diff --format= \S+` -> rc=0 \d+ lines", p.stdout) is not None,
+           ran.exists()), (1, "", True, True, False))
+    p, body = survival(103, [f"Grade: 9/10 (head {firsts[103][:12]}){ev}"])
+    check("a merge whose second parent is not on origin/main is refused before any check",
+          (p.returncode, body, f"`git merge-base --is-ancestor {side} origin/main` -> rc=1" in p.stdout,
+           "REFUSED: #103" in p.stdout, ran.exists()), (1, "", True, True, False))
+    for bodies, what in (([f"Grade: 9/10 (head {firsts[104][:12]}){ev}", f"Grade: 8/10 (head {firsts[104][:12]}){ev}"],
+                          "a newest grade of 8"), ([f"Grade: 9/10 (head {'e' * 12}){ev}"], "no grade")):
         p, body = survival(104, bodies)
-        check(f"a first parent with {what} on it posts nothing",
-              (p.returncode, body, f"grade survives: none, no grade of 9 or more on first parent {firsts[104][:12]}"
-               in p.stdout), (0, "", True))
-    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]})") + "\n")
+        check(f"a merge head whose first parent has {what} on it is refused, no check run",
+              (p.returncode, body, f"REFUSED: #104 no grade on head {merges[104][:12]}: no check run" in p.stdout,
+               ran.exists()), (1, "", True, False))
+    comments.write_text(json.dumps(f"Grade: 9/10 (head {firsts[101][:12]}){ev}") + "\n")
     posted.unlink(missing_ok=True)
     p = prove(tmp, "nixos-config", gbare, [101], ["exit 3"])
     check("a failed proof of a clean merge posts no survival line",
           (p.returncode, posted.exists(), "grade survives" in p.stdout), (1, False, False))
-    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]})", f"> Grade: 10/10 (head {firsts[101]})"])
+    p, body = survival(101, [f"a quoted Grade: 9/10 (head {firsts[101][:12]}){ev}", f"> Grade: 10/10 (head {firsts[101]}){ev}"])
     check("a grade quoted mid-line or in a quote block is no grade",
-          (p.returncode, body, "grade survives: none" in p.stdout), (0, "", True))
+          (p.returncode, body, f"REFUSED: #101 no grade on head {merges[101][:12]}" in p.stdout, ran.exists()),
+          (1, "", True, False))
     gh_cfail.touch()
     p, body = survival(101, [])
     gh_cfail.unlink()
-    check("a failed comment read is unknown and keeps rc",
-          (p.returncode, body, "grade survives: unknown, the comment read exited 1: nope" in p.stdout), (0, "", True))
-    p, body = survival(107, [f"Grade: 9/10 (head {single[:12]})"])
-    check("a single-parent head reads no comment and posts none",
-          (p.returncode, body, "issues/" in gh_runs.read_text(), "grade survives" in p.stdout), (0, "", False, False))
+    check("a failed comment read refuses the proof, no check run",
+          (p.returncode, body, "REFUSED: #101 its comments unread: no check run" in p.stdout, ran.exists(),
+           "state=failure" in gh_runs.read_text()), (1, "", True, False, True))
+    p, body = survival(107, [f"Grade: 9/10 (head {single[:12]}){ev}"])
+    check("a single-parent head graded 9 is proved and posts no survival line",
+          (p.returncode, body, "grade survives" in p.stdout, ran.exists()), (0, "", False, True))
     (tmp / "bin" / "gh").write_text(gh_stub)
     gh_runs.unlink(missing_ok=True)
+    gate_ran = tmp / "gate-ran"
+    gate, gheads = remote(tmp, "gate", {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"},
+                          {**{n: {"g": f"{n}\n"} for n in range(121, 128)}, 128: {"docs/x.md": "prose\n"},
+                           129: {"g": "129\n"}, 130: {"g": "130\n"}})
+    older = git(tmp / "gate-src", "rev-parse", "main")
+    review = "Slot: s-rev\nJob: review\nTask: nixos-config-{n}"
+
+    def graded(n: int, bodies: list[str], batch: tuple[int, ...] = (), body: str = "") -> subprocess.CompletedProcess[str]:
+        Path(f"{grades}-{n}").write_text("".join(json.dumps(b.format(n=n, h=gheads[n])) + "\n" for b in bodies))
+        gh_body.write_text(body)
+        gh_runs.unlink(missing_ok=True)
+        gate_ran.unlink(missing_ok=True)
+        p = prove(tmp, "nixos-config", gate, list(batch or (n,)), [f"echo run >> {gate_ran}"],
+                  ("--batch",) if batch else ())
+        gh_body.unlink()
+        return p
+
+    signed = "Grade: 9/10 (head {h})\nEvidence: `python3 -I scripts/test-prove-pr.py` -> rc=0\n\n-- s-rev"
+    p = graded(121, [review, signed])
+    check("a 9/10 signed by its review claim's slot with an Evidence: line is proved and posts success (#1935)",
+          (p.returncode, f"grade: #121 Grade: 9/10 (head {gheads[121]}) signed by s-rev" in p.stdout,
+           gate_ran.read_text() if gate_ran.exists() else None,
+           f"statuses/{gheads[121]} -f state=success" in (gh_runs.read_text() if gh_runs.exists() else "")),
+          (0, True, "run\n", True))
+    Path(f"{grades}-900").write_text(json.dumps("Slot: s-rev\nJob: implement\nTask: nixos-config-900") + "\n")
+    for n, bodies, link, why in (
+            (122, [review, signed], "Closes #900", "graded by s-rev, which holds an implement or fix claim on it or its issue"),
+            (129, ["Slot: s-rev\nJob: fix\nTask: nixos-config-129", "Done: PR #129", review, signed], "",
+             "graded by s-rev, which holds an implement or fix claim on it or its issue"),
+            (123, [review, "Grade: 9/10 (head {h})\n\n-- s-rev"], "", "Grade: 9/10 (head {h}) has no Evidence: line"),
+            (124, [review, signed.replace("{h}", older)], "", "no grade on head {h12}"),
+            (125, [review, signed.replace("s-rev", "s-other")], "",
+             "Grade: 9/10 (head {h}) is signed by s-other, not by the slot of the review claim it sits in"),
+            (126, [review, "Done: PR #126", signed], "",
+             "Grade: 9/10 (head {h}) is signed by s-rev, not by the slot of the review claim it sits in"),
+            (127, [review, signed, "Grade: 8/10 (head {h})\nEvidence: `x` -> rc=1"], "",
+             "the newest grade on head {h12} is 8/10"),
+            (130, [review, signed], "Fixes #901", "the comments of its linked issue #901 unread")):
+        if n == 130:
+            Path(f"{grades}-901").unlink(missing_ok=True)
+            (tmp / "bin" / "gh-real").write_text((tmp / "bin" / "gh").read_text())
+            (tmp / "bin" / "gh").write_text((tmp / "bin" / "gh-real").read_text().replace(
+                "n=${n##*/}; ", "n=${n##*/}; [ $n = 901 ] && exit 1; ", 1))
+        p = graded(n, bodies, body=link)
+        if n == 130:
+            (tmp / "bin" / "gh").write_text((tmp / "bin" / "gh-real").read_text())
+        reason = why.format(h=gheads[n], h12=gheads[n][:12])
+        check(f"refused before any check: {why.split(',')[0].format(h='H', h12='H')} (#{n}, #1935)",
+              (p.returncode, f"REFUSED: #{n} {reason}: no check run" in p.stdout, gate_ran.exists(),
+               f"statuses/{gheads[n]} -f state=failure -f context=prove/pr-plus-main -f description=REFUSED "
+               in (gh_runs.read_text() if gh_runs.exists() else ""), "[echo run" in p.stdout),
+              (1, True, False, True, False))
+    Path(f"{grades}-900").unlink()
+    Path(f"{gh_body}-fail").touch()
+    p = graded(121, [review, signed])
+    Path(f"{gh_body}-fail").unlink()
+    check("a signed grade whose PR body is unread is refused: its issue's claims are unread",
+          (p.returncode, "REFUSED: #121 its body unread" in p.stdout, gate_ran.exists()), (1, True, False))
+    p = graded(121, [review, signed.replace("\n\n-- s-rev", "")])
+    check("an unsigned 9/10 with an Evidence: line is proved",
+          (p.returncode, f"grade: #121 Grade: 9/10 (head {gheads[121]}) unsigned" in p.stdout, gate_ran.exists()),
+          (0, True, True))
+    p = graded(128, [])
+    check("an ungraded prose-only PR is admitted without a comment read",
+          (p.returncode, "grade: #128 prose-only, 1 changed file(s) each matching PROSE" in p.stdout,
+           "128" in (Path(f"{grades}-reads").read_text().split() if Path(f"{grades}-reads").exists() else [])),
+          (0, True, False))
+    Path(f"{grades}-121").write_text("".join(json.dumps(b.format(n=121, h=gheads[121])) + "\n" for b in [review, signed]))
+    p = graded(123, [review, "Grade: 9/10 (head {h})\n\n-- s-rev"], batch=(121, 123))
+    check("--batch leaves a refused PR out, proves the rest and exits 1",
+          (p.returncode, "REFUSED: #123" in p.stdout, "batch: proving #121" in p.stdout,
+           gate_ran.read_text() if gate_ran.exists() else None,
+           re.findall(r"statuses/(\w+) -f state=(\w+)", gh_runs.read_text()) if gh_runs.exists() else None),
+          (1, True, True, "run\n", [(gheads[123], "failure"), (gheads[121], "success")]))
+    for n in (*range(121, 131), 900):
+        Path(f"{grades}-{n}").unlink(missing_ok=True)
 
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
@@ -1542,7 +1641,7 @@ with tempfile.TemporaryDirectory() as t:
             "nixpkgs_2": {"locked": {"rev": inner}}}}, indent=2) + "\n"
 
     heads = {n: f"{n}" * 40 for n in (5, 6, 7, 8)}
-    graded = {5: [], 6: [], 7: [f"LGTM\nGrade: 6/10 (head {heads[7][:12]})", f"Grade: 10/10 (head {heads[7][:12]})"],
+    graded = {5: [], 6: [], 7: [f"LGTM\nGrade: 6/10 (head {heads[7][:12]})", f"Grade: 10/10 (head {heads[7][:12]})\nEvidence: `t` -> ok"],
               8: [f"Grade: 10/10 (head {'f' * 12})"]}
     files = {5: ["src/a.rs"], 6: ["README.md", "docs/x.md"], 7: ["src/b.rs"], 8: ["src/c.rs"]}
     gh = {"api repos/sammasak/herman": {"fork": False}}
@@ -1688,6 +1787,10 @@ with tempfile.TemporaryDirectory() as t:
         {"author": {"login": "sammasak"}, "body": f"Grade: 6/10 (head {heads[7][:12]})"}]}})
     check("pin: a newest grade below 9 exits 1", (p.returncode, f"#7 Grade: 6/10 (head {heads[7][:12]}): below 9, "
                                                   "REFUSED" in p.stdout), (1, True))
+    p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
+        {"author": {"login": "sammasak"}, "body": f"Grade: 10/10 (head {heads[7][:12]})\nEvidence: ran it"}]}})
+    check("pin: a range grade of 10 with no Evidence: line naming a result exits 1",
+          (p.returncode, f"#7 Grade: 10/10 (head {heads[7][:12]}): no Evidence: line, REFUSED" in p.stdout), (1, True))
     p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
         {"author": {"login": "mallory"}, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
         {"author": None, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
