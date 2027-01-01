@@ -313,6 +313,14 @@ named. It goes to homelab-improvements, not the owner page.
 First: `journalctl --user -u factory-pick` on lenovo; at the limit, deploy and read live the host that holds the oldest
 row.
 
+## FactoryQueueEmpty
+
+Fires: for 15 min no item in herman, nixos-config or skills is ready, running, review, fix or mergeable
+(`factory_state_items`), while factory-outcomes wrote all three repositories and its last run
+(`factory_outcomes_last_run_timestamp_seconds`) is under 15 min old, so a dead or partial exporter does not read as
+done. The summary names the issues on hold. It goes to homelab-owner once per episode (repeat 8760h, muted at night).
+First: file new work, or take an issue off hold; if work exists, read `journalctl -u factory-outcomes` on lenovo.
+
 ## FactoryStateUnassigned
 
 Fires: for 10 min, the oldest item in ready (over 15 min) or fix (over 60 min) of a picker repository has no

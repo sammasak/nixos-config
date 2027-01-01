@@ -140,6 +140,13 @@ in
               matchers = [ ''notify = "improvements"'' ];
             }
             {
+              receiver = "ntfy-owner";
+              matchers = [ ''notify = "owner"'' ];
+              group_by = [ "alertname" ];
+              repeat_interval = "8760h";
+              mute_time_intervals = [ "night" ];
+            }
+            {
               receiver = "ntfy";
               matchers = [ ''alertname = "FactoryPrReadyToMerge"'' ];
               group_by = [
@@ -176,6 +183,7 @@ in
           (ntfyReceiver "ntfy" pageUrl)
           (ntfyReceiver "ntfy-improvements" improvementsUrl)
           (ntfyReceiver "ntfy-coordinator" coordinatorUrl)
+          (ntfyReceiver "ntfy-owner" "${ntfy.url}/homelab-owner")
         ];
         inhibit_rules = [
           {
