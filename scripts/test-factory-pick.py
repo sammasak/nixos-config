@@ -2455,6 +2455,9 @@ def check_merge(tmp):
                         "(local merge 545b4365), `nix build --no-link -L .#checks.x86_64-linux.{grafana-dashboards,"
                         "monitoring-rules-tests,grafana-workers,grafana-dashboard-removal}` rc=0 in 587 s on acer-dev1; "
                         "`python3 -I scripts/lint_ratchet.py glue` rc=0 (1 changed file checked against 37779f06).")),
+                    ("an Evidence: line with text before its backticked command and each rc=0 after it (#2647)", ready(
+                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: on fc08a668, `nix build --no-link .#checks…` "
+                        "each rc=0 on msi-dev1 (…)")),
                     ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")])),
                     ("a proof naming built and reused checks", ready(
                         statuses=[status(live=LIVE_OK + " built=2 reused=5 batch=3")]))]:
@@ -2576,8 +2579,8 @@ def check_merge(tmp):
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` rc="), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names rc=0 and no backticked command",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: done rc=0"), None, "no Evidence: line"),
-            ("a 9/10 whose Evidence: names text between its backticked command and rc=0",
-             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` (acer) rc=0"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names rc=0 only inside a longer word after its backticked command",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` src=0"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names rc=0 on the line after its backticked command",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x`\nrc=0"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names a URL and no result",
