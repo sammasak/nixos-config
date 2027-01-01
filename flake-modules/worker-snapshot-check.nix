@@ -141,13 +141,23 @@ in
             }
             ''
               ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../scripts/worker-snapshot.py}
-              mypy --strict --cache-dir="$TMPDIR/mypy" ${../scripts/worker-snapshot.py}
+              MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${../scripts/worker-snapshot.py}
               printf '#!%s\nexit 3\n' ${pkgs.runtimeShell} > $TMPDIR/systemctl
               chmod +x $TMPDIR/systemctl
               rc=0
-              ${lib.getExe pkgs.python3} -I ${../scripts/worker-snapshot.py} $TMPDIR/systemctl dev1 t1 acer-swift \
+              snapshotPython=${lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })}
+              $snapshotPython -I ${../scripts/worker-snapshot.py} $TMPDIR/systemctl dev1 t1 acer-swift \
                 $TMPDIR/absent.tar.zst $TMPDIR || rc=$?
               [ $rc = 1 ] || { echo "worker-snapshot: systemctl's own exit 3 gave $rc, not 1, so a failed start read as a refused snapshot" >&2; exit 1; }
+              printf '#!%s\nprintf abc > %s\n' ${pkgs.runtimeShell} $TMPDIR/made.tar.zst > $TMPDIR/systemctl
+              mkdir $TMPDIR/textfiles
+              (umask 077; $snapshotPython -I ${../scripts/worker-snapshot.py} $TMPDIR/systemctl dev1 t1 acer-swift \
+                $TMPDIR/made.tar.zst $TMPDIR/textfiles) \
+                || { echo "worker-snapshot: a good snapshot exited non-zero" >&2; exit 1; }
+              grep -qx 'worker_snapshot_bytes{slot="dev1",host="acer-swift"} 3' $TMPDIR/textfiles/worker-snapshot-dev1.prom \
+                && [ "$(stat -c %a $TMPDIR/textfiles/worker-snapshot-dev1.prom)" = 644 ] \
+                && [ "$(ls -A $TMPDIR/textfiles)" = worker-snapshot-dev1.prom ] \
+                || { echo "worker-snapshot: a good snapshot left no 0644 textfile with its size, or a temp file beside it" >&2; exit 1; }
               state=$TMPDIR/state
               events=$TMPDIR/cgroup.events
               printf 'populated 1\nfrozen 1\n' > $events
