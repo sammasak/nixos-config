@@ -276,7 +276,8 @@ in
           }
           $1 == "claude_plan_reading_up" && $2 == 1 { up = 1 }
           $1 ~ /^claude_plan_used_ratio\{window="seven_day"\}$/ { weekly = 1 }
-          END { exit stale || !(up && weekly) }
+          $1 ~ /^claude_plan_resets_at_timestamp_seconds\{window="seven_day"\}$/ && $2 > systime() { open = 1 }
+          END { exit stale || !(up && weekly && open) }
         '';
         fork-metrics = pkgs.writeScriptBin "fork-metrics" ''
           #!${lib.getExe pkgs.gawk} -f

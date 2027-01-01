@@ -401,7 +401,7 @@ in
       {
         type = "bargauge";
         title = "Every measured limit, fullest first";
-        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, the Claude plan's five-hour and weekly window use until the window resets, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
+        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, the Claude plan's five-hour and weekly window use at lenovo's last status-line reading until the window resets (a lower bound when the reading is old: Claude plan use shows its age), and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
         datasource = prom;
         gridPos = grid 0 4 14 11;
         targets = [ (instant "A" "sort_desc(${allLimits})" "{{limit}}") ];
@@ -459,7 +459,7 @@ in
       (section "Tokens and cost" 15)
       (
         sheet "Tokens and cost by harness and model"
-          "Tokens and estimated US dollars in the last hour and the last 24 hours, per harness and model, as far as harness telemetry reaches Prometheus. Gateway rows are the local and free models behind the LLM gateway. No plan limit is shown because none is known; an empty cost cell means no cost series, not zero."
+          "Tokens and estimated US dollars in the last hour and the last 24 hours, per harness and model, as far as harness telemetry reaches Prometheus. Gateway rows are the local and free models behind the LLM gateway. The Claude plan's windows are in Claude plan use beside it; Codex's plan limit is not known; an empty cost cell means no cost series, not zero."
           (grid 0 16 12 6)
           [
             (table "A" (tokens "1h"))

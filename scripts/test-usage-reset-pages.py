@@ -184,6 +184,19 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run("homelab-owner")
     check("a --url with no scheme is a logged failure, not a traceback",
           (r.rc, "failed (ValueError" in r.err, "Traceback" in r.err), (1, True, False))
+    limits(seven_day={"used_percentage": 96, "resets_at": now + 21 * 86400})
+    prom.unlink()
+    done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
+                           "--url", url], capture_output=True, text=True, check=False)
+    check("without --prom the run pages and writes no textfile", (done.returncode, prom.exists()), (0, False))
+    limits(seven_day={"used_percentage": 97, "resets_at": now + 22 * 86400})
+    done = subprocess.run([sys.executable, "-I", str(SCRIPT), "--claude", str(claude), "--state", str(state),
+                           "--url", url, "--prom", str(root / "missing" / "claude-plan.prom")],
+                          capture_output=True, text=True, check=False)
+    check("a textfile that cannot be written fails the run after the page is sent and its state saved",
+          (done.returncode != 0, json.loads(state.read_text()).get("seven_day")), (True, now + 22 * 86400))
+    check("so the next run does not page it again", run().pages, [])
+    limits(seven_day={"used_percentage": 98, "resets_at": now + 19 * 86400})
     state.write_text("not json")
     r = run()
     check("an unreadable state file is a fresh start, not a crash", (titles(r.pages), r.rc), ([WEEKLY.format(98)], 0))
