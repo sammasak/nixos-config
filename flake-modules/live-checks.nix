@@ -361,6 +361,14 @@ in
           $1 == "factory_outcomes_source_failed{source=\"nixos-config\"}" && $2 == 1 { bad = 1 }
           END { exit !(last != "" && systime() - last <= 900 && !bad) }
         '';
+        github-rate = pkgs.writeScriptBin "github-rate" ''
+          #!${lib.getExe pkgs.gawk} -f
+          BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
+          $1 == "factory_outcomes_last_run_timestamp_seconds" { last = $2 }
+          $1 == "factory_outcomes_source_failed{source=\"github-rate\"}" { failed = $2 }
+          match($1, /^factory_github_rate_(remaining|limit)\{resource="(core|graphql)"\}$/, m) && $2 >= 0 { seen[m[1] m[2]] = 1 }
+          END { exit !(last != "" && systime() - last <= 900 && failed == "0" && length(seen) == 4) }
+        '';
         factory-pick = pkgs.writeScriptBin "factory-pick" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/herdr-metrics/factory-pick.prom"; ARGC = 2 }
