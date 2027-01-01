@@ -100,6 +100,10 @@ let
         interface = "enp3s0";
         wake = "Mon-Fri 11:00";
         off = "Mon-Fri ${night.start}";
+        offCalendar = [
+          "Mon-Fri 2027..2199-*-* ${night.start}"
+          "2027-01-01 01:00:00"
+        ];
       };
     };
     asus-b460m = {
@@ -114,6 +118,10 @@ let
         interface = "eno1";
         wake = "Mon-Fri 11:00";
         off = "*-*-* ${night.start}";
+        offCalendar = [
+          "2027..2199-*-* ${night.start}"
+          "2027-01-01 01:00:00"
+        ];
         manualOff = true;
       };
     };
@@ -192,7 +200,7 @@ in
                   default = null;
                   description = "A work-hours power window (modules/core/power-schedule.nix); null for an always-on host.";
                   type = types.nullOr (
-                    types.submodule {
+                    types.submodule (power: {
                       options = {
                         mac = mkOption {
                           type = types.strMatching "[0-9a-f]{2}(:[0-9a-f]{2}){5}";
@@ -210,13 +218,18 @@ in
                           type = types.str;
                           description = "When the host powers itself off, as a systemd OnCalendar expression.";
                         };
+                        offCalendar = mkOption {
+                          type = types.listOf types.str;
+                          default = [ power.config.off ];
+                          description = "The OnCalendar expressions of the host's poweroff timer (modules/core/power-schedule.nix): off, unless a one-off moves a poweroff. Only the timer reads it; the alerts, deploys and picker read off.";
+                        };
                         manualOff = mkOption {
                           type = types.bool;
                           description = "The owner also powers the host off by hand, so the alerts expect it off at any time, not only outside this window (modules/homelab/monitoring/rules/homelab.nix).";
                           default = false;
                         };
                       };
-                    }
+                    })
                   );
                 };
                 quiet = mkOption {
@@ -339,6 +352,11 @@ in
           type = hostName fleet.config;
           description = "networking.hostName of the host the always-on store caches (no sleeps, a storeCacheKey) send their x86_64-linux and aarch64-linux builds to over ssh-ng as nix-builder (modules/core/remote-builds.nix); while it is off they build locally.";
         };
+        builderHelper = mkOption {
+          type = types.nullOr (hostName fleet.config);
+          default = null;
+          description = "networking.hostName of the host sam.fleet.builder itself sends its x86_64-linux builds to over ssh-ng as nix-builder, as many at once as the helper's nix-daemon MemoryMax holds at 5G a job (modules/core/remote-builds.nix), inside the helper's power window while it answers; otherwise the builder builds them itself. null: none.";
+        };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
           description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (modules/homelab/monitoring/blackbox.nix probes that). The outside names are sites.";
@@ -420,6 +438,12 @@ in
           readOnly = true;
           description = "The ntfy topic URL an improvement alert notifies, not the owner page; derived from ntfy, not set.";
           default = "${fleet.config.ntfy.url}/homelab-improvements";
+        };
+        coordinatorUrl = mkOption {
+          type = types.str;
+          readOnly = true;
+          description = "The ntfy topic URL a factory page (notify=coordinator) goes to, which starts a coordinator session, not the owner page; derived from ntfy, not set.";
+          default = "${fleet.config.ntfy.url}/homelab-coordinator";
         };
       };
       config = {
@@ -551,6 +575,7 @@ in
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
     builder = "msi-ms7758";
+    builderHelper = "asus-b460m";
     inherit ntfy;
     listeners = {
       inherit loki;
@@ -597,6 +622,11 @@ in
         host = "acer-swift";
         port = 12346;
         from = [ "black-pi" ];
+      };
+      assistant-notes = {
+        host = "lenovo-21CB001PMX";
+        port = 8098;
+        from = [ "acer-swift" ];
       };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {

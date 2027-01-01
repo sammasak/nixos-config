@@ -483,6 +483,8 @@ in
               route null alertname=HostExpectedOff severity=none team=homelab node=msi-ms7758
               route null alertname=SeedAlert notify=none severity=warning team=homelab node=msi-ms7758
               route ntfy alertname=NodeTemperatureHigh severity=warning team=homelab node=black-pi
+              route ntfy alertname=NodeCoreTemperatureNearTrip severity=warning team=homelab node=msi-ms7758
+              route ntfy alertname=NodeMemoryAvailableLow severity=warning team=homelab job=node-exporter node=msi-ms7758
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
@@ -490,6 +492,18 @@ in
               route ntfy-improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
               pickStale=$(yq -r '.groups[].rules[] | select(.alert == "FactoryPickStale") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
               route ntfy-improvements alertname=FactoryPickStale $pickStale
+              batchFailed=$(yq -r '.groups[].rules[] | select(.alert == "FactoryDeployBatchFailed") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
+              route ntfy-coordinator alertname=FactoryDeployBatchFailed $batchFailed node=black-pi sha=abc1234 reason=exit-code
+              route ntfy alertname=FactoryDeployBatchFailed severity=warning team=shipping node=black-pi || {
+                echo "monitoring-alert-routes: the seed without notify=coordinator did not reach the owner page" >&2
+                exit 1
+              }
+              jq -e '[.route.routes[] | select(.matchers == ["notify = \"coordinator\""])]
+                | length == 1 and .[0].group_by == ["alertname", "node", "sha"]
+                and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: the coordinator route is muted at night, or not one group per alert, host and batch" >&2
+                exit 1
+              }
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"improvements\""])]
                 | length == 1 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
                 echo "monitoring-alert-routes: the improvements route is muted at night" >&2

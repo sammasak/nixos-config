@@ -93,6 +93,18 @@ its own sops file for acer, behind nixpkgs' `github-mcp-server` 1.14.0 in read-o
   reason, add one generated index of first headings to the directory.
 - Notes are as fresh as acer's last deploy. Private input docs enter acer's store, readable by any local account.
 
+## Amendment, 29 December: the server runs on lenovo
+
+acer's expendable assistant slices would sum 1632M against the 1536M line once the GitHub tool server's 128M slice is
+declared (`assistant-expendable-budget`), so the notes server moved to lenovo (nixos-config#2150). It is the same unit
+and slice, enabled by `homelab.assistant.notes.serve` in modules/homelab/assistant-notes-server.nix, listening on
+lenovo's LAN address at `sam.fleet.listeners.assistant-notes` (`from` acer only). `IPAddressAllow` is acer's address
+instead of localhost. modules/homelab/assistant-notes-tool.nix registers the connection on acer, and
+modules/homelab/assistant-port.nix resets every acer user but root and `assistant` that opens lenovo's port. The hop
+is cleartext HTTP on the LAN with no key; the server checks no Host header, only refuses a non-localhost `Origin`.
+Notes are now as fresh as lenovo's last deploy, and the private input docs sit in lenovo's store too. With lenovo
+down the notes tool fails per call and chat keeps answering (`assistant-notes-vm`, three nodes).
+
 ## Acceptance tests
 
 Slice 1, each PASS or FAIL:

@@ -8,8 +8,8 @@ that fails or times out leaving its checks UNKNOWN, never failed (#2532), after 
 under the same bound, each selected check the tree lacks printed `absent: <name>` and dropped (#2562), each outPath whose
 `nix-store --check-validity` (no eval, no lock) finds it in the store reused (#2501: the same derivation gives the
 same result), the rest in one `nix build --no-link --keep-going <drvPath>^*` bounded by --timeout per check, a check
-passing when its outPath is valid afterwards; then what a test file selects as a devenv task, nixos:push-eval and the
---check commands, then the other changed files' devenv tasks and liveChecks build; flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
+passing when its outPath is valid afterwards; then what a test file selects as a devenv task, nixos:push-eval (only when a PR
+changes flake.nix or flake.lock) and the --check commands, then the other changed files' devenv tasks and liveChecks build; flake.nix and flake.lock selecting each check whose drvPath differs from main's (every
 when either side's eval fails or is killed (main's first; the tree's is then skipped), flake.nix and flake.lock are
 unmapped, the verdict UNKNOWN, never every check: one eval of every check ran out of memory at 8.4 GB on acer-dev1;
 each eval bounded by --timeout). A file selects every check the
@@ -20,11 +20,15 @@ monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/t
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
 legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree and on main, one eval
-per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529); a host whose eval
+per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529), the hosts chosen from the changed paths and
+printed `hosts chosen: <rule>: <hosts>` (#2589): none when every path is NO_HOST, the one whose hosts.nix hostDir
+holds every path when no other .nix file names that directory and none is its ssh_known_hosts, else all; a host whose eval
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
 scripts/test-*) that nothing selects is printed unreferenced and passes (#2562); one named only outside any check,
 or mapping to a check that cannot run, is printed unmapped. Last the glue
-ratchet. For nixos-config it first prints `stage-floor: 4` when a file the tree changes against origin/main
+ratchet and the plain-Python push lints of devenv.nix `lints` (#2635: lint-marker-grammar against origin/main,
+deploy-rs-pins), each bounded at 300 s, a failure or timeout failing the verdict, printed `verdict: FAIL (<lints>)`
+and named in the status's failed=, a lint script the tree lacks printed `not in the tree, not run`, or failed when main has it. For nixos-config it first prints `stage-floor: 4` when a file the tree changes against origin/main
 matches factory_pick's PROTECTED or FLOOR, or it deletes a test or a flake-modules file, or the diff fails, else
 `stage-floor: 1` (ADR 0104, #2293; it binds nothing).
 A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
@@ -47,8 +51,8 @@ running the selected checks when the fetched head is H, M is an ancestor of orig
 since merge-base(head, M), or from M to origin/main, is one the PR changes or, while the PR selects a check,
 flake.nix, flake.lock, a pkgsDir file while a package is selected, a devenv file while a devenv task is selected, a
 file whose own selection (the same rules) meets the PR's, or a .py file under scripts/ or pkgs/<name>/ that sits in
-the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval and the
-glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
+the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval (on the
+same rule) and the glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
 With --batch (#2470) the PRs are taken in parts of at most 4, each with its own --total deadline capped at 1800 s
 (#2532); a PR that conflicts with the part's stack before it is set aside and proved alone after the parts, the
@@ -68,8 +72,9 @@ the lock file says so and runs unserialised.
 On a verdict (exit 0 or 1) for one PR it posts a prove/pr-plus-main commit status on its head (#1929), success or
 failure, described `main=<sha12> tree=<sha12> <seconds>s hosts=<evaluated>/<hosts>` (`hosts=0/0` for a prose-only
 tree, none for herman), then for nixos-config with a host ` live=ok:<digest>` or ` live=no:<digest>` (#2427): ok when
-each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line in the PR
-body, read with gh, whose NAME the tree's liveChecks.<host> declares, no when one has none or the body or liveChecks
+each host whose toplevel drvPath differs from main's (or fails there) has a whole `Live-check: NAME` line (or `NAME. prose`) in the PR
+body, read with gh, whose NAME the tree's liveChecks.<host> declares, or, when another such host has one, declares
+host-healthy, counted after the digest as ` fallback=<n>`, the hosts named in the log (#2605), no when one has none or the body or liveChecks
 is unread; the digest is the first 8 hex of sha256 over the body's sorted distinct names joined by newlines, so the
 picker can tell the body it judged; then ` built=<n> reused=<n>` when a check was selected, and ` failed=<names>` naming
 the checks that failed, cut to the 140 characters a status holds with `+<n>` for the rest; an UNKNOWN verdict posts failure, described `UNKNOWN main=...`, never success;
@@ -81,7 +86,17 @@ checks set it. After a success posted for one PR whose head is a merge, it posts
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
 not. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
+Before the proof lock and the clone it reads each PR's state with gh (#2527): a PR that is not open is printed
+`prove-pr: #N is <state>, not open: not proved, no status`, and the run exits 3 at once, no lock, clone or status;
+with --batch only those PRs are left out, and it exits 3 when none is open. An unread state (gh failed, printed
+nothing or ran past 60 s) is printed and the PR proved as an open one; a host without gh reads none.
+
+On SIGINT (the picker's ctrl+c to a proof of a PR no longer open, #2527) it sends SIGTERM to every process it started,
+each `timeout` in its own process group included, so no build keeps the heavy-work lock, deletes its clone, posts no
+status and exits 130.
+
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
+3 a PR is not open (named),
 7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
 a host without gh exits 2.
 """
@@ -97,6 +112,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -128,19 +144,24 @@ TESTS = re.compile(r"(?:.*/)?(?:tests?/.+|test[-_][^/]+|[^/]+[-_]tests?\.[A-Za-z
 TEST_FILE = re.compile(r"flake-modules/[^/]+-(?:check|checks|test)\.nix|tests/[^/]+\.nix|scripts/test[-_][^/]+")
 CONSUMER = "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath"
 HOSTS = "nix eval --option builders '' --json {ref}#nixosConfigurations --apply builtins.attrNames"
+NO_HOST = re.compile(r"tests/.+|flake-modules/[^/]+-check\.nix|scripts/test-[^/]+\.py|scripts/glue-ratchet/.+|\.github/.+")
+HOST_DIR = re.compile(r"hosts/([^/]+)/(?!ssh_known_hosts$).+")
 TOPLEVEL = "nix eval --option builders '' --raw {ref}#nixosConfigurations.{host}.config.system.build.toplevel.drvPath"
 ABSENT = ("let c = (builtins.getFlake {ref}).checks.x86_64-linux; names = builtins.attrNames c; "
           "in builtins.filter (n: !(builtins.elem n names)) {names}")
 OUTPUTS = ("let f = builtins.getFlake {ref}; c = f.checks.x86_64-linux; p = f.{pkgs}; t = x: let v = {{ inherit (x) "
            "drvPath; out = x.outPath; }}; r = builtins.tryEval (builtins.deepSeq v v); in if r.success then r.value else null; "
            "in {{ {body} }}")
+PUSH_LINTS = (("lint-marker-grammar", ["scripts/lint-marker-grammar.py", "--base", "origin/main"]),
+              ("deploy-rs-pins", ["scripts/deploy-rs-pins.py"]))
+LINT_SEC = 300
 STATUS_MAX = 140
 CHUNK = 6
 CHUNK_SEC = 600
 PART = 4
 PART_SEC = 1800
 DECLARED = "nix eval --option builders '' --json .#liveChecks --apply 'builtins.mapAttrs (_: builtins.attrNames)'"
-LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)[ \t\r]*$", re.MULTILINE)
+LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 AUTHOR = "sammasak"
 GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
@@ -152,6 +173,10 @@ _spec = importlib.util.spec_from_file_location(
 assert _spec is not None and _spec.loader is not None
 lane = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lane)
+_spec = importlib.util.spec_from_file_location("hosts_table", Path(__file__).resolve().parent / "hosts-table.py")
+assert _spec is not None and _spec.loader is not None
+hosts_table = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hosts_table)
 _spec = importlib.util.spec_from_file_location(
     "factory_pick", Path(__file__).resolve().parent.parent / "pkgs/factory-pick/factory_pick.py")
 assert _spec is not None and _spec.loader is not None
@@ -263,6 +288,20 @@ def drv_diff(clone: Path, timeout: int, attr: str) -> tuple[dict[str, str] | Non
     return sides[0], sides[1]
 
 
+def shared(clone: Path, d: str) -> bool:
+    return git(clone, "grep", "-qF", f"hosts/{d}/", "--", "*.nix", f":!hosts/{d}/", ":!tests/",
+               ":!flake-modules/*-check.nix").returncode != 1
+
+
+def reach(clone: Path, paths: list[str], names: list[str]) -> tuple[str, list[str]]:
+    dirs = {d: n for n, d in hosts_table.read_entries(str(clone / "flake-modules/hosts.nix"))}
+    own = {dirs.get(m.group(1)) if (m := HOST_DIR.fullmatch(f)) and not shared(clone, m.group(1)) else None
+           for f in paths}
+    if len(own) == 1 and (one := own.pop()) in names:
+        return "every changed path is under its own host directory", [one]
+    return "a changed path any host may read", names
+
+
 def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]]:
     main = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
 
@@ -274,6 +313,10 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     def each(ref: str, names: list[str]) -> dict[str, str | None]:
         return {h: None if (p := ev(TOPLEVEL.format(ref=ref, host=h))).returncode else p.stdout.strip() for h in names}
 
+    paths = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    if paths and all(NO_HOST.fullmatch(f) for f in paths):
+        print("hosts chosen: no host reads any changed path: none")
+        return 0, 0, [], []
     listed = ev(HOSTS.format(ref="."))
     try:
         names = json.loads(listed.stdout) if not listed.returncode else None
@@ -282,6 +325,8 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     if not isinstance(names, list) or not names or not all(
             isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9_-]+", h) for h in names):
         return 0, 0, ["the host list"], []
+    why, names = reach(clone, paths, names)
+    print(f"hosts chosen: {why}: {' '.join(names)}")
     tree = each(".", names)
     was = each(shlex.quote(main), names)
     changed = [h for h, d in tree.items() if d is not None and was.get(h) != d]
@@ -371,11 +416,13 @@ def live(clone: Path, repo: str, pr: int, timeout: int, changed: list[str]) -> s
     if not isinstance(declared, dict):
         print(f"live: [{DECLARED}] rc={p.returncode} read no liveChecks: live=no")
         return f"no:{digest}"
-    missing = [h for h in changed if not set(names) & set(declared.get(h) or [])]
-    for h in changed:
-        print(f"live: {h}: " + (f"no Live-check: line names a check liveChecks.{h} declares" if h in missing else
-                                ", ".join(n for n in names if n in (declared.get(h) or []))))
-    return f"{'no' if missing else 'ok'}:{digest}"
+    own = {h: [n for n in names if n in (declared.get(h) or [])] for h in changed}
+    fallback = [h for h in changed if not own[h] and any(own.values()) and "host-healthy" in (declared.get(h) or [])]
+    print("\n".join(f"live: {h}: " + (", ".join(own[h]) if own[h] else "host-healthy (fallback: the Live-check names "
+                                       "another changed host's check)" if h in fallback else
+                                       f"no Live-check: line names a check liveChecks.{h} declares") for h in changed))
+    return (f"{'no' if len(fallback) < sum(not v for v in own.values()) else 'ok'}:{digest}"
+            + (f" fallback={len(fallback)}" if fallback else ""))
 
 
 def inside(lines: list[str], start: int, at: int) -> bool:
@@ -562,9 +609,33 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
         print(f"ratchet rc={p.returncode}")
         failed |= p.returncode != 0
-        print("verdict: " + ("FAIL" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
+        red = push_lints(clone)
+        failed |= bool(red)
+        bad = [*bad, *red]
+        named = f" ({', '.join(red)})" if red else ""
+        print("verdict: " + (f"FAIL{named}" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
     return failed, unknown, carried, hosts, (built, reused, tuple(bad))
+
+
+def push_lints(clone: Path) -> list[str]:
+    red = []
+    for name, argv in PUSH_LINTS:
+        if not (clone / argv[0]).is_file():
+            gone = git(clone, "cat-file", "-e", f"origin/main:{argv[0]}").returncode == 0
+            print(f"{name}: not in the tree" + (f", but on main: {name} rc=missing" if gone else ", not run"))
+            red += [name] * gone
+            continue
+        try:
+            p = subprocess.run(["python3", *argv], cwd=clone, capture_output=True, text=True, timeout=LINT_SEC)
+            rc, out = p.returncode, (p.stdout + p.stderr).strip().splitlines()
+        except subprocess.TimeoutExpired:
+            rc, out = 124, [f"timed out after {LINT_SEC} s"]
+        print("\n".join(out[-10:]))
+        print(f"{name} rc={rc}")
+        if rc:
+            red.append(name)
+    return red
 
 
 def gh(*args: str) -> object:
@@ -572,6 +643,40 @@ def gh(*args: str) -> object:
     if p.returncode:
         raise RuntimeError(f"gh {' '.join(args)} exited {p.returncode}: {p.stderr.strip()[-300:]}")
     return json.loads(p.stdout)
+
+
+def descendants(pid: int) -> list[int]:
+    try:
+        kids = [int(k) for t in os.listdir(f"/proc/{pid}/task")
+                for k in Path(f"/proc/{pid}/task/{t}/children").read_text().split()]
+    except OSError:
+        return []
+    return [d for k in kids for d in (k, *descendants(k))]
+
+
+def interrupted(*_: object) -> None:
+    for pid in descendants(os.getpid()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    raise KeyboardInterrupt
+
+
+def shut(repo: str, prs: list[int]) -> list[tuple[int, str]]:
+    out = []
+    for n in prs:
+        try:
+            p = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/pulls/{n}", "--jq", ".state"],
+                               capture_output=True, text=True, timeout=60)
+            state = p.stdout.strip() if not p.returncode else ""
+        except subprocess.TimeoutExpired:
+            state = ""
+        if not state:
+            print(f"prove-pr: #{n}'s state is unread, proved as an open PR", file=sys.stderr)
+        elif state != "open":
+            out.append((n, state))
+    return out
 
 
 def graded(slug: str, sha: str) -> list[str]:
@@ -773,7 +878,7 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
     tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
     for n in prs:
         head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
-        seen = f" live={live(clone, a.repo, n, a.timeout, hosts[2])}" if hosts and hosts[1] and not expired() \
+        seen = f" live={live(clone, a.repo, n, a.timeout, hosts[2])}" if hosts and not expired() \
             else ""
         desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown else ''}main={main} "
                 f"{f'from={carried} ' if carried else ''}tree={tree} {seconds}s"
@@ -791,11 +896,15 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
             survives(clone, f"sammasak/{a.repo}", n, head, desc)
 
 
+def flake_prs(clone: Path, prs: list[int]) -> list[int]:
+    return [n for n in prs if any(f in FLAKE for f in git(
+        clone, "diff", "--no-renames", "--name-only", f"origin/main...refs/prove/{n}").stdout.split())]
+
+
 def push_eval(clone: Path, a: argparse.Namespace) -> tuple[set[int], str]:
     global DEADLINE
     git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in a.prs))
-    picked = [n for n in a.prs if any(f in FLAKE for f in git(
-        clone, "diff", "--no-renames", "--name-only", f"origin/main...refs/prove/{n}").stdout.split())]
+    picked = flake_prs(clone, a.prs)
     if not picked:
         print("batch: push-eval skipped, no PR changes flake.nix or flake.lock")
         return set(), ""
@@ -920,6 +1029,12 @@ def main() -> int:
     if a.pin and not shutil.which("gh"):
         print("prove-pr: --pin reads each range PR's grade with gh, and this host has none", file=sys.stderr)
         return 2
+    if shutil.which("gh") and (gone := shut(a.repo, a.prs)):
+        for n, state in gone:
+            print(f"prove-pr: #{n} is {state}, not open: not proved, no status")
+        if not a.batch or len(gone) == len(a.prs):
+            return 3
+        a.prs = [n for n in a.prs if n not in dict(gone)]
     if (holder := held_by_ancestor(a.lock)) is not None:
         print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
               "per check", file=sys.stderr)
@@ -955,6 +1070,9 @@ def main() -> int:
             rc, unknown = batch(clone, a, cmds), list[str]()
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
+            if not rc and PUSH_EVAL in cmds and not flake_prs(clone, a.prs):
+                print("single: push-eval skipped, no PR changes flake.nix or flake.lock")
+                cmds = [c for c in cmds if c != PUSH_EVAL]
             if not rc:
                 rc, unknown, carried, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going,
                                                              a.carry, a.head)
@@ -964,4 +1082,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    signal.signal(signal.SIGINT, interrupted)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("prove-pr: interrupted, every check it started sent SIGTERM, its clone deleted, no status")
+        sys.exit(130)

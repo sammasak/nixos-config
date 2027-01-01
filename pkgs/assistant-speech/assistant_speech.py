@@ -5,27 +5,53 @@ import io
 import json
 import sys
 import wave
+from collections.abc import Iterator
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from piper import PiperVoice
+import onnxruntime  # type: ignore[import-untyped]
+from piper import PiperConfig, PiperVoice
 
 LIMIT = 65536
+RUN = 60
 
 
-def load(directory: Path) -> dict[str, PiperVoice]:
-    return {model.name.removesuffix(".onnx"): PiperVoice.load(model) for model in sorted(directory.glob("*.onnx"))}
+def runs(phonemes: list[str]) -> Iterator[list[str]]:
+    while len(phonemes) > RUN:
+        cut = next((i + 1 for i in range(RUN - 1, 0, -1) if phonemes[i] == " "), RUN)
+        yield phonemes[:cut]
+        phonemes = phonemes[cut:]
+    if phonemes:
+        yield phonemes
 
 
-def synthesize(voice: PiperVoice, text: str) -> bytes:
+class Bounded(PiperVoice):
+    def phonemize(self, text: str) -> list[list[str]]:
+        return [run for sentence in super().phonemize(text) for run in runs(sentence)]
+
+
+def load(directory: Path) -> dict[str, Bounded]:
+    options = onnxruntime.SessionOptions()
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
+    return {
+        model.name.removesuffix(".onnx"): Bounded(
+            config=PiperConfig.from_dict(json.loads(Path(f"{model}.json").read_text())),
+            session=onnxruntime.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"]),
+        )
+        for model in sorted(directory.glob("*.onnx"))
+    }
+
+
+def synthesize(voice: Bounded, text: str) -> bytes:
     with io.BytesIO() as out:
         with wave.open(out, "wb") as wav:
             voice.synthesize_wav(text, wav)
         return out.getvalue()
 
 
-def handler(voices: dict[str, PiperVoice], default: str) -> type[BaseHTTPRequestHandler]:
+def handler(voices: dict[str, Bounded], default: str) -> type[BaseHTTPRequestHandler]:
     listings = {
         "/v1/audio/voices": {"voices": [{"id": name, "name": name} for name in voices]},
         "/v1/audio/models": {"models": [{"id": "piper"}]},
