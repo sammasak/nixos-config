@@ -20,7 +20,8 @@ monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/t
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
 legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree and on main, one eval
-per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529), the hosts chosen from the changed paths and
+per host and side under --timeout, main's the plain attribute so the eval cache serves it again, or read from ~/.cache/prove-pr/main-toplevels.json
+when it records main's tree sha (#2681; a missing, unreadable or other tree's record is evaluated) (rule 2: the proof evaluates each host the PR touches, #2352, #2529), the hosts chosen from the changed paths and
 printed `hosts chosen: <rule>: <hosts>` (#2589): none when every path is NO_HOST, the one whose hosts.nix hostDir
 holds every path when no other .nix file names that directory and none is its ssh_known_hosts, else all; a host whose eval
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
@@ -87,7 +88,8 @@ is on origin/main, `git show --remerge-diff` of the head is empty and no such co
 not. After a success posted for one PR, not a --batch member, it prints `merge comment:` with the grade it read (or
 prose-only), the status and the proven tree, then the line `merge: git fetch -q origin main refs/pull/N/head && [ "$(git
 merge-tree --write-tree origin/main <head>)" = <tree> ] && gh pr merge N -R sammasak/REPO --squash --match-head-commit
-<head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
+<head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S prs=N batch=0|1 hosts_evaluated=E
+hosts_reused=R built=B` (#2681).
 
 Before any check, push-eval or lint, and without --pin, it reads each PR's sammasak comments with gh and refuses a
 PR, printed `REFUSED: #N <reason>: no check run` with a failure status described `REFUSED <reason>` on its head
@@ -179,6 +181,8 @@ AUTHOR = "sammasak"
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
 GH_SEC = 120
 GRADES: dict[int, str] = {}
+MAIN_TOPS = Path.home() / ".cache" / "prove-pr" / "main-toplevels.json"
+TOPS = {"evaluated": 0, "reused": 0, "built": 0}
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
@@ -330,6 +334,7 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
         return p
 
     def each(ref: str, names: list[str]) -> dict[str, str | None]:
+        TOPS["evaluated"] += len(names)
         return {h: None if (p := ev(TOPLEVEL.format(ref=ref, host=h))).returncode else p.stdout.strip() for h in names}
 
     paths = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
@@ -347,12 +352,41 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     why, names = reach(clone, paths, names)
     print(f"hosts chosen: {why}: {' '.join(names)}")
     tree = each(".", names)
-    was = each(shlex.quote(main), names)
+    key = git(clone, "rev-parse", "origin/main^{tree}").stdout.strip()
+    was: dict[str, str | None] = {h: d for h, d in recorded(key).items() if h in names}
+    TOPS["reused"] += len(was)
+    if was:
+        print(f"main toplevels reused for main tree {key[:12]}: {' '.join(was)}")
+    was |= each(shlex.quote(main), [h for h in names if h not in was])
+    record(key, was)
     changed = [h for h, d in tree.items() if d is not None and was.get(h) != d]
     unknown = [f"host {h}, whose toplevel fails on main too" for h, d in tree.items() if d is None and was.get(h) is None]
     ok = sum(d is not None for d in tree.values())
     print(f"hosts: {ok}/{len(tree)} toplevel drvPaths evaluated, changed: {' '.join(changed) or 'none'}")
     return ok, len(tree), unknown, changed
+
+
+def recorded(tree: str) -> dict[str, str]:
+    try:
+        r = json.loads(MAIN_TOPS.read_text())
+    except (OSError, ValueError):
+        return {}
+    hosts = r.get("hosts") if isinstance(r, dict) and r.get("tree") == tree else None
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree) or not isinstance(hosts, dict):
+        return {}
+    return {h: d for h, d in hosts.items() if isinstance(d, str) and re.fullmatch(r"/nix/store/[^/\s]+\.drv", d)}
+
+
+def record(tree: str, was: dict[str, str | None]) -> None:
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+        return
+    tmp = MAIN_TOPS.with_suffix(".tmp")
+    try:
+        MAIN_TOPS.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"tree": tree, "hosts": recorded(tree) | {h: d for h, d in was.items() if d}}))
+        os.replace(tmp, MAIN_TOPS)
+    except OSError as e:
+        print(f"main toplevels not recorded: {e}")
 
 
 def invalid(paths: list[str]) -> set[str] | None:
@@ -413,6 +447,7 @@ def outputs(clone: Path, lock: str, timeout: int, labels: list[str]) -> tuple[li
     failed = [n for n in labels if n not in lost and (n not in paths or n in todo and (after is None or paths[n] in after))]
     for n in labels:
         print(f"{shown(n)}: {'UNKNOWN' if n in lost else 'FAILED' if n in failed else 'built' if n in todo else 'reused'}")
+    TOPS["built"] += len(todo) - len(set(todo) & set(failed))
     return failed, lost, len(todo) - len(set(todo) & set(failed)), len(paths) - len(todo)
 
 
@@ -1121,8 +1156,13 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
         print("status: none posted, a stack's tree is no single PR's")
     elif rc in (0, 1):
         statuses(clone, a, a.prs, rc, unknown, seconds, carried, hosts, 0, counts)
-    print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
+    print(f"prove-pr: rc={rc} main={main} seconds={seconds}{metric(a)}")
     return rc
+
+
+def metric(a: argparse.Namespace) -> str:
+    return (f" prs={len(a.prs)} batch={int(a.batch)} hosts_evaluated={TOPS['evaluated']} "
+            f"hosts_reused={TOPS['reused']} built={TOPS['built']}")
 
 
 def main() -> int:
@@ -1208,7 +1248,7 @@ def main() -> int:
             if no := refused(clone, a):
                 if not a.batch or len(no) == len(a.prs):
                     print(f"prove-pr: rc=1 main={git(clone, 'rev-parse', 'origin/main').stdout.strip()[:12]} "
-                          f"seconds={round(time.monotonic() - start)}")
+                          f"seconds={round(time.monotonic() - start)}{metric(a)}")
                     return 1
                 a.prs = [n for n in a.prs if n not in no]
         if a.pin:
