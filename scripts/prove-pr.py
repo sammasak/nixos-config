@@ -83,7 +83,17 @@ checks set it. After a success posted for one PR whose head is a merge, it posts
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
 not. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
+Before the proof lock and the clone it reads each PR's state with gh (#2527): a PR that is not open is printed
+`prove-pr: #N is <state>, not open: not proved, no status`, and the run exits 3 at once, no lock, clone or status;
+with --batch only those PRs are left out, and it exits 3 when none is open. An unread state (gh failed, printed
+nothing or ran past 60 s) is printed and the PR proved as an open one; a host without gh reads none.
+
+On SIGINT (the picker's ctrl+c to a proof of a PR no longer open, #2527) it sends SIGTERM to every process it started,
+each `timeout` in its own process group included, so no build keeps the heavy-work lock, deletes its clone, posts no
+status and exits 130.
+
 Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
+3 a PR is not open (named),
 7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
 a host without gh exits 2.
 """
@@ -99,6 +109,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -616,6 +627,40 @@ def gh(*args: str) -> object:
     return json.loads(p.stdout)
 
 
+def descendants(pid: int) -> list[int]:
+    try:
+        kids = [int(k) for t in os.listdir(f"/proc/{pid}/task")
+                for k in Path(f"/proc/{pid}/task/{t}/children").read_text().split()]
+    except OSError:
+        return []
+    return [d for k in kids for d in (k, *descendants(k))]
+
+
+def interrupted(*_: object) -> None:
+    for pid in descendants(os.getpid()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    raise KeyboardInterrupt
+
+
+def shut(repo: str, prs: list[int]) -> list[tuple[int, str]]:
+    out = []
+    for n in prs:
+        try:
+            p = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/pulls/{n}", "--jq", ".state"],
+                               capture_output=True, text=True, timeout=60)
+            state = p.stdout.strip() if not p.returncode else ""
+        except subprocess.TimeoutExpired:
+            state = ""
+        if not state:
+            print(f"prove-pr: #{n}'s state is unread, proved as an open PR", file=sys.stderr)
+        elif state != "open":
+            out.append((n, state))
+    return out
+
+
 def graded(slug: str, sha: str) -> list[str]:
     pulls = gh("api", f"repos/{slug}/commits/{sha}/pulls")
     merged = [pr for pr in pulls if pr.get("merged_at") and (pr.get("user") or {}).get("login") == AUTHOR] \
@@ -966,6 +1011,12 @@ def main() -> int:
     if a.pin and not shutil.which("gh"):
         print("prove-pr: --pin reads each range PR's grade with gh, and this host has none", file=sys.stderr)
         return 2
+    if shutil.which("gh") and (gone := shut(a.repo, a.prs)):
+        for n, state in gone:
+            print(f"prove-pr: #{n} is {state}, not open: not proved, no status")
+        if not a.batch or len(gone) == len(a.prs):
+            return 3
+        a.prs = [n for n in a.prs if n not in dict(gone)]
     if (holder := held_by_ancestor(a.lock)) is not None:
         print(f"prove-pr: {a.lock} is held by its own caller, pid {holder}; run it without the outer flock, it locks "
               "per check", file=sys.stderr)
@@ -1013,4 +1064,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    signal.signal(signal.SIGINT, interrupted)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("prove-pr: interrupted, every check it started sent SIGTERM, its clone deleted, no status")
+        sys.exit(130)

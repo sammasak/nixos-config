@@ -161,7 +161,11 @@ with tempfile.TemporaryDirectory() as t:
     store_runs = tmp / "store-runs"
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     gh_body = tmp / "gh-body"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+    gh_state = tmp / "gh-state"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .state\"*) n=${{2##*/}}; "
+                                    f"echo \"$n\" >> {gh_state}-reads; [ -e {gh_state}-fail ] && exit 1; "
+                                    f"cat {gh_state}-$n 2>/dev/null || echo open; exit 0;; "
+                                    f"*\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
                                     f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
@@ -213,6 +217,64 @@ with tempfile.TemporaryDirectory() as t:
           re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["1", "1", "1", "1"])
     check("batch: nothing pushed, the clone deleted", (refs(bare), list((tmp / "work").iterdir())), (before, []))
     check("batch: the last line names rc", p.stdout.splitlines()[-1].startswith("prove-pr: rc=1 "), True)
+
+    bare, heads = remote(tmp, "shut", {"f": "x\n"}, {61: {"a": "1\n"}, 62: {"b": "1\n"}})
+    gh_runs.unlink(missing_ok=True)
+    Path(f"{gh_state}-61").write_text("closed\n")
+    ran = tmp / "shut-ran"
+    p = prove(tmp, "shut", bare, [61], [f"touch {ran}"])
+    check("a PR that is not open exits 3 at once: named, no clone, no check, no status",
+          (p.returncode, "prove-pr: #61 is closed, not open: not proved, no status" in p.stdout, ran.exists(),
+           (tmp / "work").exists() and any((tmp / "work").iterdir()), gh_runs.exists(), "main=" in p.stdout),
+          (3, True, False, False, False, False))
+    p = prove(tmp, "shut", bare, [61, 62], [f"touch {ran}"], ("--batch",))
+    check("batch: a member that is not open is left out and the rest proved, its status alone posted",
+          (p.returncode, "#61 is closed" in p.stdout, "batch: proving #62" in p.stdout, ran.exists(),
+           [h for h, _ in posted()]), (0, True, True, True, [heads[62]]))
+    Path(f"{gh_state}-62").write_text("closed\n")
+    ran.unlink()
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "shut", bare, [61, 62], [f"touch {ran}"], ("--batch",))
+    check("batch: no member open exits 3, no check, no status", (p.returncode, ran.exists(), gh_runs.exists()),
+          (3, False, False))
+    Path(f"{gh_state}-fail").touch()
+    p = prove(tmp, "shut", bare, [61], [f"touch {ran}"])
+    Path(f"{gh_state}-fail").unlink()
+    check("an unread state is said and the PR proved as an open one",
+          (p.returncode, "#61's state is unread, proved as an open PR" in p.stderr, ran.exists(),
+           [h for h, _ in posted()]), (0, True, True, [heads[61]]))
+    Path(f"{gh_state}-62").unlink()
+    ran.unlink()
+    p = prove(tmp, "shut", bare, [62, 61], [f"touch {ran}"])
+    check("a stack without --batch with one PR not open exits 3, proving none",
+          (p.returncode, "#61 is closed" in p.stdout, ran.exists()), (3, True, False))
+    Path(f"{gh_state}-61").unlink()
+    gh_runs.unlink(missing_ok=True)
+    pidfile = tmp / "sleeper"
+    argv, env = argv_env(tmp, "shut", bare, [61], [f"echo $$ > {pidfile}; exec sleep 120"])
+    q = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                         start_new_session=True)
+    end = time.monotonic() + 30
+    while not (pidfile.exists() and pidfile.read_text().strip()) and time.monotonic() < end and q.poll() is None:
+        time.sleep(0.2)
+    sleeper = int(pidfile.read_text()) if pidfile.exists() and pidfile.read_text().strip() else 0
+    os.killpg(q.pid, signal.SIGINT)
+    out, _ = wait_group(q, 20)
+
+    def alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+
+    end = time.monotonic() + 5
+    while sleeper and alive(sleeper) and time.monotonic() < end:
+        time.sleep(0.2)
+    check("ctrl+c to the proof's group ends it with 130 and SIGTERM reaches the check inside its own timeout group: "
+          "no check left running, the clone deleted, no status",
+          (bool(sleeper), q.returncode, "prove-pr: interrupted" in out, sleeper and alive(sleeper),
+           list((tmp / "work").iterdir()), gh_runs.exists()), (True, 130, True, False, [], False))
 
     bare, heads = remote(tmp, "batchok", {"f": "x\n"}, {51: {"a": "1\n"}, 52: {"b": "1\n"}, 53: {"f": "y\n"},
                                                        54: {"f": "z\n"}})
@@ -1463,6 +1525,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "gh").write_text(f"#!{sys.executable}\nimport json, sys\nk = ' '.join(sys.argv[1:])\n"
                                     f"t = json.load(open({str(tmp / 'gh.json')!r}))\n"
                                     f"'/statuses/' in k and (open({str(gh_runs)!r}, 'a').write(k + '\\n'), sys.exit(0))\n"
+                                    "k.endswith(' --jq .state') and (print('open'), sys.exit(0))\n"
                                     "sys.exit(f'gh: no fixture for {k}') if k not in t else print(json.dumps(t[k]))\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'nix-runs'}\n"
                                      "echo /nix/store/x-nixos-system-acer-swift.drv\n")
