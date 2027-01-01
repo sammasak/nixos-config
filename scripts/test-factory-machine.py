@@ -611,4 +611,50 @@ with tempfile.TemporaryDirectory() as tmp:
     check(prom.stat().st_ino != before and counts(prom).get(IMPLEMENT) == 6,
           f"a fire replaces the file with a new one, never rewrites it in place ({before}, {prom.stat().st_ino})")
 
+MERGED = {"machine": "work-item", "from": "mergeable", "to": "merged_not_live", "unit": "factory-hook-merged@.service"}
+STARTED = ["systemctl", "--user", "start", "--no-block", "factory-hook-merged@sammasak-nixos\\x2dconfig\\x232140.service"]
+
+
+def hooked(*args, result=None, **kw):
+    calls = []
+
+    def run(argv, **opts):
+        calls.append(argv)
+        if isinstance(result, Exception):
+            raise result
+        return types.SimpleNamespace(returncode=result or 0, stderr="unit factory-hook-merged@x.service not found\n")
+
+    real, fm.subprocess.run = fm.subprocess.run, run
+    try:
+        return (*fired(*args, **kw), calls)
+    finally:
+        fm.subprocess.run = real
+
+
+merge = ("work-item", "mergeable", "merge", ["deploy_repo"])
+on = {"item": "sammasak/nixos-config#2140", "by": "picker"}
+got, err, calls = hooked(*merge, hooks=[MERGED], **on)
+check(got == "merged_not_live" and calls == [STARTED] and "factory-hook" not in err,
+      f"a transition a hook names starts its unit once, the item as its instance ({calls}, {err!r})")
+got, err, calls = hooked("work-item", "mergeable", "merge", hooks=[MERGED], **on)
+check(got == "completed" and calls == [], f"a transition to another next state starts nothing ({got}, {calls})")
+for what, other in [("machine", "delivery"), ("from", "review")]:
+    got, err, calls = hooked(*merge, hooks=[{**MERGED, what: other}], **on)
+    check(calls == [], f"a hook on another {what} starts nothing ({calls})")
+got, err, calls = hooked("work-item", "mergeable", "teleport", hooks=[{**MERGED, "to": "mergeable"}], **on)
+check(got == "mergeable" and calls == [], f"an unmatched event starts no hook, even on its own state ({calls})")
+got, err, calls = hooked(*merge, hooks=[{**MERGED, "unit": "plain.service"}], **on)
+check(calls == [STARTED[:-1] + ["plain.service"]], f"a plain unit starts as named ({calls})")
+got, err, calls = hooked(*merge, hooks=[MERGED, MERGED], **on)
+check(calls == [STARTED, STARTED], f"each matching entry starts its unit ({calls})")
+for what, result in [("a failing start", 5), ("a missing systemctl", FileNotFoundError("systemctl")),
+                     ("a hung start", fm.subprocess.TimeoutExpired("systemctl", 10))]:
+    got, err, calls = hooked(*merge, hooks=[MERGED], result=result, **on)
+    lines = [line for line in err.splitlines() if line.startswith("factory-hook:")]
+    check(got == "merged_not_live" and calls == [STARTED] and len(lines) == 1
+          and lines[0].endswith(", not started") and "sammasak/nixos-config#2140" in lines[0],
+          f"{what} prints one stderr line and never raises ({got}, {err!r})")
+got, err, calls = hooked(*merge, **on)
+check(calls == [], f"fire with no hooks starts nothing ({calls})")
+
 finish()

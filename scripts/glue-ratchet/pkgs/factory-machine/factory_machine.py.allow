@@ -3,3 +3,4 @@ python	+30	#2111	the transition counter fire() the picker calls (#2111); retire 
 python	+11	#2281	the review stages of docs/adr/0104-staged-review.md as a validated stages list of the table and their generated block in docs/factory-states.md; retire with its base row
 python	+1	#2412	AUTHOR, the one login whose PRs, issues, comments and reviews the factory reads; retire with its base row
 python	+1	#2632	CLAIM, the Slot:/Job: claim grammar pr_tokens.py reads, held here by lint-marker-grammar (#2436); retire with its base row
+python	+16	#2140	the transition hooks: fire() starts each matching hook's user unit, a template one with the item as its instance, and one stderr line for a failed start (#2140); retire with its base row
