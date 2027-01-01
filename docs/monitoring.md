@@ -131,7 +131,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - The limits page (#2100), `modules/homelab/monitoring/dashboards/factory-limits.nix`, answers what limits the factory now and why: the
   fullest measured limit, tokens and cost, each host's memory, pressure, heavy lock and slots, and each work item
   state against its limit with the likeliest reason it waits. It takes the state limits from the map's own queries, so
-  the two cannot disagree. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
+  the two cannot disagree. The Claude plan's five-hour and weekly use comes from lenovo's status line through
+  `scripts/usage-reset-pages.py`. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
 - The blind reviewer's score (#2057) is a metric: each review is one `dashboard_review:score` recording rule in
   `modules/homelab/monitoring/rules/dashboard-review.yaml`, its value the score out of 10, `review` its two-digit number and `counted` "yes"
   only when every data source answered in the render. Add a rule after each review; "Start here" draws them as one

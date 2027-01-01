@@ -22,6 +22,8 @@ A host gauge is a node-exporter textfile in `/run/node-exporter-textfile`
 (`modules/homelab/monitoring/node-exporter.nix`), scraped with its host: `scripts/nav-metrics.py`, `scripts/shunt-metrics.py`, `scripts/herdr-metrics.py`,
 `scripts/backup-metrics.py`, `scripts/adguard-textfile.py`, `pkgs/journal-metrics`, `pkgs/factory-outcomes` and
 `pkgs/nixos-textfile` write one each; the shipping-metrics exporter at the end of the first path writes one too.
+On lenovo `scripts/usage-reset-pages.py` writes the Claude plan's windows (`claude_plan_*`) to
+`/var/lib/claude-plan-metrics` from the status line's `~/.cache/claude-code/rate-limits.json`.
 A worker host adds `scripts/worker-metrics.py`, `scripts/worker-snapshot.py` and `pkgs/exec-pool-push-filter`.
 Dashboards are in `modules/homelab/monitoring/dashboards/`. No third stack.
 

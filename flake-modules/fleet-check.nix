@@ -17,19 +17,18 @@ let
     }).config;
   gaming =
     streaming: patch:
-    map (a: a.message) (
-      lib.filter (a: !a.assertion)
-        (config.flake.nixosConfigurations.asus-b460m.extendModules {
-          modules = [
-            {
-              disabledModules = [ fleetModule ];
-              imports = [ (patched patch) ];
-              specialisation.gaming.configuration.sam.gaming.streaming = lib.mkForce streaming;
-            }
-          ];
-        }).config.specialisation.gaming.configuration.assertions
-    );
-  failing = patch: map (a: a.message) (lib.filter (a: !a.assertion) (eval patch).assertions);
+    failedAssertions
+      (config.flake.nixosConfigurations.asus-b460m.extendModules {
+        modules = [
+          {
+            disabledModules = [ fleetModule ];
+            imports = [ (patched patch) ];
+            specialisation.gaming.configuration.sam.gaming.streaming = lib.mkForce streaming;
+          }
+        ];
+      }).config.specialisation.gaming.configuration;
+  failedAssertions = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
+  failing = patch: failedAssertions (eval patch);
   rejected = patch: !(builtins.tryEval (builtins.deepSeq (eval patch).sam.fleet true)).success;
   expect = name: ok: lib.assertMsg ok "fleet-check: ${name}";
   inherit ((eval { }).sam.fleet.listeners) grafana;

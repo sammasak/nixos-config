@@ -5,7 +5,7 @@
   ...
 }:
 let
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   caught = marker: lib.any (lib.hasInfix marker);
   expect = name: ok: lib.assertMsg ok "deploy-units: ${name}";
   bare =

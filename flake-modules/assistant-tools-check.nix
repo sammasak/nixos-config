@@ -39,7 +39,7 @@ let
     };
   overridden =
     key: value: extend { homelab.assistant.settings.tools.sandbox.${key} = lib.mkForce value; };
-  assertionsOf = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  assertionsOf = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   guarded =
     name: c:
     lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: ${name};") (assertionsOf c)

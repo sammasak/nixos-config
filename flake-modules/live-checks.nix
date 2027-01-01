@@ -26,6 +26,23 @@ let
       ).stdout
       assert out.splitlines() == ["running"], out
     '';
+  navMetrics =
+    pkgs: ssh:
+    pkgs.writers.writePython3Bin "nav-metrics" { flakeIgnore = [ "E501" ]; } ''
+      import subprocess
+      import sys
+
+      PROM = "/var/lib/nav-metrics/nav.prom"
+      out = subprocess.run(
+          ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+           f"deploy@{sys.argv[1]}",
+           f"sudo systemctl start nav-metrics.service && stat -c '%a %Y' {PROM} && stat -c %Y /run/current-system && grep '^agent_nav_collector_section_failed' {PROM}"],
+          capture_output=True, text=True, timeout=280, check=True,
+      ).stdout.splitlines()
+      mode, written = out[0].split()
+      assert mode == "644" and int(written) >= int(out[1]), out
+      assert sorted(out[2:]) == sorted(f'agent_nav_collector_section_failed{{section="{s}"}} 0' for s in ("scan", "stretches", "misses", "rereads", "cost")), out
+    '';
   assistantModelsBound = 60;
   assistantModels =
     pkgs: ssh: bound: listen:
@@ -87,6 +104,28 @@ in
             done
             touch $out
           '';
+        live-check-nav-metrics =
+          let
+            check = lib.getExe (
+              navMetrics pkgs (pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$REPLY\"\n")
+            );
+            sections = lib.concatMapStrings (s: "agent_nav_collector_section_failed{section=\"${s}\"} 0\n") [
+              "scan"
+              "stretches"
+              "misses"
+              "rereads"
+              "cost"
+            ];
+          in
+          pkgs.runCommand "live-check-nav-metrics" { } ''
+            REPLY=$'644 200\n100\n${sections}' ${check} host
+            for reply in $'600 200\n100\n${sections}' $'644 99\n100\n${sections}' $'644 200\n100\n${
+              lib.replaceStrings [ "\"cost\"} 0" ] [ "\"cost\"} 1" ] sections
+            }' $'644 200\n100\n${lib.removeSuffix "agent_nav_collector_section_failed{section=\"cost\"} 0\n" sections}' ""; do
+              if REPLY="$reply" ${check} host; then echo "nav-metrics: passed on $reply" >&2; exit 1; fi
+            done
+            touch $out
+          '';
         live-check-assistant-models =
           let
             ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
@@ -110,13 +149,14 @@ in
     { pkgs, ... }:
     let
       host-healthy = hostHealthy pkgs (lib.getExe' pkgs.openssh "ssh");
+      nav-metrics = navMetrics pkgs (lib.getExe' pkgs.openssh "ssh");
     in
     {
       black-pi = { inherit host-healthy; };
-      msi-ms7758 = { inherit host-healthy; };
-      asus-b460m = { inherit host-healthy; };
+      msi-ms7758 = { inherit host-healthy nav-metrics; };
+      asus-b460m = { inherit host-healthy nav-metrics; };
       acer-swift = {
-        inherit host-healthy;
+        inherit host-healthy nav-metrics;
         open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
           import subprocess
           import sys
@@ -253,7 +293,7 @@ in
           peak, cap = (run(SYSTEMCTL, "show", "-P", p, "assistant-notes.slice").strip() for p in ("MemoryPeak", "MemoryMax"))
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
-        inherit host-healthy;
+        inherit host-healthy nav-metrics;
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
@@ -266,6 +306,18 @@ in
           BEGIN { ARGV[1] = "/var/lib/herdr-metrics/factory-pick.prom"; ARGC = 2 }
           $1 == "factory_pick_last_success_timestamp_seconds" { last = $2 }
           END { exit !(last != "" && systime() - last <= 2400) }
+        '';
+        claude-plan = pkgs.writeScriptBin "claude-plan" ''
+          #!${lib.getExe pkgs.gawk} -f
+          @load "filefuncs"
+          BEGIN {
+            ARGV[1] = "/var/lib/claude-plan-metrics/claude-plan.prom"; ARGC = 2
+            if (stat(ARGV[1], st) != 0 || systime() - st["mtime"] > 900) { stale = 1; exit }
+          }
+          $1 == "claude_plan_reading_up" && $2 == 1 { up = 1 }
+          $1 ~ /^claude_plan_used_ratio\{window="seven_day"\}$/ { weekly = 1 }
+          $1 ~ /^claude_plan_resets_at_timestamp_seconds\{window="seven_day"\}$/ && $2 > systime() { open = 1 }
+          END { exit stale || !(up && weekly && open) }
         '';
         fork-metrics = pkgs.writeScriptBin "fork-metrics" ''
           #!${lib.getExe pkgs.gawk} -f

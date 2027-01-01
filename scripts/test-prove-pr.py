@@ -601,7 +601,38 @@ with tempfile.TemporaryDirectory() as t:
         check(f"a docs PR that also changes {what} pays the full proof (this main's red ratchet fails it)",
               (p.returncode, "prose-only" in p.stdout, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout),
               (1, False, True, True))
-    gh_runs.unlink()
+    floor_base = {"scripts/lint_ratchet.py": "print('glue')\n", "modules/homelab/x.nix": "{ }\n",
+                  "modules/homelab/edge.nix": "{ }\n", "scripts/test-x.py": "x\n",
+                  "scripts/glue-ratchet/scripts/x.py.allow": "python\t1\t#1\tr\n",
+                  "flake-modules/overlays.nix": "{ }\n", "tests/a.nix": "{ }\n"}
+    floor, _ = remote(tmp, "floor", floor_base, {
+        51: {"modules/homelab/x.nix": "{ a = 1; }\n", "scripts/test-x.py": "y\n"},
+        52: {"modules/homelab/edge.nix": "{ a = 1; }\n"}, 53: {"scripts/test-x.py": None},
+        54: {"scripts/glue-ratchet/scripts/x.py.allow": "python\t2\t#1\tr\n"}, 55: {"docs/x.md": "x\n"},
+        56: {"CLAUDE.md": "rule\n"}, 57: {"scripts/path-pointers.allow": "x\n"}, 58: {"comment-ban-baseline.json": "{}\n"},
+        59: {"flake-modules/llm-bench.nix": "{ }\n"}, 60: {"flake-modules/overlays.nix": None},
+        61: {"tests/a.nix": None}})
+
+    def floor_of(n: int, script: Path = SCRIPT) -> list[str]:
+        argv, env = argv_env(tmp, "nixos-config", floor, [n], [])
+        argv[2] = str(script)
+        out = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=120).stdout
+        return [ln for ln in out.splitlines() if ln.startswith("stage-floor:")]
+
+    for n, what, want in ((51, "a module file and its test edited", 1), (52, "modules/homelab/edge.nix", 4),
+                          (53, "a deleted test", 4), (54, "an allow file", 4), (55, "a prose-only PR", 1),
+                          (56, "a PROTECTED file", 4), (57, "an allow file outside the ratchet", 4), (58, "a baseline", 4),
+                          (59, "a check module not named -check", 4), (60, "a deleted flake-modules file", 4),
+                          (61, "a deleted tests/ file", 4)):
+        check(f"stage floor: {what} prints {want}", floor_of(n), [f"stage-floor: {want}"])
+    mutant = tmp / "mutant"
+    for rel in ("scripts/prove-pr.py", "scripts/hosts-table.py", "pkgs/factory-pick/factory_pick.py",
+                "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py"):
+        (mutant / rel).parent.mkdir(parents=True, exist_ok=True)
+        (mutant / rel).write_text((SCRIPT.parent.parent / rel).read_text().replace("edge\\.nix|", ""))
+    check("stage floor: a FLOOR without edge.nix is caught by the edge.nix case",
+          floor_of(52, mutant / "scripts/prove-pr.py"), ["stage-floor: 1"])
+    gh_runs.unlink(missing_ok=True)
     bare_c, _ = remote(tmp, "clash2", {"f": "x\n"}, {23: {"f": "a\n"}, 24: {"f": "b\n"}})
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))

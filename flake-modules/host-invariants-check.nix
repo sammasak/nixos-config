@@ -1,7 +1,7 @@
 { config, lib, ... }:
 let
   hosts = config.flake.nixosConfigurations;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   pagesOf =
     c: seed:
     (lib.evalModules {
