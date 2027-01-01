@@ -104,7 +104,7 @@ The states an item, a slot and a delivery pass through, with each exit and limit
 [factory-states.md](factory-states.md).
 
 `factory-pick.timer` (`modules/homelab/factory-pick.nix`, lenovo, `lukas`'s lingering user manager) runs
-`pkgs/factory-pick/factory_pick.py` every five minutes: one pass, no daemon and no state of its own. Each pass reads
+`pkgs/factory-pick/factory_pick.py` every two minutes: one pass, no daemon and no state of its own. Each pass reads
 the open issues and PRs of each `--repo` authored by `sammasak`, only their comments by `sammasak` (an item or
 comment with a null or login-less author is dropped), each slot host's Herdr panes, and `worker_work_entries` from
 Prometheus (`--prometheus`). A slot is busy while a pane on its host runs `machinectl shell lukas@<slot>`; a host whose herdr
@@ -208,7 +208,7 @@ after the free, its pane gone, acer dev1 and dev2, 28 Dec); with neither it is l
   (`factory_slots{state="stuck"}`) until the coordinator frees it by hand and comments `Freed: <host>-<slot>`. The pass waits on each unit its own
   start timeout plus systemd's 90 s stop timeout and 30 s for ssh (the `factory-pick` check reads the timeouts from
   acer's units), so a slow snapshot that systemd lets finish is never posted `Stuck:`; a 150 s deadline plus one
-  whole Free step is 33 min, hence the picker unit's 1980 s start timeout. A pass that runs past five minutes skips
+  whole Free step is 33 min, hence the picker unit's 1980 s start timeout. A pass that runs past two minutes skips
   the timer's next ticks.
 
 A failed write skips that claim and the pass exits 1; past a 150 s deadline the remaining claims wait for the next

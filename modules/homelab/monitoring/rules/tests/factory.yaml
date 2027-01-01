@@ -466,7 +466,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX}
             exp_annotations:
               summary: "factory-pick has not succeeded for 11m 0s"
-              description: "The picker on lenovo-21CB001PMX last finished a tick 11m 0s ago (every 5 min when well), at least one tick failed or did not run: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
+              description: "The picker on lenovo-21CB001PMX last finished a tick 11m 0s ago (every 2 min when well), at least one tick failed or did not run: no slot is claimed, reaped or freed. Read systemctl --user status factory-pick and journalctl --user -u factory-pick on lenovo."
               query: 'time() - factory_pick_last_success_timestamp_seconds{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorypickstale"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"

@@ -635,7 +635,7 @@ in
         content = ''
           You are looking at **''${state:text}** for **''${repo:text}**. Its row is below with the other ten states; select a name to switch to it.
 
-          Words: the *picker* is a timer that hands out jobs every five minutes. A *slot* is one isolated worker. The *coordinator* is the interactive session that merges and deploys. A *grade* is a reviewer's score out of 10 on the newest commit of a change.
+          Words: the *picker* is a timer that hands out jobs every two minutes. A *slot* is one isolated worker. The *coordinator* is the interactive session that merges and deploys. A *grade* is a reviewer's score out of 10 on the newest commit of a change.
 
           ${meaningTable}
 
