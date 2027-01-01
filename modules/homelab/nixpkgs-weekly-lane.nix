@@ -35,7 +35,9 @@ let
   inWindow =
     calendar:
     power == null
-    || minutes calendar + timeout * 60 <= minutes power.off && minutes calendar >= minutes power.wake;
+    ||
+      minutes calendar + timeout * 60 <= minutes power.off
+      && lib.all (wake: minutes calendar >= minutes wake) (lib.toList power.wake);
   laneUnit = description: window: extra: {
     inherit description;
     restartIfChanged = false;
@@ -111,11 +113,15 @@ in
       }
       {
         assertion = inWindow cfg.calendar;
-        message = "homelab.nixpkgsWeeklyLane: ${cfg.calendar} plus ${toString timeout} h is not inside ${fleet.builder}'s power window (${power.wake or ""} to ${power.off or ""}).";
+        message = "homelab.nixpkgsWeeklyLane: ${cfg.calendar} plus ${toString timeout} h is not inside ${fleet.builder}'s power window (${
+          toString (lib.toList (power.wake or ""))
+        } to ${power.off or ""}).";
       }
       {
         assertion = cfg.inputs == [ ] || inWindow inputsCalendar;
-        message = "homelab.nixpkgsWeeklyLane: ${inputsCalendar} plus ${toString timeout} h is not inside ${fleet.builder}'s power window (${power.wake or ""} to ${power.off or ""}).";
+        message = "homelab.nixpkgsWeeklyLane: ${inputsCalendar} plus ${toString timeout} h is not inside ${fleet.builder}'s power window (${
+          toString (lib.toList (power.wake or ""))
+        } to ${power.off or ""}).";
       }
       {
         assertion = !(lib.elem "nixpkgs" cfg.inputs) && lib.allUnique cfg.inputs;
@@ -134,12 +140,14 @@ in
         laneUnit
           "One app pin bump per run: the first due pin, build on ${fleet.builder}, pull on ${cfg.puller}, PR"
           (lib.optional (power != null) (
-            lib.escapeShellArgs [
-              weekly
-              "window"
-              power.wake
-              lastStart
-            ]
+            lib.escapeShellArgs (
+              [
+                weekly
+                "window"
+              ]
+              ++ lib.toList power.wake
+              ++ [ lastStart ]
+            )
           ))
           ([ "--inputs" ] ++ cfg.inputs)
         // {

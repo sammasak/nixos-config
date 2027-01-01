@@ -61,6 +61,22 @@ let
   lateStep = bare [
     { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..17:00/15"; }
   ];
+  weekendEarly = bare [
+    {
+      homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce [
+        "Mon-Fri 09..16:10"
+        "Sat,Sun 09..16:10"
+      ];
+    }
+  ];
+  asusWeekend = bare [
+    {
+      homelab.deployUnits.hosts.asus-b460m.calendar = lib.mkForce [
+        "Mon-Fri 09..16:50"
+        "Sat,Sun 12..16:10"
+      ];
+    }
+  ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
   duty = since: [
@@ -354,7 +370,7 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), black-pi every 15 min every day to 19:47, msi and asus every 15 min on msi's weekdays with each last run 4 h before power-off (#1926)"
+            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), black-pi every 15 min every day to 19:47, msi and asus every 15 min on weekdays with each last run 4 h before power-off (#1926), msi also Saturday and Sunday from 12:10, after its 11:00 wake (#2676)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
                 OnCalendar = "*-*-* 09..19:00/15";
@@ -367,7 +383,11 @@ in
                 }
               && !(c.systemd.timers ? deploy-lenovo)
               && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "*-*-* 09..19:02/15"
-              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10/15"
+              &&
+                lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == [
+                  "Mon-Fri 09..16:10/15"
+                  "Sat,Sun 12..16:10/15"
+                ]
               && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09..16:05/15"
             );
           assert expect
@@ -562,6 +582,16 @@ in
                 failing lateStep
               )
             );
+          assert expect "seeded: msi at Sat,Sun 09..16:10, before its 11:00 weekend wake, passes" (
+            caught "msi-ms7758 at Mon-Fri 09..16:10, Sat,Sun 09..16:10 is not inside the window of msi-ms7758" (
+              failing weekendEarly
+            )
+          );
+          assert expect "seeded: asus at Sat,Sun 12..16:10, with no weekend wake, passes" (
+            caught "asus-b460m at Mon-Fri 09..16:50, Sat,Sun 12..16:10 is not inside the window of asus-b460m" (
+              failing asusWeekend
+            )
+          );
           pkgs.writeText "deploy-units-seed-msi-late" "ok";
         deploy-units-seed-deployer-listed =
           assert expect "seeded: lenovo among the hosts passes" (

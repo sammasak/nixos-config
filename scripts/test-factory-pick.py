@@ -1236,6 +1236,22 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
               f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    slots = [{**slot("dev1", host="msi-ms7758"), "window": [win, {"days": [6, 7], "wake": "11:00", "off": "21:00"}]}]
+    for what, now, last, want in [
+            ("on a Saturday at 12:00, inside its weekend window", "2026-12-26T12:00:00+00:00", NOW_TS + 4 * 86400,
+             [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("on a Saturday at 11:05, still booting", "2026-12-26T11:05:00+00:00", NOW_TS + 4 * 86400 - 55 * 60, None),
+            ("on a Saturday at 21:30, after its off time", "2026-12-26T21:30:00+00:00", NOW_TS + 4 * 86400 + 570 * 60,
+             None),
+            ("on a weekday at 09:00, inside its weekday window", "2026-12-22T09:00:00+00:00", NOW_TS - 3 * 3600,
+             [("msi-ms7758-dev1", "o/r#7", "implement")])]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a slot with a weekend window {what}: "
+              f"{'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     world["herdr"]["lenovo-21CB001PMX"] = herdr()
     slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": night}]
@@ -3301,13 +3317,15 @@ def check_unit(tmp, path, github_hosts):
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
     win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
+    weekend = {"days": [6, 7], "wake": "11:00", "off": "21:00"}
     want = [{**slot(d, ["light-review"] if h == "asus-b460m" else ["implement", "review", "fix"], host=h), "window": w}
-            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
+            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", [win], ("dev1",)),
                              ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
-                             ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
+                             ("msi-ms7758", [win, weekend], ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
+          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window (weekdays, and "
+          f"Saturday and Sunday from 11:00) and on lenovo "
           f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
           f"alone (#2624), no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")

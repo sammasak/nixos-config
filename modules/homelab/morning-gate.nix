@@ -8,7 +8,9 @@ let
   user = config.sam.profile.username;
   dir = "/var/lib/morning-gate";
   runner = pkgs.callPackage ../../pkgs/flake-check/package.nix { };
-  wake = lib.splitString " " config.sam.fleet.hosts.${config.sam.profile.hostname}.power.wake;
+  wake = lib.splitString " " (
+    lib.head (lib.toList config.sam.fleet.hosts.${config.sam.profile.hostname}.power.wake)
+  );
   clock = map lib.toIntBase10 (lib.splitString ":" (lib.last wake));
   at = lib.head clock * 60 + lib.last clock + 5;
 in

@@ -421,7 +421,7 @@ WINDOW = re.compile(r"\b((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:[-–](?:Mon|Tue|Wed|
 
 def power_window(power):
     """The doc phrase for a sam.fleet power window, from its wake and off OnCalendar values ("Mon-Fri 08:30")."""
-    days, wake = power["wake"].rsplit(" ", 1)
+    days, wake = (power["wake"] if isinstance(power["wake"], str) else power["wake"][0]).rsplit(" ", 1)
     return f"{days} ~{wake}-{power['off'].rsplit(' ', 1)[1]}"
 
 
