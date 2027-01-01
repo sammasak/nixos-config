@@ -8,6 +8,12 @@ let
   acer = config.flake.nixosConfigurations.acer-swift;
   pkg = acer.pkgs.openWebuiMaps;
   server = builtins.readFile "${inputs.open-webui}/extensions/maps/open_webui_maps/server.py";
+  flags = [
+    "--geocoder"
+    "--router"
+    "--tiles"
+    "--local-data"
+  ];
   facts = {
     connections = lib.filter (c: c.info.id == "maps") (
       builtins.fromJSON acer.config.systemd.services.assistant.environment.TOOL_SERVER_CONNECTIONS
@@ -16,12 +22,7 @@ let
     cap = acer.config.systemd.slices.assistant-maps.sliceConfig.MemoryMax;
     expendable = acer.config.sam.memory.expendable ? "assistant-maps.slice";
     assistantCap = acer.config.systemd.services.assistant.serviceConfig.MemoryMax;
-    switchable = lib.all (f: lib.hasInfix ''"${f}"'' server) [
-      "--geocoder"
-      "--router"
-      "--tiles"
-      "--local-data"
-    ];
+    flags = lib.filter (f: lib.hasInfix ''"${f}"'' server) flags;
   };
   dataOf = unit: lib.last (lib.splitString " " unit.ExecStart);
   localData = dataOf facts.unit;
@@ -54,7 +55,7 @@ let
         };
       }
     ]
-    && f.switchable
+    && f.flags == flags
     && f.unit.ExecStart == "${execStart} --local-data ${dataOf f.unit}"
     && lib.hasPrefix "${builtins.storeDir}/" (dataOf f.unit)
     && f.unit.DynamicUser
@@ -86,7 +87,10 @@ let
       connections = map (c: c // { access_grants = [ ]; }) facts.connections;
     };
     oldPin = facts // {
-      switchable = false;
+      flags = [ ];
+    };
+    noLocalPin = facts // {
+      flags = lib.remove "--local-data" flags;
     };
   };
 in
