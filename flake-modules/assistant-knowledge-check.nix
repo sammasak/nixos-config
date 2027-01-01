@@ -18,7 +18,7 @@ let
   overridden = extend {
     homelab.assistant.settings.rag.bypass_embedding_and_retrieval = lib.mkForce true;
   };
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   guarded = lib.any (
     lib.hasInfix "overrides a pinned Open WebUI setting: BYPASS_EMBEDDING_AND_RETRIEVAL;"
   );

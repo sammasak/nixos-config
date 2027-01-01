@@ -19,7 +19,7 @@ let
     activation = (hm c).home.activation.acceptClaudeStartupDialogs.data or null;
     services = builtins.attrNames (hm c).systemd.user.services;
   };
-  failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   sections = {
     caddy-edge = {
