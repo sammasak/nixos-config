@@ -26,7 +26,9 @@ its own substituters and keys, never the target's; a failing cache makes the cou
 Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds. --needs passes when the store (this host's
 with --build-on local, else the target's over ssh-ng) already holds deploy.nodes.HOST.profiles.system.path at the due
-rev, and otherwise, or when that path does not evaluate, asks the builder window and its nodes (#2354).
+rev, and otherwise, or when that path does not evaluate, asks the builder window and its nodes (#2354); with the window
+closed and --build-on local, the walk from that evaluation passes at most 12 builds and none heavy (#2600), and only
+that pass makes the next --run give deploy-rs `-- --option extra-platforms` with the profile's system.
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
 /proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
@@ -168,8 +170,9 @@ elif name == "nix":
     if args[0] == "eval" and os.environ.get("FAKE_VIEW_FAIL"):
         print("error: attribute 'toplevel' missing", file=sys.stderr)
         sys.exit(1)
-    if args[0] == "eval" and args[-1].endswith("profiles.system.path.outPath"):
-        print("/nix/store/" + graph.get("profile", "0p-profile"))
+    if args[0] == "eval" and args[2].endswith("profiles.system.path"):
+        print(json.dumps({"out": "/nix/store/" + graph.get("profile", "0p-profile"), "drv": "/nix/store/" + graph["top"],
+                          "system": "aarch64-linux"}))
     elif args[0] == "eval":
         print(json.dumps({"drv": "/nix/store/" + graph["top"], "caches": graph["caches"], "keys": graph["keys"]}))
     elif args[:2] == ["config", "show"]:
@@ -427,19 +430,73 @@ def main():
             calls = [c for c, _ in map(json.loads, f.read_text().splitlines())] if f.exists() else []
             return rc, err, reach, calls
 
+        emu = ["--", "--option", "extra-platforms", "aarch64-linux"]
+
+        def then_run():
+            (t / "nix-argv").unlink(missing_ok=True)
+            run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", "--build-on", "local",
+                "--", str(bins / "nix"), FAKE_GRAPH=light)
+            argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
+            return argv, (state / "lenovo.emulate").exists()
+
         built = graph("needs-built.json", local_store=["0a-a", "0b-b", "0p-profile"])
         rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=built)
         check(rc == 0 and reach == [] and "is built: no builder needed" in err
               and [c[0] for c in calls] == ["eval", "path-info"]
-              and calls[0][-1] == f"{flake}?rev={HEAD}#deploy.nodes.lenovo.profiles.system.path.outPath"
+              and calls[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#deploy.nodes.lenovo.profiles.system.path"]
               and not any(a.startswith("ssh-ng://") for a in calls[1]),
               f"--needs with the deploy profile at the due rev in this store: exit 0, neither the window nor msi asked, "
               f"so black-pi deploys a built closure while msi is off (#2320) ({rc}, {reach}, {calls}, {err!r})")
         light = graph("needs-light.json", target=["0a-a", "0b-b", "0c-c"])
+        argv, left = then_run()
+        check(argv[-2:] == [f"{flake}?rev={HEAD}#lenovo", "--skip-checks"] and "extra-platforms" not in argv and not left,
+              f"--run after --needs found it built: deploy-rs gets no extra-platforms ({argv})")
         rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light)
-        check(rc == 1 and reach == [] and "would build and nix-builder-window.service is not active" in err,
-              f"--needs with every heavy build cached but the profile not built here: the toplevel and the light "
-              f"derivations still build, so a closed window skips and msi is never contacted ({rc}, {reach}, {err!r})")
+        check(rc == 0 and reach == [] and "would build 1 derivations, 0 heavy, at most 12" in err
+              and "building here" in err and [c[0] for c in calls].count("eval") == 1,
+              f"--needs, window closed, every heavy build cached: the walk from the one evaluation counts 1 light "
+              f"build, at most 12, so it builds here and msi is never contacted ({rc}, {reach}, {calls}, {err!r})")
+        marker = (state / "lenovo.emulate").read_text().strip()
+        argv, left = then_run()
+        check(marker == f"{HEAD} aarch64-linux" and argv[-6:] == [f"{flake}?rev={HEAD}#lenovo", "--skip-checks", *emu] and not left,
+              f"--run after the bounded pass, and only it, gives deploy-rs extra-platforms with the profile's system, "
+              f"once ({marker!r}, {argv})")
+        argv, left = then_run()
+        check(argv and "extra-platforms" not in argv, f"a second --run without --needs gets no extra-platforms ({argv})")
+        heavy_graph = graph("needs-heavy.json", local_store=[])
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=heavy_graph)
+        check(rc == 1 and reach == [] and "would build 7 derivations, 5 heavy" in err and "skipped" in err,
+              f"--needs, window closed, a heavy build: skipped and msi never contacted ({rc}, {reach}, {err!r})")
+        check(not (state / "lenovo.emulate").exists(), "--needs that skips a heavy build leaves no STATE/HOST.emulate")
+
+        def chain(name, k, **over):
+            drvs = {f"l{i:02}-l.drv": drv({"out": f"0l{i:02}-l"}, [(f"l{i + 1:02}-l.drv", ["out"])] if i + 1 < k else [],
+                                          {"preferLocalBuild": "1"}) for i in range(k)}
+            return graph(name, top="l00-l.drv", drvs=drvs, local_store=[], **over)
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=chain("needs-12.json", 12))
+        check(rc == 0 and reach == [] and "would build 12 derivations, 0 heavy, at most 12" in err,
+              f"--needs, window closed, 12 light builds: builds here ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=chain("needs-13.json", 13))
+        check(rc == 1 and reach == [] and "would build 13 derivations, 0 heavy" in err and "skipped" in err,
+              f"--needs, window closed, 13 light builds, above 12: skipped ({rc}, {reach}, {err!r})")
+        check(not (state / "lenovo.emulate").exists(), "--needs that skips 13 builds leaves no STATE/HOST.emulate")
+        rc, err, reach, calls = needed("--build-on", "local",
+                                       FAKE_GRAPH=chain("needs-broken.json", 2, local_substituters=[f"{url}/broken"]))
+        check(rc == 1 and reach == [] and "could not count the builds of lenovo" in err
+              and "would build unknown derivations, unknown heavy" in err and "skipped" in err,
+              f"--needs, window closed, a walk that fails: skipped ({rc}, {reach}, {err!r})")
+        rc, err, reach, calls = needed(FAKE_GRAPH=light)
+        check(rc == 1 and reach == [] and "would build unknown derivations" in err and "skipped" in err
+              and not any(c[:2] == ["derivation", "show"] for c in calls),
+              f"--needs, window closed, built on the target: no walk, skipped, so the target builds nothing "
+              f"({rc}, {calls}, {err!r})")
+        rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=heavy_graph,
+                                       FAKE_ACTIVE_UNITS="nix-builder-window.service")
+        check(rc == 0 and reach == ["deploy@msi-ms7758"] and not any(c[:2] == ["derivation", "show"] for c in calls),
+              f"--needs, window open: no walk, msi asked as before ({rc}, {reach}, {calls}, {err!r})")
+        argv, left = then_run()
+        check(argv[-2:] == [f"{flake}?rev={HEAD}#lenovo", "--skip-checks"] and "extra-platforms" not in argv and not left,
+              f"--run after --needs with the window open: deploy-rs gets no extra-platforms, msi builds ({argv})")
         rc, err, reach, calls = needed("--build-on", "local", FAKE_GRAPH=light,
                                        FAKE_ACTIVE_UNITS="nix-builder-window.service")
         check(rc == 0 and reach == ["deploy@msi-ms7758"],
@@ -925,6 +982,31 @@ def main():
         check(asked[0][:3] == ["api", "--paginate", f"repos/o/r/compare/{OTHER}...{HEAD}"]
               and sorted(a[1] for a in asked[1:]) == sorted(f"repos/o/r/pulls/{n}" for n in (*range(11, 19), *range(23, 32))),
               f"--live: compare from the last good sha to the deployed rev, then the body of each merged PR only ({sent})")
+        for body, live, want, cause, built in [
+                ("Live-check: good\nSummary\nLive-check: bad\n", None, ("fail", "good,bad"), None, ["bad", "good"]),
+                ("Live-check: good\r\nLive-check: fine\r\nLive-check: good", {**fixture, "fine": fixture["good"]},
+                 ("pass", "good,fine"), None, ["fine", "good"]),
+                ("Live-check: good\nLive-check: broken", None, ("unknown", "good,broken"), None, ["broken", "good"]),
+                ("Live-check: bad\nLive-check: broken", None, ("fail", "bad,broken"), None, ["bad", "broken"]),
+                ("Live-check: broken\n**Live-check:** x", None, ("unknown", "broken"), None, ["broken"]),
+                ("Live-check: good\nLive-check: speech", None, ("pass", "good"), None, ["good"]),
+                ("Live-check: good\n**Live-check:** bad", None, ("unknown", "good"), "line", ["good"]),
+                ("Live-check: good. Nothing moves at run time.\nLive-check: bad.\n", None, ("fail", "good,bad"), None,
+                 ["bad", "good"]),
+                ("Live-check: good\nLive-check: bad.x", None, ("unknown", "good"), "line", ["good"])]:
+            rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("two lines (#33)"),
+                                                 FAKE_GH_BODIES=json.dumps({"33": body}),
+                                                 FAKE_LIVE=json.dumps(live or fixture), FAKE_LIVE_ELSEWHERE='["speech"]')
+            journal.unlink(missing_ok=True)
+            run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")
+            entry = got.get("33", {})
+            check(rc == 0 and (entry.get("result"), entry.get("check")) == want and entry.get("cause") == cause
+                  and sorted(a[-1] for a in nixed if a[0] == "build")
+                  == [f"{flake}?rev={HEAD}#liveChecks.lenovo.{n}" for n in built]
+                  and journal.read_text().strip().endswith(f"live={want[0]}"),
+                  f"--live runs every Live-check line of a PR, each name once, and its entry is their worst, so "
+                  f"--record says live=pass only when all pass (#2619) ({body!r}: {entry}, {nixed}, "
+                  f"{journal.read_text()!r})")
         rc, err, got, nixed, asked = checked(FAKE_GH_SUBJECTS=compare("deploy-due: read squash merges (#18)"))
         journal.unlink(missing_ok=True)
         run("--repo", "x", "--state", str(lstate), "--record", "lenovo", FAKE_START_USEC="1")

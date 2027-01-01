@@ -70,6 +70,7 @@ in
               cp ${../pkgs/factory-pick/factory_pick.py} pkgs/factory-pick/factory_pick.py
               cp ${../pkgs/factory-machine/table.json} pkgs/factory-machine/table.json
               cp ${../scripts/gate_probe.py} scripts/gate_probe.py
+              cp ${../scripts/prove-pr.py} scripts/prove-pr.py
               cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
               cp ${../pkgs/factory-machine/factory_machine.py} pkgs/factory-machine/factory_machine.py
               python3 scripts/test-factory-pick.py ${

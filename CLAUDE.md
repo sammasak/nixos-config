@@ -93,7 +93,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
 | `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
 | `github/egress.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090), its only source: the owner creates the file, and a slot host fails its evaluation without it |
-| `github/assistant-read.yaml` | Personal + acer-swift | the owner's fine-grained read-only GitHub token (Contents, Issues, Pull requests, Metadata) for the assistant's GitHub tool server (`modules/homelab/assistant-github.nix`), rendered into a root-only mcp-proxy config the unit loads as a credential; the owner creates it with `just rotate-secret github-assistant`, and without it acer declares no GitHub server |
+| `github/assistant-read.yaml` | Personal + acer-swift | the GitHub token for the assistant's GitHub tool server, today a copy of `github/egress.yaml`'s `token` (the owner's OAuth token, scopes gist, read:org, repo: a recorded shortcut, held to reads by the server's pinned `--read-only` arguments alone, and stale once that token is rotated), to be replaced by the owner's fine-grained read-only token (Contents, Issues, Pull requests, Metadata) (`modules/homelab/assistant-github.nix`), rendered into a root-only mcp-proxy config the unit loads as a credential; which the owner sets with `just rotate-secret github-assistant`; without the file acer declares no GitHub server |
 | `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
 
 No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
@@ -222,7 +222,10 @@ commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file
 or `python` shebang, wherever it moves, and in `.nix` files
 (`nix-instantiate --parse`, strings stripped) the `writeShellScript`, `writeShellApplication` and `extendModules` names (a
 seeded negative that re-evaluates a whole host, #2433: evaluate the module alone with `lib.evalModules`) and `Exec*`
-values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
+values running `sh -c` or `bash -c`, `textfile-writer`, the `os.replace` calls (the name `os` only) of a Python file with a
+`# HELP ` or `# TYPE ` str constant (a hand-rolled Prometheus textfile writer, #2437), plus a failed-assertion filter
+(`!a.assertion`) outside `modules/core/checks.nix` (use its `failedAssertions`) and a `hasInfix` name in `flake-modules/`
+(match facts, not message text; #2435). Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
 build tooling, `pkgs/` and `modules/` application code). An exception is a row in the file's own row file,

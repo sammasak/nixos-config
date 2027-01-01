@@ -779,10 +779,10 @@ API_PATHS = ["/api/oauth/usage/x", "/api/oauth/usage/", "/API/oauth/usage", "/ap
 
 def check_ntfy_site(site, port):
     """acer's ntfy site (hostEgress) publishes to the fleet topics alone, POST or PUT, with the publish token it loads
-    as a credential, and refuses anything else, homelab-owner included (only lenovo's egress pages the owner); the
-    agents' skill posts here with no header of their own."""
+    as a credential, and refuses anything else, homelab-owner included (only lenovo's egress pages the owner) and
+    homelab-coordinator (only Alertmanager pages the coordinator); the agents' skill posts here with no header of their own."""
     topics = [t for t in re.findall(r'"([a-z-]+)"', pathlib.Path(ROOT, "modules/homelab/ntfy-topics.nix").read_text())
-              if t != "homelab-owner"]
+              if t not in ("homelab-owner", "homelab-coordinator")]
     with tempfile.TemporaryDirectory() as d:
         token = pathlib.Path(d, "ntfy_publish_token")
         token.write_text("test-token")
@@ -794,6 +794,7 @@ def check_ntfy_site(site, port):
             cases = ([("POST", f"/{t}", 200) for t in topics] + [("PUT", f"/{topics[0]}", 200)]
                      + [(m, p, False) for m, p in [("GET", f"/{topics[0]}"), ("POST", "/"), ("POST", "/homelab-other"),
                                                     ("POST", "/homelab-owner"), ("PUT", "/homelab-owner"),
+                                                    ("POST", "/homelab-coordinator"),
                                                     ("POST", f"/{topics[0]}/json"), ("POST", f"//{topics[0]}"),
                                                     ("GET", f"/{topics[0]}/json?poll=1"), ("DELETE", f"/{topics[0]}")]])
             wrong = (site_wrong(site, rf"http://[0-9.]+:{port}", cases, f"http://127.0.0.1:{stub.server_port}")
@@ -803,7 +804,7 @@ def check_ntfy_site(site, port):
     auth = {a for _, a in GitHubRecorder.seen}
     check(len(topics) == 4 and wrong == [] and auth == {"Bearer test-token"},
           f"acer's ntfy site (127.0.0.1:4112) publishes to {topics} by POST or PUT with the loaded publish token, and "
-          f"refuses a read, another topic, homelab-owner, the root, a subpath, a doubled slash and DELETE ({wrong}, {sorted(auth, key=str)})")
+          f"refuses a read, another topic, homelab-owner, homelab-coordinator, the root, a subpath, a doubled slash and DELETE ({wrong}, {sorted(auth, key=str)})")
 
 
 def check_token_routes():
@@ -991,6 +992,7 @@ let
     inherit (dev) uid;
     inherit (dev.egress.github) port;
     repos = c.sam.workers.repos;
+    inherit (c.networking) hostName;
   };
   seeded = flake.nixosConfigurations.acer-swift.extendModules { modules = [ {
     sam.workers.ghTokenFile = null;
@@ -1292,7 +1294,7 @@ def check_signer():
               "its rule in secrets/.sops.yaml; no slot host's proxy evaluates without it, so nothing else was checked")
         return False
     hosts = got.get("hosts", {})
-    check(sorted(hosts) == ["acer-swift", "asus-b460m", "msi-ms7758"], f"acer, asus and msi evaluate as committed ({out.stderr.strip()[-600:]})")
+    check(sorted(hosts) == ["acer-swift", "asus-b460m", "lenovo", "msi-ms7758"], f"acer, asus, lenovo and msi evaluate as committed ({out.stderr.strip()[-600:]})")
     seeded = got.get("seeded", [])
     for what, marks in SEEDED.items():
         check(any(all(m in message for m in marks) for message in seeded),
@@ -1312,7 +1314,7 @@ def check_signer():
               f"listens without the uid rule, and a guard that fails pages ({v['order']}, {v['guardAlert']})")
         targets = set(re.findall(r"reverse_proxy (\S+)", "".join(s for n, s in sites_of(v["caddy"]).items() if n.startswith("github-"))))
         check(caddy_wrong(v["caddy"]) == [] and "4190" not in v["caddy"] and "X-Pool-Slot" not in v["caddy"]
-              and targets and all(re.fullmatch(r"https://(api\.)?github\.com|unix//run/exec-pool-push-filter/" + re.escape(h) + r"-[a-z0-9-]+\.sock", t) for t in targets),
+              and targets and all(re.fullmatch(r"https://(api\.)?github\.com|unix//run/exec-pool-push-filter/" + re.escape(v["hostName"]) + r"-[a-z0-9-]+\.sock", t) for t in targets),
               f"{h}: its Caddyfile holds only the sites and binds a proxy may have, and its GitHub sites call GitHub and this host's "
               f"own filter sockets alone, no other host and no slot header ({caddy_wrong(v['caddy'])}, {sorted(targets)})")
         with tempfile.TemporaryDirectory() as d:
@@ -1330,7 +1332,7 @@ def check_signer():
               and pushed == {"/sammasak/nixos-config.git/git-receive-pack": "Basic dGVzdA==", "/repos/sammasak/nixos-config/pulls": "token test-token"},
               f"{h}: dev1's site and the push site sign a listed repository's git with the basic credential and its "
               f"REST with the token credential, and another repository's fetch with nothing ({wrong}, {push_wrong}, {seen}, {pushed})")
-        check_host_pane(h, v)
+        check_host_pane(v["hostName"], v)
         check_pane_guard(h, v)
     return True
 
@@ -1350,8 +1352,8 @@ def check_host_guard():
     out = run_eval(HOST_GUARD % {"root": json.dumps(ROOT)})
     hosts = json.loads(out.stdout) if out.returncode == 0 else {}
     check(set(hosts) == {"lenovo", "acer-swift"}, f"lenovo's and acer's host guards evaluate ({out.stderr.strip()[-300:]})")
-    check(4102 in hosts.get("acer-swift", {}).get("ports", []) and 4102 not in hosts.get("lenovo", {}).get("ports", [4102]),
-          f"acer, a slot host, serves its user the GitHub site on 127.0.0.1:4102; lenovo, which has no slots, does not ({ {n: h.get('ports') for n, h in hosts.items()} })")
+    check(all(4102 in hosts.get(n, {}).get("ports", []) for n in ("acer-swift", "lenovo")),
+          f"acer and lenovo, both slot hosts, serve their users the GitHub site on 127.0.0.1:4102 ({ {n: h.get('ports') for n, h in hosts.items()} })")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     for name, h in sorted(hosts.items()):
         ruleset = (h.get("guard") or "").partition("<<'EOF'\n")[2].partition("\nEOF")[0]

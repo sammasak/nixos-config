@@ -34,12 +34,12 @@ tests:
   - interval: 1m
     input_series:
       - series: 'up{job="node-exporter",node="msi-ms7758",instance="msi-ms7758",sleeps="true"}'
-        values: '1x599 0x30'
+        values: '1x719 0x30'
     alert_rule_test:
-      - eval_time: 10h20m
+      - eval_time: 12h20m
         alertname: NodeExporterDown
         exp_alerts: []
-      - eval_time: 10h20m
+      - eval_time: 12h20m
         alertname: NodeChronicNotReady
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: msi-ms7758, instance: msi-ms7758, sleeps: "true"}

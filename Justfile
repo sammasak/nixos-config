@@ -161,18 +161,22 @@ drv-paths REF="HEAD":
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace
 # is busy without a pid. The probe takes the lock non-blocking and drops it at once. Exit 0 busy, 1 free, 2 unknown.
-[doc("Is a heavy job running on this host? Reads the heavy-work lock: exit 0 busy (and its holder), 1 free, 2 unknown")]
+[doc("Is a heavy job running on this host? Reads each heavy-work lane: exit 0 busy (and its holder), 1 free, 2 unknown")]
 heavy-busy:
-    @lock=/run/work-locks/heavy-work.lock; \
-      [ -e "$lock" ] || { echo "heavy-busy: no $lock on this host" >&2; exit 2; }; \
-      rc=0; flock -n -E 75 -o "$lock" true || rc=$?; \
-      [ "$rc" -ne 0 ] || { echo "free: nothing holds $lock"; exit 1; }; \
-      [ "$rc" -eq 75 ] || { echo "heavy-busy: cannot probe $lock (flock exit $rc)" >&2; exit 2; }; \
-      id=$(stat -c '%Hd %Ld %i' "$lock" | awk '{ printf "%02x:%02x:%s", $1, $2, $3 }'); \
-      pids=$(awk -v id="$id" '$2 == "FLOCK" && $6 == id && $5 != 0 { print $5 }' /proc/locks | sort -u | paste -sd,); \
-      if [ -z "$pids" ]; then echo "busy: $lock is held, by a pid not visible here (another PID namespace, or its locker exited)"; \
-      else echo "busy: $lock is held by pid $pids:"; ps -o pid=,etime=,args= -p "$pids" || true; fi; \
-      exit 0
+    @busy=0; \
+      [ -e /run/work-locks/heavy-work.lock ] || { echo "heavy-busy: no /run/work-locks/heavy-work.lock on this host" >&2; exit 2; }; \
+      for lock in /run/work-locks/heavy-work.lock /run/work-locks/heavy-work-[0-9]*.lock; do \
+        [ -e "$lock" ] || continue; \
+        rc=0; flock -n -E 75 -o "$lock" true || rc=$?; \
+        if [ "$rc" -eq 0 ]; then echo "free: nothing holds $lock"; continue; fi; \
+        [ "$rc" -eq 75 ] || { echo "heavy-busy: cannot probe $lock (flock exit $rc)" >&2; exit 2; }; \
+        busy=1; \
+        id=$(stat -c '%Hd %Ld %i' "$lock" | awk '{ printf "%02x:%02x:%s", $1, $2, $3 }'); \
+        pids=$(awk -v id="$id" '$2 == "FLOCK" && $6 == id && $5 != 0 { print $5 }' /proc/locks | sort -u | paste -sd,); \
+        if [ -z "$pids" ]; then echo "busy: $lock is held, by a pid not visible here (another PID namespace, or its locker exited)"; \
+        else echo "busy: $lock is held by pid $pids:"; ps -o pid=,etime=,args= -p "$pids" || true; fi; \
+      done; \
+      [ "$busy" = 1 ] || exit 1
 
 # The PR-plus-main proof a merge comment pastes (#1863), on a build host, never lenovo: a fresh clone, the PRs merged
 # onto origin/main in order, the checks once on the final tree under the heavy-work lock; a conflict exits 8.

@@ -146,8 +146,10 @@ let
       </section>
     '';
   grafana = "https://grafana.${esc domain}";
-  panel = p: ''
-    <figure class="live"><iframe src="${grafana}/d-solo/${esc p.uid}?panelId=${toString p.id}&amp;from=now-6h&amp;to=now&amp;refresh=1m" title="${esc p.title}" loading="lazy"></iframe><figcaption><a href="${grafana}/d/${esc p.uid}?viewPanel=${toString p.id}">${esc p.title}</a>, live from Grafana</figcaption></figure>
+  panel = i: p: ''
+    <figure class="live"><iframe ${
+      if i == 0 then "src" else "data-src"
+    }="${grafana}/d-solo/${esc p.uid}?panelId=${toString p.id}&amp;from=now-6h&amp;to=now&amp;refresh=1m" title="${esc p.title}" loading="lazy"></iframe><figcaption><a href="${grafana}/d/${esc p.uid}?viewPanel=${toString p.id}">${esc p.title}</a>, live from Grafana</figcaption></figure>
   '';
   index = pkgs.writeText "index.html" ''
     <!doctype html>
@@ -173,7 +175,7 @@ let
     ) dashboards}
     </ul></nav>
     <section class="panels">
-    ${concatMapStrings panel live}
+    ${lib.concatStrings (lib.imap0 panel live)}
     </section>
     <main>
     ${lib.concatStrings (lib.mapAttrsToList hostCard hosts)}

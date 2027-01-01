@@ -16,3 +16,13 @@ export function plannedOn(wake, off, now) {
 export function matches(query, text) {
   return text.toLowerCase().includes(query.trim().toLowerCase());
 }
+
+export function afterSignIn(first, rest, signedIn) {
+  const others = async () => {
+    if (rest.length && (await signedIn())) {
+      for (const frame of rest.splice(0)) frame.src = frame.dataset.src;
+    }
+  };
+  first.addEventListener("load", others);
+  return others();
+}
