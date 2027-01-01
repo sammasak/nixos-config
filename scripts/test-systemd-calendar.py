@@ -73,8 +73,8 @@ rc, out, made = run({"system/a.timer": good}, hm)
 check(rc != 0 and not made and "home-manager guest: other-sweep.timer: OnCalendar=Mon-Fry 09:00 does not parse" in out,
       f"seeded: a bad spec in a Home Manager user timer fails, naming the user and timer ({rc}, {out.strip()!r})")
 deploys = {f"system/deploy-{h}.timer": f"[Timer]\nOnCalendar={c}\n" for h, c in
-           (("acer-swift", "*-*-* 08..19:50"), ("msi-ms7758", "*-*-* 09..16:10"), ("asus-b460m", "*-*-* 09..16:50"),
-            ("black-pi", "*-*-* 09..16:30"))}
+           (("acer-swift", "*-*-* *:00/15"), ("msi-ms7758", "Mon-Fri 09..19:10/15"), ("asus-b460m", "Mon-Fri 09..19:05/15"),
+            ("black-pi", "*-*-* *:02/15"))}
 rc, out, made = run(deploys)
 check(rc == 0 and made and "4 OnCalendar= specs parse" in out,
       f"the deploy timers' calendars on lenovo (modules/homelab/deploy-units.nix) parse ({rc}, {out.strip()!r})")
