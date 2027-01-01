@@ -863,12 +863,12 @@ in
           }
           {
             title = "Merged to live, median";
-            description = "Half of the changes read live in the last 7 days took at most this long from the merge to the live reading.";
+            description = "Half of the changes merged in the last 7 days and read live took at most this long from the merge to their first live reading.";
             expr = toLive "0.5";
           }
           {
             title = "Merged to live, 9 in 10";
-            description = "Nine in ten of the changes read live in the last 7 days took at most this long from the merge to the live reading.";
+            description = "Nine in ten of the changes merged in the last 7 days and read live took at most this long from the merge to their first live reading.";
             expr = toLive "0.9";
           }
         ]
