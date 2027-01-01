@@ -267,6 +267,17 @@ in
           $1 == "factory_pick_last_success_timestamp_seconds" { last = $2 }
           END { exit !(last != "" && systime() - last <= 2400) }
         '';
+        claude-plan = pkgs.writeScriptBin "claude-plan" ''
+          #!${lib.getExe pkgs.gawk} -f
+          @load "filefuncs"
+          BEGIN {
+            ARGV[1] = "/var/lib/claude-plan-metrics/claude-plan.prom"; ARGC = 2
+            if (stat(ARGV[1], st) != 0 || systime() - st["mtime"] > 900) { stale = 1; exit }
+          }
+          $1 == "claude_plan_reading_up" && $2 == 1 { up = 1 }
+          $1 ~ /^claude_plan_used_ratio\{window="seven_day"\}$/ { weekly = 1 }
+          END { exit stale || !(up && weekly) }
+        '';
         fork-metrics = pkgs.writeScriptBin "fork-metrics" ''
           #!${lib.getExe pkgs.gawk} -f
           @load "filefuncs"
